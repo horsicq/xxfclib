@@ -29,22 +29,7 @@ static xx_format_search_state *epf_create_search(xx_format_extractor *self, xx_i
     (void)self;
     return xx_format_search_create(&epf_desc, device, options, pd);
 }
-static const xx_format_search_info *epf_current(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-static bool epf_find_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-static void epf_free_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-xx_format_extractor xx_epf_extractor = {epf_create_search, epf_current, epf_find_next, epf_free_search};
+xx_format_extractor xx_epf_extractor = XX_FORMAT_SEARCH_CALLBACKS(epf_create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

@@ -24,6 +24,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/rtpatch_setup_data/xx_rtpatch_setup_data.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/rtpatch/xx_rtpatch.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -363,23 +364,6 @@ static bool rsd_open_stream(Abstractformat *format, rsd_stream **result, xx_pd_s
     return true;
 }
 
-static bool rsd_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool rsd_set_record(xx_archive_record *record, const rsd_item *item)
 {
     xx_archive_record_cleanup(record);
@@ -528,7 +512,7 @@ xx_archive_record_state *xx_rtpatch_setup_data_create_archive_records_reading(Ab
     state->internal_state = stream;
     state->free_internal = rsd_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!rsd_copy_options(&state->options, options) || !rsd_set_record(&state->current_record, &stream->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !rsd_set_record(&state->current_record, &stream->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }

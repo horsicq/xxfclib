@@ -17,6 +17,7 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/sfx_jgsoft_deploymaster_package/xx_sfx_jgsoft_deploymaster_package.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/bzip2/xx_bzip2.h"
 #include "xxfclib/algo/crc/xx_crc.h"
@@ -1192,23 +1193,6 @@ static bool dm_unpack_entry(Abstractformat *format, const dm_stream *stream, con
 /* ---------------------------------------------------------------------- */
 /* Options and records                                                     */
 
-static bool dm_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 /* XX_META_ID_OPT_MAX_MEMBER_SIZE, when set to a non-negative integer. */
 static uint64_t dm_max_member(const Abstractformat *format, const xx_list_s *options)
 {
@@ -1402,7 +1386,7 @@ xx_archive_record_state *xx_sfx_jgsoft_deploymaster_package_create_archive_recor
     state->internal_state = stream;
     state->free_internal = dm_stream_free;
     state->total_records = (int64_t)stream->table.count;
-    if (!dm_copy_options(&state->options, options) || !dm_set_record(&state->current_record, &stream->table.entries[0], format->base_address)) {
+    if (!xx_format_append_options(&state->options, options) || !dm_set_record(&state->current_record, &stream->table.entries[0], format->base_address)) {
         xx_archive_record_state_free(state);
         return NULL;
     }

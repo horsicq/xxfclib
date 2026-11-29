@@ -36,6 +36,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/audio/sfark_compressed_soundfont/xx_sfark_compressed_soundfont.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/adler32/xx_adler32.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
@@ -906,34 +907,6 @@ static void sfk_stream_free(void *opaque)
     if (opaque) xx_mem_free(opaque);
 }
 
-static bool sfk_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *sfk_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool sfk_set_record(xx_archive_record *record, const sfk_context *ctx, size_t index)
 {
     size_t kind = ctx->kinds[index];
@@ -1068,7 +1041,7 @@ xx_archive_record_state *xx_sfark_compressed_soundfont_create_archive_records_re
     state->internal_state = stream;
     state->free_internal = sfk_stream_free;
     state->total_records = stream->context.count;
-    if (!sfk_copy_options(&state->options, options) || !sfk_set_record(&state->current_record, &stream->context, 0U)) {
+    if (!xx_format_append_options(&state->options, options) || !sfk_set_record(&state->current_record, &stream->context, 0U)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1132,7 +1105,7 @@ bool xx_sfark_compressed_soundfont_unpack_current_archive_record(Abstractformat 
     if (!format || !state || state->format != format || !state->has_record || !(stream = (sfk_stream *)state->internal_state) || stream->index >= stream->context.count ||
         (pd && xx_pd_is_stopped(pd)))
         return false;
-    path_option = sfk_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return sfk_unpack_index(format, &stream->context, stream->index, NULL, pd);
     name = stream->context.names[stream->index];
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {

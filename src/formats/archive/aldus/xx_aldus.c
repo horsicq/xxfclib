@@ -3,6 +3,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/aldus/xx_aldus.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/aldus/xx_aldus_lzw.h"
 #include "xxfclib/algo/aldus/xx_aldus_lzsh.h"
@@ -216,34 +217,6 @@ fail:
     return false;
 }
 
-static bool copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *source_meta = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copied;
-        if (!source_meta) continue;
-        xx_meta_init(&copied, source_meta->meta_id);
-        if (!xx_var_copy(&copied.var, &source_meta->var) || !xx_list_append(destination, &copied)) {
-            xx_meta_cleanup(&copied);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool set_record(xx_archive_record *record, const aldus_stream *stream, int64_t base_address)
 {
     xx_archive_record_cleanup(record);
@@ -391,7 +364,7 @@ xx_archive_record_state *xx_aldus_create_archive_records_reading(Abstractformat 
     state->internal_state = stream;
     state->free_internal = stream_free;
     state->total_records = 1U;
-    if (!copy_options(&state->options, options) || !set_record(&state->current_record, stream, format->base_address)) {
+    if (!xx_format_append_options(&state->options, options) || !set_record(&state->current_record, stream, format->base_address)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -427,7 +400,7 @@ bool xx_aldus_unpack_current_archive_record(Abstractformat *format, xx_archive_r
     if (!format || !state || state->format != format || !state->has_record || (pd && xx_pd_is_stopped(pd))) return false;
     stream = (aldus_stream *)state->internal_state;
     if (!stream || !safe_output_name(stream->name) || !decode_member(format, stream, &plain, &plain_size)) goto done;
-    path_option = option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         ok = true;
         goto done;

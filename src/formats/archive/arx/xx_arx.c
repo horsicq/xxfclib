@@ -3,6 +3,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/arx/xx_arx.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/lzh/xx_lzh.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -153,34 +154,6 @@ static bool xx_arx_parse(Abstractformat *format, xx_arx_stream **result)
 fail:
     xx_arx_stream_free(stream);
     return false;
-}
-
-static bool xx_arx_options(xx_list_s *dst, const xx_list_s *src)
-{
-    size_t i;
-    if (!src) return true;
-    for (i = 0U; i < src->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)src, i);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(dst, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_arx_find(const xx_list_s *list, uint32_t id)
-{
-    size_t i;
-    if (!list) return NULL;
-    for (i = 0U; i < list->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)list, i);
-        if (item && item->meta_id == id) return &item->var;
-    }
-    return NULL;
 }
 
 static bool xx_arx_safe(const char *name)
@@ -340,7 +313,7 @@ xx_archive_record_state *xx_arx_create_archive_records_reading(Abstractformat *f
     state->internal_state = stream;
     state->free_internal = xx_arx_stream_free;
     state->total_records = stream->count;
-    if (!xx_arx_options(&state->options, options) || (stream->count && !xx_arx_record(&state->current_record, &stream->items[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (stream->count && !xx_arx_record(&state->current_record, &stream->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -382,7 +355,7 @@ bool xx_arx_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
         return false;
     member = &stream->items[stream->index];
     if (!xx_arx_safe(member->name)) return false;
-    option = xx_arx_find(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         ok = xx_arx_decode(format, member, &plain, &size, pd);
         if (plain) xx_mem_free(plain);

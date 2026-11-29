@@ -3,6 +3,7 @@
  */
 
 #include "xx_tar_common.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/io/xx_io.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -494,23 +495,6 @@ void xx_tar_common_free_archive_records_reading(xx_tar_common *common, xx_archiv
     }
 }
 
-static bool xx_tar_common_copy_write_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool xx_tar_common_writer_reserve(xx_tar_common_writer *writer, size_t required)
 {
     size_t capacity;
@@ -630,7 +614,7 @@ xx_archive_write_state *xx_tar_common_create_archive_records_writing(Abstractfor
         return NULL;
     }
     xx_archive_write_state_init(state, outer);
-    if (!xx_tar_common_copy_write_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_archive_write_state_free(state);
         xx_mem_free(writer);
         return NULL;

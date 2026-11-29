@@ -22,6 +22,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/ewf_l01/xx_ewf_l01.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/adler32/xx_adler32.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
@@ -1101,34 +1102,6 @@ static void l01_stream_free(void *opaque)
     xx_mem_free(s);
 }
 
-static const xx_var *l01_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
-static bool l01_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool l01_size_allowed(Abstractformat *format, const xx_list_s *options, uint64_t size)
 {
     const xx_var *limit = xx_format_resolve_extra_parameter(format, options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
@@ -1290,7 +1263,7 @@ xx_archive_record_state *xx_ewf_l01_create_archive_records_reading(Abstractforma
     state->internal_state = s;
     state->free_internal = l01_stream_free;
     state->total_records = (int64_t)s->parsed.file_count;
-    if (!l01_copy_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1339,7 +1312,7 @@ bool xx_ewf_l01_unpack_current_archive_record(Abstractformat *self, xx_archive_r
         return false;
     e = &s->parsed.entries[s->parsed.files[s->index].entry];
     if (s->parsed.files[s->index].blocked || !l01_size_allowed(self, &state->options, e->size)) return false;
-    path_option = l01_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return l01_unpack_entry(self, s, e, NULL, pd);
     length = l01_member_name(&s->parsed, s->index, s->name);
     if (length == 0U || !l01_safe_name(s->name)) return false;

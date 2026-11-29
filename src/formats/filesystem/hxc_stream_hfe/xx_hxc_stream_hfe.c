@@ -8,6 +8,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/hxc_stream_hfe/xx_hxc_stream_hfe.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/lz4/xx_lz4.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -169,34 +170,6 @@ fail:
     return NULL;
 }
 
-static bool hsh_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *hsh_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 static void hsh_track_name(const hsh_track *t, char *name, size_t size)
 {
     xx_rt_snprintf(name, size, "track%03u_side%u.stream", (unsigned)t->track, (unsigned)t->side);
@@ -343,7 +316,7 @@ xx_archive_record_state *xx_hxc_stream_hfe_create_archive_records_reading(Abstra
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!hsh_copy_options(&state->options, options) || !hsh_parse(self, &stream->parsed, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !hsh_parse(self, &stream->parsed, pd)) {
         hsh_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;
@@ -405,7 +378,7 @@ bool xx_hxc_stream_hfe_unpack_current_archive_record(Abstractformat *self, xx_ar
 
     data = hsh_load_track(self->device, t);
     if (!data) return false;
-    option = hsh_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         /* No destination: report whether the stream decodes. */
         xx_mem_free(data);

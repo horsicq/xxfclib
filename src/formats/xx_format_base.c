@@ -6,6 +6,7 @@
  * Kept separate from content detection so native readers and the DIE
  * signature engine can share this runtime without linking every format. */
 #include "xxfclib/formats/xx_format.h"
+#include "common/xx_format_options.h"
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -280,14 +281,36 @@ static bool xx_format_copy_parameter_value(xx_var *destination, const xx_var *so
     }
 }
 
-const xx_var *xx_format_find_extra_parameter(const Abstractformat *format, uint32_t meta_id)
+bool xx_format_append_options(xx_list_s *destination, const xx_list_s *source)
 {
-    size_t i;
-    if (!format) {
+    if (!source) {
+        return true;
+    }
+    if (!destination) {
+        return false;
+    }
+    for (size_t i = 0; i < source->count; ++i) {
+        const xx_meta *item = (const xx_meta *)xx_list_at(source, i);
+        xx_meta copy;
+        if (!item) {
+            continue;
+        }
+        xx_meta_init(&copy, item->meta_id);
+        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
+            xx_meta_cleanup(&copy);
+            return false;
+        }
+    }
+    return true;
+}
+
+const xx_var *xx_format_find_option(const xx_list_s *options, uint32_t meta_id)
+{
+    if (!options) {
         return NULL;
     }
-    for (i = 0; i < format->list_extra_parameters.count; ++i) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at(&format->list_extra_parameters, i);
+    for (size_t i = 0; i < options->count; ++i) {
+        const xx_meta *meta = (const xx_meta *)xx_list_at(options, i);
         if (meta && meta->meta_id == meta_id) {
             return &meta->var;
         }
@@ -295,18 +318,15 @@ const xx_var *xx_format_find_extra_parameter(const Abstractformat *format, uint3
     return NULL;
 }
 
+const xx_var *xx_format_find_extra_parameter(const Abstractformat *format, uint32_t meta_id)
+{
+    return format ? xx_format_find_option(&format->list_extra_parameters, meta_id) : NULL;
+}
+
 const xx_var *xx_format_resolve_extra_parameter(const Abstractformat *format, const xx_list_s *operation_parameters, uint32_t meta_id)
 {
-    size_t i;
-    if (operation_parameters) {
-        for (i = 0; i < operation_parameters->count; ++i) {
-            const xx_meta *meta = (const xx_meta *)xx_list_at(operation_parameters, i);
-            if (meta && meta->meta_id == meta_id) {
-                return &meta->var;
-            }
-        }
-    }
-    return xx_format_find_extra_parameter(format, meta_id);
+    const xx_var *value = xx_format_find_option(operation_parameters, meta_id);
+    return value ? value : xx_format_find_extra_parameter(format, meta_id);
 }
 
 bool xx_format_set_extra_parameter(Abstractformat *format, uint32_t meta_id, const xx_var *value)

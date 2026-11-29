@@ -31,6 +31,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/mpq/xx_mpq.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/algo/dcl/xx_dcl.h"
@@ -1003,23 +1004,6 @@ done:
     return result;
 }
 
-static bool mpq_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static const xx_var *mpq_option(Abstractformat *format, const xx_list_s *options, uint32_t id)
 {
     return xx_format_resolve_extra_parameter(format, options, id);
@@ -1161,7 +1145,7 @@ xx_archive_record_state *xx_mpq_create_archive_records_reading(Abstractformat *f
     state->internal_state = stream;
     state->free_internal = mpq_stream_free;
     state->total_records = stream->count;
-    if (!mpq_copy_options(&state->options, options) || !mpq_set_record(&state->current_record, &stream->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !mpq_set_record(&state->current_record, &stream->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }

@@ -18,6 +18,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/sis/xx_sis.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -1130,34 +1131,6 @@ static void sis_stream_free(void *opaque)
     xx_mem_free(stream);
 }
 
-static bool sis_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *sis_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool sis_set_record(xx_archive_record *record, const sis_ctx *ctx, const sis_entry *entry)
 {
     xx_archive_record_cleanup(record);
@@ -1266,7 +1239,7 @@ xx_archive_record_state *xx_sis_create_archive_records_reading(Abstractformat *f
     state->internal_state = stream;
     state->free_internal = sis_stream_free;
     state->total_records = (int64_t)stream->ctx.count;
-    if (!sis_copy_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1316,7 +1289,7 @@ bool xx_sis_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
         (pd && xx_pd_is_stopped(pd)))
         return false;
     entry = &stream->ctx.entries[stream->index];
-    path_option = sis_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return sis_decode_entry(&stream->ctx, entry, NULL, pd);
     if (!entry->safe || entry->offset < 0) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {

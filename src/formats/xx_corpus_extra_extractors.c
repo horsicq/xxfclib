@@ -29,22 +29,7 @@
         (void)self;                                                                                                                                 \
         return xx_format_search_create(&tag##_search, device, options, pd);                                                                         \
     }                                                                                                                                               \
-    static const xx_format_search_info *tag##_current(xx_format_extractor *self, xx_format_search_state *state)                                     \
-    {                                                                                                                                               \
-        (void)self;                                                                                                                                 \
-        return xx_format_search_current(state);                                                                                                     \
-    }                                                                                                                                               \
-    static bool tag##_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)                                              \
-    {                                                                                                                                               \
-        (void)self;                                                                                                                                 \
-        return xx_format_search_find_next(state, pd);                                                                                               \
-    }                                                                                                                                               \
-    static void tag##_free_search(xx_format_extractor *self, xx_format_search_state *state)                                                         \
-    {                                                                                                                                               \
-        (void)self;                                                                                                                                 \
-        xx_format_search_free(state);                                                                                                               \
-    }                                                                                                                                               \
-    xx_format_extractor xx_##tag##_extractor = {tag##_create_search, tag##_current, tag##_next, tag##_free_search};                                 \
+    xx_format_extractor xx_##tag##_extractor = XX_FORMAT_SEARCH_CALLBACKS(tag##_create_search); \
     XX_FORMAT_DEFINE_ABSTRACT_EXTRACTOR(tag, tag##_search)
 
 static const uint8_t fss_magic[] = {'S', 'S', 'B', 'O', 'B', 1};

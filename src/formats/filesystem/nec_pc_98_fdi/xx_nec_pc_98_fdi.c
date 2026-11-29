@@ -27,6 +27,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/nec_pc_98_fdi/xx_nec_pc_98_fdi.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -128,34 +129,6 @@ static bool necfdi_parse(Abstractformat *format, necfdi_geometry *out)
 static void necfdi_stream_free(void *opaque)
 {
     if (opaque) xx_mem_free(opaque);
-}
-
-static bool necfdi_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *necfdi_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
 }
 
 static bool necfdi_set_record(xx_archive_record *record, const necfdi_geometry *geometry)
@@ -274,7 +247,7 @@ xx_archive_record_state *xx_nec_pc_98_fdi_create_archive_records_reading(Abstrac
     state->internal_state = stream;
     state->free_internal = necfdi_stream_free;
     state->total_records = 1;
-    if (!necfdi_copy_options(&state->options, options) || !necfdi_set_record(&state->current_record, &stream->geometry)) {
+    if (!xx_format_append_options(&state->options, options) || !necfdi_set_record(&state->current_record, &stream->geometry)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -319,7 +292,7 @@ bool xx_nec_pc_98_fdi_unpack_current_archive_record(Abstractformat *format, xx_a
     geometry = &stream->geometry;
     total = xx_io_total_size(format->device);
     if (geometry->data_offset < 0 || total < geometry->data_offset || geometry->image_size > (uint64_t)(total - geometry->data_offset)) return false;
-    path_option = necfdi_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return true;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);

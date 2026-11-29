@@ -35,26 +35,7 @@ static xx_format_search_state *xx_gts_surface_create_format_search(xx_format_ext
     return xx_format_search_create(&k_desc, device, options, pd);
 }
 
-static const xx_format_search_info *xx_gts_surface_get_current_format_info(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-
-static bool xx_gts_surface_format_search_find_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-
-static void xx_gts_surface_free_format_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-
-xx_format_extractor xx_gts_surface_extractor = {xx_gts_surface_create_format_search, xx_gts_surface_get_current_format_info, xx_gts_surface_format_search_find_next,
-                                                xx_gts_surface_free_format_search};
+xx_format_extractor xx_gts_surface_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_gts_surface_create_format_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

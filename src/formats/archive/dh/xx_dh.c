@@ -4,6 +4,8 @@
  * Mark Adler blast. Unknown header words are not checksum authority.
  */
 #include "xxfclib/formats/archive/dh/xx_dh.h"
+#include "../../common/xx_bounded_archive_reader.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/dcl/xx_dcl.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/global/xx_global.h"
@@ -18,7 +20,6 @@
 #define DH_MAX_TOTAL (UINT64_C(64) * 1024U * 1024U)
 #define DH_MAX_RECORDS 4096U
 #define DH_OVERHEAD UINT64_C(131072)
-#define DH_OPTION_BYTES 8192U
 
 typedef struct dh_info {
     size_t input_size, count, max_raw, max_charge;
@@ -32,35 +33,9 @@ typedef struct dh_cursor {
     dh_info info;
     dh_entry entry;
 } dh_cursor;
-static uint64_t dh_budget(Abstractformat *f, const xx_list_s *options, uint32_t id);
-static bool dh_options_valid(const xx_list_s *options);
 static uint32_t dh_u32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8U) | ((uint32_t)p[2] << 16U) | ((uint32_t)p[3] << 24U);
-}
-static bool dh_read_at(Abstractformat *f, int64_t at, void *buffer, size_t n, xx_pd_struct *pd)
-{
-    int64_t saved;
-    size_t done = 0U;
-    bool ok;
-    if (!f || !f->device || at < 0 || (!buffer && n)) return false;
-    saved = xx_io_tell(f->device);
-    if (saved < 0) return false;
-    ok = !(pd && xx_pd_is_stopped(pd)) && xx_io_seek64(f->device, at, SEEK_SET) == 0;
-    while (ok && done < n) {
-        size_t step = n - done;
-        ssize_t got;
-        if (pd && xx_pd_is_stopped(pd)) {
-            ok = false;
-            break;
-        }
-        if (step > 65536U) step = 65536U;
-        got = xx_io_read(f->device, (uint8_t *)buffer + done, step);
-        if (got <= 0 || (size_t)got > step) ok = false;
-        else done += (size_t)got;
-    }
-    if (xx_io_seek64(f->device, saved, SEEK_SET) != 0) ok = false;
-    return ok && !(pd && xx_pd_is_stopped(pd));
 }
 
 static char dh_lower(char c)
@@ -95,7 +70,8 @@ static bool dh_safe_name(char *name, const uint8_t *field)
 static bool dh_load_entry(Abstractformat *f, size_t input_size, size_t at, dh_entry *entry, xx_pd_struct *pd)
 {
     uint8_t h[34];
-    if (at > input_size || input_size - at < sizeof(h) || !dh_read_at(f, f->base_address + (int64_t)at, h, sizeof(h), pd) || xx_rt_memcmp(h, "DH\x09\x02", 4U) ||
+    if (at > input_size || input_size - at < sizeof(h) ||
+        !xx_bounded_archive_read_at(f, f->base_address + (int64_t)at, h, sizeof(h), pd) || xx_rt_memcmp(h, "DH\x09\x02", 4U) ||
         !dh_safe_name(entry->name, h + 4U))
         return false;
     entry->packed = dh_u32(h + 20U);
@@ -117,8 +93,8 @@ static bool dh_parse(Abstractformat *f, dh_info *info, const xx_list_s *options,
     int64_t total;
     size_t at = 0U;
     bool ok = false;
-    if (!f || !info || !f->device || f->base_address < 0 || (pd && xx_pd_is_stopped(pd)) || !dh_options_valid(options) ||
-        dh_budget(f, options, XX_META_ID_OPT_MEMORY_LIMIT) < DH_OVERHEAD)
+    if (!f || !info || !f->device || f->base_address < 0 || (pd && xx_pd_is_stopped(pd)) || !xx_bounded_archive_options_valid(options) ||
+        xx_bounded_archive_limit(f, options, XX_META_ID_OPT_MEMORY_LIMIT) < DH_OVERHEAD)
         return false;
     total = xx_io_total_size(f->device);
     if (total < f->base_address || total - f->base_address < 34 || (uint64_t)(total - f->base_address) > DH_MAX_SOURCE) return false;
@@ -149,135 +125,12 @@ done:
     xx_mem_free(names);
     return ok;
 }
-static const xx_var *dh_option(const xx_list_s *options, uint32_t id)
-{
-    size_t i;
-    if (!options) return NULL;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (m && m->meta_id == id) return &m->var;
-    }
-    return NULL;
-}
-
-static uint64_t dh_budget(Abstractformat *f, const xx_list_s *options, uint32_t id)
-{
-    const xx_var *v = xx_format_resolve_extra_parameter(f, NULL, id);
-    uint64_t limit = v ? xx_var_get_u64(v) : UINT64_MAX;
-    size_t i;
-    if (options)
-        for (i = 0U; i < options->count; ++i) {
-            const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-            if (m && m->meta_id == id && xx_var_get_u64(&m->var) < limit) limit = xx_var_get_u64(&m->var);
-        }
-    return limit;
-}
-
-static bool dh_options_valid(const xx_list_s *options)
-{
-    size_t i, bytes = 0U;
-    if (!options) return true;
-    if (options->count > 64U) return false;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        size_t n;
-        if (!m) return false;
-        if (m->var.type == XX_VAR_TYPE_STRING || m->var.type == XX_VAR_TYPE_STRING_VIEW) {
-            n = m->var.val.str.len;
-            if ((!m->var.val.str.ptr && n) || bytes >= DH_OPTION_BYTES || n >= DH_OPTION_BYTES - bytes) return false;
-            bytes += n + 1U;
-        } else if (m->var.type == XX_VAR_TYPE_WSTRING || m->var.type == XX_VAR_TYPE_WSTRING_VIEW) {
-            n = m->var.val.wstr.len;
-            if ((!m->var.val.wstr.ptr && n) || (DH_OPTION_BYTES - bytes) / sizeof(wchar_t) == 0U || n >= (DH_OPTION_BYTES - bytes) / sizeof(wchar_t)) return false;
-            bytes += (n + 1U) * sizeof(wchar_t);
-        } else if (m->var.type >= XX_VAR_TYPE_STRING) return false;
-    }
-    return true;
-}
 
 static bool dh_ready(Abstractformat *f, const dh_info *info, const xx_list_s *options, xx_pd_struct *pd)
 {
-    return !(pd && xx_pd_is_stopped(pd)) && dh_options_valid(options) && (uint64_t)info->max_raw <= dh_budget(f, options, XX_META_ID_OPT_MAX_MEMBER_SIZE) &&
-           (uint64_t)info->max_charge + DH_OVERHEAD <= dh_budget(f, options, XX_META_ID_OPT_MEMORY_LIMIT);
-}
-
-/* Bounded owned options keep the 128KiB overhead charge conservative even
- * during wide-path conversion. Views are cloned, never borrowed. */
-static bool dh_copy_options(xx_list_s *to, const xx_list_s *from)
-{
-    size_t i, bytes = 0U;
-    if (!from) return true;
-    if (!dh_options_valid(from)) return false;
-    for (i = 0U; i < from->count; ++i) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)from, i);
-        xx_meta copy;
-        bool ok = false;
-        if (!m) return false;
-        xx_meta_init(&copy, m->meta_id);
-        if (m->var.type == XX_VAR_TYPE_STRING || m->var.type == XX_VAR_TYPE_STRING_VIEW) {
-            size_t n = m->var.val.str.len;
-            char *s;
-            if (bytes >= DH_OPTION_BYTES || n >= DH_OPTION_BYTES - bytes) return false;
-            bytes += n + 1U;
-            s = (char *)xx_mem_alloc(n + 1U);
-            if (s) {
-                if (n) xx_rt_memcpy(s, m->var.val.str.ptr, n);
-                s[n] = 0;
-                ok = xx_var_set_str_take(&copy.var, s, n);
-                if (!ok) xx_mem_free(s);
-            }
-        } else if (m->var.type == XX_VAR_TYPE_WSTRING || m->var.type == XX_VAR_TYPE_WSTRING_VIEW) {
-            size_t n = m->var.val.wstr.len;
-            wchar_t *s;
-            if ((DH_OPTION_BYTES - bytes) / sizeof(wchar_t) == 0U || n >= (DH_OPTION_BYTES - bytes) / sizeof(wchar_t)) return false;
-            bytes += (n + 1U) * sizeof(wchar_t);
-            s = (wchar_t *)xx_mem_alloc((n + 1U) * sizeof(wchar_t));
-            if (s) {
-                if (n) xx_rt_memcpy(s, m->var.val.wstr.ptr, n * sizeof(wchar_t));
-                s[n] = 0;
-                ok = xx_var_set_wstr_take(&copy.var, s, n);
-                if (!ok) xx_mem_free(s);
-            }
-        } else if (m->var.type < XX_VAR_TYPE_STRING) ok = xx_var_copy(&copy.var, &m->var);
-        if (!ok || !xx_list_append(to, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-/* Iterator options are public and may be appended after catalog creation.
- * Consume views by their declared length, never by searching for a NUL. */
-static char *dh_owned_path(const xx_var *v)
-{
-    size_t n;
-    if (!v) return NULL;
-    if (v->type == XX_VAR_TYPE_STRING || v->type == XX_VAR_TYPE_STRING_VIEW) {
-        char *s;
-        n = v->val.str.len;
-        if (n >= DH_OPTION_BYTES || (!v->val.str.ptr && n)) return NULL;
-        s = (char *)xx_mem_alloc(n + 1U);
-        if (s) {
-            if (n) xx_rt_memcpy(s, v->val.str.ptr, n);
-            s[n] = 0;
-        }
-        return s;
-    }
-    if (v->type == XX_VAR_TYPE_WSTRING || v->type == XX_VAR_TYPE_WSTRING_VIEW) {
-        wchar_t *wide;
-        char *s;
-        n = v->val.wstr.len;
-        if (n >= DH_OPTION_BYTES / sizeof(wchar_t) || (!v->val.wstr.ptr && n)) return NULL;
-        wide = (wchar_t *)xx_mem_alloc((n + 1U) * sizeof(wchar_t));
-        if (!wide) return NULL;
-        if (n) xx_rt_memcpy(wide, v->val.wstr.ptr, n * sizeof(wchar_t));
-        wide[n] = 0;
-        s = xx_str_unicode_to_utf8(wide);
-        xx_mem_free(wide);
-        return s;
-    }
-    return NULL;
+    return !(pd && xx_pd_is_stopped(pd)) && xx_bounded_archive_options_valid(options) &&
+           (uint64_t)info->max_raw <= xx_bounded_archive_limit(f, options, XX_META_ID_OPT_MAX_MEMBER_SIZE) &&
+           (uint64_t)info->max_charge + DH_OVERHEAD <= xx_bounded_archive_limit(f, options, XX_META_ID_OPT_MEMORY_LIMIT);
 }
 
 static bool dh_decode(Abstractformat *f, const dh_cursor *cursor, const xx_list_s *options, uint8_t **result, xx_pd_struct *pd)
@@ -290,7 +143,10 @@ static bool dh_decode(Abstractformat *f, const dh_cursor *cursor, const xx_list_
     if (!dh_ready(f, &cursor->info, options, pd)) return false;
     input = (uint8_t *)xx_mem_alloc(entry->packed);
     output = (uint8_t *)xx_mem_alloc(entry->raw);
-    if (!input || !output || !dh_ready(f, &cursor->info, options, pd) || !dh_read_at(f, f->base_address + (int64_t)entry->payload, input, entry->packed, pd)) goto done;
+    if (!input || !output || !dh_ready(f, &cursor->info, options, pd) ||
+        !xx_bounded_archive_read_at(f, f->base_address + (int64_t)entry->payload, input, entry->packed, pd)) {
+        goto done;
+    }
     if (!xx_dcl_scan_memory(input, entry->packed, entry->raw, &consumed, &produced) || consumed != entry->packed || produced != entry->raw ||
         !dh_ready(f, &cursor->info, options, pd) || !xx_dcl_decode_memory(input, entry->packed, output, entry->raw, &written) || written != entry->raw ||
         !dh_ready(f, &cursor->info, options, pd))
@@ -411,7 +267,8 @@ xx_archive_record_state *xx_dh_create_archive_records_reading(Abstractformat *f,
     s->internal_state = cursor;
     s->free_internal = xx_mem_free;
     s->total_records = (int64_t)info.count;
-    if (!dh_copy_options(&s->options, options) || !dh_load_entry(f, info.input_size, 0U, &cursor->entry, pd) || !dh_record(f, s, cursor)) {
+    if (!xx_bounded_archive_copy_options(&s->options, options) || !dh_load_entry(f, info.input_size, 0U, &cursor->entry, pd) ||
+        !dh_record(f, s, cursor)) {
         xx_archive_record_state_free(s);
         return NULL;
     }
@@ -447,16 +304,16 @@ bool xx_dh_unpack_current_archive_record(Abstractformat *f, xx_archive_record_st
     size_t done = 0U;
     bool ok = false, created = false;
     if (!f || !s || s->format != f || !s->has_record || !(cursor = (const dh_cursor *)s->internal_state) || !dh_decode(f, cursor, &s->options, &plain, pd)) return false;
-    option = dh_option(&s->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&s->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         xx_mem_free(plain);
         return true;
     }
-    base = dh_owned_path(option);
+    base = xx_bounded_archive_owned_path(option);
     if (!base || !dh_ready(f, &cursor->info, &s->options, pd)) goto done;
     path = base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\' ? xx_str_concat3(base, "/", cursor->entry.name)
                                                                                                 : xx_str_concat(base, cursor->entry.name);
-    overwrite = dh_option(&s->options, XX_META_ID_OPT_OVERWRITE);
+    overwrite = xx_format_find_option(&s->options, XX_META_ID_OPT_OVERWRITE);
     if (!overwrite) overwrite = xx_format_resolve_extra_parameter(f, NULL, XX_META_ID_OPT_OVERWRITE);
     if (!path || (xx_io_file_exists_a(path) && (!overwrite || !xx_var_get_bool(overwrite))) || !dh_ready(f, &cursor->info, &s->options, pd) ||
         !xx_store_create_dirs_a(path, false) || !dh_ready(f, &cursor->info, &s->options, pd))

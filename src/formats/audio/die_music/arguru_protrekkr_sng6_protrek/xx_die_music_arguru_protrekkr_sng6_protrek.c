@@ -50,33 +50,7 @@ static xx_format_search_state *xx_die_music_arguru_protrekkr_sng6_protrek_create
     return xx_format_search_create(&xx_die_music_arguru_protrekkr_sng6_protrek_search_desc, device, options, pd);
 }
 
-static const xx_format_search_info *xx_die_music_arguru_protrekkr_sng6_protrek_current(
-    xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-
-static bool xx_die_music_arguru_protrekkr_sng6_protrek_next(
-    xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-
-static void xx_die_music_arguru_protrekkr_sng6_protrek_free_search(
-    xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-
-xx_format_extractor xx_die_music_arguru_protrekkr_sng6_protrek_extractor = {
-    xx_die_music_arguru_protrekkr_sng6_protrek_create_search,
-    xx_die_music_arguru_protrekkr_sng6_protrek_current,
-    xx_die_music_arguru_protrekkr_sng6_protrek_next,
-    xx_die_music_arguru_protrekkr_sng6_protrek_free_search
-};
+xx_format_extractor xx_die_music_arguru_protrekkr_sng6_protrek_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_die_music_arguru_protrekkr_sng6_protrek_create_search);
 
 XX_FORMAT_DEFINE_ABSTRACT_EXTRACTOR(
     die_music_arguru_protrekkr_sng6_protrek, xx_die_music_arguru_protrekkr_sng6_protrek_search_desc)

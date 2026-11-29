@@ -13,6 +13,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/arcv/xx_arcv.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/arcv2/xx_arcv2_lzhuf.h"
 #include "xxfclib/algo/crc/xx_crc.h"
@@ -223,34 +224,6 @@ fail:
     return false;
 }
 
-static bool arcv_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *arcv_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == id) return &item->var;
-    }
-    return NULL;
-}
-
 static bool arcv_set_record(xx_archive_record *record, const arcv_stream *stream)
 {
     if (!record || !stream) return false;
@@ -368,7 +341,7 @@ xx_archive_record_state *xx_arcv_create_archive_records_reading(Abstractformat *
     state->internal_state = stream;
     state->free_internal = arcv_stream_free;
     state->total_records = 1U;
-    if (!arcv_copy_options(&state->options, options) || !arcv_set_record(&state->current_record, stream)) {
+    if (!xx_format_append_options(&state->options, options) || !arcv_set_record(&state->current_record, stream)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -410,7 +383,7 @@ bool xx_arcv_unpack_current_archive_record(Abstractformat *format, xx_archive_re
     if (!format || !state || state->format != format || !state->has_record || !(stream = (arcv_stream *)state->internal_state) || (pd && xx_pd_is_stopped(pd)))
         return false;
     if (!arcv_safe_output_name(stream->name) || !arcv_decode(format, stream, &plain, &plain_size)) goto done;
-    path_option = arcv_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = true;
         goto done;

@@ -1052,6 +1052,17 @@ bool xx_rar_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
     return xx_rar_find_signature(self, &version, &signature_offset);
 }
 
+/* Legacy SFX bookkeeping can follow the last member without an ENDARC.
+ * A recognizable RAR header at this boundary must still pass its checks. */
+static bool xx_rar_is_stub_tail(Abstractformat *format, int64_t signature, int64_t offset, int64_t end)
+{
+    uint8_t magic[2], type;
+    if (signature - format->base_address < 2 || end - offset > 64 ||
+        !xx_rar_read_exact_at(format->device, format->base_address, magic, sizeof(magic)) || xx_rt_memcmp(magic, "MZ", 2)) return false;
+    if (end - offset < 3) return true;
+    return xx_rar_read_exact_at(format->device, offset + 2, &type, 1) && (type < XX_RAR4_HEADER_MAIN || type > XX_RAR4_HEADER_END);
+}
+
 bool xx_rar_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 {
     xx_rar *rar;
@@ -1087,10 +1098,8 @@ bool xx_rar_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
             return false;
         }
         if (!xx_rar_parse_block(self->device, device_size, version, offset, &block)) {
-            /* RAR 2.0 self-extractors are often followed by a few bytes of
-             * stub bookkeeping instead of ENDARC: after verified file
-             * headers, a short undecodable tail ends the archive. */
-            if (version == XX_RAR_VERSION_4 && !first_block && count != 0 && !headers_encrypted && last_unpack_version <= 20U && device_size - offset <= 64) {
+            if (version == XX_RAR_VERSION_4 && !first_block && count != 0 && !headers_encrypted && last_unpack_version <= 20U &&
+                xx_rar_is_stub_tail(self, signature_offset, offset, device_size)) {
                 found_end = true;
                 format_end = offset;
                 break;

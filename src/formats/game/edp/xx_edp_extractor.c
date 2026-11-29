@@ -25,22 +25,7 @@ static xx_format_search_state *ce_create(xx_format_extractor *self, xx_io_device
     (void)self;
     return xx_format_search_create(&ce_desc, device, options, pd);
 }
-static const xx_format_search_info *ce_current(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-static bool ce_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-static void ce_free(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-xx_format_extractor xx_edp_extractor = {ce_create, ce_current, ce_next, ce_free};
+xx_format_extractor xx_edp_extractor = XX_FORMAT_SEARCH_CALLBACKS(ce_create);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

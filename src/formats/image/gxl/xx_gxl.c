@@ -15,6 +15,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/image/gxl/xx_gxl.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -216,34 +217,6 @@ done:
     return true;
 }
 
-static bool gxl_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *gxl_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == id) return &item->var;
-    }
-    return NULL;
-}
-
 static bool gxl_set_record(xx_archive_record *record, const gxl_member *member)
 {
     xx_archive_record_cleanup(record);
@@ -351,7 +324,7 @@ xx_archive_record_state *xx_gxl_create_archive_records_reading(Abstractformat *f
     state->internal_state = stream;
     state->free_internal = gxl_stream_free;
     state->total_records = stream->count;
-    if (!gxl_copy_options(&state->options, options) || !gxl_set_record(&state->current_record, &stream->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !gxl_set_record(&state->current_record, &stream->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -399,7 +372,7 @@ bool xx_gxl_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
     if (!plain) goto done;
     if (member->data_size != 0U && !gxl_read_at(format->device, member->data_offset, plain, member->data_size)) goto done;
 
-    path_option = gxl_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = true;
         goto done;

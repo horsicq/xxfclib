@@ -22,6 +22,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/firmware/encfw/xx_encfw.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/formats/archive/zip/xx_zip.h"
 #include "xxfclib/io/xx_io.h"
@@ -265,24 +266,6 @@ static bool xx_encfw_parse(Abstractformat *self, xx_encfw_private *parsed, xx_pd
 
 /* ------------------------------------------------------------- records -- */
 
-static bool xx_encfw_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool xx_encfw_populate_record(xx_archive_record *record, const xx_encfw_private *parsed)
 {
     char detail[XX_ENCFW_COMMENT_CAPACITY];
@@ -450,7 +433,7 @@ xx_archive_record_state *xx_encfw_create_archive_records_reading(Abstractformat 
     state->internal_state = parsed;
     state->free_internal = xx_encfw_private_free;
     state->total_records = 1;
-    if (!xx_encfw_copy_options(&state->options, options) || !xx_encfw_populate_record(&state->current_record, parsed)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_encfw_populate_record(&state->current_record, parsed)) {
         xx_archive_record_state_free(state);
         return NULL;
     }

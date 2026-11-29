@@ -22,6 +22,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xx_7zip_private.h"
 #include "xxfclib/formats/archive/7zip/xx_7zip.h"
+#include "../../common/xx_format_options.h"
 #include "xx_7zip_defs.h"
 #include "xx_7zip_branch.h"
 #include "xx_7zip_stream.h"
@@ -2270,20 +2271,9 @@ static bool xx_7zip_copy_options(xx_archive_record_state *state, const xx_list_s
     return true;
 }
 
-static const xx_var *xx_7zip_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t i;
-    if (!options) return NULL;
-    for (i = 0; i < options->count; ++i) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (meta && meta->meta_id == meta_id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool xx_7zip_apply_password_option(Abstractformat *format, const xx_list_s *options)
 {
-    const xx_var *value = xx_7zip_find_option(options, XX_META_ID_OPT_PASSWORD);
+    const xx_var *value = xx_format_find_option(options, XX_META_ID_OPT_PASSWORD);
     if (!value) return true;
     return xx_format_set_extra_parameter(format, XX_META_ID_OPT_PASSWORD, value);
 }
@@ -3018,7 +3008,7 @@ bool xx_7zip_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
             return (cache->extracted_verdicts[state->current_index] == 1U) && !(pd && xx_pd_is_stopped(pd));
         }
     }
-    path_option = xx_7zip_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (path_option) {
         if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) base_w = xx_var_get_wstr(path_option);
         else if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) base_a = xx_var_get_str(path_option);

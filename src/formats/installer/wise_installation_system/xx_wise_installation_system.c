@@ -49,6 +49,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/wise_installation_system/xx_wise_installation_system.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -1771,34 +1772,6 @@ static bool wise_unpack_member(xx_io_device *device, int64_t base, const wise_me
     return result.raw_size == member->raw_size && result.crc32 == member->crc32 && result.consumed <= member->packed_size;
 }
 
-static bool wise_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *wise_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool wise_set_record(xx_archive_record *record, int64_t base, const wise_member *member)
 {
     bool ok;
@@ -1990,7 +1963,7 @@ xx_archive_record_state *xx_wise_installation_system_create_archive_records_read
     state->internal_state = cursor;
     state->free_internal = wise_cursor_free;
     state->total_records = (int64_t)table->count;
-    if (!wise_copy_options(&state->options, options) || !wise_set_record(&state->current_record, format->base_address, &table->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !wise_set_record(&state->current_record, format->base_address, &table->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -2030,7 +2003,7 @@ bool xx_wise_installation_system_unpack_current_archive_record(Abstractformat *f
         (pd && xx_pd_is_stopped(pd)))
         return false;
     member = &cursor->table->items[cursor->index];
-    path_option = wise_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return wise_unpack_member(format->device, format->base_address, member, NULL, pd);
     if (!member->extractable || !wise_safe_output_name(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {

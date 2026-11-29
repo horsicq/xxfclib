@@ -25,22 +25,7 @@ static xx_format_search_state *rvz_create_search(xx_format_extractor *self, xx_i
     (void)self;
     return xx_format_search_create(&rvz_desc, device, options, pd);
 }
-static const xx_format_search_info *rvz_current_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-static bool rvz_next_search(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-static void rvz_free_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-xx_format_extractor xx_rvz_extractor = {rvz_create_search, rvz_current_search, rvz_next_search, rvz_free_search};
+xx_format_extractor xx_rvz_extractor = XX_FORMAT_SEARCH_CALLBACKS(rvz_create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

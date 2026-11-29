@@ -193,11 +193,11 @@ static void parse_imports(xx_pe_inspection *pPE)
     xx_buf_init(&hashBuf);
 
     for (nCount = 0; nCount < 4096 && !xx_pd_is_stopped(pPE->pInput->pd); nCount++) {
-        int64_t nBase = xx_memory_map_address_to_offset(&pPE->map, inspect_rva_address(pPE, (uint64_t)nImportRVA + (uint64_t)nCount * 20));
+        uint64_t nDescriptorAddress = inspect_rva_address(pPE, (uint64_t)nImportRVA + (uint64_t)nCount * 20);
+        int64_t nBase = xx_memory_map_address_to_offset(&pPE->map, nDescriptorAddress);
         if (nBase < 0 || nBase > pPE->pInput->size - 20) break;
         uint32_t nOriginalFirstThunk = xx_exec_u32(pPE->pInput, nBase, false);
         uint32_t nName = xx_exec_u32(pPE->pInput, nBase + 12, false);
-        uint64_t nDescriptorAddress = inspect_rva_address(pPE, (uint64_t)nImportRVA + (uint64_t)nCount * 20);
         int64_t nNameOffset;
         char *pName;
 
@@ -207,8 +207,7 @@ static void parse_imports(xx_pe_inspection *pPE)
 
         /* Native imports require a contiguous mapped descriptor, except for
          * the first partially mapped descriptor used by some Upack stubs. */
-        if (nBase > pPE->pInput->size - 20 || xx_memory_map_address_to_offset(&pPE->map, nDescriptorAddress) != nBase ||
-            (!(nCount == 0 && bPartialFirst) && xx_memory_map_address_to_offset(&pPE->map, nDescriptorAddress + 19) != nBase + 19)) {
+        if (!(nCount == 0 && bPartialFirst) && xx_memory_map_address_to_offset(&pPE->map, nDescriptorAddress + 19) != nBase + 19) {
             break;
         }
         nNameOffset = xx_memory_map_address_to_offset(&pPE->map, inspect_rva_address(pPE, nName));
@@ -900,11 +899,82 @@ static void parse_rich(xx_pe_inspection *pPE)
     }
 }
 
+static void parse_optional_header(xx_pe_inspection *pPE, const xx_pe *reader)
+{
+    xx_executable_input *pFile = pPE->pInput;
+    /* XPE::getOptionalHeaderOffset: -1 when the file ends at or before it. */
+    int64_t nOptional = pPE->nLfanew + 24 < pFile->size ? pPE->nLfanew + 24 : -1;
+    pPE->nMagic = xx_exec_u16(pFile, nOptional, false);
+
+    /* XPE::getMode: the machine selects the layout; the magic is not checked. */
+    pPE->bIs64 = xx_pe_machine_is_64(pPE->nMachine) ? 1 : 0;
+
+    /* No size checks: XPE reads every header field at its fixed offset, and
+     * bytes past the end of the file read as zero. */
+
+    pPE->nMajorLinkerVersion = xx_exec_u8(pFile, nOptional + 2);
+    pPE->nMinorLinkerVersion = xx_exec_u8(pFile, nOptional + 3);
+    pPE->nSizeOfCode = xx_exec_u32(pFile, nOptional + 4, false);
+    pPE->nSizeOfInitializedData = xx_exec_u32(pFile, nOptional + 8, false);
+    pPE->nSizeOfUninitializedData = xx_exec_u32(pFile, nOptional + 12, false);
+    pPE->nAddressOfEntryPoint = xx_exec_u32(pFile, nOptional + 16, false);
+    pPE->nBaseOfCode = xx_exec_u32(pFile, nOptional + 20, false);
+
+    if (pPE->bIs64) {
+        pPE->nImageBase = xx_exec_u64(pFile, nOptional + 24, false);
+    } else {
+        pPE->nBaseOfData = xx_exec_u32(pFile, nOptional + 24, false);
+        pPE->nImageBase = xx_exec_u32(pFile, nOptional + 28, false);
+    }
+
+    pPE->nSectionAlignment = xx_exec_u32(pFile, nOptional + 32, false);
+    pPE->nFileAlignment = xx_exec_u32(pFile, nOptional + 36, false);
+    pPE->nMajorOperatingSystemVersion = xx_exec_u16(pFile, nOptional + 40, false);
+    pPE->nMinorOperatingSystemVersion = xx_exec_u16(pFile, nOptional + 42, false);
+    pPE->nMajorImageVersion = xx_exec_u16(pFile, nOptional + 44, false);
+    pPE->nMinorImageVersion = xx_exec_u16(pFile, nOptional + 46, false);
+    pPE->nMajorSubsystemVersion = xx_exec_u16(pFile, nOptional + 48, false);
+    pPE->nMinorSubsystemVersion = xx_exec_u16(pFile, nOptional + 50, false);
+    pPE->nWin32VersionValue = xx_exec_u32(pFile, nOptional + 52, false);
+    pPE->nSizeOfImage = xx_exec_u32(pFile, nOptional + 56, false);
+    pPE->nSizeOfHeaders = xx_exec_u32(pFile, nOptional + 60, false);
+    pPE->nCheckSum = xx_exec_u32(pFile, nOptional + 64, false);
+    pPE->nSubsystem = xx_exec_u16(pFile, nOptional + 68, false);
+    pPE->nDllCharacteristics = xx_exec_u16(pFile, nOptional + 70, false);
+
+    if (pPE->bIs64) {
+        pPE->nSizeOfStackReserve = xx_exec_u64(pFile, nOptional + 72, false);
+        pPE->nSizeOfStackCommit = xx_exec_u64(pFile, nOptional + 80, false);
+        pPE->nSizeOfHeapReserve = xx_exec_u64(pFile, nOptional + 88, false);
+        pPE->nSizeOfHeapCommit = xx_exec_u64(pFile, nOptional + 96, false);
+        pPE->nLoaderFlags = xx_exec_u32(pFile, nOptional + 104, false);
+        pPE->nNumberOfRvaAndSizes = xx_exec_u32(pFile, nOptional + 108, false);
+    } else {
+        pPE->nSizeOfStackReserve = xx_exec_u32(pFile, nOptional + 72, false);
+        pPE->nSizeOfStackCommit = xx_exec_u32(pFile, nOptional + 76, false);
+        pPE->nSizeOfHeapReserve = xx_exec_u32(pFile, nOptional + 80, false);
+        pPE->nSizeOfHeapCommit = xx_exec_u32(pFile, nOptional + 84, false);
+        pPE->nLoaderFlags = xx_exec_u32(pFile, nOptional + 88, false);
+        pPE->nNumberOfRvaAndSizes = xx_exec_u32(pFile, nOptional + 92, false);
+    }
+
+    if (reader) {
+        xx_rt_memcpy(pPE->pDirRVA, reader->data_directory_rva, sizeof(pPE->pDirRVA));
+        xx_rt_memcpy(pPE->pDirSize, reader->data_directory_size, sizeof(pPE->pDirSize));
+    } else {
+        unsigned offset = pPE->bIs64 ? 112U : 96U;
+        for (unsigned i = 0; i < 16 && i < pPE->nNumberOfRvaAndSizes && offset + 8 <= pPE->nSizeOfOptionalHeader; ++i, offset += 8) {
+            pPE->pDirRVA[i] = xx_exec_u32(pFile, nOptional + offset, false);
+            pPE->pDirSize[i] = xx_exec_u32(pFile, nOptional + offset + 4, false);
+        }
+    }
+
+    if (!pPE->nSectionAlignment) pPE->nSectionAlignment = 0x1000;
+    if (!pPE->nFileAlignment) pPE->nFileAlignment = 0x200;
+}
+
 static int inspect_parse_input(xx_pe_inspection *pPE, xx_executable_input *pFile, const xx_pe *reader)
 {
-    int64_t nOptional = 0;
-    int i = 0;
-
     xx_rt_memset(pPE, 0, sizeof(*pPE));
     pPE->pInput = pFile;
     pPE->nOverlayOffset = -1;
@@ -930,101 +1000,7 @@ static int inspect_parse_input(xx_pe_inspection *pPE, xx_executable_input *pFile
     pPE->nSizeOfOptionalHeader = xx_exec_u16(pFile, pPE->nLfanew + 20, false);
     pPE->nCharacteristics = xx_exec_u16(pFile, pPE->nLfanew + 22, false);
 
-    /* XPE::getOptionalHeaderOffset: -1 when the file ends at or before it. */
-    nOptional = pPE->nLfanew + 24 < pFile->size ? pPE->nLfanew + 24 : -1;
-    pPE->nMagic = xx_exec_u16(pFile, nOptional, false);
-
-    /* XPE::getMode: the machine selects the layout; the magic is not checked. */
-    pPE->bIs64 = xx_pe_machine_is_64(pPE->nMachine) ? 1 : 0;
-
-    /* No size checks: XPE reads every header field at its fixed offset, and
-     * bytes past the end of the file read as zero. */
-
-    pPE->nMajorLinkerVersion = xx_exec_u8(pFile, nOptional + 2);
-    pPE->nMinorLinkerVersion = xx_exec_u8(pFile, nOptional + 3);
-    pPE->nSizeOfCode = xx_exec_u32(pFile, nOptional + 4, false);
-    pPE->nSizeOfInitializedData = xx_exec_u32(pFile, nOptional + 8, false);
-    pPE->nSizeOfUninitializedData = xx_exec_u32(pFile, nOptional + 12, false);
-    pPE->nAddressOfEntryPoint = xx_exec_u32(pFile, nOptional + 16, false);
-    pPE->nBaseOfCode = xx_exec_u32(pFile, nOptional + 20, false);
-
-    if (pPE->bIs64) {
-        pPE->nImageBase = xx_exec_u64(pFile, nOptional + 24, false);
-        pPE->nSectionAlignment = xx_exec_u32(pFile, nOptional + 32, false);
-        pPE->nFileAlignment = xx_exec_u32(pFile, nOptional + 36, false);
-        pPE->nMajorOperatingSystemVersion = xx_exec_u16(pFile, nOptional + 40, false);
-        pPE->nMinorOperatingSystemVersion = xx_exec_u16(pFile, nOptional + 42, false);
-        pPE->nMajorImageVersion = xx_exec_u16(pFile, nOptional + 44, false);
-        pPE->nMinorImageVersion = xx_exec_u16(pFile, nOptional + 46, false);
-        pPE->nMajorSubsystemVersion = xx_exec_u16(pFile, nOptional + 48, false);
-        pPE->nMinorSubsystemVersion = xx_exec_u16(pFile, nOptional + 50, false);
-        pPE->nWin32VersionValue = xx_exec_u32(pFile, nOptional + 52, false);
-        pPE->nSizeOfImage = xx_exec_u32(pFile, nOptional + 56, false);
-        pPE->nSizeOfHeaders = xx_exec_u32(pFile, nOptional + 60, false);
-        pPE->nCheckSum = xx_exec_u32(pFile, nOptional + 64, false);
-        pPE->nSubsystem = xx_exec_u16(pFile, nOptional + 68, false);
-        pPE->nDllCharacteristics = xx_exec_u16(pFile, nOptional + 70, false);
-        pPE->nSizeOfStackReserve = xx_exec_u64(pFile, nOptional + 72, false);
-        pPE->nSizeOfStackCommit = xx_exec_u64(pFile, nOptional + 80, false);
-        pPE->nSizeOfHeapReserve = xx_exec_u64(pFile, nOptional + 88, false);
-        pPE->nSizeOfHeapCommit = xx_exec_u64(pFile, nOptional + 96, false);
-        pPE->nLoaderFlags = xx_exec_u32(pFile, nOptional + 104, false);
-        pPE->nNumberOfRvaAndSizes = xx_exec_u32(pFile, nOptional + 108, false);
-
-        for (i = 0; i < 16; i++) {
-            pPE->pDirRVA[i] =
-                reader ? reader->data_directory_rva[i]
-                       : ((uint32_t)i < pPE->nNumberOfRvaAndSizes && pPE->nSizeOfOptionalHeader >= 112 + (i + 1) * 8 ? xx_exec_u32(pFile, nOptional + 112 + i * 8, false)
-                                                                                                                     : 0);
-            pPE->pDirSize[i] =
-                reader ? reader->data_directory_size[i]
-                       : ((uint32_t)i < pPE->nNumberOfRvaAndSizes && pPE->nSizeOfOptionalHeader >= 112 + (i + 1) * 8 ? xx_exec_u32(pFile, nOptional + 116 + i * 8, false)
-                                                                                                                     : 0);
-        }
-    } else {
-        pPE->nBaseOfData = xx_exec_u32(pFile, nOptional + 24, false);
-        pPE->nImageBase = xx_exec_u32(pFile, nOptional + 28, false);
-        pPE->nSectionAlignment = xx_exec_u32(pFile, nOptional + 32, false);
-        pPE->nFileAlignment = xx_exec_u32(pFile, nOptional + 36, false);
-        pPE->nMajorOperatingSystemVersion = xx_exec_u16(pFile, nOptional + 40, false);
-        pPE->nMinorOperatingSystemVersion = xx_exec_u16(pFile, nOptional + 42, false);
-        pPE->nMajorImageVersion = xx_exec_u16(pFile, nOptional + 44, false);
-        pPE->nMinorImageVersion = xx_exec_u16(pFile, nOptional + 46, false);
-        pPE->nMajorSubsystemVersion = xx_exec_u16(pFile, nOptional + 48, false);
-        pPE->nMinorSubsystemVersion = xx_exec_u16(pFile, nOptional + 50, false);
-        pPE->nWin32VersionValue = xx_exec_u32(pFile, nOptional + 52, false);
-        pPE->nSizeOfImage = xx_exec_u32(pFile, nOptional + 56, false);
-        pPE->nSizeOfHeaders = xx_exec_u32(pFile, nOptional + 60, false);
-        pPE->nCheckSum = xx_exec_u32(pFile, nOptional + 64, false);
-        pPE->nSubsystem = xx_exec_u16(pFile, nOptional + 68, false);
-        pPE->nDllCharacteristics = xx_exec_u16(pFile, nOptional + 70, false);
-        pPE->nSizeOfStackReserve = xx_exec_u32(pFile, nOptional + 72, false);
-        pPE->nSizeOfStackCommit = xx_exec_u32(pFile, nOptional + 76, false);
-        pPE->nSizeOfHeapReserve = xx_exec_u32(pFile, nOptional + 80, false);
-        pPE->nSizeOfHeapCommit = xx_exec_u32(pFile, nOptional + 84, false);
-        pPE->nLoaderFlags = xx_exec_u32(pFile, nOptional + 88, false);
-        pPE->nNumberOfRvaAndSizes = xx_exec_u32(pFile, nOptional + 92, false);
-
-        for (i = 0; i < 16; i++) {
-            pPE->pDirRVA[i] =
-                reader
-                    ? reader->data_directory_rva[i]
-                    : ((uint32_t)i < pPE->nNumberOfRvaAndSizes && pPE->nSizeOfOptionalHeader >= 96 + (i + 1) * 8 ? xx_exec_u32(pFile, nOptional + 96 + i * 8, false) : 0);
-            pPE->pDirSize[i] =
-                reader ? reader->data_directory_size[i]
-                       : ((uint32_t)i < pPE->nNumberOfRvaAndSizes && pPE->nSizeOfOptionalHeader >= 96 + (i + 1) * 8 ? xx_exec_u32(pFile, nOptional + 100 + i * 8, false)
-                                                                                                                    : 0);
-        }
-    }
-
-    if (pPE->nSectionAlignment == 0) {
-        pPE->nSectionAlignment = 0x1000;
-    }
-
-    if (pPE->nFileAlignment == 0) {
-        pPE->nFileAlignment = 0x200;
-    }
-
+    parse_optional_header(pPE, reader);
     pPE->bValid = 1;
 
     parse_sections(pPE, reader);
@@ -1035,10 +1011,6 @@ static int inspect_parse_input(xx_pe_inspection *pPE, xx_executable_input *pFile
 
     pPE->nEntryPointAddress = inspect_rva_address(pPE, pPE->nAddressOfEntryPoint);
     pPE->nEntryPointOffset = pPE->nAddressOfEntryPoint ? xx_pe_inspect_rva_to_offset(pPE, pPE->nAddressOfEntryPoint) : -1;
-
-    if ((pPE->nAddressOfEntryPoint == 0) && (pPE->nSectionCount == 0)) {
-        pPE->nEntryPointOffset = -1;
-    }
 
     parse_imports(pPE);
     parse_exports(pPE);

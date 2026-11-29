@@ -30,6 +30,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/godot_engine_pck/xx_godot_engine_pck.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/md5/xx_md5.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -874,34 +875,6 @@ static void gdpck_stream_free(void *opaque)
     xx_mem_free(stream);
 }
 
-static bool gdpck_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *gdpck_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 /* The member's path as the pack names it, without "res://". */
 static const char *gdpck_display_name(gdpck_stream *stream)
 {
@@ -1016,7 +989,7 @@ xx_archive_record_state *xx_godot_engine_pck_create_archive_records_reading(Abst
     state->internal_state = stream;
     state->free_internal = gdpck_stream_free;
     state->total_records = (int64_t)stream->layout.listed;
-    if (!gdpck_copy_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1097,7 +1070,7 @@ bool xx_godot_engine_pck_unpack_current_archive_record(Abstractformat *format, x
     /* Not in the pack (sparse bundle), or the stored bytes are not the
      * member: ciphertext without the key, or a delta against another pack. */
     if (stream->entry.data_offset < 0 || (stream->entry.flags & (XX_GODOT_ENGINE_PCK_FILE_ENCRYPTED | XX_GODOT_ENGINE_PCK_FILE_DELTA))) return false;
-    path_option = gdpck_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return gdpck_copy_member(format->device, &stream->entry, NULL, pd);
     if (!stream->output_name) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {

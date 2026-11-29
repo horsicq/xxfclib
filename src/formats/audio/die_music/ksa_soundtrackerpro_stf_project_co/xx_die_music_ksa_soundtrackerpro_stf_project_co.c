@@ -50,33 +50,7 @@ static xx_format_search_state *xx_die_music_ksa_soundtrackerpro_stf_project_co_c
     return xx_format_search_create(&xx_die_music_ksa_soundtrackerpro_stf_project_co_search_desc, device, options, pd);
 }
 
-static const xx_format_search_info *xx_die_music_ksa_soundtrackerpro_stf_project_co_current(
-    xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-
-static bool xx_die_music_ksa_soundtrackerpro_stf_project_co_next(
-    xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-
-static void xx_die_music_ksa_soundtrackerpro_stf_project_co_free_search(
-    xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-
-xx_format_extractor xx_die_music_ksa_soundtrackerpro_stf_project_co_extractor = {
-    xx_die_music_ksa_soundtrackerpro_stf_project_co_create_search,
-    xx_die_music_ksa_soundtrackerpro_stf_project_co_current,
-    xx_die_music_ksa_soundtrackerpro_stf_project_co_next,
-    xx_die_music_ksa_soundtrackerpro_stf_project_co_free_search
-};
+xx_format_extractor xx_die_music_ksa_soundtrackerpro_stf_project_co_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_die_music_ksa_soundtrackerpro_stf_project_co_create_search);
 
 XX_FORMAT_DEFINE_ABSTRACT_EXTRACTOR(
     die_music_ksa_soundtrackerpro_stf_project_co, xx_die_music_ksa_soundtrackerpro_stf_project_co_search_desc)

@@ -14,6 +14,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/stac/xx_stac.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -245,34 +246,6 @@ fail:
 
 /* -------------------------------------------------------------- record -- */
 
-static bool stac_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *stac_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == id) return &item->var;
-    }
-    return NULL;
-}
-
 static bool stac_set_record(xx_archive_record *record, const stac_stream *stream)
 {
     xx_archive_record_cleanup(record);
@@ -404,7 +377,7 @@ xx_archive_record_state *xx_stac_create_archive_records_reading(Abstractformat *
     state->internal_state = stream;
     state->free_internal = stac_stream_free;
     state->total_records = 1;
-    if (!stac_copy_options(&state->options, options) || !stac_set_record(&state->current_record, stream)) {
+    if (!xx_format_append_options(&state->options, options) || !stac_set_record(&state->current_record, stream)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -460,7 +433,7 @@ bool xx_stac_unpack_current_archive_record(Abstractformat *format, xx_archive_re
     if (!stac_lzs_run(packed, (size_t)stream->packed_size, plain, (size_t)stream->unpacked_size, &written, NULL)) goto done;
     if (written != (size_t)stream->unpacked_size) goto done;
 
-    path_option = stac_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = true;
         goto done;

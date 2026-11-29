@@ -24,22 +24,7 @@ static xx_format_search_state *create_search(xx_format_extractor *self, xx_io_de
     (void)self;
     return xx_format_search_create(&desc, d, o, pd);
 }
-static const xx_format_search_info *current(xx_format_extractor *self, xx_format_search_state *s)
-{
-    (void)self;
-    return xx_format_search_current(s);
-}
-static bool next(xx_format_extractor *self, xx_format_search_state *s, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(s, pd);
-}
-static void free_search(xx_format_extractor *self, xx_format_search_state *s)
-{
-    (void)self;
-    xx_format_search_free(s);
-}
-xx_format_extractor xx_tracker_digi_extractor = {create_search, current, next, free_search};
+xx_format_extractor xx_tracker_digi_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

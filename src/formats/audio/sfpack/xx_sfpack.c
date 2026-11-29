@@ -38,6 +38,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/audio/sfpack/xx_sfpack.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/sfpack/xx_sfpack.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -336,34 +337,6 @@ static bool xx_sfpack_set_record(xx_archive_record *record, Abstractformat *self
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, false) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false);
 }
 
-static bool xx_sfpack_copy_options(xx_list_s *target, const xx_list_s *options)
-{
-    size_t index;
-    if (!target || !options) return options == NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *source = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        xx_meta copied;
-        if (!source) continue;
-        xx_meta_init(&copied, source->meta_id);
-        if (!xx_var_copy(&copied.var, &source->var) || !xx_list_append(target, &copied)) {
-            xx_meta_cleanup(&copied);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_sfpack_get_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == meta_id) return &meta->var;
-    }
-    return NULL;
-}
-
 xx_archive_record_state *xx_sfpack_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
     xx_archive_record_state *state;
@@ -385,7 +358,7 @@ xx_archive_record_state *xx_sfpack_create_archive_records_reading(Abstractformat
     state->internal_state = context;
     state->free_internal = xx_mem_free;
     state->total_records = 1;
-    if (!xx_sfpack_copy_options(&state->options, options) || !xx_sfpack_set_record(&state->current_record, self, context)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_sfpack_set_record(&state->current_record, self, context)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -429,7 +402,7 @@ bool xx_sfpack_unpack_current_archive_record(Abstractformat *self, xx_archive_re
     context = (const xx_sfpack_context *)state->internal_state;
     if (!context) return false;
 
-    path_option = xx_sfpack_get_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         /* No destination: rebuild and discard, which verifies the container
          * without writing anything.  A measure alone would not - the sample

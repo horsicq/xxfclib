@@ -3,6 +3,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/ain/xx_ain.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/ain/xx_ain.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -181,32 +182,6 @@ fail:
     stream_free(s);
     return false;
 }
-static bool copy_options(xx_list_s *d, const xx_list_s *s)
-{
-    size_t i;
-    if (!s) return true;
-    for (i = 0; i < s->count; i++) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)s, i);
-        xx_meta c;
-        if (!m) continue;
-        xx_meta_init(&c, m->meta_id);
-        if (!xx_var_copy(&c.var, &m->var) || !xx_list_append(d, &c)) {
-            xx_meta_cleanup(&c);
-            return false;
-        }
-    }
-    return true;
-}
-static const xx_var *option(const xx_list_s *l, uint32_t id)
-{
-    size_t i;
-    if (!l) return NULL;
-    for (i = 0; i < l->count; i++) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)l, i);
-        if (m && m->meta_id == id) return &m->var;
-    }
-    return NULL;
-}
 static bool record(xx_archive_record *r, const ain_member *m)
 {
     xx_archive_record_cleanup(r);
@@ -329,7 +304,7 @@ xx_archive_record_state *xx_ain_create_archive_records_reading(Abstractformat *f
     r->internal_state = s;
     r->free_internal = stream_free;
     r->total_records = s->count;
-    if (!copy_options(&r->options, o) || !record(&r->current_record, &s->items[0])) {
+    if (!xx_format_append_options(&r->options, o) || !record(&r->current_record, &s->items[0])) {
         xx_archive_record_state_free(r);
         return NULL;
     }
@@ -365,7 +340,7 @@ bool xx_ain_unpack_current_archive_record(Abstractformat *f, xx_archive_record_s
     if (!f || !s || s->format != f || !s->has_record || !(x = (ain_stream *)s->internal_state) || x->index >= x->count || (p && xx_pd_is_stopped(p))) return false;
     m = &x->items[x->index];
     if (!name_safe(m->name) || !decode(f, m, &plain, &n)) goto done;
-    o = option(&s->options, XX_META_ID_OPT_UNPACK_PATH);
+    o = xx_format_find_option(&s->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!o) {
         ok = true;
         goto done;

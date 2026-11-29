@@ -9,6 +9,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/dmg/xx_dmg.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/bzip2/xx_bzip2.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
@@ -941,34 +942,6 @@ static bool xx_dmg_expand(Abstractformat *self, const xx_dmg_private *parsed, si
 /* Record plumbing                                                           */
 /* ------------------------------------------------------------------------ */
 
-static bool xx_dmg_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static XXFC_MAYBE_UNUSED const xx_var *xx_dmg_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 /* Resolve the expansion ceiling. An operation-specific value wins over a
  * format-wide one, and the built-in default applies when neither is set. */
 static uint64_t xx_dmg_max_expanded(const Abstractformat *self, const xx_list_s *options)
@@ -1281,7 +1254,7 @@ xx_archive_record_state *xx_dmg_create_archive_records_reading(Abstractformat *s
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_dmg_copy_options(&state->options, options) || !xx_dmg_parse(self, &stream->parsed, pd) || xx_io_seek64(self->device, saved, SEEK_SET) != 0) {
+    if (!xx_format_append_options(&state->options, options) || !xx_dmg_parse(self, &stream->parsed, pd) || xx_io_seek64(self->device, saved, SEEK_SET) != 0) {
         (void)xx_io_seek64(self->device, saved, SEEK_SET);
         xx_dmg_archive_stream_free(stream);
         xx_archive_record_state_free(state);

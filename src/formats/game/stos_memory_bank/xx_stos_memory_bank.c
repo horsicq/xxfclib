@@ -16,6 +16,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/stos_memory_bank/xx_stos_memory_bank.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -536,34 +537,6 @@ static void stos_stream_free(void *opaque)
     xx_mem_free(stream);
 }
 
-static bool stos_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *stos_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool stos_set_record(xx_archive_record *record, const stos_item *it)
 {
     xx_archive_record_cleanup(record);
@@ -680,7 +653,7 @@ xx_archive_record_state *xx_stos_memory_bank_create_archive_records_reading(Abst
     state->internal_state = stream;
     state->free_internal = stos_stream_free;
     state->total_records = (uint64_t)stream->context.count;
-    if (!stos_copy_options(&state->options, options) || !stos_set_record(&state->current_record, &stream->context.items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !stos_set_record(&state->current_record, &stream->context.items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -724,7 +697,7 @@ bool xx_stos_memory_bank_unpack_current_archive_record(Abstractformat *format, x
         stream->index >= stream->context.count || (pd && xx_pd_is_stopped(pd)))
         return false;
     it = &stream->context.items[stream->index];
-    path_option = stos_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return stos_unpack_item(format, &stream->context, it, NULL, pd);
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);

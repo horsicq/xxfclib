@@ -5,6 +5,7 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/fat/xx_fat.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/io/xx_io.h"
@@ -2427,34 +2428,6 @@ fail:
 
 /* --------------------------------------------------------- record glue --- */
 
-static bool xx_fat_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_fat_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 static bool xx_fat_populate_record(xx_archive_record *record, const xx_fat_entry *entry)
 {
     if (!record || !entry || !entry->name) return false;
@@ -2632,7 +2605,7 @@ xx_archive_record_state *xx_fat_create_archive_records_reading(Abstractformat *s
         }
         if (stream->parsed) stream->parsed->refs = 1U;
     }
-    if (!stream->parsed || !xx_fat_copy_options(&state->options, options)) {
+    if (!stream->parsed || !xx_format_append_options(&state->options, options)) {
         xx_fat_archive_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;
@@ -2778,7 +2751,7 @@ bool xx_fat_unpack_current_archive_record(Abstractformat *self, xx_archive_recor
     if (!xx_fat_safe_name(entry->name)) return false;
     option = xx_format_resolve_extra_parameter(self, &state->options, XX_META_ID_OPT_OVERWRITE);
     overwrite = option && xx_var_get_bool(option);
-    option = xx_fat_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         /* No destination: report whether the record could be extracted. */
         return entry->is_folder || entry->size == 0U || xx_fat_cluster_is_data(&stream->parsed->geometry, entry->first_cluster);

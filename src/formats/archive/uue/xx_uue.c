@@ -21,6 +21,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/archive/uue/xx_uue.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -758,34 +759,6 @@ static void uue_final_name(uue_stream *stream)
     (void)uue_seen_add(stream, uue_name_hash(stream->name));
 }
 
-static bool uue_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *uue_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool uue_set_record(Abstractformat *format, xx_archive_record *record, uue_stream *stream)
 {
     const uue_block *block = &stream->block;
@@ -915,7 +888,7 @@ xx_archive_record_state *xx_uue_create_archive_records_reading(Abstractformat *f
     state->internal_state = stream;
     state->free_internal = uue_stream_free;
     state->total_records = stream->count;
-    if (!uue_copy_options(&state->options, options) || !uue_set_record(format, &state->current_record, stream)) {
+    if (!xx_format_append_options(&state->options, options) || !uue_set_record(format, &state->current_record, stream)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -971,7 +944,7 @@ bool xx_uue_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
     bool created = false;
     if (!format || !state || state->format != format || !state->has_record || !(stream = (uue_stream *)state->internal_state) || (pd && xx_pd_is_stopped(pd)))
         return false;
-    path_option = uue_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         /* No destination: prove the block still decodes and report that. */
         return uue_decode(format, &stream->block, NULL, pd);

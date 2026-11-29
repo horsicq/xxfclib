@@ -4,6 +4,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/romfs/xx_romfs.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/data/xx_data.h"
@@ -582,23 +583,6 @@ fail:
     return false;
 }
 
-static bool xx_romfs_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool xx_romfs_populate_record(xx_archive_record *record, const xx_romfs_entry *entry)
 {
     if (!record || !entry || !entry->name) return false;
@@ -748,7 +732,7 @@ xx_archive_record_state *xx_romfs_create_archive_records_reading(Abstractformat 
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_romfs_copy_options(&state->options, options) || !xx_romfs_parse(self, &stream->parsed, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_romfs_parse(self, &stream->parsed, pd)) {
         xx_romfs_archive_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;

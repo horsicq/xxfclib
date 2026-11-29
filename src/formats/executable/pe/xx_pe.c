@@ -3,6 +3,7 @@
  */
 
 #include "xxfclib/formats/executable/pe/xx_pe.h"
+#include "xx_pe_mapping_internal.h"
 
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/io/xx_io.h"
@@ -57,17 +58,6 @@ static void xx_pe_parsed_cleanup(xx_pe_parsed *parsed)
     xx_mem_zero(parsed, sizeof(*parsed));
 }
 
-static int64_t xx_pe_relative_range_to_offset(const xx_memory_map *memory_map, uint64_t relative_address, uint64_t size)
-{
-    uint64_t address;
-    int64_t offset;
-    if (!memory_map || size == 0U || relative_address > (uint64_t)INT64_MAX || size > (uint64_t)INT64_MAX) return -1;
-    address = xx_memory_map_relative_address_to_address(memory_map, (int64_t)relative_address);
-    if (address == XX_INVALID_ADDRESS || !xx_memory_map_is_physical_address_range(memory_map, address, (int64_t)size)) return -1;
-    offset = xx_memory_map_relative_address_to_offset(memory_map, (int64_t)relative_address);
-    return offset;
-}
-
 static uint64_t xx_pe_count_imports(const xx_pe *pe, const xx_memory_map *memory_map, xx_io_device *device, int64_t total, xx_pd_struct *pd)
 {
     uint32_t rva = pe->data_directory_rva[XX_PE_DIRECTORY_IMPORT];
@@ -80,8 +70,8 @@ static uint64_t xx_pe_count_imports(const xx_pe *pe, const xx_memory_map *memory
         uint64_t descriptor_rva = (uint64_t)rva + count * 20U;
         int64_t descriptor_offset;
         if (descriptor_rva > UINT32_MAX) break;
-        descriptor_offset = xx_pe_relative_range_to_offset(memory_map, descriptor_rva, 20U);
-        if (descriptor_offset < 0 || descriptor_offset > total || total - descriptor_offset < 20) break;
+        descriptor_offset = xx_pe_rva_to_file_offset(memory_map, descriptor_rva, 20U, total);
+        if (descriptor_offset < 0) break;
         if (xx_io_get_u32(device, descriptor_offset, false) == 0U && xx_io_get_u32(device, descriptor_offset + 4, false) == 0U &&
             xx_io_get_u32(device, descriptor_offset + 8, false) == 0U && xx_io_get_u32(device, descriptor_offset + 12, false) == 0U &&
             xx_io_get_u32(device, descriptor_offset + 16, false) == 0U)
@@ -100,14 +90,14 @@ static uint64_t xx_pe_count_exports(const xx_pe *pe, const xx_memory_map *memory
     uint32_t count;
     uint32_t table_rva;
     if (!rva || size < 40U) return 0U;
-    offset = xx_pe_relative_range_to_offset(memory_map, rva, 40U);
-    if (offset < 0 || offset > total || total - offset < 40) return 0U;
+    offset = xx_pe_rva_to_file_offset(memory_map, rva, 40U, total);
+    if (offset < 0) return 0U;
     count = xx_io_get_u32(device, offset + 20, false);
     table_rva = xx_io_get_u32(device, offset + 28, false);
     if (!count) return 0U;
     if (count > UINT32_C(1000000) || !table_rva) return 0U;
-    table_offset = xx_pe_relative_range_to_offset(memory_map, table_rva, (uint64_t)count * 4U);
-    if (table_offset < 0 || table_offset > total || (uint64_t)count * 4U > (uint64_t)(total - table_offset)) return 0U;
+    table_offset = xx_pe_rva_to_file_offset(memory_map, table_rva, (uint64_t)count * 4U, total);
+    if (table_offset < 0) return 0U;
     return count;
 }
 
@@ -121,17 +111,16 @@ static uint64_t xx_pe_count_resource_dir(const xx_memory_map *memory_map, xx_io_
     if (xx_pd_is_stopped(pd) || !budget || !*budget || depth > XX_PE_MAX_RESOURCE_DEPTH || relative > dir_size || dir_size - relative < 16U ||
         root_rva > UINT32_MAX - relative)
         return 0U;
-    offset = xx_pe_relative_range_to_offset(memory_map, (uint64_t)root_rva + relative, 16U);
-    if (offset < 0 || offset > total || total - offset < 16) return 0U;
+    offset = xx_pe_rva_to_file_offset(memory_map, (uint64_t)root_rva + relative, 16U, total);
+    if (offset < 0) return 0U;
     entries = (uint32_t)xx_io_get_u16(device, offset + 12, false) + xx_io_get_u16(device, offset + 14, false);
     if (entries > (dir_size - relative - 16U) / 8U) return 0U;
     for (i = 0U; i < entries && *budget && !xx_pd_is_stopped(pd); ++i) {
         int64_t entry_offset;
         uint32_t child;
         --*budget;
-        entry_offset = xx_pe_relative_range_to_offset(memory_map, (uint64_t)root_rva + relative + 16U + (uint64_t)i * 8U, 8U);
+        entry_offset = xx_pe_rva_to_file_offset(memory_map, (uint64_t)root_rva + relative + 16U + (uint64_t)i * 8U, 8U, total);
         if (entry_offset < 0) break;
-        if (entry_offset > total || total - entry_offset < 8) break;
         child = xx_io_get_u32(device, entry_offset + 4, false);
         if (child & UINT32_C(0x80000000)) {
             result += xx_pe_count_resource_dir(memory_map, device, total, root_rva, dir_size, child & UINT32_C(0x7fffffff), depth + 1U, budget, pd);
@@ -338,7 +327,7 @@ static bool xx_pe_map_address(uint64_t base, uint64_t relative, uint64_t *result
     return *result != XX_INVALID_ADDRESS;
 }
 
-static bool xx_pe_map_offset(int64_t base, uint64_t relative, int64_t *result)
+static bool xx_pe_add_offset(int64_t base, uint64_t relative, int64_t *result)
 {
     if (!result || base < 0 || relative > (uint64_t)(INT64_MAX - base)) return false;
     *result = base + (int64_t)relative;
@@ -381,7 +370,7 @@ static bool xx_pe_data_add(xx_memory_map *output, uint64_t relative_offset, uint
     int64_t offset;
     if (size == 0U || relative_offset >= available) return true;
     if (size > available - relative_offset) size = available - relative_offset;
-    if (!xx_pe_map_offset(output->binary_offset, relative_offset, &offset)) return true;
+    if (!xx_pe_add_offset(output->binary_offset, relative_offset, &offset)) return true;
     if (address != XX_INVALID_ADDRESS && size > XX_INVALID_ADDRESS - address) address = XX_INVALID_ADDRESS;
     return xx_memory_map_add_part(output, offset, (int64_t)size, address, (int64_t)size, file_part, file_part_number, name, false);
 }
@@ -392,7 +381,7 @@ static bool xx_pe_data_add_by_offset(xx_memory_map *output, const xx_memory_map 
 {
     uint64_t address = XX_INVALID_ADDRESS;
     int64_t offset;
-    if (xx_pe_map_offset(output->binary_offset, relative_offset, &offset)) address = xx_memory_map_offset_to_address(sections, offset);
+    if (xx_pe_add_offset(output->binary_offset, relative_offset, &offset)) address = xx_memory_map_offset_to_address(sections, offset);
     return xx_pe_data_add(output, relative_offset, size, address, file_part, file_part_number, name);
 }
 
@@ -445,31 +434,12 @@ static bool xx_pe_get_data_memory_map(Abstractformat *format, xx_memory_map *out
 {
     xx_pe *pe = (xx_pe *)format;
     xx_memory_map sections;
-    int64_t total;
-    int64_t binary_size;
-    uint64_t module_address;
     uint64_t nt_size;
     uint32_t directory_count;
     uint32_t i;
     size_t record_index;
     bool has_sections;
     bool ok = false;
-    total = xx_io_total_size(format->device);
-    if (total < format->base_address) return false;
-    binary_size = total - format->base_address;
-    module_address = format->module_address != XX_INVALID_ADDRESS ? format->module_address : pe->image_base;
-
-    output->binary_offset = format->base_address;
-    output->module_address = module_address;
-    output->is_image = format->is_mapped;
-    output->binary_size = binary_size;
-    output->file_type = format->file_type;
-    output->format_type = format->format_type;
-    output->endian = format->endian;
-    output->arch = format->arch;
-    output->mode = XX_MEMORY_MAP_MODE_DATA;
-    output->entry_point_address = XX_INVALID_ADDRESS;
-    (void)xx_pe_map_address(module_address, pe->entry_point_rva, &output->entry_point_address);
 
     /* The section map gives the RVA -> offset rules and the addresses. Without
      * it the structures that need no RVA are still listed. */
@@ -526,60 +496,33 @@ done:
     return ok;
 }
 
-bool xx_pe_get_memory_map(Abstractformat *format, xx_memory_map_mode_t mode, xx_memory_map *output, xx_pd_struct *pd)
+static bool xx_pe_get_section_memory_map(Abstractformat *format, xx_memory_map *output, xx_pd_struct *pd)
 {
     xx_pe *pe = (xx_pe *)format;
-    int64_t total;
-    int64_t binary_size;
-    uint32_t section_alignment;
-    uint32_t file_alignment;
-    uint64_t module_address;
+    int64_t binary_size = output->binary_size;
+    uint64_t module_address = output->module_address;
+    uint32_t section_alignment = xx_pe_map_alignment(pe->section_alignment, 0x1000U);
+    uint32_t file_alignment = xx_pe_map_alignment(pe->file_alignment, 0x200U);
     uint64_t header_virtual;
     uint64_t header_physical;
-    uint64_t mapped_extent;
-    uint64_t mapped_virtual_extent;
+    uint64_t physical_limit = (uint64_t)binary_size;
     uint64_t maximum_physical_end;
     uint16_t *section_indices;
     uint16_t i;
-    if (!format || !output || !format->device || !format->base_info_handled || format->base_address < 0 || xx_pd_is_stopped(pd)) return false;
-    if (mode == XX_MEMORY_MAP_MODE_DATA) return xx_pe_get_data_memory_map(format, output, pd);
-    if (mode == XX_MEMORY_MAP_MODE_UNKNOWN) mode = XX_MEMORY_MAP_MODE_SECTIONS;
-    if (mode != XX_MEMORY_MAP_MODE_SECTIONS) return false;
-    total = xx_io_total_size(format->device);
-    if (total < format->base_address) return false;
-    binary_size = total - format->base_address;
-    section_alignment = xx_pe_map_alignment(pe->section_alignment, 0x1000U);
-    file_alignment = xx_pe_map_alignment(pe->file_alignment, 0x200U);
-    module_address = format->module_address != XX_INVALID_ADDRESS ? format->module_address : pe->image_base;
-
-    output->binary_offset = format->base_address;
-    output->module_address = module_address;
-    output->is_image = format->is_mapped;
-    output->binary_size = binary_size;
-    output->file_type = format->file_type;
-    output->format_type = format->format_type;
-    output->endian = format->endian;
-    output->arch = format->arch;
-    output->mode = mode;
-    output->entry_point_address = XX_INVALID_ADDRESS;
-    (void)xx_pe_map_address(module_address, pe->entry_point_rva, &output->entry_point_address);
 
     if (!xx_pe_align_up(pe->size_of_headers, section_alignment, &header_virtual) || header_virtual > INT64_MAX) return false;
-    mapped_extent = 0U;
-    mapped_virtual_extent = 0U;
     if (format->is_mapped) {
-        mapped_virtual_extent = pe->size_of_image ? pe->size_of_image : (uint64_t)binary_size;
-        mapped_extent = mapped_virtual_extent;
-        if (mapped_extent > (uint64_t)binary_size) mapped_extent = (uint64_t)binary_size;
-        if (!xx_memory_map_add_part(output, format->base_address, (int64_t)mapped_extent, module_address, (int64_t)mapped_virtual_extent, XX_FILE_PART_REGION, 0,
+        uint64_t mapped_virtual_extent = pe->size_of_image ? pe->size_of_image : (uint64_t)binary_size;
+        if (mapped_virtual_extent < physical_limit) physical_limit = mapped_virtual_extent;
+        if (!xx_memory_map_add_part(output, format->base_address, (int64_t)physical_limit, module_address, (int64_t)mapped_virtual_extent, XX_FILE_PART_REGION, 0,
                                     "Mapped image", true))
             return false;
     }
     header_physical = format->is_mapped ? header_virtual : (uint64_t)pe->size_of_headers;
-    if (header_physical > (format->is_mapped ? mapped_extent : (uint64_t)binary_size)) header_physical = format->is_mapped ? mapped_extent : (uint64_t)binary_size;
+    if (header_physical > physical_limit) header_physical = physical_limit;
     if (!xx_memory_map_add_part(output, format->base_address, (int64_t)header_physical, module_address, (int64_t)header_virtual, XX_FILE_PART_HEADER, 0, "Header", false))
         return false;
-    maximum_physical_end = format->is_mapped ? mapped_extent : header_physical;
+    maximum_physical_end = format->is_mapped ? physical_limit : header_physical;
     /* A PE without sections is valid for the reference: header (and overlay) only. */
     section_indices = pe->number_of_sections ? xx_pe_get_sorted_section_indices(pe) : NULL;
     if (!section_indices && pe->number_of_sections) return false;
@@ -595,15 +538,9 @@ bool xx_pe_get_memory_map(Abstractformat *format, xx_memory_map_mode_t mode, xx_
         uint64_t physical_end;
         int64_t offset;
         char name[XX_MEMORY_RECORD_NAME_SIZE];
-        if (xx_pd_is_stopped(pd)) {
-            xx_mem_free(section_indices);
-            return false;
-        }
+        if (xx_pd_is_stopped(pd)) goto invalid_section;
         if (format->is_mapped && virtual_source < section->raw_size) virtual_source = section->raw_size;
-        if (!xx_pe_align_up(virtual_source, section_alignment, &virtual_size) || virtual_size > INT64_MAX) {
-            xx_mem_free(section_indices);
-            return false;
-        }
+        if (!xx_pe_align_up(virtual_source, section_alignment, &virtual_size) || virtual_size > INT64_MAX) goto invalid_section;
         if (format->is_mapped) {
             relative_offset = section->virtual_address;
             physical_size = virtual_size;
@@ -615,31 +552,21 @@ bool xx_pe_get_memory_map(Abstractformat *format, xx_memory_map_mode_t mode, xx_
             if (raw_size > (uint64_t)binary_size - raw_offset) raw_size = (uint64_t)binary_size - raw_offset;
             relative_offset = raw_offset - raw_offset % file_alignment;
             alignment_delta = raw_offset - relative_offset;
-            if (raw_size > UINT64_MAX - alignment_delta) {
-                xx_mem_free(section_indices);
-                return false;
-            }
+            if (raw_size > UINT64_MAX - alignment_delta) goto invalid_section;
             physical_size = raw_size + alignment_delta;
         }
-        if (relative_offset > (format->is_mapped ? mapped_extent : (uint64_t)binary_size)) physical_size = 0U;
-        else if (physical_size > (format->is_mapped ? mapped_extent : (uint64_t)binary_size) - relative_offset)
-            physical_size = (format->is_mapped ? mapped_extent : (uint64_t)binary_size) - relative_offset;
-        if (!xx_pe_map_offset(format->base_address, relative_offset, &offset) || !xx_pe_map_address(module_address, section->virtual_address, &section_address)) {
-            xx_mem_free(section_indices);
-            return false;
-        }
+        if (relative_offset > physical_limit) physical_size = 0U;
+        else if (physical_size > physical_limit - relative_offset) physical_size = physical_limit - relative_offset;
+        if (!xx_pe_add_offset(format->base_address, relative_offset, &offset) || !xx_pe_map_address(module_address, section->virtual_address, &section_address))
+            goto invalid_section;
         (void)xx_rt_snprintf(name, sizeof(name), "Section %u [\"%s\"]", (unsigned)section_index + 1U, section->name);
         if (!xx_memory_map_add_part(output, offset, (int64_t)physical_size, section_address, (int64_t)virtual_size, XX_FILE_PART_SECTION, (int32_t)section_index + 1,
-                                    name, false)) {
-            xx_mem_free(section_indices);
-            return false;
-        }
-        if (!format->is_mapped && physical_size > 0U && relative_offset <= UINT64_MAX - physical_size) {
+                                    name, false))
+            goto invalid_section;
+        if (!format->is_mapped && physical_size > 0U) {
+            if (relative_offset > UINT64_MAX - physical_size) goto invalid_section;
             physical_end = relative_offset + physical_size;
             if (physical_end > maximum_physical_end) maximum_physical_end = physical_end;
-        } else if (!format->is_mapped && physical_size > 0U) {
-            xx_mem_free(section_indices);
-            return false;
         }
     }
     xx_mem_free(section_indices);
@@ -648,12 +575,42 @@ bool xx_pe_get_memory_map(Abstractformat *format, xx_memory_map_mode_t mode, xx_
         maximum_physical_end = (uint64_t)format->format_size;
     if (maximum_physical_end < (uint64_t)binary_size) {
         int64_t overlay_offset;
-        if (!xx_pe_map_offset(format->base_address, maximum_physical_end, &overlay_offset) ||
+        if (!xx_pe_add_offset(format->base_address, maximum_physical_end, &overlay_offset) ||
             !xx_memory_map_add_part(output, overlay_offset, (int64_t)((uint64_t)binary_size - maximum_physical_end), XX_INVALID_ADDRESS, 0, XX_FILE_PART_OVERLAY,
                                     (int32_t)pe->number_of_sections + 1, "Overlay", false))
             return false;
     }
     return xx_memory_map_finalize(output);
+
+invalid_section:
+    xx_mem_free(section_indices);
+    return false;
+}
+
+bool xx_pe_get_memory_map(Abstractformat *format, xx_memory_map_mode_t mode, xx_memory_map *output, xx_pd_struct *pd)
+{
+    const xx_pe *pe = (const xx_pe *)format;
+    int64_t total;
+    if (!format || !output || !format->device || !format->base_info_handled || format->base_address < 0 || xx_pd_is_stopped(pd)) return false;
+    if (mode == XX_MEMORY_MAP_MODE_UNKNOWN) mode = XX_MEMORY_MAP_MODE_SECTIONS;
+    if (mode != XX_MEMORY_MAP_MODE_SECTIONS && mode != XX_MEMORY_MAP_MODE_DATA) return false;
+    total = xx_io_total_size(format->device);
+    if (total < format->base_address) return false;
+
+    output->binary_offset = format->base_address;
+    output->module_address = format->module_address != XX_INVALID_ADDRESS ? format->module_address : pe->image_base;
+    output->is_image = format->is_mapped;
+    output->binary_size = total - format->base_address;
+    output->file_type = format->file_type;
+    output->format_type = format->format_type;
+    output->endian = format->endian;
+    output->arch = format->arch;
+    output->mode = mode;
+    output->entry_point_address = XX_INVALID_ADDRESS;
+    (void)xx_pe_map_address(output->module_address, pe->entry_point_rva, &output->entry_point_address);
+
+    if (mode == XX_MEMORY_MAP_MODE_DATA) return xx_pe_get_data_memory_map(format, output, pd);
+    return xx_pe_get_section_memory_map(format, output, pd);
 }
 
 static void xx_pe_vtable_destroy(Abstractformat *format)
@@ -715,23 +672,6 @@ static bool xx_pe_read_exact_at(xx_io_device *device, int64_t offset, void *buff
     return true;
 }
 
-static uint16_t xx_pe_read_le16(const uint8_t *bytes)
-{
-    return (uint16_t)bytes[0] | (uint16_t)((uint16_t)bytes[1] << 8U);
-}
-
-static uint32_t xx_pe_read_le32(const uint8_t *bytes)
-{
-    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8U) | ((uint32_t)bytes[2] << 16U) | ((uint32_t)bytes[3] << 24U);
-}
-
-static bool xx_pe_add_offset(int64_t base, uint64_t relative, int64_t *absolute)
-{
-    if (!absolute || base < 0 || relative > (uint64_t)(INT64_MAX - base)) return false;
-    *absolute = base + (int64_t)relative;
-    return true;
-}
-
 /* This probe intentionally checks only the two PE signatures. */
 static bool xx_pe_find_nt_header(xx_io_device *device, int64_t base_address, int64_t *nt_offset)
 {
@@ -744,7 +684,7 @@ static bool xx_pe_find_nt_header(xx_io_device *device, int64_t base_address, int
     if (!device || !nt_offset || !xx_pe_read_exact_at(device, base_address, magic, sizeof(magic)) || magic[0] != 'M' || magic[1] != 'Z' ||
         !xx_pe_add_offset(base_address, 0x3cU, &pointer_offset) || !xx_pe_read_exact_at(device, pointer_offset, pe_pointer, sizeof(pe_pointer)))
         return false;
-    relative = xx_pe_read_le32(pe_pointer);
+    relative = xx_data_get_le32(pe_pointer);
     if (relative < XX_PE_DOS_HEADER_SIZE || !xx_pe_add_offset(base_address, relative, &candidate) ||
         !xx_pe_read_exact_at(device, candidate, signature, sizeof(signature)) || signature[0] != 'P' || signature[1] != 'E' || signature[2] != 0U || signature[3] != 0U)
         return false;
@@ -776,7 +716,7 @@ xx_file_type_t xx_pe_file_type(xx_io_device *device, int64_t base_address, bool 
     if (saved_position < 0) return type;
     if (xx_pe_find_nt_header(device, base_address, &nt_offset) && xx_pe_add_offset(nt_offset, 24U, &optional_offset) &&
         xx_pe_read_exact_at(device, optional_offset, magic_bytes, sizeof(magic_bytes))) {
-        uint16_t magic = xx_pe_read_le16(magic_bytes);
+        uint16_t magic = xx_data_get_le16(magic_bytes);
         if (magic == XX_PE_MAGIC_32) type = XX_FILE_TYPE_PE32;
         else if (magic == XX_PE_MAGIC_64) type = XX_FILE_TYPE_PE64;
     }
@@ -806,14 +746,14 @@ int64_t xx_pe_size(xx_io_device *device, int64_t base_address, bool is_mapped)
     if (!xx_pe_find_nt_header(device, base_address, &nt_offset) || !xx_pe_add_offset(nt_offset, 4U, &coff_offset) ||
         !xx_pe_read_exact_at(device, coff_offset, coff_header, sizeof(coff_header)))
         goto done;
-    section_count = xx_pe_read_le16(coff_header + 2U);
-    optional_size = xx_pe_read_le16(coff_header + 16U);
+    section_count = xx_data_get_le16(coff_header + 2U);
+    optional_size = xx_data_get_le16(coff_header + 16U);
     if (!section_count || section_count > XX_PE_MAX_SECTIONS || optional_size < sizeof(optional_header) || !xx_pe_add_offset(nt_offset, 24U, &optional_offset) ||
         !xx_pe_read_exact_at(device, optional_offset, optional_header, sizeof(optional_header)))
         goto done;
-    magic = xx_pe_read_le16(optional_header);
+    magic = xx_data_get_le16(optional_header);
     if ((magic != XX_PE_MAGIC_32 && magic != XX_PE_MAGIC_64) || optional_size < (magic == XX_PE_MAGIC_64 ? 112U : 96U)) goto done;
-    file_alignment = xx_pe_read_le32(optional_header + 36U);
+    file_alignment = xx_data_get_le32(optional_header + 36U);
     if (!file_alignment || !xx_pe_add_offset(optional_offset, optional_size, &section_offset)) goto done;
     maximum = 0U;
     for (i = 0U; i < section_count; ++i) {
@@ -824,8 +764,8 @@ int64_t xx_pe_size(xx_io_device *device, int64_t base_address, bool is_mapped)
         if (!xx_pe_add_offset(section_offset, (uint64_t)i * XX_PE_SECTION_HEADER_SIZE, &current_offset) ||
             !xx_pe_read_exact_at(device, current_offset, section, sizeof(section)))
             goto done;
-        raw_size = xx_pe_read_le32(section + 16U);
-        raw_offset = xx_pe_read_le32(section + 20U);
+        raw_size = xx_data_get_le32(section + 16U);
+        raw_offset = xx_data_get_le32(section + 20U);
         if (!xx_pe_align_up(raw_size, file_alignment, &aligned_size) || aligned_size > UINT64_MAX - raw_offset) goto done;
         end = (uint64_t)raw_offset + aligned_size;
         if (end > maximum) maximum = end;
@@ -985,18 +925,18 @@ static bool xx_pe_codeview_record(xx_pe *pe, int64_t offset, uint32_t size, int6
 
     if (offset < pe->format.base_address || offset > total || size < 16U || (uint64_t)(total - offset) < 16U) return false;
     if (!xx_io_read_at(pe->format.device, offset, header, 16U)) return false;
-    signature = xx_pe_read_le32(header);
+    signature = xx_data_get_le32(header);
     if (signature == XX_PE_CODEVIEW_SIGNATURE_RSDS) {
         /* CV_INFO_PDB70 {CvSignature, Signature (GUID), Age, PdbFileName} */
         if (size < 24U || (uint64_t)(total - offset) < 24U || !xx_io_read_at(pe->format.device, offset + 16, header + 16, 8U)) return false;
         xx_mem_copy(out->guid, header + 4, 16U);
-        out->age = xx_pe_read_le32(header + 20);
+        out->age = xx_data_get_le32(header + 20);
         path_offset = 24U;
     } else if (signature == XX_PE_CODEVIEW_SIGNATURE_NB10) {
         /* CV_INFO_PDB20 {CvSignature, Offset, Signature, Age, PdbFileName} */
-        out->nb10_offset = xx_pe_read_le32(header + 4);
-        out->nb10_signature = xx_pe_read_le32(header + 8);
-        out->age = xx_pe_read_le32(header + 12);
+        out->nb10_offset = xx_data_get_le32(header + 4);
+        out->nb10_signature = xx_data_get_le32(header + 8);
+        out->age = xx_data_get_le32(header + 12);
         path_offset = 16U;
     } else {
         return false;
@@ -1046,14 +986,12 @@ bool xx_pe_get_codeview_info(xx_pe *pe, xx_pe_codeview_info *out)
         uint32_t data_rva;
         uint32_t data_pointer;
         if (entry_rva > UINT32_MAX) break;
-        entry_offset = xx_pe_relative_range_to_offset(memory_map, entry_rva, XX_PE_DEBUG_ENTRY_SIZE);
-        if (entry_offset < 0 || entry_offset > total || total - entry_offset < (int64_t)XX_PE_DEBUG_ENTRY_SIZE ||
-            !xx_io_read_at(pe->format.device, entry_offset, entry, sizeof(entry)))
-            break;
-        if (xx_pe_read_le32(entry + 12) != XX_PE_DEBUG_TYPE_CODEVIEW) continue;
-        data_size = xx_pe_read_le32(entry + 16);
-        data_rva = xx_pe_read_le32(entry + 20);
-        data_pointer = xx_pe_read_le32(entry + 24);
+        entry_offset = xx_pe_rva_to_file_offset(memory_map, entry_rva, XX_PE_DEBUG_ENTRY_SIZE, total);
+        if (entry_offset < 0 || !xx_io_read_at(pe->format.device, entry_offset, entry, sizeof(entry))) break;
+        if (xx_data_get_le32(entry + 12) != XX_PE_DEBUG_TYPE_CODEVIEW) continue;
+        data_size = xx_data_get_le32(entry + 16);
+        data_rva = xx_data_get_le32(entry + 20);
+        data_pointer = xx_data_get_le32(entry + 24);
         if (data_pointer) {
             if (!xx_pe_add_offset(pe->format.base_address, data_pointer, &data_offset)) continue;
         } else if (data_rva && data_size) {

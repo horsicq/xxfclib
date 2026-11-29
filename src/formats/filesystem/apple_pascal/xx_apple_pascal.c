@@ -4,6 +4,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/apple_pascal/xx_apple_pascal.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
@@ -320,22 +321,6 @@ static bool pascal_record(xx_archive_record *record, const pascal_view *view, co
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, 0U) && xx_archive_record_set_meta_u64(record, XX_META_ID_ATTRIBUTES, member->type) &&
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, false);
 }
-static bool pascal_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t i;
-    if (!source) return true;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at(source, i);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
 static void pascal_view_free(void *view)
 {
     xx_mem_free(view);
@@ -357,7 +342,7 @@ xx_archive_record_state *xx_apple_pascal_create_archive_records_reading(Abstract
     state->internal_state = view;
     state->free_internal = pascal_view_free;
     state->total_records = (int64_t)view->count;
-    if (!pascal_options(&state->options, options) || (view->count && !pascal_record(&state->current_record, view, &view->members[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (view->count && !pascal_record(&state->current_record, view, &view->members[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }

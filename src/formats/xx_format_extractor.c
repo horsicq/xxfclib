@@ -448,6 +448,42 @@ void xx_format_search_free(xx_format_search_state *state)
     xx_mem_free(state);
 }
 
+const xx_format_search_info *xx_format_extractor_current(xx_format_extractor *self, xx_format_search_state *state)
+{
+    (void)self;
+    return xx_format_search_current(state);
+}
+
+bool xx_format_extractor_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
+{
+    (void)self;
+    return xx_format_search_find_next(state, pd);
+}
+
+void xx_format_extractor_free_search(xx_format_extractor *self, xx_format_search_state *state)
+{
+    (void)self;
+    xx_format_search_free(state);
+}
+
+const xx_format_search_info *xx_abstract_search_current(Abstractextractor *self, xx_format_search_state *state)
+{
+    (void)self;
+    return xx_format_search_current(state);
+}
+
+bool xx_abstract_search_next(Abstractextractor *self, xx_format_search_state *state, xx_pd_struct *pd)
+{
+    (void)self;
+    return xx_format_search_find_next(state, pd);
+}
+
+void xx_abstract_search_free(Abstractextractor *self, xx_format_search_state *state)
+{
+    (void)self;
+    xx_format_search_free(state);
+}
+
 /* ------------------------------------------------------------------------ */
 /* One extractor per format, and the file types each answers to. Generated. */
 

@@ -3,6 +3,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/cab/xx_cab.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/lzx/xx_lzx.h"
 #include "xxfclib/algo/quantum/xx_quantum.h"
@@ -626,32 +627,6 @@ fail:
     return false;
 }
 
-static bool cab_opts(xx_list_s *d, const xx_list_s *s)
-{
-    size_t i;
-    if (!s) return true;
-    for (i = 0; i < s->count; i++) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)s, i);
-        xx_meta c;
-        if (!m) continue;
-        xx_meta_init(&c, m->meta_id);
-        if (!xx_var_copy(&c.var, &m->var) || !xx_list_append(d, &c)) {
-            xx_meta_cleanup(&c);
-            return false;
-        }
-    }
-    return true;
-}
-static const xx_var *cab_opt(const xx_list_s *l, uint32_t id)
-{
-    size_t i;
-    if (!l) return NULL;
-    for (i = 0; i < l->count; i++) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)l, i);
-        if (m && m->meta_id == id) return &m->var;
-    }
-    return NULL;
-}
 static bool cab_safe(const char *n)
 {
     const char *s = n, *p;
@@ -1573,7 +1548,7 @@ xx_archive_record_state *xx_cab_create_archive_records_reading(Abstractformat *f
     s->internal_state = c;
     s->free_internal = cab_free;
     s->total_records = c->file_count;
-    if (!cab_opts(&s->options, o) || (c->file_count && !cab_record(&s->current_record, c, 0))) {
+    if (!xx_format_append_options(&s->options, o) || (c->file_count && !cab_record(&s->current_record, c, 0))) {
         xx_archive_record_state_free(s);
         return NULL;
     }
@@ -1620,7 +1595,7 @@ bool xx_cab_unpack_current_archive_record(Abstractformat *f, xx_archive_record_s
     if (!relative || !cab_safe(relative)) goto done;
     /* The output path is worked out before the folder is decoded, so that an LZX folder can be written while it
      * decodes.  Nothing is created here, and a missing path fails the record only after the decode, as before. */
-    o = cab_opt(&s->options, XX_META_ID_OPT_UNPACK_PATH);
+    o = xx_format_find_option(&s->options, XX_META_ID_OPT_UNPACK_PATH);
     if (o) {
         if (o->type == XX_VAR_TYPE_STRING || o->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(o);
         else if (o->type == XX_VAR_TYPE_WSTRING || o->type == XX_VAR_TYPE_WSTRING_VIEW) {

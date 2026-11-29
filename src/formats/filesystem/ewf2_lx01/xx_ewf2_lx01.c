@@ -23,6 +23,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/ewf2_lx01/xx_ewf2_lx01.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/adler32/xx_adler32.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
@@ -1336,34 +1337,6 @@ static void lx_stream_free(void *opaque)
     xx_mem_free(s);
 }
 
-static bool lx_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *lx_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool lx_set_record(Abstractformat *format, xx_archive_record *record, lx_stream *s, size_t at)
 {
     const lx_entry *e = &s->info.entries[s->info.files[at]];
@@ -1511,7 +1484,7 @@ xx_archive_record_state *xx_ewf2_lx01_create_archive_records_reading(Abstractfor
     state->internal_state = s;
     state->free_internal = lx_stream_free;
     state->total_records = s->info.file_count;
-    if (!lx_copy_options(&state->options, options) || (s->info.file_count != 0U && !lx_set_record(format, &state->current_record, s, 0U))) {
+    if (!xx_format_append_options(&state->options, options) || (s->info.file_count != 0U && !lx_set_record(format, &state->current_record, s, 0U))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1550,7 +1523,7 @@ bool xx_ewf2_lx01_unpack_current_archive_record(Abstractformat *format, xx_archi
     if (!format || !state || state->format != format || !state->has_record || !(s = (lx_stream *)state->internal_state) || s->at >= s->info.file_count || lx_stopped(pd))
         return false;
     index = s->info.files[s->at];
-    path_option = lx_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) /* No destination: decode into nothing, which verifies the member. */
         return lx_unpack_member(s, index, NULL, pd);
     if (!s->name_ok || !lx_safe_name(s->name)) return false;

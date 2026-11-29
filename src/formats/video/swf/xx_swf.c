@@ -21,6 +21,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/video/swf/xx_swf.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/adler32/xx_adler32.h"
 #include "xxfclib/algo/crc/xx_crc.h"
@@ -1501,34 +1502,6 @@ static void swf_item_name(const swf_item *item, char *name, size_t size)
     else (void)xx_rt_snprintf(name, size, "%s_%05u.%s", stem, (unsigned)item->id, ext);
 }
 
-static bool swf_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *swf_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool swf_set_record(xx_archive_record *record, Abstractformat *format, const swf_parsed *parsed, const swf_item *item)
 {
     char name[64];
@@ -1668,7 +1641,7 @@ xx_archive_record_state *xx_swf_create_archive_records_reading(Abstractformat *f
     state->internal_state = stream;
     state->free_internal = swf_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!swf_copy_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1723,7 +1696,7 @@ bool xx_swf_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
         stream->index >= stream->count || stream->index >= archive->parsed->item_count || (pd && xx_pd_is_stopped(pd)))
         return false;
     item = &archive->parsed->items[stream->index];
-    path_option = swf_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return swf_write_item(archive->parsed, format, item, NULL, pd);
     /* Member names are synthesized from numbers and fixed words only, so
      * they are always safe and never collide. */

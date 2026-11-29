@@ -4,6 +4,7 @@
  */
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/formats/filesystem/cbm_d90/xx_cbm_d90.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
@@ -448,24 +449,6 @@ static bool cb_record(xx_archive_record *record, const cb_view *v, const cb_memb
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, m->size) && xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, 0U) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_ATTRIBUTES, m->locked);
 }
-static bool cb_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t i;
-    if (!source) return true;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at(source, i);
-        xx_meta copy;
-        if (!item) {
-            continue;
-        }
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
 xx_archive_record_state *xx_cbm_d90_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
     cb_view *v = cb_parse(self, pd);
@@ -480,7 +463,7 @@ xx_archive_record_state *xx_cbm_d90_create_archive_records_reading(Abstractforma
     state->internal_state = v;
     state->free_internal = cb_view_free;
     state->total_records = (int64_t)v->count;
-    if (!cb_options(&state->options, options) || (v->count && !cb_record(&state->current_record, v, v->members))) {
+    if (!xx_format_append_options(&state->options, options) || (v->count && !cb_record(&state->current_record, v, v->members))) {
         xx_archive_record_state_free(state);
         return NULL;
     }

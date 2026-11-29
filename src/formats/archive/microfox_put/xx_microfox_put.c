@@ -65,6 +65,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/microfox_put/xx_microfox_put.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/lzh/xx_lzh.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -910,25 +911,6 @@ static bool put_set_record(xx_archive_record *record, const put_member *member)
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false);
 }
 
-static bool put_copy_options(xx_list_s *target, const xx_list_s *options)
-{
-    size_t index;
-
-    if (!options) return true;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *source = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        xx_meta copied;
-
-        if (!source) continue;
-        xx_meta_init(&copied, source->meta_id);
-        if (!xx_var_copy(&copied.var, &source->var) || !xx_list_append(target, &copied)) {
-            xx_meta_cleanup(&copied);
-            return false;
-        }
-    }
-    return true;
-}
-
 xx_archive_record_state *xx_microfox_put_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
     put_stream *stream;
@@ -958,7 +940,7 @@ xx_archive_record_state *xx_microfox_put_create_archive_records_reading(Abstract
     state->internal_state = stream;
     state->free_internal = put_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!put_copy_options(&state->options, options) || !put_set_record(&state->current_record, &stream->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !put_set_record(&state->current_record, &stream->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }

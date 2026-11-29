@@ -618,28 +618,27 @@ bool xx_ms_pdb_parse_srcsrv(const char *text, size_t size, xx_ms_pdb_srcsrv *out
                 }
             }
         } else if (sec == SEC_FILES) {
-            size_t asterisks = 0;
-            const char *c = line_buf;
-            size_t vcount = 0;
-            const char **vars = NULL;
-            char *token = NULL;
-            char *ctx = NULL;
-
-            while (*c) {
-                if (*c == '*') asterisks++;
-                c++;
+            size_t vcount = 1;
+            size_t vi = 0;
+            const char *field = line_buf;
+            const char **vars;
+            for (const char *c = line_buf; *c; ++c) {
+                if (*c == '*') ++vcount;
             }
-            vcount = asterisks + 1;
             vars = (const char **)xx_arena_alloc_array(arena, vcount, sizeof(const char *));
             if (!vars) {
                 continue;
             }
 
-            token = strtok_s(line_buf, "*", &ctx);
-            size_t vi = 0;
-            while (token && vi < vcount) {
-                vars[vi++] = xx_arena_strdup(arena, token);
-                token = strtok_s(NULL, "*", &ctx);
+            /* Keep nonempty fields in order, then pad the remaining slots. */
+            while (*field) {
+                if (*field == '*') {
+                    ++field;
+                    continue;
+                }
+                const char *start = field;
+                while (*field && *field != '*') ++field;
+                vars[vi++] = xx_arena_strndup(arena, start, (size_t)(field - start));
             }
             while (vi < vcount) {
                 vars[vi++] = xx_arena_strdup(arena, "");

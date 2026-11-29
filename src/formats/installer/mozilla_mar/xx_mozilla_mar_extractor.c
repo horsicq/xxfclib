@@ -28,25 +28,7 @@ static xx_format_search_state *mar_create_search(xx_format_extractor *self, xx_i
     return xx_format_search_create(&mar_desc, device, options, pd);
 }
 
-static const xx_format_search_info *mar_current_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-
-static bool mar_next_search(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-
-static void mar_free_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-
-xx_format_extractor xx_mozilla_mar_extractor = {mar_create_search, mar_current_search, mar_next_search, mar_free_search};
+xx_format_extractor xx_mozilla_mar_extractor = XX_FORMAT_SEARCH_CALLBACKS(mar_create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

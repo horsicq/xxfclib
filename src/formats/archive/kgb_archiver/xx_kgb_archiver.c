@@ -30,6 +30,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/kgb_archiver/xx_kgb_archiver.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -555,23 +556,6 @@ static void kgb_stream_free(void *opaque)
     xx_mem_free(stream);
 }
 
-static bool kgb_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool kgb_set_record(Abstractformat *format, xx_archive_record *record, const kgb_stream *stream)
 {
     const kgb_item *item = &stream->items[stream->index];
@@ -705,7 +689,7 @@ xx_archive_record_state *xx_kgb_archiver_create_archive_records_reading(Abstract
     state->free_internal = kgb_stream_free;
     state->total_records = header.count;
     state->current_index = 0;
-    if (!kgb_copy_options(&state->options, options) || !kgb_set_record(format, &state->current_record, stream)) {
+    if (!xx_format_append_options(&state->options, options) || !kgb_set_record(format, &state->current_record, stream)) {
         xx_archive_record_state_free(state);
         return NULL;
     }

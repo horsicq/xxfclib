@@ -168,33 +168,7 @@ static xx_format_search_state *xx_die_music_{slug}_create_search(
     return xx_format_search_create(&xx_die_music_{slug}_search_desc, device, options, pd);
 }}
 
-static const xx_format_search_info *xx_die_music_{slug}_current(
-    xx_format_extractor *self, xx_format_search_state *state)
-{{
-    (void)self;
-    return xx_format_search_current(state);
-}}
-
-static bool xx_die_music_{slug}_next(
-    xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}}
-
-static void xx_die_music_{slug}_free_search(
-    xx_format_extractor *self, xx_format_search_state *state)
-{{
-    (void)self;
-    xx_format_search_free(state);
-}}
-
-xx_format_extractor xx_die_music_{slug}_extractor = {{
-    xx_die_music_{slug}_create_search,
-    xx_die_music_{slug}_current,
-    xx_die_music_{slug}_next,
-    xx_die_music_{slug}_free_search
-}};
+xx_format_extractor xx_die_music_{slug}_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_die_music_{slug}_create_search);
 
 XX_FORMAT_DEFINE_ABSTRACT_EXTRACTOR(
     die_music_{slug}, xx_die_music_{slug}_search_desc)

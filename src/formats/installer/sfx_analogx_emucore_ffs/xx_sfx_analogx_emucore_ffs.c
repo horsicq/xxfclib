@@ -30,6 +30,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/installer/sfx_analogx_emucore_ffs/xx_sfx_analogx_emucore_ffs.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -1106,34 +1107,6 @@ static bool ffs_build_members(Abstractformat *format, const ffs_info *info, cons
 
 /* --- records --------------------------------------------------------------- */
 
-static bool ffs_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *ffs_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool ffs_set_record(Abstractformat *format, xx_archive_record *record, const ffs_member *member)
 {
     uint32_t method = member->method == FFS_METHOD_BROKEN ? XX_SFX_ANALOGX_EMUCORE_FFS_METHOD_STORED : member->method;
@@ -1262,7 +1235,7 @@ xx_archive_record_state *xx_sfx_analogx_emucore_ffs_create_archive_records_readi
     state->internal_state = stream;
     state->free_internal = ffs_stream_free;
     state->total_records = stream->count;
-    if (!ffs_copy_options(&state->options, options) || !ffs_set_record(format, &state->current_record, &stream->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !ffs_set_record(format, &state->current_record, &stream->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1308,7 +1281,7 @@ bool xx_sfx_analogx_emucore_ffs_unpack_current_archive_record(Abstractformat *fo
         return false;
     member = &stream->items[stream->index];
     if (member->method == FFS_METHOD_BROKEN) return false;
-    path_option = ffs_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return ffs_decode_member(format, member, NULL, NULL, pd);
     if (!ffs_safe_output_name(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {

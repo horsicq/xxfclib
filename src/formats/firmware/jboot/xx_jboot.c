@@ -15,6 +15,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/jboot/xx_jboot.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -407,36 +408,6 @@ fail:
 
 /* ------------------------------------------------------------- records -- */
 
-static bool xx_jboot_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_jboot_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 /* The STAG/ARM time_stamp is not a Unix time.  OpenWrt firmware-utils
  * (mkdlinkfw-lib.c jboot_timestamp) writes it as
  *     (((uint32_t)unix_seconds) - TIMESTAMP_MAGIC) >> 2
@@ -645,7 +616,7 @@ xx_archive_record_state *xx_jboot_create_archive_records_reading(Abstractformat 
     state->internal_state = parsed;
     state->free_internal = xx_jboot_private_free;
     state->total_records = 1;
-    if (!xx_jboot_copy_options(&state->options, options) || !xx_jboot_populate_record(&state->current_record, parsed)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_jboot_populate_record(&state->current_record, parsed)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -692,7 +663,7 @@ bool xx_jboot_unpack_current_archive_record(Abstractformat *self, xx_archive_rec
     record = &state->current_record;
     name = xx_archive_record_get_original_name(record);
     if (!name || !name[0]) return false;
-    option = xx_jboot_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         /* No destination: report whether the payload's span is addressable. */
         int64_t total = xx_io_total_size(self->device);

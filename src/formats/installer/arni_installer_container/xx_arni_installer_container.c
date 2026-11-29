@@ -36,6 +36,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/arni_installer_container/xx_arni_installer_container.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/lzhuf/xx_lzhuf.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -807,34 +808,6 @@ done:
 /* ---------------------------------------------------------------------- */
 /* Records API helpers                                                     */
 
-static bool arni_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *arni_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool arni_set_record(Abstractformat *format, xx_archive_record *record, const arni_member *member)
 {
     xx_archive_record_cleanup(record);
@@ -1009,7 +982,7 @@ xx_archive_record_state *xx_arni_installer_container_create_archive_records_read
     state->internal_state = table;
     state->free_internal = arni_table_free_opaque;
     state->total_records = (int64_t)table->count;
-    if (!arni_copy_options(&state->options, options) || !arni_set_record(format, &state->current_record, &table->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !arni_set_record(format, &state->current_record, &table->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1055,7 +1028,7 @@ bool xx_arni_installer_container_unpack_current_archive_record(Abstractformat *f
         (pd && xx_pd_is_stopped(pd)))
         return false;
     member = &table->items[table->index];
-    path_option = arni_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     /* No destination: decode and discard, which verifies the member. */
     if (!path_option) return arni_unpack_member(format, member, NULL, pd);
     if (!arni_safe_output_name(member->name)) return false;

@@ -23,22 +23,7 @@ static xx_format_search_state *create(xx_format_extractor *e, xx_io_device *d, c
     (void)e;
     return xx_format_search_create(&desc, d, o, p);
 }
-static const xx_format_search_info *current(xx_format_extractor *e, xx_format_search_state *s)
-{
-    (void)e;
-    return xx_format_search_current(s);
-}
-static bool next(xx_format_extractor *e, xx_format_search_state *s, xx_pd_struct *p)
-{
-    (void)e;
-    return xx_format_search_find_next(s, p);
-}
-static void release(xx_format_extractor *e, xx_format_search_state *s)
-{
-    (void)e;
-    xx_format_search_free(s);
-}
-xx_format_extractor xx_android_dtbo_extractor = {create, current, next, release};
+xx_format_extractor xx_android_dtbo_extractor = XX_FORMAT_SEARCH_CALLBACKS(create);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

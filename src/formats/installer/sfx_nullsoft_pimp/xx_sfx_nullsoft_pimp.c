@@ -22,6 +22,7 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/sfx_nullsoft_pimp/xx_sfx_nullsoft_pimp.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -795,34 +796,6 @@ static bool pimp_decode(Abstractformat *format, const pimp_member *member, xx_io
 
 /* --- records --------------------------------------------------------------- */
 
-static bool pimp_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *pimp_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool pimp_set_record(Abstractformat *format, xx_archive_record *record, const pimp_member *member)
 {
     xx_archive_record_cleanup(record);
@@ -951,7 +924,7 @@ xx_archive_record_state *xx_sfx_nullsoft_pimp_create_archive_records_reading(Abs
     state->internal_state = stream;
     state->free_internal = pimp_stream_free;
     state->total_records = stream->count;
-    if (!pimp_copy_options(&state->options, options) || !pimp_set_record(format, &state->current_record, &stream->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !pimp_set_record(format, &state->current_record, &stream->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1000,7 +973,7 @@ bool xx_sfx_nullsoft_pimp_unpack_current_archive_record(Abstractformat *format, 
     /* Output of members without a stored size counts against one budget
      * for the whole archive, whether it is written or only verified. */
     unsized_left = stream->unsized_output < PIMP_UNSIZED_TOTAL_CAP ? PIMP_UNSIZED_TOTAL_CAP - stream->unsized_output : 0U;
-    path_option = pimp_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = pimp_decode(format, member, NULL, unsized_left, &produced, pd);
         if (!member->has_raw_size) stream->unsized_output += produced;

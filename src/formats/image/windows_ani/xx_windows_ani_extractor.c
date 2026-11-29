@@ -28,25 +28,7 @@ static xx_format_search_state *ani_create_search(xx_format_extractor *self, xx_i
     return xx_format_search_create(&ani_desc, device, options, pd);
 }
 
-static const xx_format_search_info *ani_current_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-
-static bool ani_next_search(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-
-static void ani_free_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-
-xx_format_extractor xx_windows_ani_extractor = {ani_create_search, ani_current_search, ani_next_search, ani_free_search};
+xx_format_extractor xx_windows_ani_extractor = XX_FORMAT_SEARCH_CALLBACKS(ani_create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

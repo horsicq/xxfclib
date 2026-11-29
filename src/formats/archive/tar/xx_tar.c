@@ -6,6 +6,7 @@
 #include "xx_tar_private.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/archive/tar/xx_tar.h"
+#include "../../common/xx_format_options.h"
 #include "xx_tar_defs.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/data/xx_data.h"
@@ -1174,23 +1175,6 @@ cleanup:
     return true;
 }
 
-static bool xx_tar_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t i;
-    if (!destination || !source) return source == NULL;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool xx_tar_ascii_equal_nocase(const char *value, size_t length, const char *expected)
 {
     size_t i;
@@ -1559,7 +1543,7 @@ xx_archive_record_state *xx_tar_create_archive_records_reading(Abstractformat *s
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_tar_copy_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_mem_free(stream);
         xx_archive_record_state_free(state);
         return NULL;
@@ -2192,7 +2176,7 @@ xx_archive_write_state *xx_tar_create_archive_records_writing(Abstractformat *se
         return NULL;
     }
     xx_archive_write_state_init(state, self);
-    if (!xx_tar_copy_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_mem_free(stream);
         xx_archive_write_state_free(state);
         return NULL;

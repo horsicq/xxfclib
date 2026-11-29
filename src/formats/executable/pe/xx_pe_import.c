@@ -2,13 +2,19 @@
  * SPDX-License-Identifier: MIT
  */
 #include "xx_pe_import_export_internal.h"
+#include "xxfclib/strings/xx_string.h"
 
 #define PE_IMPORT_DESCRIPTOR_LIMIT UINT32_C(65536)
-#define PE_SYMBOL_LIMIT UINT32_C(1048576)
+
+typedef enum pe_import_phase {
+    PE_IMPORT_NORMAL,
+    PE_IMPORT_DELAY,
+    PE_IMPORT_FINISHED
+} pe_import_phase;
 
 typedef struct pe_import_stream {
     pe_symbol_input input;
-    unsigned int phase;
+    pe_import_phase phase;
     uint32_t descriptor_index;
     uint32_t thunk_index;
     uint32_t lookup_rva;
@@ -22,11 +28,7 @@ typedef struct pe_import_stream {
 
 static void pe_import_clear(xx_import_state *state)
 {
-    xx_mem_free(state->current_record.library_name);
-    xx_mem_free(state->current_record.name);
-    xx_mem_zero(&state->current_record, sizeof(state->current_record));
-    state->current_record.offset = -1;
-    state->current_record.address = XX_INVALID_ADDRESS;
+    xx_import_record_cleanup(&state->current_record);
     state->has_record = false;
 }
 
@@ -43,58 +45,53 @@ static bool pe_import_rva(pe_import_stream *stream, uint64_t value, uint32_t *rv
 {
     if (stream->delay_uses_va) {
         uint64_t image_base = stream->input.map.is_image ? stream->input.map.module_address : stream->input.image_base;
-        if (image_base == XX_INVALID_ADDRESS || value < image_base) return pe_symbol_error(pd, "Invalid legacy PE delay-import address");
+        if (image_base == XX_INVALID_ADDRESS || value < image_base) return pe_stream_fail(pd, "Invalid legacy PE delay-import address");
         value -= image_base;
     }
-    if (!value || value > UINT32_MAX) return pe_symbol_error(pd, "Invalid PE import RVA");
+    if (!value || value > UINT32_MAX) return pe_stream_fail(pd, "Invalid PE import RVA");
     *rva = (uint32_t)value;
     return true;
 }
 
 static bool pe_import_next_descriptor(pe_import_stream *stream, xx_pd_struct *pd)
 {
-    while (stream->phase < 2U && !xx_pd_is_stopped(pd)) {
+    static const unsigned char empty_descriptor[32] = {0};
+    while (stream->phase != PE_IMPORT_FINISHED && !xx_pd_is_stopped(pd)) {
         unsigned char bytes[32];
-        unsigned int directory = stream->phase ? 13U : 1U;
+        bool delay = stream->phase == PE_IMPORT_DELAY;
+        unsigned int directory = delay ? 13U : 1U;
         uint32_t rva = stream->input.directory_rva[directory];
         uint32_t size = stream->input.directory_size[directory];
-        unsigned int descriptor_size = stream->phase ? 32U : 20U;
+        unsigned int descriptor_size = delay ? 32U : 20U;
         uint32_t name;
         uint32_t lookup;
         uint32_t iat;
-        unsigned int i;
-        bool all_zero = true;
         if (!rva && !size) {
-            ++stream->phase;
+            stream->phase = delay ? PE_IMPORT_FINISHED : PE_IMPORT_DELAY;
             stream->descriptor_index = 0U;
             continue;
         }
         if (!rva || size < descriptor_size || stream->descriptor_index >= PE_IMPORT_DESCRIPTOR_LIMIT || stream->descriptor_index >= size / descriptor_size)
-            return pe_symbol_error(pd, "Unterminated or invalid PE import descriptors");
+            return pe_stream_fail(pd, "Unterminated or invalid PE import descriptors");
         if (!pe_symbol_read(&stream->input, (uint64_t)rva + (uint64_t)stream->descriptor_index * descriptor_size, bytes, descriptor_size, pd)) return false;
         ++stream->descriptor_index;
-        for (i = 0U; i < descriptor_size; ++i)
-            if (bytes[i]) {
-                all_zero = false;
-                break;
-            }
-        if (all_zero) {
-            ++stream->phase;
+        if (xx_mem_compare(bytes, empty_descriptor, descriptor_size) == 0) {
+            stream->phase = delay ? PE_IMPORT_FINISHED : PE_IMPORT_DELAY;
             stream->descriptor_index = 0U;
             continue;
         }
         stream->delay_uses_va = false;
-        if (stream->phase) {
-            uint32_t attributes = pe_symbol_u32(bytes);
-            if (attributes & ~UINT32_C(1)) return pe_symbol_error(pd, "Invalid PE delay-import attributes");
+        if (delay) {
+            uint32_t attributes = xx_data_get_le32(bytes);
+            if (attributes & ~UINT32_C(1)) return pe_stream_fail(pd, "Invalid PE delay-import attributes");
             stream->delay_uses_va = !(attributes & 1U);
-            name = pe_symbol_u32(bytes + 4U);
-            iat = pe_symbol_u32(bytes + 12U);
-            lookup = pe_symbol_u32(bytes + 16U);
+            name = xx_data_get_le32(bytes + 4U);
+            iat = xx_data_get_le32(bytes + 12U);
+            lookup = xx_data_get_le32(bytes + 16U);
         } else {
-            lookup = pe_symbol_u32(bytes);
-            name = pe_symbol_u32(bytes + 12U);
-            iat = pe_symbol_u32(bytes + 16U);
+            lookup = xx_data_get_le32(bytes);
+            name = xx_data_get_le32(bytes + 12U);
+            iat = xx_data_get_le32(bytes + 16U);
         }
         if (!lookup) lookup = iat;
         if (!pe_import_rva(stream, name, &name, pd) || !pe_import_rva(stream, lookup, &stream->lookup_rva, pd) || !pe_import_rva(stream, iat, &stream->iat_rva, pd))
@@ -133,46 +130,50 @@ bool xx_pe_import_move_to_next(Abstractformat *format, xx_import_state *state, x
             break;
         }
         if (stream->thunk_index > PE_SYMBOL_LIMIT) {
-            pe_symbol_error(pd, "PE import stream exceeds the symbol limit");
+            pe_stream_fail(pd, "PE import stream exceeds the symbol limit");
             break;
         }
         thunk_rva = (uint64_t)stream->lookup_rva + (uint64_t)stream->thunk_index * stream->input.thunk_size;
         iat_rva = (uint64_t)stream->iat_rva + (uint64_t)stream->thunk_index * stream->input.thunk_size;
         if (!pe_symbol_read(&stream->input, thunk_rva, bytes, stream->input.thunk_size, pd)) break;
-        lookup = stream->input.thunk_size == 8U ? pe_symbol_u64(bytes) : pe_symbol_u32(bytes);
+        lookup = stream->input.thunk_size == 8U ? xx_data_get_le64(bytes) : xx_data_get_le32(bytes);
         ++stream->thunk_index;
         if (!lookup) {
             stream->have_descriptor = false;
             continue;
         }
         if (state->current_index >= (int64_t)PE_SYMBOL_LIMIT - 1) {
-            pe_symbol_error(pd, "PE import stream exceeds the symbol limit");
+            pe_stream_fail(pd, "PE import stream exceeds the symbol limit");
             break;
         }
         state->current_record.offset = pe_symbol_offset(&stream->input, iat_rva, stream->input.thunk_size);
         if (state->current_record.offset < 0) {
-            pe_symbol_error(pd, "Invalid PE import address table");
+            pe_stream_fail(pd, "Invalid PE import address table");
             break;
         }
         state->current_record.address = xx_memory_map_relative_address_to_address(&stream->input.map, (int64_t)iat_rva);
         ordinal_flag = stream->input.thunk_size == 8U ? UINT64_C(0x8000000000000000) : UINT64_C(0x80000000);
         state->current_record.by_ordinal = (lookup & ordinal_flag) != 0U;
-        state->current_record.is_delay = stream->phase != 0U;
+        state->current_record.is_delay = stream->phase == PE_IMPORT_DELAY;
         if (state->current_record.by_ordinal) {
             if (lookup & ~(ordinal_flag | UINT64_C(0xffff))) {
-                pe_symbol_error(pd, "Invalid PE import ordinal thunk");
+                pe_stream_fail(pd, "Invalid PE import ordinal thunk");
                 break;
             }
             state->current_record.ordinal = lookup & UINT64_C(0xffff);
         } else {
             unsigned char hint[2];
             if (!pe_import_rva(stream, lookup, &name_rva, pd) || !pe_symbol_read(&stream->input, name_rva, hint, sizeof(hint), pd)) break;
-            state->current_record.hint = pe_symbol_u16(hint);
+            state->current_record.hint = xx_data_get_le16(hint);
             state->current_record.name = pe_symbol_string(&stream->input, (uint64_t)name_rva + 2U, PE_SYMBOL_STRING_LIMIT, pd);
             if (!state->current_record.name) break;
         }
-        state->current_record.library_name = pe_symbol_duplicate(stream->library_name, pd);
-        if (!state->current_record.library_name || xx_pd_is_stopped(pd)) break;
+        state->current_record.library_name = xx_str_dup(stream->library_name);
+        if (!state->current_record.library_name) {
+            pe_stream_fail(pd, "Could not allocate a PE symbol string");
+            break;
+        }
+        if (xx_pd_is_stopped(pd)) break;
         ++state->current_index;
         state->has_record = true;
         return true;
@@ -198,7 +199,7 @@ xx_import_state *xx_pe_create_imports_reading(Abstractformat *format, xx_pd_stru
     if (!state || !stream) {
         xx_mem_free(state);
         xx_mem_free(stream);
-        pe_symbol_error(pd, "Could not allocate a PE import stream");
+        pe_stream_fail(pd, "Could not allocate a PE import stream");
         return NULL;
     }
     xx_import_state_init(state, format);

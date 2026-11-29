@@ -4,6 +4,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/arj/xx_arj.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/arj/xx_arj_dec.h"
 #include "xxfclib/algo/crc/xx_crc.h"
@@ -173,34 +174,6 @@ fail:
     if (body) xx_mem_free(body);
     xx_arj_stream_free(stream);
     return false;
-}
-
-static bool xx_arj_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t i;
-    if (!destination || !source) return source == NULL;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_arj_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t i;
-    if (!options) return NULL;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
 }
 
 static bool xx_arj_safe_name(const char *name)
@@ -383,7 +356,7 @@ xx_archive_record_state *xx_arj_create_archive_records_reading(Abstractformat *f
     state->internal_state = stream;
     state->free_internal = xx_arj_stream_free;
     state->total_records = stream->count;
-    if (!xx_arj_copy_options(&state->options, options) || (stream->count != 0U && !xx_arj_set_record(&state->current_record, &stream->items[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_arj_set_record(&state->current_record, &stream->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -426,7 +399,7 @@ bool xx_arj_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
         return false;
     member = &stream->items[stream->index];
     if (!xx_arj_safe_name(member->name)) return false;
-    path_option = xx_arj_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         if (member->file_type == XX_ARJ_FILE_DIRECTORY) return true;
         result = xx_arj_decode_member(format, member, &decoded, &decoded_size, pd);

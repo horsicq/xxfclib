@@ -4,6 +4,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/tplink/xx_tplink.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/md5/xx_md5.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -466,34 +467,6 @@ static bool xx_tplink_parse(Abstractformat *self, xx_tplink_private *parsed, boo
 /* Record plumbing                                                           */
 /* ------------------------------------------------------------------------ */
 
-static bool xx_tplink_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_tplink_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 static bool xx_tplink_populate_record(xx_archive_record *record, const xx_tplink_private *parsed, const xx_tplink_region *region)
 {
     if (!record || !parsed || !region || !region->name) return false;
@@ -683,7 +656,7 @@ xx_archive_record_state *xx_tplink_create_archive_records_reading(Abstractformat
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_tplink_copy_options(&state->options, options) || !xx_tplink_parse(self, &stream->parsed, false, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_tplink_parse(self, &stream->parsed, false, pd)) {
         xx_tplink_archive_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;
@@ -741,7 +714,7 @@ bool xx_tplink_unpack_current_archive_record(Abstractformat *self, xx_archive_re
     record = &state->current_record;
     name = xx_archive_record_get_original_name(record);
     if (!name || !name[0]) return false;
-    option = xx_tplink_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         /* No destination: report whether the region's span is addressable. */
         int64_t total = xx_io_total_size(self->device);

@@ -18,6 +18,7 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/spoon_installer/xx_spoon_installer.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/bzip2/xx_bzip2.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -732,23 +733,6 @@ static bool spoon_unpack_entry(Abstractformat *format, const spoon_stream *strea
 /* ---------------------------------------------------------------------- */
 /* Options and records                                                     */
 
-static bool spoon_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 /* XX_META_ID_OPT_MAX_MEMBER_SIZE, when set to a non-negative integer. */
 static uint64_t spoon_max_member(const Abstractformat *format, const xx_list_s *options)
 {
@@ -897,7 +881,7 @@ xx_archive_record_state *xx_spoon_installer_create_archive_records_reading(Abstr
     state->internal_state = stream;
     state->free_internal = spoon_stream_free;
     state->total_records = (int64_t)stream->table.count;
-    if (!spoon_copy_options(&state->options, options) || !spoon_set_record(&state->current_record, &stream->table.entries[0])) {
+    if (!xx_format_append_options(&state->options, options) || !spoon_set_record(&state->current_record, &stream->table.entries[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }

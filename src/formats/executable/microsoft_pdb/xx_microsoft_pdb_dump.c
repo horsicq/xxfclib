@@ -487,50 +487,52 @@ static const char *dump_checksum_kind_str(uint8_t kind)
     }
 }
 
-static const char *dump_secmap_flags_str(uint16_t flags, char *out, size_t out_sz)
-{
-    out[0] = 0;
-    if (flags & 0x0001) strcat_s(out, out_sz, "read | ");
-    if (flags & 0x0002) strcat_s(out, out_sz, "write | ");
-    if (flags & 0x0004) strcat_s(out, out_sz, "execute | ");
-    if (flags & 0x0008) strcat_s(out, out_sz, "32 bit addr | ");
-    if (flags & 0x0100) strcat_s(out, out_sz, "selector | ");
-    if (flags & 0x0200) strcat_s(out, out_sz, "absolute addr | ");
-    if (flags & 0x0400) strcat_s(out, out_sz, "group | ");
-    size_t len = strlen(out);
-    if (len >= 3) {
-        out[len - 3] = 0;
-    }
-    return out;
-}
+typedef struct dump_flag_name {
+    uint32_t mask;
+    const char *name;
+} dump_flag_name;
 
-static const char *dump_section_chars_str(uint32_t chars, char *out, size_t out_sz)
-{
-    out[0] = 0;
-    if (chars & 0x00000020u) strcat_s(out, out_sz, "CODE | ");
-    if (chars & 0x00000040u) strcat_s(out, out_sz, "INITIALIZED_DATA | ");
-    if (chars & 0x00000080u) strcat_s(out, out_sz, "UNINITIALIZED_DATA | ");
-    if (chars & 0x02000000u) strcat_s(out, out_sz, "DISCARDABLE | ");
-    if (chars & 0x10000000u) strcat_s(out, out_sz, "SHARED | ");
-    if (chars & 0x20000000u) strcat_s(out, out_sz, "EXECUTE | ");
-    if (chars & 0x40000000u) strcat_s(out, out_sz, "READ | ");
-    if (chars & 0x80000000u) strcat_s(out, out_sz, "WRITE | ");
-    size_t len = strlen(out);
-    if (len >= 3) {
-        out[len - 3] = 0;
-    }
-    return out;
-}
+static const dump_flag_name dump_secmap_flags[] = {
+    {0x0001, "read"},
+    {0x0002, "write"},
+    {0x0004, "execute"},
+    {0x0008, "32 bit addr"},
+    {0x0100, "selector"},
+    {0x0200, "absolute addr"},
+    {0x0400, "group"},
+    {0, NULL}
+};
 
-static const char *dump_dbi_flags_str(uint16_t flags, char *out, size_t out_sz)
+static const dump_flag_name dump_section_chars[] = {
+    {0x00000020u, "CODE"},
+    {0x00000040u, "INITIALIZED_DATA"},
+    {0x00000080u, "UNINITIALIZED_DATA"},
+    {0x02000000u, "DISCARDABLE"},
+    {0x10000000u, "SHARED"},
+    {0x20000000u, "EXECUTE"},
+    {0x40000000u, "READ"},
+    {0x80000000u, "WRITE"},
+    {0, NULL}
+};
+
+static const dump_flag_name dump_dbi_flags[] = {
+    {XX_MS_PDB_DBI_FLAG_INCREMENTAL, "INCREMENTAL"},
+    {XX_MS_PDB_DBI_FLAG_STRIPPED, "STRIPPED"},
+    {XX_MS_PDB_DBI_FLAG_CTYPES, "CTYPES"},
+    {0, NULL}
+};
+
+static const char *dump_flags_str(uint32_t flags, const dump_flag_name *names, char *out, size_t out_sz)
 {
-    out[0] = 0;
-    if (flags & XX_MS_PDB_DBI_FLAG_INCREMENTAL) strcat_s(out, out_sz, "INCREMENTAL | ");
-    if (flags & XX_MS_PDB_DBI_FLAG_STRIPPED) strcat_s(out, out_sz, "STRIPPED | ");
-    if (flags & XX_MS_PDB_DBI_FLAG_CTYPES) strcat_s(out, out_sz, "CTYPES | ");
-    size_t len = strlen(out);
-    if (len >= 3) {
-        out[len - 3] = 0;
+    size_t used = 0;
+    if (!out_sz) return "";
+    out[0] = '\0';
+    for (; names->name; ++names) {
+        if (flags & names->mask) {
+            int written = snprintf(out + used, out_sz - used, "%s%s", used ? " | " : "", names->name);
+            if (written < 0 || (size_t)written >= out_sz - used) break;
+            used += (size_t)written;
+        }
     }
     return out;
 }
@@ -981,7 +983,7 @@ static void dump_walk_dbi(dump_ctx *ctx)
     dump_field_uint(ctx, "mfc_type_server_index", ctx->dbi_info.mfc_type_server_index);
     dump_field_uint(ctx, "optional_dbg_header_size", (uint64_t)ctx->dbi_info.optional_dbg_header_size);
     dump_field_uint(ctx, "ec_substream_size", (uint64_t)ctx->dbi_info.ec_substream_size);
-    dump_field_flags(ctx, "flags", ctx->dbi_info.flags, dump_dbi_flags_str(ctx->dbi_info.flags, flags_buf, sizeof(flags_buf)));
+    dump_field_flags(ctx, "flags", ctx->dbi_info.flags, dump_flags_str(ctx->dbi_info.flags, dump_dbi_flags, flags_buf, sizeof(flags_buf)));
     dump_field_enum(ctx, "machine", ctx->dbi_info.machine, ctx->dbi_info.machine_string);
     dump_end(ctx, "header", XX_MS_PDB_STREAM_DBI, 0);
 
@@ -1106,7 +1108,7 @@ static void dump_walk_dbi(dump_ctx *ctx)
             uint32_t sz = dump_u32(data, size, cur + 16);
 
             dump_begin(ctx, "entry", XX_MS_PDB_STREAM_DBI, (int64_t)cur);
-            dump_field_flags(ctx, "flags", flg, dump_secmap_flags_str(flg, flags_buf, sizeof(flags_buf)));
+            dump_field_flags(ctx, "flags", flg, dump_flags_str(flg, dump_secmap_flags, flags_buf, sizeof(flags_buf)));
             dump_field_uint(ctx, "ovl", ovl);
             dump_field_uint(ctx, "group", grp);
             dump_field_uint(ctx, "frame", frm);
@@ -1234,7 +1236,7 @@ static void dump_walk_dbg_section_headers(dump_ctx *ctx, int32_t strm_idx, const
         dump_field_hex(ctx, "pointer_to_linenumbers", line_ptr);
         dump_field_uint(ctx, "number_of_relocations", num_reloc);
         dump_field_uint(ctx, "number_of_linenumbers", num_lines);
-        dump_field_flags(ctx, "characteristics", chars, dump_section_chars_str(chars, chars_buf, sizeof(chars_buf)));
+        dump_field_flags(ctx, "characteristics", chars, dump_flags_str(chars, dump_section_chars, chars_buf, sizeof(chars_buf)));
         dump_end(ctx, "section_header", strm_idx, (int64_t)off);
     }
     dump_end(ctx, name, strm_idx, 0);
@@ -2036,7 +2038,11 @@ static void dump_walk_other(dump_ctx *ctx)
         if (is_named) {
             const char *name = role + 14;
             char clean_name[256] = {0};
-            strncpy_s(clean_name, sizeof(clean_name), name, strlen(name) - 1);
+            size_t name_size = strlen(name);
+            /* The role includes a closing quote after the stream name. */
+            if (name_size && name_size <= sizeof(clean_name)) {
+                memcpy(clean_name, name, name_size - 1);
+            }
 
             dump_begin(ctx, "named_stream", i, 0);
             dump_field_string(ctx, "name", clean_name);

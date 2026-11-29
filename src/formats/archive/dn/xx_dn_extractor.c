@@ -28,22 +28,7 @@ static xx_format_search_state *dn_create_search(xx_format_extractor *self, xx_io
     (void)self;
     return xx_format_search_create(&dn_desc, device, options, pd);
 }
-static const xx_format_search_info *dn_current(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-static bool dn_find_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-static void dn_free_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-xx_format_extractor xx_dn_extractor = {dn_create_search, dn_current, dn_find_next, dn_free_search};
+xx_format_extractor xx_dn_extractor = XX_FORMAT_SEARCH_CALLBACKS(dn_create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

@@ -23,22 +23,7 @@ static xx_format_search_state *create_search(xx_format_extractor *self, xx_io_de
     (void)self;
     return xx_format_search_create(&search, device, options, pd);
 }
-static const xx_format_search_info *current(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-static bool next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-static void free_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-xx_format_extractor xx_sfx_nss_extractor = {create_search, current, next, free_search};
+xx_format_extractor xx_sfx_nss_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

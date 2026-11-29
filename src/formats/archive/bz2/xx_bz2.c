@@ -22,6 +22,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xx_bz2_private.h"
 #include "xxfclib/formats/archive/bz2/xx_bz2.h"
+#include "../../common/xx_format_options.h"
 #include "xx_bz2_defs.h"
 #include "xx_bzip2_internal.h"
 #include "xxfclib/algo/bzip2/xx_bzip2.h"
@@ -180,40 +181,6 @@ static bool xx_bz2_decode_streams(Abstractformat *self, xx_io_device *destinatio
     *uncompressed_size = counter.count;
     *stream_size = offset - self->base_address;
     return true;
-}
-
-static bool xx_bz2_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    if (!destination || !source) {
-        return source == NULL;
-    }
-    for (size_t i = 0U; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!item) {
-            continue;
-        }
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_bz2_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    if (!options) {
-        return NULL;
-    }
-    for (size_t i = 0U; i < options->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (item && item->meta_id == meta_id) {
-            return &item->var;
-        }
-    }
-    return NULL;
 }
 
 static bool xx_bz2_populate_archive_record(Abstractformat *self, xx_archive_record *record)
@@ -476,7 +443,7 @@ xx_archive_record_state *xx_bz2_create_archive_records_reading(Abstractformat *s
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_bz2_copy_options(&state->options, options) || !xx_bz2_populate_archive_record(self, &state->current_record)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_bz2_populate_archive_record(self, &state->current_record)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -517,7 +484,7 @@ bool xx_bz2_unpack_current_archive_record(Abstractformat *self, xx_archive_recor
     if (!self || !self->device || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
         return false;
     }
-    path_value = xx_bz2_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_value = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_value) {
         return xx_bz2_decode_streams(self, NULL, &ignored_size, &ignored_stream_size, &ignored_block_size, NULL, pd) && ignored_stream_size == self->format_size;
     }

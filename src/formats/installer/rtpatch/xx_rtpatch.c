@@ -4,8 +4,8 @@
  * Pocket Soft RTPatch (.rtp) patch packages.
  *
  *   header, 0x1a bytes at offset 0:
- *     0x00  "K*" (EE 76 for the supported extended 6.02 form)
- *     0x02  u16 LE generation: 101, 110, 200, 210, 211, 300, 320, 400, 410, 500, 520, 602 or 650
+ *     0x00  "K*" (EE 76 also occurs in extended 5.20 and 6.02)
+ *     0x02  u16 LE generation: 101, 110, 200, 210, 211, 300, 320, 400, 410, 500, 520, 521, 602 or 650
  *     0x04  builder bookkeeping, generation dependent
  *
  * A package is a PATCH, not an archive, and most of its records are delta
@@ -56,6 +56,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/rtpatch/xx_rtpatch.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -305,7 +306,9 @@ static bool xx_rtpatch_descriptor(const uint8_t *data, int64_t size, int64_t off
      * every hidden or system member.
      * Win32 builders (6.02) may also write FILE_ATTRIBUTE_NORMAL (0x80),
      * which is only ever valid on its own. */
-    if ((attributes | 0x27U) != 0x27U && attributes != 0x80U) return false;
+    if ((attributes & ~0x27U) != 0U) {
+        if (attributes != 0x80U || xx_data_get_u16(data + 2, 2, 0, false) <= 211U) return false;
+    }
     if (stored_size > 0x7FFFFFFFU) return false;
     if (stored_size == 0U) {
         int64_t compressed;
@@ -1015,7 +1018,7 @@ static xx_rtpatch_stream *xx_rtpatch_parse(Abstractformat *self, xx_pd_struct *p
     int32_t attempt;
     bool fixed;
     bool record_seen = false;
-    bool extended_ee76 = false;
+    bool extended_late = false;
     bool extended_300 = false;
     bool conditional_300 = false;
     bool banner_300 = false;
@@ -1039,18 +1042,17 @@ static xx_rtpatch_stream *xx_rtpatch_parse(Abstractformat *self, xx_pd_struct *p
     if (pd && xx_pd_is_stopped(pd)) return NULL;
 
     version = xx_data_get_u16(hdr + 2, 2, 0, false);
-    /* The observed 5.20 and 6.02 extended containers use EE 76, with the extended
-     * header and extra descriptor fields. Whole files retain the augmented
-     * descriptor framing used by the existing later-generation reader. */
-    /* The same 5.20/5.21/6.02 extended shape also ships with the plain "K*"
-     * magic (all other header invariants and the 00 10 trailer identical). */
-    extended_ee76 = span >= 36 && ((hdr[0] == 0xeeU && hdr[1] == 0x76U) || (hdr[0] == 'K' && hdr[1] == '*')) && (version == 520U || version == 521U || version == 602U) &&
+    /* Both signatures occur in 5.20 and 6.02. The 5.21 form uses K*. */
+    bool plain_magic = hdr[0] == 'K' && hdr[1] == '*';
+    bool ee76_magic = hdr[0] == 0xeeU && hdr[1] == 0x76U;
+    extended_late = span >= 36 && (plain_magic || ee76_magic) &&
+                    (version == 520U || version == 602U || (plain_magic && version == 521U)) &&
                     (xx_data_get_u16(hdr + 4, 2, 0, false) & 0x8000U) != 0U && xx_data_get_u32(hdr + 6, 4, 0, false) == 0x00010000U;
     extended_300 = span >= 34 && hdr[0] == 'K' && hdr[1] == '*' && version == 300U && (xx_data_get_u16(hdr + 4, 2, 0, false) & 0x8000U) != 0U &&
                    (xx_data_get_u32(hdr + 6, 4, 0, false) == 0x00010000U || xx_data_get_u32(hdr + 6, 4, 0, false) == 0U) && xx_data_get_u16(hdr + 24, 2, 0, false) == 0U;
     named_210 = span >= 30 && hdr[0] == 'K' && hdr[1] == '*' && version == 210U && (hdr[5] & 2U) != 0U && xx_data_get_u16(hdr + 16, 2, 0, false) == 0U &&
                 xx_data_get_u16(hdr + 18, 2, 0, false) == 1U && xx_data_get_u32(hdr + 20, 4, 0, false) == 0U && xx_data_get_u16(hdr + 24, 2, 0, false) == 0U;
-    if (!extended_ee76 && !extended_300 && !named_210 && (hdr[0] != 'K' || hdr[1] != '*' || !xx_rtpatch_version_supported(version))) {
+    if (!extended_late && !extended_300 && !named_210 && (!plain_magic || !xx_rtpatch_version_supported(version))) {
         return NULL;
     }
     /* Two bytes of magic and a version word from a set of eight are thin on
@@ -1082,7 +1084,7 @@ static xx_rtpatch_stream *xx_rtpatch_parse(Abstractformat *self, xx_pd_struct *p
         goto fail;
     }
     if (pd && xx_pd_is_stopped(pd)) goto fail;
-    if (extended_ee76 && xx_data_get_u16(data + span - 2, 2, 0, false) != 0x1000U) goto fail;
+    if (extended_late && xx_data_get_u16(data + span - 2, 2, 0, false) != 0x1000U) goto fail;
 
     stream = (xx_rtpatch_stream *)xx_mem_alloc(sizeof(*stream));
     if (!stream) goto fail;
@@ -1594,36 +1596,6 @@ static bool xx_rtpatch_set_record(xx_archive_record *record, const xx_rtpatch_me
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, member->is_folder) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false);
 }
 
-static bool xx_rtpatch_copy_options(xx_list_s *target, const xx_list_s *options)
-{
-    size_t index;
-
-    if (!target || !options) return options == NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *source = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        xx_meta copied;
-        if (!source) continue;
-        xx_meta_init(&copied, source->meta_id);
-        if (!xx_var_copy(&copied.var, &source->var) || !xx_list_append(target, &copied)) {
-            xx_meta_cleanup(&copied);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_rtpatch_get_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == meta_id) return &meta->var;
-    }
-    return NULL;
-}
-
 xx_archive_record_state *xx_rtpatch_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
     xx_rtpatch_stream *stream;
@@ -1641,7 +1613,7 @@ xx_archive_record_state *xx_rtpatch_create_archive_records_reading(Abstractforma
     state->internal_state = stream;
     state->free_internal = xx_rtpatch_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!xx_rtpatch_copy_options(&state->options, options) || (stream->count != 0U && !xx_rtpatch_set_record(&state->current_record, &stream->items[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_rtpatch_set_record(&state->current_record, &stream->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1696,7 +1668,7 @@ bool xx_rtpatch_unpack_current_archive_record(Abstractformat *self, xx_archive_r
     member = &stream->items[stream->index];
     if (!xx_rtpatch_path_safe(member->name)) return false;
 
-    path_option = xx_rtpatch_get_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         /* No destination: decode and discard, which verifies the member
          * without writing anything. */

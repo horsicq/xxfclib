@@ -18,6 +18,7 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/sfx_clickteam_multimedia_fusion/xx_sfx_clickteam_multimedia_fusion.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -984,23 +985,6 @@ static bool mmf_unpack_entry(Abstractformat *format, const mmf_stream *stream, c
 /* ---------------------------------------------------------------------- */
 /* Options and records                                                     */
 
-static bool mmf_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 /* XX_META_ID_OPT_MAX_MEMBER_SIZE, when set to a non-negative integer. */
 static uint64_t mmf_max_member(const Abstractformat *format, const xx_list_s *options)
 {
@@ -1164,7 +1148,7 @@ xx_archive_record_state *xx_sfx_clickteam_multimedia_fusion_create_archive_recor
     state->internal_state = stream;
     state->free_internal = mmf_stream_free;
     state->total_records = (int64_t)stream->table.count;
-    if (!mmf_copy_options(&state->options, options) || !mmf_set_record(&state->current_record, &stream->table.entries[0])) {
+    if (!xx_format_append_options(&state->options, options) || !mmf_set_record(&state->current_record, &stream->table.entries[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }

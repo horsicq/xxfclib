@@ -10,8 +10,8 @@
  * part of the public API.
  *
  * A per-format file describes its format -- which file types it answers to,
- * which bytes to scan for, and how to open its reader -- and forwards the four
- * xx_format_extractor callbacks here. The engine does the rest:
+ * which bytes to scan for, and how to open its reader -- and uses that
+ * descriptor to start a search. The engine then owns the search state:
  *
  *   1. Scan the device for any anchor. A match at device offset p for an
  *      anchor that sits `offset` bytes into the format is a candidate format
@@ -92,6 +92,24 @@ xx_format_search_state *xx_format_search_create(const xx_format_search_desc *des
 const xx_format_search_info *xx_format_search_current(xx_format_search_state *state);
 bool xx_format_search_find_next(xx_format_search_state *state, xx_pd_struct *pd);
 void xx_format_search_free(xx_format_search_state *state);
+
+/* Only the constructor needs the format's descriptor. The remaining
+ * callbacks operate on the search state and are shared by all formats. */
+const xx_format_search_info *xx_format_extractor_current(xx_format_extractor *self, xx_format_search_state *state);
+bool xx_format_extractor_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd);
+void xx_format_extractor_free_search(xx_format_extractor *self, xx_format_search_state *state);
+
+#define XX_FORMAT_SEARCH_CALLBACKS(create_search)               \
+    {                                                           \
+        .create_format_search = (create_search),                \
+        .get_current_format_info = xx_format_extractor_current, \
+        .format_search_find_next = xx_format_extractor_next,    \
+        .free_format_search = xx_format_extractor_free_search   \
+    }
+
+const xx_format_search_info *xx_abstract_search_current(Abstractextractor *self, xx_format_search_state *state);
+bool xx_abstract_search_next(Abstractextractor *self, xx_format_search_state *state, xx_pd_struct *pd);
+void xx_abstract_search_free(Abstractextractor *self, xx_format_search_state *state);
 
 #ifdef __cplusplus
 }

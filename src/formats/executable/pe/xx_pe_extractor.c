@@ -52,25 +52,7 @@ static xx_format_search_state *xx_pe_create_format_search(xx_format_extractor *s
     return xx_format_search_create(&k_desc, device, options, pd);
 }
 
-static const xx_format_search_info *xx_pe_get_current_format_info(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-
-static bool xx_pe_format_search_find_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-
-static void xx_pe_free_format_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-
-xx_format_extractor xx_pe_extractor = {xx_pe_create_format_search, xx_pe_get_current_format_info, xx_pe_format_search_find_next, xx_pe_free_format_search};
+xx_format_extractor xx_pe_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_pe_create_format_search);
 
 static xx_format_search_state *xx_pe_abstract_create_format_search(Abstractextractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
 {
@@ -78,39 +60,9 @@ static xx_format_search_state *xx_pe_abstract_create_format_search(Abstractextra
     return xx_format_search_create(&k_desc, device, options, pd);
 }
 
-static const xx_format_search_info *xx_pe_abstract_get_current_format_info(Abstractextractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-
-static bool xx_pe_abstract_format_search_find_next(Abstractextractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-
-static void xx_pe_abstract_free_format_search(Abstractextractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-
 static char *xx_pe_abstract_get_version(xx_io_device *device, int64_t base_address, bool is_mapped)
 {
     return xx_format_search_get_version(&k_desc, device, base_address, is_mapped);
-}
-
-/* Reader factory (xx_format_create_reader): the same reader the format search
- * opens, so PE / PE64 have a generic reader like the generated extractors. */
-static Abstractformat *xx_pe_abstract_create_reader(xx_io_device *device)
-{
-    return xx_pe_search_open(device);
-}
-
-static void xx_pe_abstract_free_reader(Abstractformat *format)
-{
-    xx_pe_search_close(format);
 }
 
 static Abstractextractor xx_pe_abstract_extractor = {.file_type = xx_pe_file_type,
@@ -118,11 +70,11 @@ static Abstractextractor xx_pe_abstract_extractor = {.file_type = xx_pe_file_typ
                                                      .size = xx_pe_size,
                                                      .get_version = xx_pe_abstract_get_version,
                                                      .create_format_search = xx_pe_abstract_create_format_search,
-                                                     .get_current_format_info = xx_pe_abstract_get_current_format_info,
-                                                     .format_search_find_next = xx_pe_abstract_format_search_find_next,
-                                                     .free_format_search = xx_pe_abstract_free_format_search,
-                                                     .create_reader = xx_pe_abstract_create_reader,
-                                                     .free_reader = xx_pe_abstract_free_reader};
+                                                     .get_current_format_info = xx_abstract_search_current,
+                                                     .format_search_find_next = xx_abstract_search_next,
+                                                     .free_format_search = xx_abstract_search_free,
+                                                     .create_reader = xx_pe_search_open,
+                                                     .free_reader = xx_pe_search_close};
 
 Abstractextractor *xx_pe_get_abstract_extractor(void)
 {

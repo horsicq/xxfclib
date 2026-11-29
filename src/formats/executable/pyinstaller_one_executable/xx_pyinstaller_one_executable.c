@@ -19,6 +19,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/executable/pyinstaller_one_executable/xx_pyinstaller_one_executable.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/adler32/xx_adler32.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
@@ -1070,34 +1071,6 @@ static bool pyi_set_record(xx_archive_record *record, const pyi_member *member)
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, false);
 }
 
-static bool pyi_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *pyi_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 xx_archive_record_state *xx_pyinstaller_one_executable_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
     pyi_layout layout;
@@ -1113,7 +1086,7 @@ xx_archive_record_state *xx_pyinstaller_one_executable_create_archive_records_re
     state->internal_state = stream;
     state->free_internal = pyi_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!pyi_copy_options(&state->options, options) || (stream->count != 0U && !pyi_set_record(&state->current_record, &stream->items[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !pyi_set_record(&state->current_record, &stream->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1158,7 +1131,7 @@ bool xx_pyinstaller_one_executable_unpack_current_archive_record(Abstractformat 
     stream = (pyi_stream *)state->internal_state;
     if (!stream || stream->index >= stream->count) return false;
     member = &stream->items[stream->index];
-    path_option = pyi_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return pyi_decode(self, member, NULL, pd);
     if (member->unsafe || !member->name) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {

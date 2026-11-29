@@ -12,6 +12,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/camputers_lynx_ldf/xx_camputers_lynx_ldf.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -109,34 +110,6 @@ static int64_t ldf_track_offset(const ldf_stream *stream, uint32_t index)
 static void ldf_stream_free(void *opaque)
 {
     if (opaque) xx_mem_free(opaque);
-}
-
-static bool ldf_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *ldf_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
 }
 
 static bool ldf_set_record(xx_archive_record *record, const ldf_stream *stream)
@@ -277,7 +250,7 @@ xx_archive_record_state *xx_camputers_lynx_ldf_create_archive_records_reading(Ab
     state->internal_state = stream;
     state->free_internal = ldf_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!ldf_copy_options(&state->options, options) || !ldf_set_record(&state->current_record, stream)) {
+    if (!xx_format_append_options(&state->options, options) || !ldf_set_record(&state->current_record, stream)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -325,7 +298,7 @@ bool xx_camputers_lynx_ldf_unpack_current_archive_record(Abstractformat *format,
     if (!ldf_make_name(stream->index / stream->heads, stream->index % stream->heads, name, sizeof(name))) return false;
     track = (uint8_t *)xx_mem_alloc((size_t)LDF_TRACK_SIZE);
     if (!track || !ldf_read_at(format->device, ldf_track_offset(stream, stream->index), track, (size_t)LDF_TRACK_SIZE)) goto done;
-    path_option = ldf_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = true;
         goto done;

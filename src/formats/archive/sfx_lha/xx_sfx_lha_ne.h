@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT */
 #ifndef XX_SFX_LHA_NE_PRIVATE_H
 #define XX_SFX_LHA_NE_PRIVATE_H
+#include "../../common/xx_format_options.h"
 #include "xxfclib/strings/xx_string.h"
 #include "../../executable/pe/xx_pe_resources_internal.h"
 #define SL_NE_MAX_RESOURCES 4096U
@@ -334,22 +335,12 @@ static xx_archive_record_state *sl_ne_create(Abstractformat *f, const xx_list_s 
 {
     sl_ne_context *c = (sl_ne_context *)f->priv;
     sl_ne_records *s;
-    size_t i;
     if (!c || sfx_lha_stop(pd)) return NULL;
     s = (sl_ne_records *)xx_mem_calloc(1, sizeof(*s));
     if (!s) return NULL;
     xx_archive_record_state_init(&s->base, f);
     s->base.total_records = (int64_t)c->records;
-    for (i = 0; options && i < options->count; i++) {
-        const xx_meta *m = (const xx_meta *)xx_list_at(options, i);
-        xx_meta copy;
-        if (!m) continue;
-        xx_meta_init(&copy, m->meta_id);
-        if (!xx_var_copy(&copy.var, &m->var) || !xx_list_append(&s->base.options, &copy)) {
-            xx_meta_cleanup(&copy);
-            goto fail;
-        }
-    }
+    if (!xx_format_append_options(&s->base.options, options)) goto fail;
     s->base.has_record = sl_ne_activate(f, s, pd);
     if (s->base.has_record) return &s->base;
 fail:

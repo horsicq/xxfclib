@@ -4,6 +4,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/dahuazip/xx_dahuazip.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/formats/archive/zip/xx_zip.h"
 
 #include "xxfclib/data/xx_data.h"
@@ -446,23 +447,6 @@ static void xx_dahuazip_archive_stream_free(void *pointer)
     xx_mem_free(stream);
 }
 
-static bool xx_dahuazip_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 /* Publishes one of xx_zip's records with its offsets moved from view
  * coordinates to device coordinates. */
 static bool xx_dahuazip_copy_record(xx_archive_record *destination, const xx_archive_record *source, int64_t base)
@@ -687,7 +671,7 @@ xx_archive_record_state *xx_dahuazip_create_archive_records_reading(Abstractform
     stream->base = self->base_address;
     state->internal_state = stream;
     state->free_internal = xx_dahuazip_archive_stream_free;
-    if (!xx_dahuazip_copy_options(&state->options, options) ||
+    if (!xx_format_append_options(&state->options, options) ||
         !xx_dahuazip_session_open(self, (const xx_dahuazip_private *)dahuazip->internal, &state->options, &stream->session, pd)) {
         xx_archive_record_state_free(state);
         return NULL;

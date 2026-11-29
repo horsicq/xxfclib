@@ -73,6 +73,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/archive/wim/xx_wim.h"
+#include "../../common/xx_format_options.h"
 #include "xx_wim_codec.h"
 
 #include "xxfclib/algo/sha/xx_sha.h"
@@ -1950,17 +1951,6 @@ static bool wim_open(Abstractformat *format, bool full, xx_pd_struct *pd, wim_mo
 /* ---------------------------------------------------------------------- */
 /* Extraction                                                              */
 
-static const xx_var *wim_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool wim_option_u64(Abstractformat *format, const xx_list_s *options, uint32_t id, uint64_t *value)
 {
     const xx_var *limit = xx_format_resolve_extra_parameter(format, options, id);
@@ -2191,23 +2181,6 @@ static bool wim_set_record(wim_model *m, xx_archive_record *record, const wim_me
     return ok;
 }
 
-static bool wim_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 /* ---------------------------------------------------------------------- */
 /* Public API                                                              */
 
@@ -2321,7 +2294,7 @@ xx_archive_record_state *xx_wim_create_archive_records_reading(Abstractformat *f
     state->internal_state = m;
     state->free_internal = wim_model_free;
     state->total_records = m->member_count;
-    if (!wim_copy_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -2393,7 +2366,7 @@ bool xx_wim_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
             return false;
         }
     }
-    path_option = wim_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         if (link_text) {
             xx_mem_free(link_text);

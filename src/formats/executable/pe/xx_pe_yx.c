@@ -9,21 +9,29 @@
 #include "xxfclib/algo/md5/xx_md5.h"
 #include "xxfclib/strings/xx_string_casefold.h"
 
+#include "xx_pe_utf8_internal.h"
 #include "xx_pe_yx_internal.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+static uint32_t xx_pe_yx_aligned_raw_offset(uint32_t raw_offset, uint64_t file_alignment, uint64_t section_alignment)
+{
+    uint32_t alignment = file_alignment < 0x200 ? (uint32_t)file_alignment : 0x200;
+    if (alignment) raw_offset -= raw_offset % alignment;
+    if (section_alignment >= 0x1000) raw_offset -= raw_offset % 0x200;
+    return raw_offset;
+}
+
 bool xx_pe_yx_rva_to_offset(const uint8_t *data, size_t size, uint64_t rva, uint64_t *value)
 {
-    size_t pe_offset, sections_offset, count;
+    size_t sections_offset, count;
     uint32_t lowest_rva = UINT32_MAX;
     uint32_t section_rva = 0, section_offset = 0, section_raw_size = 0;
     uint64_t file_alignment, section_alignment;
     if (!value || rva > UINT32_MAX || !xx_pe_yx_is_pe(data, size)) return false;
-    pe_offset = (size_t)xx_pe_yx_read(data, 60, 4);
-    count = xx_pe_yx_sections(data, size, pe_offset, &sections_offset);
+    count = xx_pe_yx_sections(data, size, &sections_offset);
     if (!count) return false;
     for (size_t i = 0; i < count; ++i) {
         size_t offset = sections_offset + i * 40;
@@ -34,7 +42,7 @@ bool xx_pe_yx_rva_to_offset(const uint8_t *data, size_t size, uint64_t rva, uint
         *value = rva;
         return true;
     }
-    if (!xx_pe_yx_optional_field32(data, size, 36, 36, &file_alignment) || !xx_pe_yx_optional_field32(data, size, 32, 32, &section_alignment)) return false;
+    if (!xx_pe_yx_optional_field32(data, size, 36, &file_alignment) || !xx_pe_yx_optional_field32(data, size, 32, &section_alignment)) return false;
     for (size_t i = 0; i < count; ++i) {
         size_t offset = sections_offset + i * 40;
         uint32_t virtual_size = (uint32_t)xx_pe_yx_read(data, offset + 8, 4);
@@ -44,12 +52,9 @@ bool xx_pe_yx_rva_to_offset(const uint8_t *data, size_t size, uint64_t rva, uint
         uint32_t length = virtual_size > raw_size ? virtual_size : raw_size;
         uint32_t end = UINT32_MAX - virtual_address < length ? UINT32_MAX : virtual_address + length;
         if (section_rva <= virtual_address && rva >= virtual_address && rva < end) {
-            uint32_t alignment = file_alignment < 0x200 ? (uint32_t)file_alignment : 0x200;
             section_rva = virtual_address;
-            section_offset = raw_offset;
+            section_offset = xx_pe_yx_aligned_raw_offset(raw_offset, file_alignment, section_alignment);
             section_raw_size = raw_size;
-            if (alignment) section_offset -= section_offset % alignment;
-            if (section_alignment >= 0x1000) section_offset -= section_offset % 0x200;
         }
     }
     if (rva - section_rva >= section_raw_size) return false;
@@ -59,25 +64,22 @@ bool xx_pe_yx_rva_to_offset(const uint8_t *data, size_t size, uint64_t rva, uint
 
 bool xx_pe_yx_offset_to_rva(const uint8_t *data, size_t size, uint64_t offset, uint64_t *value)
 {
-    size_t pe_offset, sections_offset, count;
+    size_t sections_offset, count;
     uint64_t lowest_offset = UINT64_MAX;
     uint32_t section_rva = 0, section_offset = 0, section_raw_size = 0;
     uint64_t file_alignment, section_alignment;
-    if (!value || offset > UINT32_MAX || !xx_pe_yx_is_pe(data, size) || !xx_pe_yx_optional_field32(data, size, 36, 36, &file_alignment) ||
-        !xx_pe_yx_optional_field32(data, size, 32, 32, &section_alignment))
+    if (!value || offset > UINT32_MAX || !xx_pe_yx_optional_field32(data, size, 36, &file_alignment) ||
+        !xx_pe_yx_optional_field32(data, size, 32, &section_alignment))
         return false;
-    pe_offset = (size_t)xx_pe_yx_read(data, 60, 4);
-    count = xx_pe_yx_sections(data, size, pe_offset, &sections_offset);
+    count = xx_pe_yx_sections(data, size, &sections_offset);
     for (size_t i = 0; i < count; ++i) {
         size_t section = sections_offset + i * 40;
         uint32_t raw_offset = (uint32_t)xx_pe_yx_read(data, section + 20, 4);
         uint32_t raw_size = (uint32_t)xx_pe_yx_read(data, section + 16, 4);
-        uint32_t alignment = file_alignment < 0x200 ? (uint32_t)file_alignment : 0x200;
         uint32_t end;
         /* Sections with no file data do not participate in this mapping. */
         if (!raw_offset) continue;
-        if (alignment) raw_offset -= raw_offset % alignment;
-        if (section_alignment >= 0x1000) raw_offset -= raw_offset % 0x200;
+        raw_offset = xx_pe_yx_aligned_raw_offset(raw_offset, file_alignment, section_alignment);
         if (raw_offset < lowest_offset) lowest_offset = raw_offset;
         end = UINT32_MAX - raw_offset < raw_size ? UINT32_MAX : raw_offset + raw_size;
         if (section_offset <= raw_offset && offset >= raw_offset && offset < end) {
@@ -100,7 +102,7 @@ bool xx_pe_yx_calculate_checksum(const uint8_t *data, size_t size, uint64_t *val
     uint32_t sum = 0, header_checksum;
     bool carry = false;
     uint64_t checksum;
-    if (!value || !xx_pe_yx_optional_field32(data, size, 64, 64, &checksum)) return false;
+    if (!value || !xx_pe_yx_optional_field32(data, size, 64, &checksum)) return false;
     header_checksum = (uint32_t)checksum;
     /* In YARA-X 1.21.0, the checksum iterator consumes 32-bit words and
      * then a final 16-bit word. Its single-byte fallback is a decimal parser:
@@ -324,24 +326,18 @@ const char *xx_pe_yx_lookup_ordinal_name(const uint8_t *dll, size_t dll_length, 
 static void xx_pe_yx_walk_import_directory(const uint8_t *data, size_t size, bool delayed, xx_pe_yx_import_stats *stats, xx_pe_yx_import_visitor visitor,
                                            xx_pe_yx_import_descriptor_visitor descriptor_visitor, void *opaque)
 {
-    size_t pe_offset, optional_offset, directory_offset, start, end;
-    uint16_t magic;
+    xx_pe_yx_directory_location directory;
+    size_t start, end;
     uint32_t address, directory_size;
     uint64_t image_base;
     unsigned width;
     uint64_t parsed_functions = 0;
 
-    pe_offset = (size_t)xx_pe_yx_read(data, 60, 4);
-    optional_offset = pe_offset + 24;
-    if (size - optional_offset < 2) return;
-    magic = (uint16_t)xx_pe_yx_read(data, optional_offset, 2);
-    width = magic == 0x20b ? 8u : 4u;
-    if (size - optional_offset < (width == 8 ? 112u : 96u)) return;
-    image_base = xx_pe_yx_read(data, optional_offset + (width == 8 ? 24u : 28u), width);
-    directory_offset = optional_offset + (width == 8 ? 112u : 96u) + (delayed ? 13u : 1u) * 8u;
-    if (directory_offset > size || size - directory_offset < 8) return;
-    address = (uint32_t)xx_pe_yx_read(data, directory_offset, 4);
-    directory_size = (uint32_t)xx_pe_yx_read(data, directory_offset + 4, 4);
+    if (!xx_pe_yx_locate_directory(data, size, delayed ? XX_PE_YX_DIR_DELAY_IMPORT : XX_PE_YX_DIR_IMPORT, &directory)) return;
+    width = directory.is_64bit ? 8u : 4u;
+    image_base = xx_pe_yx_read(data, directory.optional_offset + (directory.is_64bit ? 24u : 28u), width);
+    address = (uint32_t)xx_pe_yx_read(data, directory.entry_offset, 4);
+    directory_size = (uint32_t)xx_pe_yx_read(data, directory.entry_offset + 4, 4);
     if (!address || !xx_pe_yx_offset_for_rva(data, size, address, &start)) return;
     end = size;
     if (delayed) {
@@ -457,21 +453,16 @@ typedef struct {
 
 static bool xx_pe_yx_export_directory_read(const uint8_t *data, size_t size, xx_pe_yx_export_directory *result)
 {
-    size_t pe_offset, optional_offset, directory_offset, export_offset;
+    xx_pe_yx_directory_location directory;
+    size_t export_offset;
     size_t export_end, array_offset;
-    uint16_t magic;
     uint32_t export_rva, export_size, function_rva, names_rva, ordinals_rva;
     uint32_t declared_functions, declared_names;
     memset(result, 0, sizeof(*result));
     if (!xx_pe_yx_is_pe(data, size)) return false;
-    pe_offset = (size_t)xx_pe_yx_read(data, 60, 4);
-    optional_offset = pe_offset + 24;
-    if (size - optional_offset < 2) return false;
-    magic = (uint16_t)xx_pe_yx_read(data, optional_offset, 2);
-    directory_offset = optional_offset + (magic == 0x20b ? 112u : 96u);
-    if (directory_offset > size || size - directory_offset < 8) return false;
-    export_rva = (uint32_t)xx_pe_yx_read(data, directory_offset, 4);
-    export_size = (uint32_t)xx_pe_yx_read(data, directory_offset + 4, 4);
+    if (!xx_pe_yx_locate_directory(data, size, XX_PE_YX_DIR_EXPORT, &directory)) return false;
+    export_rva = (uint32_t)xx_pe_yx_read(data, directory.entry_offset, 4);
+    export_size = (uint32_t)xx_pe_yx_read(data, directory.entry_offset + 4, 4);
     if (!export_rva || !xx_pe_yx_offset_for_rva(data, size, export_rva, &export_offset)) return false;
     export_end = UINT32_MAX - export_offset < export_size ? UINT32_MAX : (size_t)export_offset + export_size;
     if (export_end > size) export_end = size;
@@ -762,21 +753,15 @@ static xx_pe_yx_resource_id xx_pe_yx_resource_parse_id(const uint8_t *data, size
 bool xx_pe_yx_visit_resources(const uint8_t *data, size_t size, xx_pe_yx_resource_directory *result, xx_pe_yx_resource_visitor visitor, void *opaque,
                               bool (*poll)(void *poll_opaque), void *poll_opaque)
 {
-    size_t pe_offset, optional_offset, directory_offset, section_offset;
+    xx_pe_yx_directory_location resource_directory;
+    size_t section_offset;
     size_t section_size, used = 0, head = 0, capacity = 16;
-    uint16_t magic;
     uint32_t resource_rva;
     xx_pe_yx_resource_node *queue;
     if (!result || !xx_pe_yx_is_pe(data, size)) return false;
     memset(result, 0, sizeof(*result));
-    pe_offset = (size_t)xx_pe_yx_read(data, 60, 4);
-    optional_offset = pe_offset + 24;
-    if (size - optional_offset < 2) return true;
-    magic = (uint16_t)xx_pe_yx_read(data, optional_offset, 2);
-    directory_offset = optional_offset + (magic == 0x20b ? 112u : 96u);
-    if (directory_offset > size || size - directory_offset < 3u * 8u) return true;
-    directory_offset += 2u * 8u;
-    resource_rva = (uint32_t)xx_pe_yx_read(data, directory_offset, 4);
+    if (!xx_pe_yx_locate_directory(data, size, XX_PE_YX_DIR_RESOURCE, &resource_directory)) return true;
+    resource_rva = (uint32_t)xx_pe_yx_read(data, resource_directory.entry_offset, 4);
     if (!xx_pe_yx_offset_for_rva(data, size, resource_rva, &section_offset)) return true;
     section_size = size - section_offset;
     queue = (xx_pe_yx_resource_node *)malloc(capacity * sizeof(*queue));
@@ -939,20 +924,7 @@ static char *xx_pe_yx_utf16_to_utf8(const uint8_t *data, size_t start, size_t en
                 ++i;
             } else ch = 0xfffdu;
         } else if (ch >= 0xd800 && ch <= 0xdfff) ch = 0xfffdu;
-        if (ch < 0x80) text[used++] = (char)ch;
-        else if (ch < 0x800) {
-            text[used++] = (char)(0xc0u | (ch >> 6));
-            text[used++] = (char)(0x80u | (ch & 0x3fu));
-        } else if (ch < 0x10000) {
-            text[used++] = (char)(0xe0u | (ch >> 12));
-            text[used++] = (char)(0x80u | ((ch >> 6) & 0x3fu));
-            text[used++] = (char)(0x80u | (ch & 0x3fu));
-        } else {
-            text[used++] = (char)(0xf0u | (ch >> 18));
-            text[used++] = (char)(0x80u | ((ch >> 12) & 0x3fu));
-            text[used++] = (char)(0x80u | ((ch >> 6) & 0x3fu));
-            text[used++] = (char)(0x80u | (ch & 0x3fu));
-        }
+        used += xx_pe_write_utf8(text + used, ch);
     }
     text[used] = 0;
     *length = used;

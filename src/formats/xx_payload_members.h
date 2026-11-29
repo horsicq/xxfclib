@@ -4,6 +4,7 @@
  */
 #ifndef XX_PAYLOAD_MEMBERS_H
 #define XX_PAYLOAD_MEMBERS_H
+#include "common/xx_format_options.h"
 #include "xxfclib/formats/xx_format.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -239,26 +240,12 @@ static xx_archive_record_state *pm_create_records(Abstractformat *f, const xx_li
 {
     pm_stream *s;
     xx_archive_record_state *st;
-    size_t i;
     pm_option_scope scope;
     if (!f || (pd && xx_pd_is_stopped(pd))) return NULL;
     st = (xx_archive_record_state *)xx_mem_alloc(sizeof(*st));
     if (!st) return NULL;
     xx_archive_record_state_init(st, f);
-    for (i = 0; opts && i < opts->count; ++i) {
-        const xx_meta *m = (const xx_meta *)xx_list_at(opts, i);
-        xx_meta copy;
-        if (!m) {
-            continue;
-        }
-        xx_meta_init(&copy, m->meta_id);
-        if (!xx_var_copy(&copy.var, &m->var) || !xx_list_append(&st->options, &copy)) {
-            xx_meta_cleanup(&copy);
-            xx_archive_record_state_free(st);
-            return NULL;
-        }
-    }
-    if (!pm_options_begin(f, &st->options, &scope)) {
+    if (!xx_format_append_options(&st->options, opts) || !pm_options_begin(f, &st->options, &scope)) {
         xx_archive_record_state_free(st);
         return NULL;
     }

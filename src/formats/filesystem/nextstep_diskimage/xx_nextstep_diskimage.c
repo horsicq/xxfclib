@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "xxfclib/formats/filesystem/nextstep_diskimage/xx_nextstep_diskimage.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/formats/filesystem/sufs/xx_sufs.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -117,22 +118,6 @@ static xx_sufs *ns_find_ufs(Abstractformat *f, const ns_layout *layout, int64_t 
     return result;
 }
 
-static bool ns_copy_options(xx_list_s *dest, const xx_list_s *source)
-{
-    size_t i;
-    if (!source) return true;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(dest, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
 static bool ns_prefix_record(xx_archive_record_state *state)
 {
     const char *name = xx_archive_record_get_original_name(&state->current_record);
@@ -306,7 +291,7 @@ xx_archive_record_state *xx_nextstep_diskimage_create_archive_records_reading(Ab
     state->internal_state = layout;
     state->free_internal = xx_mem_free;
     state->total_records = 1;
-    if (!ns_copy_options(&state->options, options) || !ns_set_raw_record(&state->current_record, layout)) {
+    if (!xx_format_append_options(&state->options, options) || !ns_set_raw_record(&state->current_record, layout)) {
         xx_archive_record_state_free(state);
         return NULL;
     }

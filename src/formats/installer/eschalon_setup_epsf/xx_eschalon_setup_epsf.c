@@ -42,6 +42,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/formats/installer/eschalon_setup_epsf/xx_eschalon_setup_epsf.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/arcv4/xx_arcv4.h"
 #include "xxfclib/algo/crc/xx_crc.h"
@@ -780,34 +781,6 @@ done:
 /* Extraction                                                             */
 /* ---------------------------------------------------------------------- */
 
-static bool epsf_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *epsf_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == id) return &item->var;
-    }
-    return NULL;
-}
-
 static bool epsf_set_record(xx_archive_record *record, const epsf_member *member)
 {
     bool ok;
@@ -941,7 +914,7 @@ static bool epsf_copy_stored(Abstractformat *format, const epsf_member *member, 
  * buffer; stored ones are streamed and need none. */
 static uint64_t epsf_member_limit(const xx_list_s *options)
 {
-    const xx_var *limit = epsf_option(options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
+    const xx_var *limit = xx_format_find_option(options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     return limit ? xx_var_get_u64(limit) : UINT64_MAX;
 }
 
@@ -1094,7 +1067,7 @@ xx_archive_record_state *xx_eschalon_setup_epsf_create_archive_records_reading(A
     state->internal_state = stream;
     state->free_internal = epsf_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!epsf_copy_options(&state->options, options) || !epsf_set_record(&state->current_record, &stream->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !epsf_set_record(&state->current_record, &stream->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1149,7 +1122,7 @@ bool xx_eschalon_setup_epsf_unpack_current_archive_record(Abstractformat *format
     } else if (!epsf_decode_member(format, stream, member, limit, &plain, &plain_size, pd)) {
         return false;
     }
-    path_option = epsf_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = stored ? epsf_copy_stored(format, member, NULL) : true;
         goto done;

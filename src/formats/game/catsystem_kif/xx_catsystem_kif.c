@@ -8,6 +8,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/catsystem_kif/xx_catsystem_kif.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/io/xx_io.h"
@@ -506,15 +507,6 @@ bool xx_catsystem_kif_archive_record_move_to_next(Abstractformat *format, xx_arc
     state->has_record = ki_set_record(format, state);
     return state->has_record;
 }
-static const xx_var *ki_option(const xx_list_s *options, uint32_t id)
-{
-    size_t i;
-    for (i = 0U; options && i < options->count; ++i) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
 bool xx_catsystem_kif_unpack_current_archive_record_to_device(Abstractformat *format, xx_archive_record_state *state, xx_io_device *destination, xx_pd_struct *pd)
 {
     ki_layout *layout;
@@ -531,12 +523,12 @@ bool xx_catsystem_kif_unpack_current_archive_record_to_device(Abstractformat *fo
     member = &layout->members[layout->index];
     total = xx_io_total_size(format->device);
     if (member->offset < 0 || member->offset > total || (int64_t)member->size > total - member->offset) return false;
-    limit = ki_option(&state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
+    limit = xx_format_find_option(&state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     if (limit && member->size > xx_var_get_u64(limit)) return false;
     if (!capacity) capacity = XX_DEFAULT_FILE_BUFFER_SIZE;
     if (capacity > 1048576U) capacity = 1048576U;
     if (capacity > member->size) capacity = member->size;
-    limit = ki_option(&state->options, XX_META_ID_OPT_MEMORY_LIMIT);
+    limit = xx_format_find_option(&state->options, XX_META_ID_OPT_MEMORY_LIMIT);
     if (limit && xx_var_get_u64(limit) < capacity) capacity = (size_t)xx_var_get_u64(limit);
     if (layout->encrypted && member->size >= 8U) capacity &= ~(size_t)7U;
     cursor = xx_io_tell(format->device);
@@ -620,7 +612,7 @@ bool xx_catsystem_kif_unpack_current_archive_record(Abstractformat *format, xx_a
     if (!format || !state || state->format != format || !state->has_record || !(layout = (ki_layout *)state->internal_state) || layout->index >= layout->count ||
         ki_stopped(pd))
         return false;
-    path_option = ki_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return xx_catsystem_kif_unpack_current_archive_record_to_device(format, state, NULL, pd);
     if (!ki_safe_name(layout->members[layout->index].name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(path_option);
@@ -629,7 +621,7 @@ bool xx_catsystem_kif_unpack_current_archive_record(Abstractformat *format, xx_a
         base = owned_base;
     }
     if (!base) goto done;
-    overwrite_option = ki_option(&state->options, XX_META_ID_OPT_OVERWRITE);
+    overwrite_option = xx_format_find_option(&state->options, XX_META_ID_OPT_OVERWRITE);
     if (overwrite_option) overwrite = xx_var_get_bool(overwrite_option);
     path = !*base || base[xx_str_len(base) - 1U] == '/' || base[xx_str_len(base) - 1U] == '\\' ? xx_str_concat(base, layout->members[layout->index].name)
                                                                                                : xx_str_concat3(base, "/", layout->members[layout->index].name);

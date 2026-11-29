@@ -3,6 +3,7 @@
  */
 
 #include "xxfclib/formats/executable/pe/xx_pe.h"
+#include "xx_pe_mapping_internal.h"
 
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/io/xx_io.h"
@@ -58,15 +59,13 @@ static uint64_t pe_module_address(const xx_pe *pe)
 
 static bool pe_exception_rva_offset(const xx_pe *pe, const xx_memory_map *map, uint64_t rva, uint64_t size, int64_t *offset)
 {
-    uint64_t address;
     int64_t current;
     int64_t total;
-    if (!pe || !map || !pe->format.device || !size || rva > INT64_MAX || size > INT64_MAX) return false;
-    address = xx_memory_map_relative_address_to_address(map, (int64_t)rva);
-    if (address == XX_INVALID_ADDRESS || !xx_memory_map_is_physical_address_range(map, address, (int64_t)size)) return false;
-    current = xx_memory_map_relative_address_to_offset(map, (int64_t)rva);
+    if (!pe || !pe->format.device) return false;
+    current = xx_pe_relative_range_to_offset(map, rva, size);
+    if (current < 0) return false;
     total = xx_io_total_size(pe->format.device);
-    if (current < 0 || total < current || (uint64_t)(total - current) < size) return false;
+    if (total < current || (uint64_t)(total - current) < size) return false;
     if (offset) *offset = current;
     return true;
 }

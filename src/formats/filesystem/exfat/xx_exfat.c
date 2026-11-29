@@ -5,6 +5,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/exfat/xx_exfat.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
@@ -832,22 +833,6 @@ static bool exfat_set_record(xx_archive_record *record, const exfat_geo *geo, co
            xx_archive_record_set_meta_u64(record, XX_META_ID_ATTRIBUTES, member->attributes) &&
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, member->folder);
 }
-static bool exfat_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t i;
-    if (!source) return true;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at(source, i);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
 static void exfat_cursor_free(void *pointer)
 {
     exfat_cursor *cursor = (exfat_cursor *)pointer;
@@ -875,7 +860,7 @@ xx_archive_record_state *xx_exfat_create_archive_records_reading(Abstractformat 
     state->internal_state = cursor;
     state->free_internal = exfat_cursor_free;
     state->total_records = (int64_t)parsed->count;
-    if (!exfat_options(&state->options, options) || (parsed->count && !exfat_set_record(&state->current_record, &parsed->geo, &parsed->members[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (parsed->count && !exfat_set_record(&state->current_record, &parsed->geo, &parsed->members[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }

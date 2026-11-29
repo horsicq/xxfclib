@@ -21,6 +21,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/sfx_warpin_package/xx_sfx_warpin_package.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/bzip2/xx_bzip2.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -646,23 +647,6 @@ static bool wpi_load_name(Abstractformat *format, wpi_stream *stream, size_t ind
     return true;
 }
 
-static bool wpi_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool wpi_set_record(Abstractformat *format, xx_archive_record *record, wpi_stream *stream, size_t index)
 {
     uint64_t packed, unpacked, method;
@@ -823,7 +807,7 @@ xx_archive_record_state *xx_sfx_warpin_package_create_archive_records_reading(Ab
     state->internal_state = stream;
     state->free_internal = wpi_stream_free;
     state->total_records = (uint64_t)stream->count + (stream->layout.has_script ? 1U : 0U);
-    if (!wpi_copy_options(&state->options, options) || !wpi_set_record(format, &state->current_record, stream, stream->index)) {
+    if (!xx_format_append_options(&state->options, options) || !wpi_set_record(format, &state->current_record, stream, stream->index)) {
         xx_archive_record_state_free(state);
         return NULL;
     }

@@ -43,6 +43,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/filesystem/diskexpress/xx_diskexpress.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/lzh/xx_lzh.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -211,34 +212,6 @@ static bool dxp_parse(Abstractformat *format, dxp_stream **result)
 fail:
     dxp_stream_free(stream);
     return false;
-}
-
-static bool dxp_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *dxp_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
 }
 
 static bool dxp_set_record(xx_archive_record *record, const dxp_stream *stream)
@@ -413,7 +386,7 @@ xx_archive_record_state *xx_diskexpress_create_archive_records_reading(Abstractf
     state->internal_state = stream;
     state->free_internal = dxp_stream_free;
     state->total_records = 1;
-    if (!dxp_copy_options(&state->options, options) || !dxp_set_record(&state->current_record, stream)) {
+    if (!xx_format_append_options(&state->options, options) || !dxp_set_record(&state->current_record, stream)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -448,7 +421,7 @@ bool xx_diskexpress_unpack_current_archive_record(Abstractformat *format, xx_arc
     if (!format || !state || state->format != format || !state->has_record || !(stream = (dxp_stream *)state->internal_state) || (pd && xx_pd_is_stopped(pd)))
         return false;
     if (!dxp_decode_image(format, &stream->info, &plain, &plain_size)) goto done;
-    path_option = dxp_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = true;
         goto done;

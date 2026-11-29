@@ -13,6 +13,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/dart/xx_dart.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -381,34 +382,6 @@ done:
 /* ---------------------------------------------------------------------- */
 /* Records                                                                 */
 
-static bool dart_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *dart_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool dart_set_record(xx_archive_record *record, const dart_info *info, int64_t base, size_t index)
 {
     uint64_t size = index == 0U ? (uint64_t)info->disk_kib * 1024U : (uint64_t)info->disk_kib * 24U;
@@ -536,7 +509,7 @@ xx_archive_record_state *xx_dart_create_archive_records_reading(Abstractformat *
     state->internal_state = stream;
     state->free_internal = dart_stream_free;
     state->total_records = 2U;
-    if (!dart_copy_options(&state->options, options) || !dart_set_record(&state->current_record, &stream->info, format->base_address, 0U)) {
+    if (!xx_format_append_options(&state->options, options) || !dart_set_record(&state->current_record, &stream->info, format->base_address, 0U)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -583,7 +556,7 @@ bool xx_dart_unpack_current_archive_record(Abstractformat *format, xx_archive_re
         check.disk_kib != stream->info.disk_kib)
         return false;
     name = stream->index == 0U ? DART_NAME_IMAGE : DART_NAME_TAGS;
-    path_option = dart_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return dart_expand(format, &check, NULL, NULL, pd);
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);

@@ -3,7 +3,6 @@
  */
 #include "xx_pe_import_export_internal.h"
 
-#define PE_SYMBOL_LIMIT UINT32_C(1048576)
 #define PE_EXPORT_NAME_WINDOW 1024U
 
 typedef struct pe_export_stream {
@@ -26,11 +25,7 @@ typedef struct pe_export_stream {
 
 static void pe_export_clear(xx_export_state *state)
 {
-    xx_mem_free(state->current_record.name);
-    xx_mem_free(state->current_record.forwarder);
-    xx_mem_zero(&state->current_record, sizeof(state->current_record));
-    state->current_record.offset = -1;
-    state->current_record.address = XX_INVALID_ADDRESS;
+    xx_export_record_cleanup(&state->current_record);
     state->has_record = false;
 }
 
@@ -40,6 +35,11 @@ static void pe_export_free_internal(void *opaque)
     if (!stream) return;
     pe_symbol_input_cleanup(&stream->input);
     xx_mem_free(stream);
+}
+
+static bool pe_export_table_valid(const pe_symbol_input *input, uint32_t rva, uint32_t count, unsigned int entry_size)
+{
+    return !count || (rva && pe_symbol_offset(input, rva, (uint64_t)count * entry_size) >= 0);
 }
 
 static bool pe_export_initialize(pe_export_stream *stream, xx_pd_struct *pd)
@@ -53,20 +53,19 @@ static bool pe_export_initialize(pe_export_stream *stream, xx_pd_struct *pd)
     }
     if (!stream->directory_rva || stream->directory_size < sizeof(bytes) || (uint64_t)stream->directory_rva + stream->directory_size > UINT64_C(0x100000000) ||
         !pe_symbol_read(&stream->input, stream->directory_rva, bytes, sizeof(bytes), pd))
-        return pe_symbol_error(pd, "Invalid PE export directory");
-    stream->ordinal_base = pe_symbol_u32(bytes + 16U);
-    stream->function_count = pe_symbol_u32(bytes + 20U);
-    stream->name_count = pe_symbol_u32(bytes + 24U);
-    stream->address_table_rva = pe_symbol_u32(bytes + 28U);
-    stream->name_table_rva = pe_symbol_u32(bytes + 32U);
-    stream->ordinal_table_rva = pe_symbol_u32(bytes + 36U);
+        return pe_stream_fail(pd, "Invalid PE export directory");
+    stream->ordinal_base = xx_data_get_le32(bytes + 16U);
+    stream->function_count = xx_data_get_le32(bytes + 20U);
+    stream->name_count = xx_data_get_le32(bytes + 24U);
+    stream->address_table_rva = xx_data_get_le32(bytes + 28U);
+    stream->name_table_rva = xx_data_get_le32(bytes + 32U);
+    stream->ordinal_table_rva = xx_data_get_le32(bytes + 36U);
     if (stream->function_count > PE_SYMBOL_LIMIT || stream->name_count > PE_SYMBOL_LIMIT ||
-        (stream->function_count &&
-         (!stream->address_table_rva || pe_symbol_offset(&stream->input, stream->address_table_rva, (uint64_t)stream->function_count * 4U) < 0)) ||
-        (stream->name_count && (!stream->function_count || !stream->name_table_rva || !stream->ordinal_table_rva ||
-                                pe_symbol_offset(&stream->input, stream->name_table_rva, (uint64_t)stream->name_count * 4U) < 0 ||
-                                pe_symbol_offset(&stream->input, stream->ordinal_table_rva, (uint64_t)stream->name_count * 2U) < 0)))
-        return pe_symbol_error(pd, "Invalid PE export tables");
+        (stream->name_count && !stream->function_count) ||
+        !pe_export_table_valid(&stream->input, stream->address_table_rva, stream->function_count, 4U) ||
+        !pe_export_table_valid(&stream->input, stream->name_table_rva, stream->name_count, 4U) ||
+        !pe_export_table_valid(&stream->input, stream->ordinal_table_rva, stream->name_count, 2U))
+        return pe_stream_fail(pd, "Invalid PE export tables");
     if (!stream->function_count) stream->done = true;
     return true;
 }
@@ -87,8 +86,8 @@ static bool pe_export_names_for_window(pe_export_stream *stream, uint32_t slot, 
         if (amount > sizeof(bytes) / 2U) amount = sizeof(bytes) / 2U;
         if (!pe_symbol_read(&stream->input, (uint64_t)stream->ordinal_table_rva + (uint64_t)i * 2U, bytes, (size_t)amount * 2U, pd)) return false;
         for (j = 0U; j < amount; ++j) {
-            uint32_t ordinal = pe_symbol_u16(bytes + j * 2U);
-            if (ordinal >= stream->function_count) return pe_symbol_error(pd, "Invalid PE export name ordinal");
+            uint32_t ordinal = xx_data_get_le16(bytes + j * 2U);
+            if (ordinal >= stream->function_count) return pe_stream_fail(pd, "Invalid PE export name ordinal");
             if (ordinal >= window && ordinal - window < PE_EXPORT_NAME_WINDOW && stream->name_indices[ordinal - window] == UINT32_MAX)
                 stream->name_indices[ordinal - window] = i + j;
         }
@@ -112,16 +111,16 @@ bool xx_pe_export_move_to_next(Abstractformat *format, xx_export_state *state, x
         uint32_t rva;
         uint32_t name_index;
         if (!pe_symbol_read(&stream->input, (uint64_t)stream->address_table_rva + (uint64_t)slot * 4U, bytes, sizeof(bytes), pd)) goto failed;
-        rva = pe_symbol_u32(bytes);
+        rva = xx_data_get_le32(bytes);
         if (!rva) continue;
         if (!pe_export_names_for_window(stream, slot, pd)) goto failed;
         name_index = stream->name_indices[slot - stream->name_window_base];
         if (name_index != UINT32_MAX) {
             uint32_t name_rva;
             if (!pe_symbol_read(&stream->input, (uint64_t)stream->name_table_rva + (uint64_t)name_index * 4U, bytes, sizeof(bytes), pd)) goto failed;
-            name_rva = pe_symbol_u32(bytes);
+            name_rva = xx_data_get_le32(bytes);
             if (!name_rva) {
-                pe_symbol_error(pd, "Invalid PE export name RVA");
+                pe_stream_fail(pd, "Invalid PE export name RVA");
                 goto failed;
             }
             state->current_record.name = pe_symbol_string(&stream->input, name_rva, PE_SYMBOL_STRING_LIMIT, pd);
@@ -131,7 +130,7 @@ bool xx_pe_export_move_to_next(Abstractformat *format, xx_export_state *state, x
         state->current_record.offset = pe_symbol_offset(&stream->input, rva, 1U);
         state->current_record.address = xx_memory_map_relative_address_to_address(&stream->input.map, rva);
         if (!xx_memory_map_is_address_valid(&stream->input.map, state->current_record.address)) {
-            pe_symbol_error(pd, "Invalid PE export target RVA");
+            pe_stream_fail(pd, "Invalid PE export target RVA");
             goto failed;
         }
         if (rva >= stream->directory_rva && (uint64_t)rva < (uint64_t)stream->directory_rva + stream->directory_size) {
@@ -171,7 +170,7 @@ xx_export_state *xx_pe_create_exports_reading(Abstractformat *format, xx_pd_stru
     if (!state || !stream) {
         xx_mem_free(state);
         xx_mem_free(stream);
-        pe_symbol_error(pd, "Could not allocate a PE export stream");
+        pe_stream_fail(pd, "Could not allocate a PE export stream");
         return NULL;
     }
     xx_export_state_init(state, format);

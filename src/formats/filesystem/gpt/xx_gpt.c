@@ -5,6 +5,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/filesystem/gpt/xx_gpt.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/algo/crc/xx_crc.h"
@@ -615,34 +616,6 @@ fail:
 /* Archive record plumbing                                             */
 /* ------------------------------------------------------------------ */
 
-static bool xx_gpt_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_gpt_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 /* The payload is carried verbatim, so both sizes are the bytes present. The
  * comment holds the readable type and the attributes field is published as
  * is; the GUIDs and the label reach a caller through
@@ -827,7 +800,7 @@ xx_archive_record_state *xx_gpt_create_archive_records_reading(Abstractformat *s
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_gpt_copy_options(&state->options, options) || !xx_gpt_parse(self, &stream->parsed, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_gpt_parse(self, &stream->parsed, pd)) {
         xx_gpt_archive_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;
@@ -881,7 +854,7 @@ bool xx_gpt_unpack_current_archive_record(Abstractformat *self, xx_archive_recor
     record = &state->current_record;
     name = xx_archive_record_get_original_name(record);
     if (!xx_gpt_safe_name(name)) return false;
-    option = xx_gpt_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         int64_t total = xx_io_total_size(self->device);
         return record->data_offset >= 0 && record->compressed_size >= 0 && record->data_offset <= total && record->compressed_size <= total - record->data_offset;

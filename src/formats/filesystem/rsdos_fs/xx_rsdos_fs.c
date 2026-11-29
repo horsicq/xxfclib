@@ -16,6 +16,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/rsdos_fs/xx_rsdos_fs.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -496,34 +497,6 @@ static bool rsdos_safe_output_name(const char *name)
     return meaningful && !rsdos_is_device_stem(name, length);
 }
 
-static bool rsdos_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *rsdos_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool rsdos_set_record(const rsdos_stream *stream, xx_archive_record *record, const rsdos_member *member)
 {
     const rsdos_geometry *geometry = &stream->geometry;
@@ -664,7 +637,7 @@ xx_archive_record_state *xx_rsdos_fs_create_archive_records_reading(Abstractform
     state->internal_state = stream;
     state->free_internal = rsdos_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!rsdos_copy_options(&state->options, options) || !rsdos_set_record(stream, &state->current_record, &stream->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !rsdos_set_record(stream, &state->current_record, &stream->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -710,7 +683,7 @@ bool xx_rsdos_fs_unpack_current_archive_record(Abstractformat *self, xx_archive_
         return false;
     member = &stream->items[stream->index];
     if (!member->in_range) return false;
-    path_option = rsdos_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) /* No destination: read the granules through, which verifies them. */
         return rsdos_copy_member(self, stream, member, NULL, pd);
     if (!rsdos_safe_output_name(member->name)) return false;

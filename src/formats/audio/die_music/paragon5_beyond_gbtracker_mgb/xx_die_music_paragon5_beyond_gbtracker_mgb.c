@@ -50,33 +50,7 @@ static xx_format_search_state *xx_die_music_paragon5_beyond_gbtracker_mgb_create
     return xx_format_search_create(&xx_die_music_paragon5_beyond_gbtracker_mgb_search_desc, device, options, pd);
 }
 
-static const xx_format_search_info *xx_die_music_paragon5_beyond_gbtracker_mgb_current(
-    xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-
-static bool xx_die_music_paragon5_beyond_gbtracker_mgb_next(
-    xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-
-static void xx_die_music_paragon5_beyond_gbtracker_mgb_free_search(
-    xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-
-xx_format_extractor xx_die_music_paragon5_beyond_gbtracker_mgb_extractor = {
-    xx_die_music_paragon5_beyond_gbtracker_mgb_create_search,
-    xx_die_music_paragon5_beyond_gbtracker_mgb_current,
-    xx_die_music_paragon5_beyond_gbtracker_mgb_next,
-    xx_die_music_paragon5_beyond_gbtracker_mgb_free_search
-};
+xx_format_extractor xx_die_music_paragon5_beyond_gbtracker_mgb_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_die_music_paragon5_beyond_gbtracker_mgb_create_search);
 
 XX_FORMAT_DEFINE_ABSTRACT_EXTRACTOR(
     die_music_paragon5_beyond_gbtracker_mgb, xx_die_music_paragon5_beyond_gbtracker_mgb_search_desc)

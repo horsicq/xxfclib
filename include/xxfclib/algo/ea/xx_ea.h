@@ -72,7 +72,8 @@ XXFC_API bool xx_ea_refpack_decode_memory(const uint8_t *input, size_t input_siz
  * Walks the same command grammar as the decoder but only counts output bytes,
  * so it is cheap enough to use as a validity probe on arbitrary data.  It
  * succeeds only when the grammar closes on an explicit 0xFC..0xFF terminator
- * and the counted output equals the size declared in the header.
+ * and produces at least the declared size. Some writers encode up to eight
+ * surplus output bytes. The decoder discards those and reports the declared size.
  *
  * @param input       Container bytes, starting at the signature word.
  * @param input_size  Length of @p input.

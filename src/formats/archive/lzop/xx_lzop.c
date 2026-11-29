@@ -30,6 +30,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/archive/lzop/xx_lzop.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/lzo/xx_lzo.h"
@@ -1409,34 +1410,6 @@ static bool xx_lzopfmt_decode_stream(xx_lzop *archive, uint64_t index, xx_io_dev
 /* Options and records                                                 */
 /* ------------------------------------------------------------------ */
 
-static bool xx_lzopfmt_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_lzopfmt_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 static bool xx_lzopfmt_populate_record(Abstractformat *self, uint64_t index, xx_archive_record *record)
 {
     const xx_lzopfmt_stream *stream;
@@ -1641,7 +1614,7 @@ xx_archive_record_state *xx_lzop_create_archive_records_reading(Abstractformat *
     state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
     if (!state) return NULL;
     xx_archive_record_state_init(state, self);
-    if (!xx_lzopfmt_copy_options(&state->options, options) || !xx_lzopfmt_populate_record(self, 0U, &state->current_record)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_lzopfmt_populate_record(self, 0U, &state->current_record)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1691,7 +1664,7 @@ bool xx_lzop_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
     /* Defence in depth: the scan already made every name a safe relative
      * path; its directories are created below. */
     if (!xx_lzopfmt_safe_path(name)) name = XX_LZOPFMT_PAYLOAD_NAME;
-    path_value = xx_lzopfmt_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_value = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_value) {
         /* No destination: verify the stream decodes end to end. */
         return xx_lzopfmt_decode_stream(archive, (uint64_t)state->current_index, NULL, pd);

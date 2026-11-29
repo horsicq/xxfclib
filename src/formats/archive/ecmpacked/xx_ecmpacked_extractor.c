@@ -44,26 +44,7 @@ static xx_format_search_state *xx_ecmpacked_create_format_search(xx_format_extra
     return xx_format_search_create(&k_desc, device, options, pd);
 }
 
-static const xx_format_search_info *xx_ecmpacked_get_current_format_info(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-
-static bool xx_ecmpacked_format_search_find_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-
-static void xx_ecmpacked_free_format_search(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-
-xx_format_extractor xx_ecmpacked_extractor = {xx_ecmpacked_create_format_search, xx_ecmpacked_get_current_format_info, xx_ecmpacked_format_search_find_next,
-                                              xx_ecmpacked_free_format_search};
+xx_format_extractor xx_ecmpacked_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_ecmpacked_create_format_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

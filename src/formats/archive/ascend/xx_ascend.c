@@ -28,6 +28,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/ascend/xx_ascend.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/dcl/xx_dcl.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -350,36 +351,6 @@ static bool xx_ascend_set_record(Abstractformat *self, xx_archive_record *record
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, false) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false);
 }
 
-static bool xx_ascend_copy_options(xx_list_s *target, const xx_list_s *options)
-{
-    size_t index;
-
-    if (!target || !options) return options == NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *source = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        xx_meta copied;
-        if (!source) continue;
-        xx_meta_init(&copied, source->meta_id);
-        if (!xx_var_copy(&copied.var, &source->var) || !xx_list_append(target, &copied)) {
-            xx_meta_cleanup(&copied);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_ascend_get_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == meta_id) return &meta->var;
-    }
-    return NULL;
-}
-
 xx_archive_record_state *xx_ascend_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
     xx_archive_record_state *state;
@@ -390,7 +361,7 @@ xx_archive_record_state *xx_ascend_create_archive_records_reading(Abstractformat
     state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
     if (!state) return NULL;
     xx_archive_record_state_init(state, self);
-    if (!xx_ascend_copy_options(&state->options, options) || !xx_ascend_set_record(self, &state->current_record)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_ascend_set_record(self, &state->current_record)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -430,7 +401,7 @@ bool xx_ascend_unpack_current_archive_record(Abstractformat *self, xx_archive_re
     if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
         return false;
     }
-    path_option = xx_ascend_get_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = xx_ascend_decode(self, &plain, &plain_size, pd);
         xx_mem_free(plain);

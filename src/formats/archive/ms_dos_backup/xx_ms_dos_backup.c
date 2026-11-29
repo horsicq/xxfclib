@@ -14,6 +14,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/ms_dos_backup/xx_ms_dos_backup.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -204,23 +205,6 @@ static void mdb_context_free(void *opaque)
     xx_mem_free(context);
 }
 
-static bool mdb_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool mdb_set_record(xx_archive_record *record, const mdb_context *context)
 {
     xx_archive_record_cleanup(record);
@@ -332,7 +316,7 @@ xx_archive_record_state *xx_ms_dos_backup_create_archive_records_reading(Abstrac
     state->internal_state = context;
     state->free_internal = mdb_context_free;
     state->total_records = 1;
-    if (!mdb_copy_options(&state->options, options) || !mdb_set_record(&state->current_record, context)) {
+    if (!xx_format_append_options(&state->options, options) || !mdb_set_record(&state->current_record, context)) {
         xx_archive_record_state_free(state);
         return NULL;
     }

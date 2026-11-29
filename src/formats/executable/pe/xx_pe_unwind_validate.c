@@ -3,6 +3,7 @@
  */
 
 #include "xxfclib/formats/executable/pe/xx_pe_unwind_validate.h"
+#include "xxfclib/data/xx_data.h"
 #include "xxfclib/rt/xx_rt.h"
 
 /* These checks deliberately mirror the generic DIE heuristic, including its
@@ -21,11 +22,6 @@ typedef struct {
     uint64_t file_size;
 } unwind_context;
 
-static uint32_t unwind_u32(const unsigned char *bytes)
-{
-    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
-}
-
 static int unwind_compare_ranges(const void *left, const void *right)
 {
     const unwind_mapped_range *a = (const unwind_mapped_range *)left;
@@ -33,56 +29,29 @@ static int unwind_compare_ranges(const void *left, const void *right)
     return a->begin < b->begin ? -1 : a->begin > b->begin ? 1 : 0;
 }
 
-/* Keep the script's first-containing-section rule. A mapping mismatch in
- * that section must fail rather than falling through to an overlapping one.
- * PE.VAToOffset uses LAST_PHYSICAL, unlike the inspection RVA helper. */
-static int unwind_file_backed(const unwind_context *context, uint64_t rva, uint64_t size, int64_t *offset)
+#define PE_SECTION_MEM_EXECUTE UINT32_C(0x20000000)
+
+/* Take the first section with the required flags that contains the entire
+ * range. Its file bytes must agree with the LAST_PHYSICAL map even when
+ * sections overlap. Guard CF targets additionally require executable code. */
+static int64_t section_file_offset(const unwind_context *context, uint64_t rva, uint64_t size, uint32_t required_flags)
 {
-    int i;
-    if (size == 0) return 0;
-    for (i = 0; i < context->pe->nSectionCount; i++) {
-        const xx_pe_inspect_section *section = context->pe->pSections + i;
-        uint64_t section_rva = section->nVirtualAddress;
-        uint64_t relative;
-        uint64_t raw_offset;
-        uint64_t address;
-        if (rva < section_rva) continue;
-        relative = rva - section_rva;
+    if (size == 0) return -1;
+    for (int i = 0; i < context->pe->nSectionCount; ++i) {
+        const xx_pe_inspect_section *section = &context->pe->pSections[i];
+        uint64_t relative, raw_offset, address;
+        if ((section->nCharacteristics & required_flags) != required_flags || rva < section->nVirtualAddress) continue;
+        relative = rva - section->nVirtualAddress;
         if (relative > section->nSizeOfRawData || size > (uint64_t)section->nSizeOfRawData - relative) continue;
         raw_offset = (uint64_t)section->nPointerToRawData + relative;
-        if (raw_offset > context->file_size || size > context->file_size - raw_offset) return 0;
+        if (raw_offset > context->file_size || size > context->file_size - raw_offset) return -1;
         address = context->pe->map.module_address + rva;
-        if (xx_memory_map_address_to_offset_ex(&context->pe->map, address, XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) != (int64_t)raw_offset ||
-            xx_memory_map_address_to_offset_ex(&context->pe->map, address + size - 1, XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) != (int64_t)(raw_offset + size - 1))
-            return 0;
-        *offset = (int64_t)raw_offset;
-        return 1;
+        if (xx_memory_map_address_to_offset_ex(&context->pe->map, address, XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) != (int64_t)raw_offset) return -1;
+        if (size > 1 && xx_memory_map_address_to_offset_ex(&context->pe->map, address + size - 1, XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) != (int64_t)(raw_offset + size - 1))
+            return -1;
+        return (int64_t)raw_offset;
     }
-    return 0;
-}
-
-/* Mirrors isVirtualAddressRangeFileBacked(imageBase + rva, 1,
- * IMAGE_SCN_MEM_EXECUTE). Non-executable sections are skipped, while a
- * translation mismatch in the first executable section that contains the RVA
- * fails immediately instead of falling through to an overlapping section. */
-static int guard_cf_function_file_backed(const unwind_context *context, uint32_t rva)
-{
-    int i;
-    for (i = 0; i < context->pe->nSectionCount; i++) {
-        const xx_pe_inspect_section *section = context->pe->pSections + i;
-        uint64_t section_rva = section->nVirtualAddress;
-        uint64_t relative;
-        uint64_t raw_offset;
-        uint64_t address;
-        if ((section->nCharacteristics & UINT32_C(0x20000000)) == 0 || rva < section_rva) continue;
-        relative = (uint64_t)rva - section_rva;
-        if (relative >= section->nSizeOfRawData) continue;
-        raw_offset = (uint64_t)section->nPointerToRawData + relative;
-        if (raw_offset >= context->file_size) return 0;
-        address = context->pe->map.module_address + rva;
-        return xx_memory_map_address_to_offset_ex(&context->pe->map, address, XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) == (int64_t)raw_offset;
-    }
-    return 0;
+    return -1;
 }
 
 static size_t unwind_find_range(const unwind_mapped_range *ranges, size_t count, uint64_t begin, uint64_t end)
@@ -133,11 +102,13 @@ static int unwind_describe(const unwind_context *context, uint32_t unwind_rva, x
         uint32_t at;
         unsigned flags;
         if ((unwind_rva & 3u) != 0) return 0;
-        if (!unwind_file_backed(context, unwind_rva, 4, &offset)) return 0;
+        offset = section_file_offset(context, unwind_rva, 4, 0);
+        if (offset < 0) return 0;
         if (!xx_io_read_at(context->device, offset, header, sizeof(header))) return 0;
         count = header[2];
         if (count != 0) {
-            if (!unwind_file_backed(context, unwind_rva + 4u, count * 2u, &offset)) return 0;
+            offset = section_file_offset(context, unwind_rva + 4u, count * 2u, 0);
+            if (offset < 0) return 0;
             if (!xx_io_read_at(context->device, offset, codes, count * 2u)) return 0;
         }
         flags = (unsigned)(header[0] >> 3) & 0x1fu;
@@ -157,8 +128,8 @@ static int unwind_describe(const unwind_context *context, uint32_t unwind_rva, x
                 } else if (operation == 1) { /* ALLOC_LARGE */
                     slots = info == 0 ? 2u : 3u;
                     if (at + slots * 2u > count * 2u) break;
-                    if (info == 0) out->frame_allocation += (uint32_t)((uint32_t)codes[at + 2] | ((uint32_t)codes[at + 3] << 8)) * 8u;
-                    else out->frame_allocation += unwind_u32(codes + at + 2);
+                    if (info == 0) out->frame_allocation += (uint32_t)xx_data_get_le16(codes + at + 2) * 8u;
+                    else out->frame_allocation += xx_data_get_le32(codes + at + 2);
                 } else if (operation == 2) { /* ALLOC_SMALL */
                     out->frame_allocation += info * 8u + 8u;
                 } else if (operation == 4 || operation == 8) { /* SAVE_NONVOL, SAVE_XMM128 */
@@ -180,10 +151,11 @@ static int unwind_describe(const unwind_context *context, uint32_t unwind_rva, x
         {
             unsigned char parent[12];
             uint32_t next;
-            if (!unwind_file_backed(context, at, 12, &offset)) return 0;
+            offset = section_file_offset(context, at, 12, 0);
+            if (offset < 0) return 0;
             if (!xx_io_read_at(context->device, offset, parent, sizeof(parent))) return 0;
-            next = unwind_u32(parent + 8);
-            begin = unwind_u32(parent);
+            next = xx_data_get_le32(parent + 8);
+            begin = xx_data_get_le32(parent);
             if (next == unwind_rva || next == 0) {
                 out->primary_begin_rva = begin;
                 return 1;
@@ -203,7 +175,6 @@ int xx_pe_inspect_amd64_functions(const xx_pe_inspection *pe, xx_io_device *devi
     uint32_t count;
     uint32_t index;
     uint32_t stored = 0;
-    int64_t base;
     if (total != NULL) *total = 0;
     if (pe == NULL || device == NULL || !pe->bValid || pe->nNumberOfRvaAndSizes <= 3) return 0;
     if (capacity != 0 && functions == NULL) return 0;
@@ -213,26 +184,27 @@ int xx_pe_inspect_amd64_functions(const xx_pe_inspection *pe, xx_io_device *devi
     context.pe = pe;
     context.device = device;
     context.file_size = (uint64_t)xx_io_get_size(device);
-    if (!unwind_file_backed(&context, directory_rva, 12, &base)) return 0;
+    if (section_file_offset(&context, directory_rva, 12, 0) < 0) return 0;
     count = directory_size / 12;
     for (index = 0; index < count; index++) {
         unsigned char bytes[12];
         int64_t offset;
         uint32_t begin;
         uint32_t end;
-        if (!unwind_file_backed(&context, directory_rva + index * 12u, 12, &offset)) return 0;
+        offset = section_file_offset(&context, directory_rva + index * 12u, 12, 0);
+        if (offset < 0) return 0;
         if (!xx_io_read_at(device, offset, bytes, sizeof(bytes))) return 0;
-        begin = unwind_u32(bytes);
-        end = unwind_u32(bytes + 4);
+        begin = xx_data_get_le32(bytes);
+        end = xx_data_get_le32(bytes + 4);
         /* A padded tail ends the table. */
-        if (begin == 0 && end == 0 && unwind_u32(bytes + 8) == 0) break;
+        if (begin == 0 && end == 0 && xx_data_get_le32(bytes + 8) == 0) break;
         if (end <= begin) return 0;
         if (stored < capacity) {
             xx_pe_amd64_function *entry = functions + stored;
             xx_rt_memset(entry, 0, sizeof(*entry));
             entry->begin_rva = begin;
             entry->end_rva = end;
-            entry->unwind_rva = unwind_u32(bytes + 8);
+            entry->unwind_rva = xx_data_get_le32(bytes + 8);
             entry->primary_begin_rva = begin;
             if (!unwind_describe(&context, entry->unwind_rva, entry, begin)) {
                 /* Unreadable unwind data is reported as unread, not guessed:
@@ -258,7 +230,8 @@ static int unwind_word_aligned_info(const unwind_context *context, uint32_t rva)
     unsigned int prolog_size;
     unsigned int size;
     unsigned int index;
-    if (!unwind_file_backed(context, rva, 4, &offset)) return 0;
+    offset = section_file_offset(context, rva, 4, 0);
+    if (offset < 0) return 0;
     if (!xx_io_read_at(context->device, offset, bytes, 4)) return -1;
     flags = bytes[0] >> 3;
     if ((bytes[0] & 7) != 1 || flags > 7 || ((flags & 4) != 0 && (flags & 3) != 0) || ((bytes[3] & 15) == 0 && (bytes[3] >> 4) != 0)) return 0;
@@ -267,7 +240,8 @@ static int unwind_word_aligned_info(const unwind_context *context, uint32_t rva)
     size = 4 + (count + count % 2) * 2;
     if ((flags & 4) != 0) size += 12;
     else if ((flags & 3) != 0) size += 4;
-    if (!unwind_file_backed(context, rva, size, &offset)) return 0;
+    offset = section_file_offset(context, rva, size, 0);
+    if (offset < 0) return 0;
     if (!xx_io_read_at(context->device, offset, bytes, size)) return -1;
     index = 0;
     while (index < count) {
@@ -326,7 +300,8 @@ int xx_pe_inspect_validate_amd64_unwind(const xx_pe_inspection *pe, xx_io_device
     context.pe = pe;
     context.device = device;
     context.file_size = (uint64_t)file_size;
-    if (!unwind_file_backed(&context, directory_rva, directory_size, &directory_offset)) return 0;
+    directory_offset = section_file_offset(&context, directory_rva, directory_size, 0);
+    if (directory_offset < 0) return 0;
     if (directory_size < 12 || directory_size % 12 != 0) {
         result->status = XX_PE_AMD64_UNWIND_INCOMPLETE_ENTRY;
         return 1;
@@ -357,9 +332,9 @@ int xx_pe_inspect_validate_amd64_unwind(const xx_pe_inspection *pe, xx_io_device
         size_t bytes = remaining < buffer_size ? (size_t)remaining : buffer_size;
         if (!xx_io_read_at(device, directory_offset + (int64_t)position, buffer, bytes)) goto cleanup;
         for (i = 0; i < bytes; i += 12) {
-            uint32_t begin = unwind_u32(buffer + i);
-            uint32_t end = unwind_u32(buffer + i + 4);
-            uint32_t unwind = unwind_u32(buffer + i + 8);
+            uint32_t begin = xx_data_get_le32(buffer + i);
+            uint32_t end = xx_data_get_le32(buffer + i + 4);
+            uint32_t unwind = xx_data_get_le32(buffer + i + 8);
             int body_valid = 0;
             int pointer_valid = begin == 0 && end == 0 && unwind == 0;
             if (end > begin) body_valid = unwind_range_contains(ranges, count, &cached_body, begin, end);
@@ -423,7 +398,8 @@ int xx_pe_inspect_validate_guard_cf_function_table(const xx_pe_inspection *pe, x
     context.pe = pe;
     context.device = device;
     context.file_size = (uint64_t)file_size;
-    if (!unwind_file_backed(&context, table_rva, table_size, &table_offset)) return 0;
+    table_offset = section_file_offset(&context, table_rva, table_size, 0);
+    if (table_offset < 0) return 0;
 
     entries_per_chunk = GUARD_CF_BUFFER_LIMIT / entry_size;
     if (!entries_per_chunk) return 0;
@@ -438,7 +414,7 @@ int xx_pe_inspect_validate_guard_cf_function_table(const xx_pe_inspection *pe, x
         chunk_size = (size_t)chunk_entries * entry_size;
         if (!xx_io_read_at(device, table_offset + (int64_t)((uint64_t)entry_index * entry_size), buffer, chunk_size)) goto cleanup;
         for (local_index = 0; local_index < chunk_entries; local_index++) {
-            uint32_t function_rva = unwind_u32(buffer + (size_t)local_index * entry_size);
+            uint32_t function_rva = xx_data_get_le32(buffer + (size_t)local_index * entry_size);
             uint32_t absolute_index = entry_index + local_index;
             if (have_previous && function_rva < previous_rva) {
                 result->status = XX_PE_GUARD_CF_OUT_OF_ORDER;
@@ -447,7 +423,7 @@ int xx_pe_inspect_validate_guard_cf_function_table(const xx_pe_inspection *pe, x
                 completed = 1;
                 goto cleanup;
             }
-            if (!guard_cf_function_file_backed(&context, function_rva)) {
+            if (section_file_offset(&context, function_rva, 1, PE_SECTION_MEM_EXECUTE) < 0) {
                 result->status = XX_PE_GUARD_CF_NOT_EXECUTABLE;
                 result->entry_index = absolute_index;
                 result->function_rva = function_rva;

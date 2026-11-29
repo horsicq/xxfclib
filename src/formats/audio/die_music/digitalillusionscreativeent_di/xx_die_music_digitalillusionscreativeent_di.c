@@ -50,33 +50,7 @@ static xx_format_search_state *xx_die_music_digitalillusionscreativeent_di_creat
     return xx_format_search_create(&xx_die_music_digitalillusionscreativeent_di_search_desc, device, options, pd);
 }
 
-static const xx_format_search_info *xx_die_music_digitalillusionscreativeent_di_current(
-    xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-
-static bool xx_die_music_digitalillusionscreativeent_di_next(
-    xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-
-static void xx_die_music_digitalillusionscreativeent_di_free_search(
-    xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-
-xx_format_extractor xx_die_music_digitalillusionscreativeent_di_extractor = {
-    xx_die_music_digitalillusionscreativeent_di_create_search,
-    xx_die_music_digitalillusionscreativeent_di_current,
-    xx_die_music_digitalillusionscreativeent_di_next,
-    xx_die_music_digitalillusionscreativeent_di_free_search
-};
+xx_format_extractor xx_die_music_digitalillusionscreativeent_di_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_die_music_digitalillusionscreativeent_di_create_search);
 
 XX_FORMAT_DEFINE_ABSTRACT_EXTRACTOR(
     die_music_digitalillusionscreativeent_di, xx_die_music_digitalillusionscreativeent_di_search_desc)

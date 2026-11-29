@@ -17,6 +17,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/dxa/xx_dxa.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/global/xx_global.h"
@@ -845,34 +846,6 @@ static bool dxa_unpack_member(xx_io_device *source, int64_t base, const dxa_layo
 
 /* ---- records ----------------------------------------------------------- */
 
-static bool dxa_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *dxa_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool dxa_set_record(Abstractformat *format, xx_archive_record *record, dxa_stream *s, size_t index)
 {
     const dxa_member *m = &s->items[index];
@@ -986,7 +959,7 @@ xx_archive_record_state *xx_dxa_create_archive_records_reading(Abstractformat *f
     state->internal_state = s;
     state->free_internal = dxa_stream_free;
     state->total_records = s->count;
-    if (!dxa_copy_options(&state->options, options) || (s->count != 0U && !dxa_set_record(format, &state->current_record, s, 0U))) {
+    if (!xx_format_append_options(&state->options, options) || (s->count != 0U && !dxa_set_record(format, &state->current_record, s, 0U))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1027,7 +1000,7 @@ bool xx_dxa_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
         (pd && xx_pd_is_stopped(pd)))
         return false;
     m = &s->items[s->at];
-    path_option = dxa_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) /* No destination: decode into nothing, which verifies the member. */
         return dxa_unpack_member(format->device, format->base_address, &s->layout, m, NULL, pd);
     if (!dxa_safe_name(s->name)) return false;

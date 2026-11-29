@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "xxfclib/formats/installer/solitaire_deluxe/xx_solitaire_deluxe.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/dcl/xx_dcl.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -187,22 +188,6 @@ bad:
     sd_view_free(view);
     return NULL;
 }
-static bool sd_copy_options(xx_list_s *dest, const xx_list_s *source)
-{
-    size_t i;
-    if (!source) return true;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(dest, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
 static bool sd_set_record(xx_archive_record *record, const sd_member *item)
 {
     xx_archive_record_cleanup(record);
@@ -329,7 +314,7 @@ xx_archive_record_state *xx_solitaire_deluxe_create_archive_records_reading(Abst
     state->internal_state = view;
     state->free_internal = sd_view_free;
     state->total_records = (int64_t)view->count;
-    if (!sd_copy_options(&state->options, options) || !sd_set_record(&state->current_record, &view->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !sd_set_record(&state->current_record, &view->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }

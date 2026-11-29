@@ -31,6 +31,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/installer/sfx_sbx_extractor/xx_sfx_sbx_extractor.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/lzhuf/xx_lzhuf.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -828,34 +829,6 @@ done:
 /* ---------------------------------------------------------------------- */
 /* Records API helpers                                                     */
 
-static bool sbx_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *sbx_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool sbx_set_record(Abstractformat *format, xx_archive_record *record, const sbx_member *member)
 {
     uint64_t method = member->unpacked_size == 0 ? XX_SFX_SBX_EXTRACTOR_METHOD_STORED : XX_SFX_SBX_EXTRACTOR_METHOD_LZHUF;
@@ -1048,7 +1021,7 @@ xx_archive_record_state *xx_sfx_sbx_extractor_create_archive_records_reading(Abs
     state->internal_state = table;
     state->free_internal = sbx_table_free_opaque;
     state->total_records = (int64_t)table->count;
-    if (!sbx_copy_options(&state->options, options) || !sbx_set_record(format, &state->current_record, &table->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !sbx_set_record(format, &state->current_record, &table->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1094,7 +1067,7 @@ bool xx_sfx_sbx_extractor_unpack_current_archive_record(Abstractformat *format, 
         (pd && xx_pd_is_stopped(pd)))
         return false;
     member = &table->items[table->index];
-    path_option = sbx_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     /* No destination: decode and discard, which verifies the member. */
     if (!path_option) return sbx_unpack_member(format, member, NULL, pd);
     if (member->unsafe || !sbx_safe_output_name(member->name)) return false;

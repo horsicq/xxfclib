@@ -3,6 +3,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/ace/xx_ace.h"
+#include "../../common/xx_format_options.h"
 #include "xx_ace_dec.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/algo/crc/xx_crc.h"
@@ -219,31 +220,6 @@ fail:
     ace_cleanup(p);
     return false;
 }
-static const xx_var *ace_option(const xx_list_s *o, uint32_t id)
-{
-    size_t i;
-    for (i = 0; o && i < o->count; i++) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)o, i);
-        if (m && m->meta_id == id) return &m->var;
-    }
-    return NULL;
-}
-static bool ace_options(xx_list_s *to, const xx_list_s *from)
-{
-    size_t i;
-    if (!to) return false;
-    for (i = 0; from && i < from->count; i++) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)from, i);
-        xx_meta c;
-        if (!m) continue;
-        xx_meta_init(&c, m->meta_id);
-        if (!xx_var_copy(&c.var, &m->var) || !xx_list_append(to, &c)) {
-            xx_meta_cleanup(&c);
-            return false;
-        }
-    }
-    return true;
-}
 static bool ace_record(xx_archive_record *r, const ace_entry *e)
 {
     bool folder;
@@ -376,7 +352,7 @@ xx_archive_record_state *xx_ace_create_archive_records_reading(Abstractformat *s
         return NULL;
     }
     xx_archive_record_state_init(st, s);
-    if (!ace_options(&st->options, o) || !ace_parse(s, &x->parsed, pd)) {
+    if (!xx_format_append_options(&st->options, o) || !ace_parse(s, &x->parsed, pd)) {
         ace_stream_free(x);
         xx_archive_record_state_free(st);
         return NULL;
@@ -500,7 +476,7 @@ bool xx_ace_unpack_current_archive_record(Abstractformat *s, xx_archive_record_s
     if (e->method > 2U || (e->flags & (ACE_PASSWORD | ACE_SPLIT)) || e->packed_size > SIZE_MAX || e->unpacked_size > SIZE_MAX) return false;
     limit = xx_format_resolve_extra_parameter(s, &st->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     if (limit && e->unpacked_size > xx_var_get_u64(limit)) return false;
-    o = ace_option(&st->options, XX_META_ID_OPT_UNPACK_PATH);
+    o = xx_format_find_option(&st->options, XX_META_ID_OPT_UNPACK_PATH);
     /* Validation always reads/decodes and verifies content before any output
      * is opened. No destination means the verified bytes are discarded. */
     if ((e->attributes & ACE_DIRECTORY) != 0U) {

@@ -4,6 +4,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/cramfs/xx_cramfs.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/lzma/xx_lzma.h"
@@ -770,34 +771,6 @@ done:
 
 /* --------------------------------------------------------------- state --- */
 
-static bool xx_cramfs_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_cramfs_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 static char *xx_cramfs_output_name(const xx_cramfs_private *parsed, size_t index)
 {
     char *name = xx_archive_output_name(parsed->entries[index].name, 0U, 0U);
@@ -975,7 +948,7 @@ xx_archive_record_state *xx_cramfs_create_archive_records_reading(Abstractformat
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_cramfs_copy_options(&state->options, options) || !xx_cramfs_parse(self, &stream->parsed, true, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_cramfs_parse(self, &stream->parsed, true, pd)) {
         xx_cramfs_archive_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;
@@ -1038,7 +1011,7 @@ bool xx_cramfs_unpack_current_archive_record(Abstractformat *self, xx_archive_re
     entry = &stream->parsed.entries[stream->index];
     if (!xx_cramfs_safe_name(entry->name)) return false;
 
-    option = xx_cramfs_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         /* No destination: report whether the member's payload is addressable
          * at all, without writing anything. */

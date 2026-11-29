@@ -4,6 +4,8 @@
  * Package installation, OEM names and producer provenance are not inferred.
  */
 #include "xxfclib/formats/archive/dpc/xx_dpc.h"
+#include "../../common/xx_bounded_archive_reader.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/global/xx_global.h"
@@ -19,7 +21,6 @@
 #define DPC_MAX_RECORDS 256U
 #define DPC_MAX_MAP 65536U
 #define DPC_OVERHEAD UINT64_C(262144)
-#define DPC_OPTION_BYTES 8192U
 typedef struct dpc_entry {
     size_t header, header_end, payload, end, packed, raw;
     char name[256];
@@ -34,36 +35,10 @@ typedef struct dpc_cursor {
     dpc_info info;
     dpc_entry entry;
 } dpc_cursor;
-static uint64_t dpc_budget(Abstractformat *, const xx_list_s *, uint32_t);
-static bool dpc_options_valid(const xx_list_s *);
 static bool dpc_ready(Abstractformat *, const dpc_info *, const xx_list_s *, xx_pd_struct *);
 static uint32_t dpc_u32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8U) | ((uint32_t)p[2] << 16U) | ((uint32_t)p[3] << 24U);
-}
-static bool dpc_read_at(Abstractformat *f, int64_t at, void *buffer, size_t n, xx_pd_struct *pd)
-{
-    int64_t saved;
-    size_t done = 0U;
-    bool ok;
-    if (!f || !f->device || at < 0 || (!buffer && n)) return false;
-    saved = xx_io_tell(f->device);
-    if (saved < 0) return false;
-    ok = !(pd && xx_pd_is_stopped(pd)) && xx_io_seek64(f->device, at, SEEK_SET) == 0;
-    while (ok && done < n) {
-        size_t step = n - done;
-        ssize_t got;
-        if (pd && xx_pd_is_stopped(pd)) {
-            ok = false;
-            break;
-        }
-        if (step > 65536U) step = 65536U;
-        got = xx_io_read(f->device, (uint8_t *)buffer + done, step);
-        if (got <= 0 || (size_t)got > step) ok = false;
-        else done += (size_t)got;
-    }
-    if (xx_io_seek64(f->device, saved, SEEK_SET) != 0) ok = false;
-    return ok && !(pd && xx_pd_is_stopped(pd));
 }
 static char dpc_lower(char c)
 {
@@ -217,19 +192,22 @@ static bool dpc_parse(Abstractformat *f, dpc_info *info, const xx_list_s *option
     bool ok = false;
     if (!info) return false;
     xx_rt_memset(info, 0, sizeof(*info));
-    if (!f || !f->device || f->base_address < 0 || (pd && xx_pd_is_stopped(pd)) || !dpc_options_valid(options)) return false;
+    if (!f || !f->device || f->base_address < 0 || (pd && xx_pd_is_stopped(pd)) || !xx_bounded_archive_options_valid(options)) return false;
     total = xx_io_total_size(f->device);
-    memory = dpc_budget(f, options, XX_META_ID_OPT_MEMORY_LIMIT);
+    memory = xx_bounded_archive_limit(f, options, XX_META_ID_OPT_MEMORY_LIMIT);
     if (total < f->base_address || total - f->base_address < 36 || (uint64_t)(total - f->base_address) > DPC_MAX_SOURCE) return false;
     info->input_size = (size_t)(total - f->base_address);
-    if (memory < DPC_OVERHEAD || info->input_size > memory - DPC_OVERHEAD || !dpc_read_at(f, f->base_address, h, sizeof(h), pd) ||
+    if (memory < DPC_OVERHEAD || info->input_size > memory - DPC_OVERHEAD || !xx_bounded_archive_read_at(f, f->base_address, h, sizeof(h), pd) ||
         xx_rt_memcmp(h, "Delphi Package Collection\r\n\x1a", 28U))
         return false;
     info->count = dpc_u32(h + 28U);
     at = dpc_u32(h + 32U);
     if (info->count < 2U || info->count > DPC_MAX_RECORDS || at <= 36U || at >= info->input_size) return false;
     info->input = (uint8_t *)xx_mem_alloc(info->input_size);
-    if (!info->input || !dpc_read_at(f, f->base_address, info->input, info->input_size, pd) || xx_rt_memcmp(h, info->input, sizeof(h))) goto done;
+    if (!info->input || !xx_bounded_archive_read_at(f, f->base_address, info->input, info->input_size, pd) ||
+        xx_rt_memcmp(h, info->input, sizeof(h))) {
+        goto done;
+    }
     for (size_t i = 0U; i < info->count; ++i) {
         dpc_entry *e = &info->entries[i];
         size_t len;
@@ -274,168 +252,24 @@ done:
     if (!ok) dpc_info_free(info);
     return ok;
 }
-static bool dpc_unchanged(Abstractformat *f, const dpc_info *info, xx_pd_struct *pd)
-{
-    uint8_t *part;
-    size_t at = 0U;
-    bool ok = true;
-    int64_t total = xx_io_total_size(f->device);
-    if (total < f->base_address || (uint64_t)(total - f->base_address) != info->input_size) return false;
-    part = (uint8_t *)xx_mem_alloc(65536U);
-    if (!part) return false;
-    while (at < info->input_size) {
-        size_t n = info->input_size - at;
-        if (n > 65536U) n = 65536U;
-        if (!dpc_read_at(f, f->base_address + (int64_t)at, part, n, pd) || xx_rt_memcmp(part, info->input + at, n)) {
-            ok = false;
-            break;
-        }
-        at += n;
-    }
-    xx_mem_free(part);
-    return ok;
-}
-static const xx_var *dpc_option(const xx_list_s *options, uint32_t id)
-{
-    size_t i;
-    if (!options) return NULL;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (m && m->meta_id == id) return &m->var;
-    }
-    return NULL;
-}
-
-static uint64_t dpc_budget(Abstractformat *f, const xx_list_s *options, uint32_t id)
-{
-    const xx_var *v = xx_format_resolve_extra_parameter(f, NULL, id);
-    uint64_t limit = v ? xx_var_get_u64(v) : UINT64_MAX;
-    size_t i;
-    if (options)
-        for (i = 0U; i < options->count; ++i) {
-            const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-            if (m && m->meta_id == id && xx_var_get_u64(&m->var) < limit) limit = xx_var_get_u64(&m->var);
-        }
-    return limit;
-}
-
-static bool dpc_options_valid(const xx_list_s *options)
-{
-    size_t i, bytes = 0U;
-    if (!options) return true;
-    if (options->count > 64U) return false;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        size_t n;
-        if (!m) return false;
-        if (m->var.type == XX_VAR_TYPE_STRING || m->var.type == XX_VAR_TYPE_STRING_VIEW) {
-            n = m->var.val.str.len;
-            if ((!m->var.val.str.ptr && n) || bytes >= DPC_OPTION_BYTES || n >= DPC_OPTION_BYTES - bytes) return false;
-            bytes += n + 1U;
-        } else if (m->var.type == XX_VAR_TYPE_WSTRING || m->var.type == XX_VAR_TYPE_WSTRING_VIEW) {
-            n = m->var.val.wstr.len;
-            if ((!m->var.val.wstr.ptr && n) || (DPC_OPTION_BYTES - bytes) / sizeof(wchar_t) == 0U || n >= (DPC_OPTION_BYTES - bytes) / sizeof(wchar_t)) return false;
-            bytes += (n + 1U) * sizeof(wchar_t);
-        } else if (m->var.type >= XX_VAR_TYPE_STRING) return false;
-    }
-    return true;
-}
-
 static bool dpc_ready(Abstractformat *f, const dpc_info *info, const xx_list_s *options, xx_pd_struct *pd)
 {
-    return !(pd && xx_pd_is_stopped(pd)) && dpc_options_valid(options) && (uint64_t)info->max_raw <= dpc_budget(f, options, XX_META_ID_OPT_MAX_MEMBER_SIZE) &&
-           (uint64_t)info->input_size + info->max_raw + DPC_OVERHEAD <= dpc_budget(f, options, XX_META_ID_OPT_MEMORY_LIMIT);
-}
-
-/* Bounded owned options keep the 256KiB overhead charge conservative even
- * during wide-path conversion. Views are cloned, never borrowed. */
-static bool dpc_copy_options(xx_list_s *to, const xx_list_s *from)
-{
-    size_t i, bytes = 0U;
-    if (!from) return true;
-    if (!dpc_options_valid(from)) return false;
-    for (i = 0U; i < from->count; ++i) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)from, i);
-        xx_meta copy;
-        bool ok = false;
-        if (!m) return false;
-        xx_meta_init(&copy, m->meta_id);
-        if (m->var.type == XX_VAR_TYPE_STRING || m->var.type == XX_VAR_TYPE_STRING_VIEW) {
-            size_t n = m->var.val.str.len;
-            char *s;
-            if (bytes >= DPC_OPTION_BYTES || n >= DPC_OPTION_BYTES - bytes) return false;
-            bytes += n + 1U;
-            s = (char *)xx_mem_alloc(n + 1U);
-            if (s) {
-                if (n) xx_rt_memcpy(s, m->var.val.str.ptr, n);
-                s[n] = 0;
-                ok = xx_var_set_str_take(&copy.var, s, n);
-                if (!ok) xx_mem_free(s);
-            }
-        } else if (m->var.type == XX_VAR_TYPE_WSTRING || m->var.type == XX_VAR_TYPE_WSTRING_VIEW) {
-            size_t n = m->var.val.wstr.len;
-            wchar_t *s;
-            if ((DPC_OPTION_BYTES - bytes) / sizeof(wchar_t) == 0U || n >= (DPC_OPTION_BYTES - bytes) / sizeof(wchar_t)) return false;
-            bytes += (n + 1U) * sizeof(wchar_t);
-            s = (wchar_t *)xx_mem_alloc((n + 1U) * sizeof(wchar_t));
-            if (s) {
-                if (n) xx_rt_memcpy(s, m->var.val.wstr.ptr, n * sizeof(wchar_t));
-                s[n] = 0;
-                ok = xx_var_set_wstr_take(&copy.var, s, n);
-                if (!ok) xx_mem_free(s);
-            }
-        } else if (m->var.type < XX_VAR_TYPE_STRING) ok = xx_var_copy(&copy.var, &m->var);
-        if (!ok || !xx_list_append(to, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-/* Iterator options are public and may be appended after catalog creation.
- * Consume views by their declared length, never by searching for a NUL. */
-static char *dpc_owned_path(const xx_var *v)
-{
-    size_t n;
-    if (!v) return NULL;
-    if (v->type == XX_VAR_TYPE_STRING || v->type == XX_VAR_TYPE_STRING_VIEW) {
-        char *s;
-        n = v->val.str.len;
-        if (n >= DPC_OPTION_BYTES || (!v->val.str.ptr && n)) return NULL;
-        s = (char *)xx_mem_alloc(n + 1U);
-        if (s) {
-            if (n) xx_rt_memcpy(s, v->val.str.ptr, n);
-            s[n] = 0;
-        }
-        return s;
-    }
-    if (v->type == XX_VAR_TYPE_WSTRING || v->type == XX_VAR_TYPE_WSTRING_VIEW) {
-        wchar_t *wide;
-        char *s;
-        n = v->val.wstr.len;
-        if (n >= DPC_OPTION_BYTES / sizeof(wchar_t) || (!v->val.wstr.ptr && n)) return NULL;
-        wide = (wchar_t *)xx_mem_alloc((n + 1U) * sizeof(wchar_t));
-        if (!wide) return NULL;
-        if (n) xx_rt_memcpy(wide, v->val.wstr.ptr, n * sizeof(wchar_t));
-        wide[n] = 0;
-        s = xx_str_unicode_to_utf8(wide);
-        xx_mem_free(wide);
-        return s;
-    }
-    return NULL;
+    return !(pd && xx_pd_is_stopped(pd)) && xx_bounded_archive_options_valid(options) &&
+           (uint64_t)info->max_raw <= xx_bounded_archive_limit(f, options, XX_META_ID_OPT_MAX_MEMBER_SIZE) &&
+           (uint64_t)info->input_size + info->max_raw + DPC_OVERHEAD <= xx_bounded_archive_limit(f, options, XX_META_ID_OPT_MEMORY_LIMIT);
 }
 
 static bool dpc_decode(Abstractformat *f, const dpc_cursor *cursor, const xx_list_s *options, uint8_t **result, xx_pd_struct *pd)
 {
+    const dpc_info *info = &cursor->info;
     const dpc_entry *e = &cursor->entry;
     uint8_t *plain;
     *result = NULL;
-    if (!dpc_ready(f, &cursor->info, options, pd) || !dpc_unchanged(f, &cursor->info, pd)) return false;
+    if (!dpc_ready(f, info, options, pd) || !xx_bounded_archive_matches_input(f, info->input, info->input_size, pd)) return false;
     plain = (uint8_t *)xx_mem_alloc(e->raw ? e->raw : 1U);
     if (!plain) return false;
-    if (!dpc_ready(f, &cursor->info, options, pd) || !dpc_inflate(cursor->info.input + e->payload, e->packed, plain, e->raw, pd) ||
-        !dpc_ready(f, &cursor->info, options, pd) || !dpc_unchanged(f, &cursor->info, pd)) {
+    if (!dpc_ready(f, info, options, pd) || !dpc_inflate(info->input + e->payload, e->packed, plain, e->raw, pd) ||
+        !dpc_ready(f, info, options, pd) || !xx_bounded_archive_matches_input(f, info->input, info->input_size, pd)) {
         xx_mem_free(plain);
         return false;
     }
@@ -498,7 +332,7 @@ bool xx_dpc_check_is_valid(Abstractformat *f, xx_pd_struct *pd)
 {
     dpc_info *i;
     bool ok = false;
-    if (!f || dpc_budget(f, NULL, XX_META_ID_OPT_MEMORY_LIMIT) < DPC_OVERHEAD || (pd && xx_pd_is_stopped(pd))) return false;
+    if (!f || xx_bounded_archive_limit(f, NULL, XX_META_ID_OPT_MEMORY_LIMIT) < DPC_OVERHEAD || (pd && xx_pd_is_stopped(pd))) return false;
     i = (dpc_info *)xx_mem_alloc(sizeof(*i));
     if (i) {
         ok = dpc_parse(f, i, NULL, pd);
@@ -512,7 +346,9 @@ bool xx_dpc_handle_base_info(Abstractformat *f, xx_pd_struct *pd)
     dpc_info *i = NULL;
     xx_dpc *a = (xx_dpc *)f;
     bool ok = false;
-    if (f && dpc_budget(f, NULL, XX_META_ID_OPT_MEMORY_LIMIT) >= DPC_OVERHEAD && !(pd && xx_pd_is_stopped(pd))) i = (dpc_info *)xx_mem_alloc(sizeof(*i));
+    if (f && xx_bounded_archive_limit(f, NULL, XX_META_ID_OPT_MEMORY_LIMIT) >= DPC_OVERHEAD && !(pd && xx_pd_is_stopped(pd))) {
+        i = (dpc_info *)xx_mem_alloc(sizeof(*i));
+    }
     if (i && dpc_parse(f, i, NULL, pd)) {
         a->number_of_records = i->count;
         a->archive_end = f->base_address + (int64_t)i->input_size;
@@ -556,7 +392,10 @@ xx_archive_record_state *xx_dpc_create_archive_records_reading(Abstractformat *f
 {
     dpc_cursor *cursor;
     xx_archive_record_state *s;
-    if (!f || !dpc_options_valid(options) || dpc_budget(f, options, XX_META_ID_OPT_MEMORY_LIMIT) < DPC_OVERHEAD || (pd && xx_pd_is_stopped(pd))) return NULL;
+    if (!f || !xx_bounded_archive_options_valid(options) ||
+        xx_bounded_archive_limit(f, options, XX_META_ID_OPT_MEMORY_LIMIT) < DPC_OVERHEAD || (pd && xx_pd_is_stopped(pd))) {
+        return NULL;
+    }
     cursor = (dpc_cursor *)xx_mem_alloc(sizeof(*cursor));
     if (!cursor) return NULL;
     xx_rt_memset(cursor, 0, sizeof(*cursor));
@@ -574,7 +413,7 @@ xx_archive_record_state *xx_dpc_create_archive_records_reading(Abstractformat *f
     s->internal_state = cursor;
     s->free_internal = dpc_cursor_free;
     s->total_records = (int64_t)cursor->info.count;
-    if (!dpc_copy_options(&s->options, options) || !dpc_record(f, s, cursor)) {
+    if (!xx_bounded_archive_copy_options(&s->options, options) || !dpc_record(f, s, cursor)) {
         xx_archive_record_state_free(s);
         return NULL;
     }
@@ -611,16 +450,16 @@ bool xx_dpc_unpack_current_archive_record(Abstractformat *f, xx_archive_record_s
     bool ok = false, created = false;
     if (!f || !s || s->format != f || !s->has_record || !(cursor = (const dpc_cursor *)s->internal_state) || !dpc_decode(f, cursor, &s->options, &plain, pd))
         return false;
-    option = dpc_option(&s->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&s->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         xx_mem_free(plain);
         return true;
     }
-    base = dpc_owned_path(option);
+    base = xx_bounded_archive_owned_path(option);
     if (!base || !dpc_ready(f, &cursor->info, &s->options, pd)) goto done;
     path = base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\' ? xx_str_concat3(base, "/", cursor->entry.name)
                                                                                                 : xx_str_concat(base, cursor->entry.name);
-    overwrite = dpc_option(&s->options, XX_META_ID_OPT_OVERWRITE);
+    overwrite = xx_format_find_option(&s->options, XX_META_ID_OPT_OVERWRITE);
     if (!overwrite) overwrite = xx_format_resolve_extra_parameter(f, NULL, XX_META_ID_OPT_OVERWRITE);
     if (!path || (xx_io_file_exists_a(path) && (!overwrite || !xx_var_get_bool(overwrite))) || !dpc_ready(f, &cursor->info, &s->options, pd) ||
         !xx_store_create_dirs_a(path, false) || !dpc_ready(f, &cursor->info, &s->options, pd))

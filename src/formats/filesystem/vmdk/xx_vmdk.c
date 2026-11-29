@@ -12,6 +12,7 @@
 #endif
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/vmdk/xx_vmdk.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/formats/filesystem/fat/xx_fat.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -1167,22 +1168,6 @@ static bool vmdk_extract(Abstractformat *f, const vmdk_stream *cached, const xx_
     return valid && !vmdk_stopped(pd);
 }
 
-static bool vmdk_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
 static bool vmdk_set_record(Abstractformat *f, xx_archive_record *record, const vmdk_stream *s)
 {
     xx_archive_record_cleanup(record);
@@ -1323,7 +1308,7 @@ xx_archive_record_state *xx_vmdk_create_archive_records_reading(Abstractformat *
     state->internal_state = s;
     state->free_internal = vmdk_free_stream;
     state->total_records = 1U;
-    if (!vmdk_copy_options(&state->options, options) || !vmdk_set_record(f, &state->current_record, s)) {
+    if (!xx_format_append_options(&state->options, options) || !vmdk_set_record(f, &state->current_record, s)) {
         xx_archive_record_state_free(state);
         return NULL;
     }

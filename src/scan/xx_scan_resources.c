@@ -3,6 +3,7 @@
  */
 
 #include "xx_scan_resources_internal.h"
+#include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/formats/executable/elf/xx_elf.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -204,16 +205,45 @@ static void xx_scan_pe_build_map(xx_scan_pe_qt *pe)
 /* XPE::getResourcesIDName as an owned UTF-8 string (NULL for an ID). */
 static char *xx_scan_pe_resource_name(const xx_scan_pe_qt *pe, int64_t root, uint32_t value)
 {
-    uint16_t units[1025];
-    uint16_t count;
-    uint32_t i;
+    uint8_t input[1024U * 2U];
+    size_t length = 0U, written = 0U;
+    size_t count, capacity;
+    char *name;
+    const xx_codepage *utf16le, *utf8;
+
     if (!(value & UINT32_C(0x80000000))) return NULL;
     value &= UINT32_C(0x7fffffff);
     count = xx_scan_pe_u16(pe, root + value);
-    if (count > 1024U) count = 1024U;
-    for (i = 0U; i < count; ++i) units[i] = xx_scan_pe_u16(pe, root + value + 2 + (int64_t)i * 2);
-    units[count] = 0U;
-    return xx_rt_utf16_to_utf8(units);
+    if (count > sizeof(input) / 2U) count = sizeof(input) / 2U;
+    while (length < count * 2U) {
+        xx_scan_pe_read(pe, root + value + 2 + (int64_t)length, input + length, 2U);
+        if (!input[length] && !input[length + 1U]) break;
+        length += 2U;
+    }
+
+    /* A UTF-16 unit takes at most three output bytes, or four for a pair. */
+    capacity = length / 2U * 3U;
+    name = (char *)xx_mem_alloc(capacity + 1U);
+    if (!name) return NULL;
+    utf16le = xx_codepage_by_number(1200U);
+    utf8 = xx_codepage_by_number(65001U);
+    for (size_t at = 0U; at < length;) {
+        uint32_t scalar;
+        size_t consumed, encoded;
+        if (xx_codepage_decode(utf16le, input + at, length - at, &consumed, &scalar) != XX_CODEPAGE_OK) {
+            /* The Win32 conversion replaces each unpaired surrogate. */
+            scalar = 0xfffdU;
+            consumed = 2U;
+        }
+        if (xx_codepage_encode(utf8, scalar, (uint8_t *)name + written, capacity - written, &encoded) != XX_CODEPAGE_OK) {
+            xx_mem_free(name);
+            return NULL;
+        }
+        at += consumed;
+        written += encoded;
+    }
+    name[written] = '\0';
+    return name;
 }
 
 /* Report one XPE::getResources record that passes checkOffsetSize. */

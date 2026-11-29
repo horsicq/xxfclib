@@ -15,6 +15,7 @@
 #include "xxfclib/algo/pkcs7/xx_authenticode.h"
 #include "xxfclib/algo/pkcs7/xx_tsp.h"
 
+#include "xx_pe_utf8_internal.h"
 #include "xx_pe_yx_internal.h"
 
 #include <limits.h>
@@ -135,11 +136,6 @@ static bool xx_pe_yx_auth_hash_finish(xx_pe_yx_auth_hash *hash, uint8_t output[6
 {
     return hash->ok && xx_pki_hash_final(&hash->context, output, 64);
 }
-static bool xx_pe_yx_auth_digest(const void *data, size_t size, unsigned bytes, bool md2, uint8_t output[64])
-{
-    return xx_pki_hash_memory(xx_pe_yx_auth_hash_algorithm(bytes, md2), data, size, output);
-}
-
 static const char *xx_pe_yx_auth_name_key(const char *oid)
 {
     const char *name = xx_pe_yx_oid_name(oid);
@@ -272,19 +268,19 @@ static int xx_pe_yx_auth_section_compare(const void *a, const void *b)
 static char *xx_pe_yx_auth_file_digest(const uint8_t *data, size_t size, unsigned bytes, bool md2, uint32_t certificate_size)
 {
     uint64_t header_size;
-    size_t pe, optional, checksum, security, section_table, count, sum;
+    xx_pe_yx_directory_location directory;
+    size_t checksum, security, section_table, count, sum;
     xx_pe_yx_auth_section *sections = NULL;
     xx_pe_yx_auth_hash hash;
     uint8_t digest[64];
-    if (!xx_pe_yx_is_pe(data, size)) return NULL;
-    pe = (size_t)xx_pe_yx_read(data, 60, 4);
-    optional = pe + 24;
-    checksum = optional + 64;
-    security = optional + (xx_pe_yx_read(data, optional, 2) == 0x20b ? 112u : 96u) + 32;
-    if (!xx_pe_yx_optional_field32(data, size, 60, 60, &header_size) || checksum > size || security > size || checksum + 4 > security || security + 8 > size ||
-        security + 8 > header_size || certificate_size > size)
+    if (!xx_pe_yx_optional_field32(data, size, 60, &header_size) ||
+        !xx_pe_yx_locate_directory(data, size, XX_PE_YX_DIR_SECURITY, &directory))
         return NULL;
-    count = xx_pe_yx_sections(data, size, pe, &section_table);
+    checksum = directory.optional_offset + 64;
+    security = directory.entry_offset;
+    if (security + 8 > header_size || certificate_size > size)
+        return NULL;
+    count = xx_pe_yx_sections(data, size, &section_table);
     if (count) {
         sections = (xx_pe_yx_auth_section *)calloc(count, sizeof(*sections));
         if (!sections) return NULL;
@@ -589,20 +585,7 @@ static char *xx_pe_yx_auth_utf16be(const uint8_t *data, size_t size)
             free(result);
             return NULL;
         }
-        if (code < 0x80) result[used++] = (char)code;
-        else if (code < 0x800) {
-            result[used++] = (char)(0xc0 | (code >> 6));
-            result[used++] = (char)(0x80 | (code & 63));
-        } else if (code < 0x10000) {
-            result[used++] = (char)(0xe0 | (code >> 12));
-            result[used++] = (char)(0x80 | ((code >> 6) & 63));
-            result[used++] = (char)(0x80 | (code & 63));
-        } else {
-            result[used++] = (char)(0xf0 | (code >> 18));
-            result[used++] = (char)(0x80 | ((code >> 12) & 63));
-            result[used++] = (char)(0x80 | ((code >> 6) & 63));
-            result[used++] = (char)(0x80 | (code & 63));
-        }
+        used += xx_pe_write_utf8(result + used, code);
     }
     result[used] = 0;
     return result;
@@ -863,18 +846,15 @@ done:
 
 bool xx_pe_yx_parse_signatures(const uint8_t *data, size_t size, xx_pe_yx_signature_result *result)
 {
-    size_t pe, optional, directory, at, end, readable;
+    xx_pe_yx_directory_location directory;
+    size_t at, end, readable;
     uint32_t table_offset, table_size;
     if (!result) return false;
     memset(result, 0, sizeof(*result));
     if (!xx_pe_yx_is_pe(data, size)) return true;
-    pe = (size_t)xx_pe_yx_read(data, 60, 4);
-    optional = pe + 24;
-    if (size - optional < 2) return true;
-    directory = optional + (xx_pe_yx_read(data, optional, 2) == 0x20b ? 112u : 96u) + 32;
-    if (directory > size || size - directory < 8) return true;
-    table_offset = (uint32_t)xx_pe_yx_read(data, directory, 4);
-    table_size = (uint32_t)xx_pe_yx_read(data, directory + 4, 4);
+    if (!xx_pe_yx_locate_directory(data, size, XX_PE_YX_DIR_SECURITY, &directory)) return true;
+    table_offset = (uint32_t)xx_pe_yx_read(data, directory.entry_offset, 4);
+    table_size = (uint32_t)xx_pe_yx_read(data, directory.entry_offset + 4, 4);
     if (!table_offset || table_offset > size) return true;
     readable = size - table_offset;
     if (readable > table_size) readable = table_size;

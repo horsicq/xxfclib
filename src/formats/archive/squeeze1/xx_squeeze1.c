@@ -27,6 +27,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/squeeze1/xx_squeeze1.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -378,35 +379,6 @@ cleanup:
     return result;
 }
 
-static bool squeeze1_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    if (!destination) return false;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *squeeze1_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 /* Deliberately bounded CRLF transport fallback.  This is not a rewrite of the
  * input: the original carrier remains the immutable extraction authority. */
 #define SQ_REC_INPUT ((uint64_t)1024U * 1024U)
@@ -446,7 +418,7 @@ static uint64_t squeeze1_budget(Abstractformat *self, const xx_list_s *options, 
 {
     const xx_var *v = xx_format_resolve_extra_parameter(self, NULL, id);
     uint64_t n = v ? xx_var_get_u64(v) : UINT64_MAX;
-    v = squeeze1_find_option(options, id);
+    v = xx_format_find_option(options, id);
     if (v && xx_var_get_u64(v) < n) n = xx_var_get_u64(v);
     return n;
 }
@@ -905,7 +877,7 @@ xx_archive_record_state *xx_squeeze1_create_archive_records_reading(Abstractform
     state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
     if (!state) return NULL;
     xx_archive_record_state_init(state, self);
-    if (!squeeze1_copy_options(&state->options, options) || (!self->base_info_handled && !squeeze1_handle_options(self, &state->options, pd)) || !self->is_valid ||
+    if (!xx_format_append_options(&state->options, options) || (!self->base_info_handled && !squeeze1_handle_options(self, &state->options, pd)) || !self->is_valid ||
         (self->priv &&
          (!squeeze1_recovery_limit(self, &state->options, ((squeeze1_recovery *)self->priv)->size, ((squeeze1_recovery *)self->priv)->parsed.uncompressed_size, NULL) ||
           !squeeze1_recovery_unchanged(self, (squeeze1_recovery *)self->priv, pd))) ||
@@ -950,7 +922,7 @@ bool xx_squeeze1_unpack_current_archive_record(Abstractformat *self, xx_archive_
     bool created = false;
     xx_squeeze1 *archive = (xx_squeeze1 *)self;
     if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) return false;
-    path_value = squeeze1_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_value = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (state->internal_state) {
         squeeze1_recovery *c = (squeeze1_recovery *)state->internal_state;
         uint8_t *plain = NULL;

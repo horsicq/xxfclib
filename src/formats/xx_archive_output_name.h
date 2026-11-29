@@ -24,6 +24,8 @@
  * and "C:/x" are written as "C_/WINDOWS/x" and "C_/x" (the reference
  * readers' layout; Inno Setup builds its names the same way). */
 #define XX_ARCHIVE_NAME_DRIVE_FOLDER 8U
+/* LHA uses the same reversible spelling for internal colons on all hosts. */
+#define XX_ARCHIVE_NAME_ESCAPE_COLON 16U
 
 /* The ASCII letter of a "C:" drive prefix. */
 static inline bool xx_archive_name_drive_letter(char c)
@@ -160,7 +162,7 @@ static char *xx_archive_output_name(const char *raw, unsigned codepage, unsigned
                 if (at) out[at++] = '/';
                 for (i = 0; i < n; ++i) {
                     unsigned char c = (unsigned char)start[i];
-                    bool escape = !(flags & XX_ARCHIVE_NAME_NATIVE_TAR) && (c == '%' || c == '~');
+                    bool escape = (!(flags & XX_ARCHIVE_NAME_NATIVE_TAR) && (c == '%' || c == '~')) || (c == ':' && (flags & XX_ARCHIVE_NAME_ESCAPE_COLON));
 #ifdef _WIN32
                     escape = escape || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || ((c == '.' || c == ' ') && i + 1 == n) ||
                              (device && i == 0);

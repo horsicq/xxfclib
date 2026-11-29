@@ -62,6 +62,7 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/gentee_installer/xx_gentee_installer.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/data/xx_pd.h"
@@ -1230,34 +1231,6 @@ static bool gi_replay_member(Abstractformat *format, gi_list *list, size_t targe
 /* ---------------------------------------------------------------------- */
 /* Records                                                                 */
 
-static bool gi_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *gi_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool gi_set_record(xx_archive_record *record, const gi_member *m)
 {
     xx_archive_record_cleanup(record);
@@ -1386,7 +1359,7 @@ xx_archive_record_state *xx_gentee_installer_create_archive_records_reading(Abst
     state->internal_state = list;
     state->free_internal = gi_list_free;
     state->total_records = (int64_t)list->count;
-    if (!gi_copy_options(&state->options, options) || (list->count && !gi_set_record(&state->current_record, &list->items[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (list->count && !gi_set_record(&state->current_record, &list->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1427,7 +1400,7 @@ bool xx_gentee_installer_unpack_current_archive_record(Abstractformat *format, x
     member = &list->items[list->index];
     /* Cut off or undecodable: fail before any output file is created. */
     if (member->broken) return false;
-    path_option = gi_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return gi_replay_member(format, list, list->index, NULL, pd);
     if (!member->safe || !member->name) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {

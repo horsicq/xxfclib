@@ -9,6 +9,7 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/cpio/xx_cpio.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/bzip2/xx_bzip2.h"
@@ -924,35 +925,6 @@ fail:
     return false;
 }
 
-static bool cpio_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination) return false;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *cpio_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == id) return &item->var;
-    }
-    return NULL;
-}
-
 /* True when @p name is rooted ("/x", "\x") or carries a drive prefix (on
  * Windows). */
 static bool cpio_name_is_absolute(const char *name)
@@ -1433,7 +1405,7 @@ xx_archive_record_state *xx_cpio_create_archive_records_reading(Abstractformat *
     state->internal_state = stream;
     state->free_internal = cpio_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!cpio_copy_options(&state->options, options) || (stream->count != 0U && !cpio_set_record(&state->current_record, &stream->items[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !cpio_set_record(&state->current_record, &stream->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1600,7 +1572,7 @@ bool xx_cpio_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
         result = is_root && member->directory;
         goto cleanup;
     }
-    path_option = cpio_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = member->compression == 0U ||
                  (cpio_afio_decode(source, member->data_offset, member->data_size, member->compression, NULL, member->unpacked_size, &written, pd) &&
@@ -1683,7 +1655,7 @@ xx_archive_write_state *xx_cpio_create_archive_records_writing(Abstractformat *s
         return NULL;
     }
     xx_archive_write_state_init(state, self);
-    if (!cpio_copy_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_mem_free(writer);
         xx_archive_write_state_free(state);
         return NULL;

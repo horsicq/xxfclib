@@ -23,6 +23,7 @@
 #include "xx_zip_private.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/zip/xx_zip.h"
+#include "../../common/xx_format_options.h"
 #include "xx_zip_defs.h"
 #include "xx_zip_legacy_encoder.h"
 #include "xxfclib/io/xx_io.h"
@@ -1166,20 +1167,6 @@ bool xx_zip_resolve_record_data_offset_ex(xx_zip *zip, xx_archive_record *rec, u
 bool xx_zip_resolve_record_data_offset(xx_zip *zip, xx_archive_record *rec)
 {
     return xx_zip_resolve_record_data_offset_ex(zip, rec, NULL, NULL);
-}
-
-static const xx_var *xx_zip_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    if (!options || options->count == 0) {
-        return NULL;
-    }
-    for (size_t i = 0; i < options->count; ++i) {
-        const xx_meta *opt = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (opt && opt->meta_id == meta_id) {
-            return &opt->var;
-        }
-    }
-    return NULL;
 }
 
 static bool xx_zip_get_u64_limit(const Abstractformat *format, const xx_list_s *options, uint32_t meta_id, bool *present, uint64_t *limit)
@@ -3108,9 +3095,9 @@ bool xx_zip_unpack_current_archive_record(Abstractformat *self, xx_archive_recor
     }
 
     /* Look for unpack path option */
-    const xx_var *unpack_path_var = xx_zip_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    const xx_var *unpack_path_var = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!unpack_path_var) {
-        unpack_path_var = xx_zip_find_option(&state->options, XX_META_ID_UNPACK_PATH);
+        unpack_path_var = xx_format_find_option(&state->options, XX_META_ID_UNPACK_PATH);
     }
 
     const char *unpack_path_str = NULL;
@@ -3745,7 +3732,7 @@ xx_archive_write_state *xx_zip_create_archive_records_writing(Abstractformat *se
     xx_mem_zero(wstate, sizeof(xx_zip_write_internal_state));
     wstate->current_offset = 0;
 
-    const xx_var *comment_var = xx_zip_find_option(&state->options, XX_META_ID_COMMENT);
+    const xx_var *comment_var = xx_format_find_option(&state->options, XX_META_ID_COMMENT);
     if (comment_var) {
         const char *c_str = xx_var_get_str(comment_var);
         if (c_str) {
@@ -3818,7 +3805,7 @@ bool xx_zip_pack_archive_record(Abstractformat *self, xx_archive_write_state *st
     }
 
     uint16_t method = 8; /* Default for files is Deflate */
-    const xx_var *opt_m = xx_zip_find_option(&state->options, XX_META_ID_COMPRESSION_METHOD);
+    const xx_var *opt_m = xx_format_find_option(&state->options, XX_META_ID_COMPRESSION_METHOD);
     if (opt_m) {
         method = (uint16_t)xx_var_get_u64(opt_m);
     }
@@ -3835,7 +3822,7 @@ bool xx_zip_pack_archive_record(Abstractformat *self, xx_archive_write_state *st
                 : method == 98U                                     ? XX_PPMD8_DEFAULT_ORDER
                 : (method == 14U || method == 33U || method == 95U) ? XX_LZMA_LEVEL_DEFAULT
                                                                     : XX_DEFLATE_LEVEL_DEFAULT;
-    const xx_var *opt_lvl = xx_zip_find_option(&state->options, XX_META_ID_COMPRESSION_LEVEL);
+    const xx_var *opt_lvl = xx_format_find_option(&state->options, XX_META_ID_COMPRESSION_LEVEL);
     if (opt_lvl) {
         level = (int)xx_var_get_i64(opt_lvl);
     }
@@ -3854,7 +3841,7 @@ bool xx_zip_pack_archive_record(Abstractformat *self, xx_archive_write_state *st
 
     uint32_t encryption_method = XX_ZIP_ENCRYPTION_NONE;
     bool has_encryption_selector = false;
-    const xx_var *opt_enc = xx_zip_find_option(&state->options, XX_META_ID_ENCRYPTION_METHOD);
+    const xx_var *opt_enc = xx_format_find_option(&state->options, XX_META_ID_ENCRYPTION_METHOD);
     if (opt_enc) {
         encryption_method = (uint32_t)xx_var_get_u64(opt_enc);
         has_encryption_selector = true;

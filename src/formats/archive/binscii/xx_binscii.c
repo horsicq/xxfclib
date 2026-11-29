@@ -20,6 +20,7 @@
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/binscii/xx_binscii.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -592,34 +593,6 @@ uint64_t xx_binscii_get_number_of_archive_records(Abstractformat *format, xx_pd_
     return format && (format->base_info_handled || xx_binscii_handle_base_info(format, pd)) ? ((xx_binscii *)format)->number_of_records : 0U;
 }
 
-static bool bsc_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t i;
-    if (!source) return true;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *bsc_option(const xx_list_s *options, uint32_t id)
-{
-    size_t i;
-    if (!options) return NULL;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool bsc_set_record(xx_archive_record *record, const bsc_member *m)
 {
     xx_archive_record_cleanup(record);
@@ -653,7 +626,7 @@ xx_archive_record_state *xx_binscii_create_archive_records_reading(Abstractforma
     state->internal_state = stream;
     state->free_internal = bsc_stream_free;
     state->total_records = stream->table.count;
-    if (!bsc_copy_options(&state->options, options) || !bsc_set_record(&state->current_record, &stream->table.items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !bsc_set_record(&state->current_record, &stream->table.items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -718,7 +691,7 @@ bool xx_binscii_unpack_current_archive_record(Abstractformat *format, xx_archive
         (pd && xx_pd_is_stopped(pd)))
         return false;
     m = &stream->table.items[stream->index];
-    path_option = bsc_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return bsc_unpack_member(format, m, NULL, pd);
     if (!m->good || !bsc_safe_output_name(m->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {

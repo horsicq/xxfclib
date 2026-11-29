@@ -43,6 +43,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/ext/xx_ext.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/data/xx_data.h"
@@ -1360,23 +1361,6 @@ static bool xx_ext_extract_entry(xx_ext_private *parsed, const xx_ext_entry *ent
 
 /* -------------------------------------------------------------- records -- */
 
-static bool xx_ext_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 /* Create a short sibling file exclusively, so an incomplete extraction can
  * never truncate a destination that already existed. A legal member may be
  * named like the first candidate, so exclude the destination itself. */
@@ -1583,7 +1567,7 @@ xx_archive_record_state *xx_ext_create_archive_records_reading(Abstractformat *s
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_ext_copy_options(&state->options, options) || !xx_ext_parse(self, &stream->parsed, true, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_ext_parse(self, &stream->parsed, true, pd)) {
         xx_ext_archive_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;

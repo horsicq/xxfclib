@@ -18,6 +18,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/mdcd/xx_mdcd.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/zoo/xx_zoo.h"
@@ -236,34 +237,6 @@ done:
     return true;
 }
 
-static bool mdcd_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *mdcd_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool mdcd_set_record(xx_archive_record *record, const mdcd_member *member)
 {
     xx_archive_record_cleanup(record);
@@ -409,7 +382,7 @@ xx_archive_record_state *xx_mdcd_create_archive_records_reading(Abstractformat *
     state->internal_state = stream;
     state->free_internal = mdcd_stream_free;
     state->total_records = stream->count;
-    if (!mdcd_copy_options(&state->options, options) || !mdcd_set_record(&state->current_record, &stream->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !mdcd_set_record(&state->current_record, &stream->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -452,7 +425,7 @@ bool xx_mdcd_unpack_current_archive_record(Abstractformat *format, xx_archive_re
         return false;
     member = &stream->items[stream->index];
     if (!mdcd_safe_output_name(member->name) || !mdcd_decode_member(format, member, &plain, &plain_size)) goto done;
-    path_option = mdcd_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = true;
         goto done;

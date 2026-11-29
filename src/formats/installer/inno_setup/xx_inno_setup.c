@@ -34,6 +34,7 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/inno_setup/xx_inno_setup.h"
+#include "../../common/xx_format_options.h"
 #include "../../xx_archive_output_name.h"
 
 #include "xxfclib/algo/adler32/xx_adler32.h"
@@ -3865,34 +3866,6 @@ done:
 /* ---------------------------------------------------------------------- */
 /* Records                                                                 */
 
-static bool inno_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *inno_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool inno_set_record(xx_archive_record *record, const inno_ctx *ctx, const inno_member *m)
 {
     const inno_loc *l = &ctx->locs[m->loc];
@@ -4042,7 +4015,7 @@ xx_archive_record_state *xx_inno_setup_create_archive_records_reading(Abstractfo
     state->internal_state = ctx;
     state->free_internal = inno_ctx_free;
     state->total_records = (int64_t)ctx->member_count;
-    if (!inno_copy_options(&state->options, options) || (ctx->member_count && !inno_set_record(&state->current_record, ctx, &ctx->members[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (ctx->member_count && !inno_set_record(&state->current_record, ctx, &ctx->members[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -4081,7 +4054,7 @@ bool xx_inno_setup_unpack_current_archive_record(Abstractformat *format, xx_arch
         inno_stopped(pd))
         return false;
     member = &ctx->members[ctx->index];
-    path_option = inno_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return inno_extract_loc(format, ctx, member->loc, NULL, pd);
     if (!member->safe || !member->name) return false;
     /* Locations that are refused anyway get no output file. */

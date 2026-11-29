@@ -16,6 +16,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/game/silmarilsft/xx_silmarilsft.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -404,34 +405,6 @@ static bool sil_parse(Abstractformat *format, sil_context *out)
     return true;
 }
 
-static bool sil_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *sil_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 /* The container stores no member name, so the single member gets a fixed
  * one.  Nothing in the file could supply a better one, and inventing a name
  * from the host file would make the listing depend on where the archive
@@ -551,7 +524,7 @@ xx_archive_record_state *xx_silmarilsft_create_archive_records_reading(Abstractf
     state->internal_state = stream;
     state->free_internal = sil_stream_free;
     state->total_records = 1U;
-    if (!sil_copy_options(&state->options, options) || !sil_set_record(&state->current_record, &stream->context)) {
+    if (!xx_format_append_options(&state->options, options) || !sil_set_record(&state->current_record, &stream->context)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -608,7 +581,7 @@ bool xx_silmarilsft_unpack_current_archive_record(Abstractformat *format, xx_arc
         decoded = sil_byterun(&source, stream->context.stream_size, stream->context.unpacked_size, plain);
     }
     if (!decoded) goto done;
-    path_option = sil_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = true;
         goto done;

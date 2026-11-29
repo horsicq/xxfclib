@@ -7,6 +7,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/diskdupe/xx_diskdupe.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -47,17 +48,6 @@ typedef struct diskdupe_stream_s {
     size_t index;
     int64_t archive_size;
 } diskdupe_stream;
-
-static const xx_var *diskdupe_option(const xx_list_s *options, uint32_t id)
-{
-    size_t i;
-    if (!options) return NULL;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (m && m->meta_id == id) return &m->var;
-    }
-    return NULL;
-}
 
 static uint64_t diskdupe_budget(Abstractformat *f, const xx_list_s *options, uint32_t id)
 {
@@ -728,7 +718,7 @@ bool xx_diskdupe_unpack_current_archive_record(Abstractformat *format, xx_archiv
     if (!diskdupe_ready(format, member, &state->options, pd) || !diskdupe_extract(format, member, &plain, &plain_size, pd) ||
         !diskdupe_ready(format, member, &state->options, pd))
         goto done;
-    path_option = diskdupe_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) path_option = xx_format_resolve_extra_parameter(format, NULL, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = true;
@@ -740,7 +730,7 @@ bool xx_diskdupe_unpack_current_archive_record(Abstractformat *format, xx_archiv
     path = (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') ? xx_str_concat3(base, "/", member->name)
                                                                                                   : xx_str_concat(base, member->name);
     {
-        const xx_var *overwrite = diskdupe_option(&state->options, XX_META_ID_OPT_OVERWRITE);
+        const xx_var *overwrite = xx_format_find_option(&state->options, XX_META_ID_OPT_OVERWRITE);
         if (!overwrite) overwrite = xx_format_resolve_extra_parameter(format, NULL, XX_META_ID_OPT_OVERWRITE);
         if (!path || (xx_io_file_exists_a(path) && (!overwrite || !xx_var_get_bool(overwrite))) || !diskdupe_ready(format, member, &state->options, pd) ||
             !xx_store_create_dirs_a(path, false) || !diskdupe_ready(format, member, &state->options, pd))

@@ -28,6 +28,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/filesystem/hxc_hfe_extended/xx_hxc_hfe_extended.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -380,34 +381,6 @@ static bool xhfe_decode(Abstractformat *format, const xhfe_stream *stream, uint8
     return true;
 }
 
-static bool xhfe_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xhfe_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool xhfe_set_record(Abstractformat *format, xx_archive_record *record, const xhfe_stream *stream)
 {
     xx_archive_record_cleanup(record);
@@ -516,7 +489,7 @@ xx_archive_record_state *xx_hxc_hfe_extended_create_archive_records_reading(Abst
     state->internal_state = stream;
     state->free_internal = xhfe_stream_free;
     state->total_records = 1;
-    if (!xhfe_copy_options(&state->options, options) || !xhfe_set_record(format, &state->current_record, stream)) {
+    if (!xx_format_append_options(&state->options, options) || !xhfe_set_record(format, &state->current_record, stream)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -554,7 +527,7 @@ bool xx_hxc_hfe_extended_unpack_current_archive_record(Abstractformat *format, x
         (pd && xx_pd_is_stopped(pd)))
         return false;
     if (!xhfe_decode(format, stream, &plain, &plain_size)) goto done;
-    path_option = xhfe_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = true;
         goto done;

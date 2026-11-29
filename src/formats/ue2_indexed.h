@@ -4,6 +4,7 @@
  */
 #ifndef XX_UE2_INDEXED_H
 #define XX_UE2_INDEXED_H
+#include "common/xx_format_options.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/xx_format.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -123,7 +124,6 @@ static xx_archive_record_state *ue2_records(Abstractformat *f, const xx_list_s *
 {
     xx_archive_record_state *state;
     ue2_state *s;
-    size_t i;
     if (!f || (pd && xx_pd_is_stopped(pd)) || (!f->base_info_handled && !xx_format_handle_base_info(f, pd)) || !((ue2_format *)f)->index) return NULL;
     state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
     s = (ue2_state *)xx_mem_calloc(1, sizeof(*s));
@@ -137,18 +137,7 @@ static xx_archive_record_state *ue2_records(Abstractformat *f, const xx_list_s *
     state->free_internal = ue2_state_free;
     s->index = ((ue2_format *)f)->index;
     state->total_records = (int64_t)s->index->count;
-    for (i = 0; options && i < options->count; ++i) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        xx_meta copy;
-        if (!meta) continue;
-        xx_meta_init(&copy, meta->meta_id);
-        if (!xx_var_copy(&copy.var, &meta->var) || !xx_list_append(&state->options, &copy)) {
-            xx_meta_cleanup(&copy);
-            xx_archive_record_state_free(state);
-            return NULL;
-        }
-    }
-    if (s->index->count && !ue2_record(state)) {
+    if (!xx_format_append_options(&state->options, options) || (s->index->count && !ue2_record(state))) {
         xx_archive_record_state_free(state);
         return NULL;
     }

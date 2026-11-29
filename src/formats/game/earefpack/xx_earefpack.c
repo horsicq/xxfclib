@@ -45,6 +45,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/earefpack/xx_earefpack.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -224,8 +225,8 @@ static xx_earefpack_stream *xx_earefpack_parse(Abstractformat *self, xx_pd_struc
      * rests entirely on the grammar: the scan succeeds only when every
      * command is well formed, no back reference points in front of the
      * output, the stream closes on an explicit 0xFC..0xFF terminator, and
-     * the bytes it produced equal the size declared in the header. It
-     * materialises nothing -- it only counts. */
+     * the command stream produces the declared output within the codec's
+     * eight-byte surplus tolerance. The scan only counts bytes. */
     if (!xx_ea_refpack_scan_memory(container, (size_t)span, (size_t)XX_EAREFPACK_MAX_DECODED, &consumed, &produced)) {
         xx_mem_free(container);
         return NULL;
@@ -233,9 +234,8 @@ static xx_earefpack_stream *xx_earefpack_parse(Abstractformat *self, xx_pd_struc
     xx_mem_free(container);
     container = NULL;
     /* Some QFS writers round an odd stream length up to an even file size.
-     * The padding byte is not initialized. Only that one-byte alignment
-     * case and the bounded FCRC trailer below are allowed after a complete
-     * grammar and declared-size match. */
+     * The padding byte is not initialized. Other writers repeat the header
+     * prefix for four-byte alignment or append the eight-byte FCRC trailer. */
     if (span - (int64_t)consumed == 8) {
         uint8_t footer[8];
         if (!xx_earefpack_read_at(self, self->base_address + (int64_t)consumed, footer, sizeof(footer))) return NULL;
@@ -490,36 +490,6 @@ static bool xx_earefpack_set_record(xx_archive_record *record, const xx_earefpac
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, member->is_folder) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false);
 }
 
-static bool xx_earefpack_copy_options(xx_list_s *target, const xx_list_s *options)
-{
-    size_t index;
-
-    if (!target || !options) return options == NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *source = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        xx_meta copied;
-        if (!source) continue;
-        xx_meta_init(&copied, source->meta_id);
-        if (!xx_var_copy(&copied.var, &source->var) || !xx_list_append(target, &copied)) {
-            xx_meta_cleanup(&copied);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_earefpack_get_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == meta_id) return &meta->var;
-    }
-    return NULL;
-}
-
 xx_archive_record_state *xx_earefpack_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
     xx_earefpack_stream *stream;
@@ -537,7 +507,7 @@ xx_archive_record_state *xx_earefpack_create_archive_records_reading(Abstractfor
     state->internal_state = stream;
     state->free_internal = xx_earefpack_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!xx_earefpack_copy_options(&state->options, options) || (stream->count != 0U && !xx_earefpack_set_record(&state->current_record, &stream->items[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_earefpack_set_record(&state->current_record, &stream->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -592,7 +562,7 @@ bool xx_earefpack_unpack_current_archive_record(Abstractformat *self, xx_archive
     member = &stream->items[stream->index];
     if (!xx_earefpack_path_safe(member->name)) return false;
 
-    path_option = xx_earefpack_get_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         /* No destination: decode and discard, which verifies the member
          * without writing anything. */

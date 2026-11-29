@@ -4,10 +4,14 @@
 #ifndef XX_PE_IMPORT_EXPORT_INTERNAL_H
 #define XX_PE_IMPORT_EXPORT_INTERNAL_H
 
+#include "xx_pe_mapping_internal.h"
+#include "xx_pe_stream_internal.h"
+#include "xxfclib/data/xx_data.h"
 #include "xxfclib/formats/executable/pe/xx_pe.h"
 #include "xxfclib/memory/xx_memory.h"
 #include <limits.h>
 
+#define PE_SYMBOL_LIMIT UINT32_C(1048576)
 #define PE_SYMBOL_STRING_LIMIT UINT32_C(65536)
 
 typedef struct pe_symbol_input {
@@ -20,31 +24,10 @@ typedef struct pe_symbol_input {
     unsigned int thunk_size;
 } pe_symbol_input;
 
-static inline bool pe_symbol_error(xx_pd_struct *pd, const char *message)
-{
-    xx_pd_set_error(pd, XXFC_ERR_IO, message);
-    return false;
-}
-
 static inline bool pe_symbol_cancelled_error(xx_pd_struct *pd)
 {
     xx_pd_set_error(pd, XXFC_ERR_GENERIC, "PE symbol stream cancelled");
     return false;
-}
-
-static inline uint16_t pe_symbol_u16(const unsigned char *bytes)
-{
-    return (uint16_t)((uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8U));
-}
-
-static inline uint32_t pe_symbol_u32(const unsigned char *bytes)
-{
-    return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8U) | ((uint32_t)bytes[2] << 16U) | ((uint32_t)bytes[3] << 24U);
-}
-
-static inline uint64_t pe_symbol_u64(const unsigned char *bytes)
-{
-    return (uint64_t)pe_symbol_u32(bytes) | ((uint64_t)pe_symbol_u32(bytes + 4U) << 32U);
 }
 
 static inline void pe_symbol_input_cleanup(pe_symbol_input *input)
@@ -65,7 +48,7 @@ static inline bool pe_symbol_input_init(pe_symbol_input *input, Abstractformat *
     input->device = format->device;
     input->size = xx_io_total_size(input->device);
     position = xx_io_tell(input->device);
-    if (position < 0 || input->size < 0) return pe_symbol_error(pd, "PE symbol streams require a seekable, sized device");
+    if (position < 0 || input->size < 0) return pe_stream_fail(pd, "PE symbol streams require a seekable, sized device");
     if ((!format->base_info_handled && !xx_format_handle_base_info(format, pd)) || !format->is_valid) goto finished;
     source = xx_format_get_memory_map(format, XX_MEMORY_MAP_MODE_UNKNOWN, pd);
     if (!source) goto finished;
@@ -82,22 +65,16 @@ static inline bool pe_symbol_input_init(pe_symbol_input *input, Abstractformat *
     xx_mem_copy(input->directory_size, pe->data_directory_size, sizeof(input->directory_size));
     success = true;
 finished:
-    if (xx_io_seek64(input->device, position, 0) != 0) return pe_symbol_error(pd, "Could not restore the PE input cursor");
+    if (xx_io_seek64(input->device, position, 0) != 0) return pe_stream_fail(pd, "Could not restore the PE input cursor");
     if (xx_pd_is_stopped(pd)) return pe_symbol_cancelled_error(pd);
-    if (!success) pe_symbol_error(pd, "Could not initialize the PE symbol stream");
+    if (!success) pe_stream_fail(pd, "Could not initialize the PE symbol stream");
     return success;
 }
 
 static inline int64_t pe_symbol_offset(const pe_symbol_input *input, uint64_t rva, uint64_t size)
 {
-    uint64_t address;
-    int64_t offset;
-    if (!input || !size || rva > UINT32_MAX || size > UINT64_C(0x100000000) - rva || size > (uint64_t)INT64_MAX) return -1;
-    address = xx_memory_map_relative_address_to_address(&input->map, (int64_t)rva);
-    if (address == XX_INVALID_ADDRESS || !xx_memory_map_is_physical_address_range(&input->map, address, (int64_t)size)) return -1;
-    offset = xx_memory_map_relative_address_to_offset(&input->map, (int64_t)rva);
-    if (offset < 0 || offset > input->size || size > (uint64_t)(input->size - offset)) return -1;
-    return offset;
+    if (!input || rva > UINT32_MAX || size > UINT64_C(0x100000000) - rva) return -1;
+    return xx_pe_rva_to_file_offset(&input->map, rva, size, input->size);
 }
 
 static inline bool pe_symbol_read(pe_symbol_input *input, uint64_t rva, void *bytes, size_t size, xx_pd_struct *pd)
@@ -105,22 +82,8 @@ static inline bool pe_symbol_read(pe_symbol_input *input, uint64_t rva, void *by
     int64_t offset;
     if (xx_pd_is_stopped(pd)) return false;
     offset = pe_symbol_offset(input, rva, (uint64_t)size);
-    if (offset < 0 || !xx_io_read_at(input->device, offset, bytes, size)) return pe_symbol_error(pd, "Invalid or truncated PE symbol table");
+    if (offset < 0 || !xx_io_read_at(input->device, offset, bytes, size)) return pe_stream_fail(pd, "Invalid or truncated PE symbol table");
     return true;
-}
-
-static inline char *pe_symbol_duplicate(const char *source, xx_pd_struct *pd)
-{
-    size_t size = 0U;
-    char *result;
-    while (source[size]) ++size;
-    result = (char *)xx_mem_alloc(size + 1U);
-    if (!result) {
-        pe_symbol_error(pd, "Could not allocate a PE symbol string");
-        return NULL;
-    }
-    xx_mem_copy(result, source, size + 1U);
-    return result;
 }
 
 /* Read bounded chunks, shrinking at mapping boundaries. In particular, a NUL
@@ -151,7 +114,7 @@ static inline char *pe_symbol_string(pe_symbol_input *input, uint64_t rva, uint3
             replacement = (char *)xx_mem_realloc(result, capacity);
             if (!replacement) {
                 xx_mem_free(result);
-                pe_symbol_error(pd, "Could not allocate a PE symbol string");
+                pe_stream_fail(pd, "Could not allocate a PE symbol string");
                 return NULL;
             }
             result = replacement;
@@ -162,7 +125,7 @@ static inline char *pe_symbol_string(pe_symbol_input *input, uint64_t rva, uint3
         if (terminated) return result;
     }
     xx_mem_free(result);
-    if (!xx_pd_is_stopped(pd)) pe_symbol_error(pd, "Invalid or unterminated PE symbol string");
+    if (!xx_pd_is_stopped(pd)) pe_stream_fail(pd, "Invalid or unterminated PE symbol string");
     return NULL;
 }
 

@@ -4,6 +4,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/apple_dos32/xx_apple_dos32.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
@@ -398,24 +399,6 @@ static bool dos32_record(xx_archive_record *record, const dos32_view *view, cons
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, 0U) && xx_archive_record_set_meta_u64(record, XX_META_ID_ATTRIBUTES, member->type) &&
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, false);
 }
-static bool dos32_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t i;
-    if (!source) return true;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at(source, i);
-        xx_meta copy;
-        if (!item) {
-            continue;
-        }
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
 static void dos32_view_free(void *view)
 {
     xx_mem_free(view);
@@ -438,7 +421,7 @@ xx_archive_record_state *xx_apple_dos32_create_archive_records_reading(Abstractf
     state->internal_state = view;
     state->free_internal = dos32_view_free;
     state->total_records = (int64_t)view->count;
-    if (!dos32_options(&state->options, options) || (view->count && !dos32_record(&state->current_record, view, view->members))) {
+    if (!xx_format_append_options(&state->options, options) || (view->count && !dos32_record(&state->current_record, view, view->members))) {
         xx_archive_record_state_free(state);
         return NULL;
     }

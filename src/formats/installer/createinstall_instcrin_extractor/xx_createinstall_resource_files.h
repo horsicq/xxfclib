@@ -10,6 +10,12 @@ static bool ci_resource_files(Abstractformat *f,ci_codec *codec,ci_walk **out,xx
     int64_t total=xx_io_total_size(f->device); if(total<f->base_address) return false;
     xx_pe_init(&pe,f->device,f->base_address);
     if(!xx_pe_handle_base_info(&pe.format,pd) || pe.format.format_size<=0 || pe.format.format_size>total-f->base_address) goto done;
+    /* The general PE reader clamps its reported extent to the device. A
+     * resource-backed installer requires the declared sections in full. */
+    for (uint16_t i = 0; i < pe.number_of_sections; ++i) {
+        const xx_pe_section *section = xx_pe_get_section(&pe, i);
+        if (section->raw_size && (int64_t)section->raw_offset + section->raw_size > total - f->base_address) goto done;
+    }
     state=pe_resource_stream_create(&pe.format,pd); if(!state) goto done;
     walk=(ci_walk *)xx_mem_calloc(1,sizeof(*walk)); if(!walk) goto done;
     walk->archive_size=pe.format.format_size; walk->records_offset=-1;

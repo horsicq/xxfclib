@@ -20,6 +20,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/arcfs/xx_arcfs.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/arcfs/xx_arcfs_lzw.h"
 #include "xxfclib/io/xx_io.h"
@@ -676,34 +677,6 @@ done:
     return true;
 }
 
-static bool arcfs_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *arcfs_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == id) return &item->var;
-    }
-    return NULL;
-}
-
 /* Reads an optional non-negative integer limit; false for a bad value. */
 static bool arcfs_limit(const Abstractformat *format, const xx_list_s *options, uint32_t id, uint64_t *limit)
 {
@@ -979,7 +952,7 @@ xx_archive_record_state *xx_arcfs_create_archive_records_reading(Abstractformat 
     state->internal_state = stream;
     state->free_internal = arcfs_stream_free;
     state->total_records = stream->count;
-    if (!arcfs_copy_options(&state->options, options) || !arcfs_set_record(&state->current_record, &stream->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !arcfs_set_record(&state->current_record, &stream->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1035,7 +1008,7 @@ bool xx_arcfs_unpack_current_archive_record(Abstractformat *format, xx_archive_r
     if (!arcfs_safe_output_name(member->name) || !arcfs_limit(format, &state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE, &member_limit) ||
         !arcfs_limit(format, &state->options, XX_META_ID_OPT_MEMORY_LIMIT, &memory_limit))
         return false;
-    path_option = arcfs_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (path_option) {
         if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(path_option);
         else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

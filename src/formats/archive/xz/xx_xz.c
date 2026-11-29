@@ -6,6 +6,7 @@
 #include "xx_xz_private.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/archive/xz/xx_xz.h"
+#include "../../common/xx_format_options.h"
 #include "xx_xz_defs.h"
 
 #include "xxfclib/algo/crc/xx_crc.h"
@@ -1183,22 +1184,6 @@ static bool xx_xz_extract_all(Abstractformat *self, const xx_list_s *options, xx
     return xx_xz_extract_blocks(self, priv, options, target, pd);
 }
 
-static bool xx_xz_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    if (!destination || !source) return source == NULL;
-    for (size_t i = 0U; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool xx_xz_same_host_path(const char *left, const char *right)
 {
     if (!left || !right) return false;
@@ -1772,7 +1757,7 @@ xx_archive_record_state *xx_xz_create_archive_records_reading(Abstractformat *se
     state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
     if (!state) return NULL;
     xx_archive_record_state_init(state, self);
-    if (!xx_xz_copy_options(&state->options, options) || !xx_xz_populate_record(&state->current_record, priv)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_xz_populate_record(&state->current_record, priv)) {
         xx_archive_record_state_free(state);
         return NULL;
     }

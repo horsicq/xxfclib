@@ -15,6 +15,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/xp3/xx_xp3.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -667,34 +668,6 @@ static bool xp3_unpack_member(Abstractformat *format, const xp3_stream *stream, 
 
 /* ---- records ------------------------------------------------------------ */
 
-static bool xp3_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xp3_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool xp3_set_record(Abstractformat *format, xx_archive_record *record, xp3_stream *stream, size_t index)
 {
     const xp3_member *member = &stream->members[index];
@@ -808,7 +781,7 @@ xx_archive_record_state *xx_xp3_create_archive_records_reading(Abstractformat *f
     state->internal_state = stream;
     state->free_internal = xp3_stream_free;
     state->total_records = stream->count;
-    if (!xp3_copy_options(&state->options, options) || !xp3_set_record(format, &state->current_record, stream, 0U)) {
+    if (!xx_format_append_options(&state->options, options) || !xp3_set_record(format, &state->current_record, stream, 0U)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -848,7 +821,7 @@ bool xx_xp3_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
         xp3_stopped(pd))
         return false;
     member = &stream->members[stream->index];
-    path_option = xp3_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) /* No destination: decode into nothing, which verifies the member. */
         return xp3_unpack_member(format, stream, member, NULL, pd);
     if (member->unsafe || !xp3_safe_name(stream->name)) return false;

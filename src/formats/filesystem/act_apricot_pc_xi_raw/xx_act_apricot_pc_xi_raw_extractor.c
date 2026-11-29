@@ -27,23 +27,7 @@ static xx_format_search_state *xx_act_apricot_pc_xi_raw_search_create(xx_format_
     (void)self;
     return xx_format_search_create(&k_desc, device, options, pd);
 }
-static const xx_format_search_info *xx_act_apricot_pc_xi_raw_search_current(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-static bool xx_act_apricot_pc_xi_raw_search_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-static void xx_act_apricot_pc_xi_raw_search_free(xx_format_extractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
-xx_format_extractor xx_act_apricot_pc_xi_raw_extractor = {xx_act_apricot_pc_xi_raw_search_create, xx_act_apricot_pc_xi_raw_search_current,
-                                                          xx_act_apricot_pc_xi_raw_search_next, xx_act_apricot_pc_xi_raw_search_free};
+xx_format_extractor xx_act_apricot_pc_xi_raw_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_act_apricot_pc_xi_raw_search_create);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"

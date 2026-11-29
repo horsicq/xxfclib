@@ -16,6 +16,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/filesystem/parallels_hdd/xx_parallels_hdd.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/data/xx_data.h"
@@ -530,36 +531,6 @@ bool xx_parallels_hdd_unpack_to_device(xx_parallels_hdd *image, xx_io_device *de
 
 /* -------------------------------------------------------------- records -- */
 
-static bool phdd_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *phdd_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 static bool phdd_populate_record(xx_archive_record *record, const phdd_context *ctx)
 {
     uint64_t data = ctx->data_start * PHDD_SECTOR;
@@ -604,7 +575,7 @@ xx_archive_record_state *xx_parallels_hdd_create_archive_records_reading(Abstrac
     state->internal_state = stream;
     state->free_internal = phdd_stream_free;
     state->total_records = 1U;
-    if (!phdd_copy_options(&state->options, options) || !phdd_populate_record(&state->current_record, &stream->context)) {
+    if (!xx_format_append_options(&state->options, options) || !phdd_populate_record(&state->current_record, &stream->context)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -652,7 +623,7 @@ bool xx_parallels_hdd_unpack_current_archive_record(Abstractformat *self, xx_arc
     stream = (phdd_stream *)state->internal_state;
     if (!stream || stream->consumed) return false;
 
-    option = phdd_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         return phdd_write_image(self->device, &stream->context, NULL, pd);
     }

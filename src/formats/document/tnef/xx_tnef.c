@@ -30,6 +30,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/document/tnef/xx_tnef.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -1008,34 +1009,6 @@ fail:
     return false;
 }
 
-static bool tnef_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *tnef_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool tnef_set_record(xx_archive_record *record, const tnef_member *member, int64_t base_address)
 {
     xx_archive_record_cleanup(record);
@@ -1140,7 +1113,7 @@ xx_archive_record_state *xx_tnef_create_archive_records_reading(Abstractformat *
     state->internal_state = stream;
     state->free_internal = tnef_stream_free;
     state->total_records = stream->count;
-    if (!tnef_copy_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1195,7 +1168,7 @@ bool xx_tnef_unpack_current_archive_record(Abstractformat *format, xx_archive_re
         if (member->data_offset < 0 || member->data_offset > stream->size || member->size > stream->size - member->data_offset) return false;
         payload = stream->data + member->data_offset;
     }
-    path_option = tnef_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return true;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(path_option);
     else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

@@ -5,6 +5,8 @@
 #define XX_PE_RESOURCES_INTERNAL_H
 
 #include "xx_pe_stream_internal.h"
+#include "xx_pe_utf8_internal.h"
+#include "xxfclib/data/xx_data.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/rt/xx_rt.h"
 #include <limits.h>
@@ -52,18 +54,6 @@ static inline void pe_resource_state_free(xx_resource_state *state)
     xx_mem_free(state);
 }
 
-static inline bool pe_stream_fail(xx_pd_struct *pd, const char *message)
-{
-    xx_pd_set_error(pd, XXFC_ERR_IO, message);
-    return false;
-}
-
-static inline bool pe_stream_allocation_failed(xx_pd_struct *pd, const char *message)
-{
-    xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, message);
-    return false;
-}
-
 static inline bool pe_stream_cancelled(xx_pd_struct *pd)
 {
     if (!xx_pd_is_stopped(pd)) return false;
@@ -75,7 +65,7 @@ static inline bool pe_read_u16(Abstractformat *format, int64_t offset, uint16_t 
 {
     uint8_t bytes[2];
     if (!xx_pe_stream_read(format, offset, bytes, sizeof(bytes), pd)) return false;
-    *value = (uint16_t)((uint16_t)bytes[0] | ((uint16_t)bytes[1] << 8));
+    *value = xx_data_get_le16(bytes);
     return true;
 }
 
@@ -83,7 +73,7 @@ static inline bool pe_read_u32(Abstractformat *format, int64_t offset, uint32_t 
 {
     uint8_t bytes[4];
     if (!xx_pe_stream_read(format, offset, bytes, sizeof(bytes), pd)) return false;
-    *value = (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8) | ((uint32_t)bytes[2] << 16) | ((uint32_t)bytes[3] << 24);
+    *value = xx_data_get_le32(bytes);
     return true;
 }
 
@@ -118,7 +108,7 @@ static inline char *pe_utf16(Abstractformat *format, int64_t offset, uint32_t un
         return NULL;
     }
     for (index = 0U; index < units; ++index) {
-        uint16_t first = (uint16_t)((uint16_t)input[(size_t)index * 2U] | ((uint16_t)input[(size_t)index * 2U + 1U] << 8));
+        uint16_t first = xx_data_get_le16(input + (size_t)index * 2U);
         uint32_t code;
         if (!(index & 255U) && pe_stream_cancelled(pd)) {
             xx_mem_free(input);
@@ -128,26 +118,13 @@ static inline char *pe_utf16(Abstractformat *format, int64_t offset, uint32_t un
         code = first;
         if (first >= 0xd800U && first <= 0xdbffU) {
             uint16_t second = 0U;
-            if (index + 1U < units) second = (uint16_t)((uint16_t)input[(size_t)(index + 1U) * 2U] | ((uint16_t)input[(size_t)(index + 1U) * 2U + 1U] << 8));
+            if (index + 1U < units) second = xx_data_get_le16(input + (size_t)(index + 1U) * 2U);
             if (second >= 0xdc00U && second <= 0xdfffU) {
                 code = UINT32_C(0x10000) + (((uint32_t)first - 0xd800U) << 10) + second - 0xdc00U;
                 ++index;
             } else code = UINT32_C(0xfffd);
         } else if (first >= 0xdc00U && first <= 0xdfffU) code = UINT32_C(0xfffd);
-        if (code < 0x80U) result[used++] = (char)code;
-        else if (code < 0x800U) {
-            result[used++] = (char)(0xc0U | (code >> 6));
-            result[used++] = (char)(0x80U | (code & 0x3fU));
-        } else if (code < 0x10000U) {
-            result[used++] = (char)(0xe0U | (code >> 12));
-            result[used++] = (char)(0x80U | ((code >> 6) & 0x3fU));
-            result[used++] = (char)(0x80U | (code & 0x3fU));
-        } else {
-            result[used++] = (char)(0xf0U | (code >> 18));
-            result[used++] = (char)(0x80U | ((code >> 12) & 0x3fU));
-            result[used++] = (char)(0x80U | ((code >> 6) & 0x3fU));
-            result[used++] = (char)(0x80U | (code & 0x3fU));
-        }
+        used += xx_pe_write_utf8(result + used, code);
     }
     result[used] = '\0';
     xx_mem_free(input);

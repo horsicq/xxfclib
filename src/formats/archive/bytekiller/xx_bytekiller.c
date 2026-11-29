@@ -5,6 +5,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/bytekiller/xx_bytekiller.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -74,32 +75,6 @@ done:
     if (input) xx_mem_free(input);
     if (xx_io_seek64(format->device, saved, SEEK_SET)) result = false;
     return result && !(pd && xx_pd_is_stopped(pd));
-}
-static bool bk_options(xx_list_s *target, const xx_list_s *source)
-{
-    size_t i;
-    if (!source) return true;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(target, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-static const xx_var *bk_option(const xx_list_s *options, uint32_t id)
-{
-    size_t i;
-    if (!options) return NULL;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (item && item->meta_id == id) return &item->var;
-    }
-    return NULL;
 }
 static bool bk_record(xx_archive_record *record, const xx_bytekiller *archive)
 {
@@ -203,7 +178,7 @@ xx_archive_record_state *xx_bytekiller_create_archive_records_reading(Abstractfo
     state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
     if (!state) return NULL;
     xx_archive_record_state_init(state, self);
-    if (!bk_options(&state->options, options) || !bk_record(&state->current_record, (const xx_bytekiller *)self)) {
+    if (!xx_format_append_options(&state->options, options) || !bk_record(&state->current_record, (const xx_bytekiller *)self)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -239,7 +214,7 @@ bool xx_bytekiller_unpack_current_archive_record(Abstractformat *self, xx_archiv
     bool overwrite = false, ok = false;
     unsigned attempt;
     if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) return false;
-    option = bk_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         bk_context context;
         return bk_load(self, NULL, &context, pd);
@@ -251,7 +226,7 @@ bool xx_bytekiller_unpack_current_archive_record(Abstractformat *self, xx_archiv
     }
     if (!base) goto done;
     path = (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') ? xx_str_concat3(base, "/", BK_NAME) : xx_str_concat(base, BK_NAME);
-    option = bk_option(&state->options, XX_META_ID_OPT_OVERWRITE);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_OVERWRITE);
     if (option) overwrite = xx_var_get_bool(option);
     if (!path || (!overwrite && xx_io_file_exists_a(path)) || !xx_store_create_dirs_a(path, false)) goto done;
     stage = (char *)xx_mem_alloc(xx_str_len(path) + 48U);

@@ -3,6 +3,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/aixbff/xx_aixbff.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/algo/unixpack/xx_unixpack.h"
@@ -97,7 +98,7 @@ static bool xx_bff_name_valid(const uint8_t *name, size_t size)
     return true;
 }
 
-static bool xx_bff_safe_name(const char *name);
+static bool xx_bff_safe_name(const char *name, bool folder);
 
 static bool xx_bff_parse_single(Abstractformat *format, xx_bff_stream **result, xx_pd_struct *pd)
 {
@@ -229,7 +230,7 @@ static bool xx_bff_parse_single(Abstractformat *format, xx_bff_stream **result, 
             while (member->name[character] == '/' || member->name[character] == '\\') ++character;
             if (!member->name[character]) member->name[1] = '\0';
         }
-        if (!xx_bff_safe_name(member->name)) {
+        if (!xx_bff_safe_name(member->name, member->folder)) {
             xx_mem_free(header);
             goto fail;
         }
@@ -275,35 +276,7 @@ fail:
 
 #include "xx_bff_volumes.h"
 
-static bool xx_bff_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t i;
-    if (!source) return true;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_bff_option(const xx_list_s *options, uint32_t id)
-{
-    size_t i;
-    if (!options) return NULL;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (item && item->meta_id == id) return &item->var;
-    }
-    return NULL;
-}
-
-static bool xx_bff_safe_name(const char *name)
+static bool xx_bff_safe_name(const char *name, bool folder)
 {
     const char *part;
     const char *p;
@@ -323,7 +296,8 @@ static bool xx_bff_safe_name(const char *name)
              * a directory member. */
             if (n == 2U && part[0] == '.' && part[1] == '.') return false;
             if (n == 0U && c != 0U) return false;
-            if (!c) return true;
+            /* A trailing separator or terminal "." denotes a directory. */
+            if (!c) return folder || (n && !(n == 1U && part[0] == '.'));
             part = p + 1;
         }
     }
@@ -517,7 +491,7 @@ xx_archive_record_state *xx_aixbff_create_archive_records_reading(Abstractformat
     state->internal_state = stream;
     state->free_internal = xx_bff_stream_free;
     state->total_records = stream->count;
-    if (!xx_bff_copy_options(&state->options, options) || (stream->count && !xx_bff_set_record(&state->current_record, &stream->items[0]))) {
+    if (!xx_format_append_options(&state->options, options) || (stream->count && !xx_bff_set_record(&state->current_record, &stream->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -558,8 +532,8 @@ bool xx_aixbff_unpack_current_archive_record(Abstractformat *format, xx_archive_
     if (!format || !state || state->format != format || !state->has_record || !(stream = (xx_bff_stream *)state->internal_state) || stream->index >= stream->count)
         return false;
     member = &stream->items[stream->index];
-    if (!xx_bff_safe_name(member->name)) return false;
-    option = xx_bff_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    if (!xx_bff_safe_name(member->name, member->folder)) return false;
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         ok = xx_bff_decode(stream->volumes ? stream->volumes : format->device, member, &plain, &plain_size, pd);
         if (plain) xx_mem_free(plain);

@@ -9,6 +9,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/logitechcompress/xx_logitechcompress.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/dcl/xx_dcl.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -120,34 +121,6 @@ cleanup:
     xx_mem_free(output);
     xx_mem_free(input);
     return result;
-}
-
-static bool xx_logitechcompress_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_logitechcompress_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
 }
 
 static bool xx_logitechcompress_populate_record(Abstractformat *self, xx_archive_record *record)
@@ -298,7 +271,7 @@ xx_archive_record_state *xx_logitechcompress_create_archive_records_reading(Abst
     state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
     if (!state) return NULL;
     xx_archive_record_state_init(state, self);
-    if (!xx_logitechcompress_copy_options(&state->options, options) || !xx_logitechcompress_populate_record(self, &state->current_record)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_logitechcompress_populate_record(self, &state->current_record)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -332,7 +305,7 @@ bool xx_logitechcompress_unpack_current_archive_record(Abstractformat *self, xx_
     bool created = false;
     xx_logitechcompress *archive = (xx_logitechcompress *)self;
     if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) return false;
-    path_value = xx_logitechcompress_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_value = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_value) {
         xx_logitechcompress_context context;
         return xx_logitechcompress_decode_stream(self, NULL, &context, pd) && context.stream_size == self->format_size &&

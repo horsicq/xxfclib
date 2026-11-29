@@ -4,6 +4,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/androidboot/xx_androidboot.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/data/xx_data.h"
@@ -446,34 +447,6 @@ fail:
     return false;
 }
 
-static bool xx_androidboot_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_androidboot_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 static bool xx_androidboot_populate_record(xx_archive_record *record, const xx_androidboot_entry *entry)
 {
     if (!record || !entry || !entry->name) return false;
@@ -672,7 +645,7 @@ xx_archive_record_state *xx_androidboot_create_archive_records_reading(Abstractf
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_androidboot_copy_options(&state->options, options) || !xx_androidboot_parse(self, &stream->parsed, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_androidboot_parse(self, &stream->parsed, pd)) {
         xx_androidboot_archive_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;
@@ -731,7 +704,7 @@ bool xx_androidboot_unpack_current_archive_record(Abstractformat *self, xx_archi
     if (stream->index >= stream->parsed.count) return false;
     entry = &stream->parsed.entries[stream->index];
     if (!xx_androidboot_safe_name(entry->name)) return false;
-    option = xx_androidboot_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         /* No destination: confirm the range is still readable and stop. */
         int64_t total = xx_io_total_size(self->device);

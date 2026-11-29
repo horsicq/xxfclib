@@ -21,6 +21,7 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/ardi_installer/xx_ardi_installer.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -683,23 +684,6 @@ static bool ardi_unpack_member(Abstractformat *format, const ardi_stream *stream
 /* ---------------------------------------------------------------------- */
 /* Options and records                                                     */
 
-static bool ardi_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 /* XX_META_ID_OPT_MAX_MEMBER_SIZE, when set to a non-negative integer. */
 static uint64_t ardi_max_member(const Abstractformat *format, const xx_list_s *options)
 {
@@ -880,7 +864,7 @@ xx_archive_record_state *xx_ardi_installer_create_archive_records_reading(Abstra
     state->internal_state = stream;
     state->free_internal = ardi_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!ardi_copy_options(&state->options, options) || !ardi_set_record(format, &state->current_record, &stream->members[0])) {
+    if (!xx_format_append_options(&state->options, options) || !ardi_set_record(format, &state->current_record, &stream->members[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }

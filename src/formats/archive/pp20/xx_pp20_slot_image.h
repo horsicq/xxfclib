@@ -167,7 +167,7 @@ static xx_archive_record_state *pp20_image_records(Abstractformat *f, const xx_l
     state->free_internal = pp20_image_free;
     state->current_index = 0;
     state->total_records = s->count;
-    if (!xx_pp20_copy_options(&state->options, options) || !pp20_image_record(f, state)) {
+    if (!xx_format_append_options(&state->options, options) || !pp20_image_record(f, state)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -176,7 +176,7 @@ static xx_archive_record_state *pp20_image_records(Abstractformat *f, const xx_l
 static bool pp20_image_unpack(Abstractformat *f, xx_archive_record_state *state, xx_pd_struct *pd)
 {
     pp20_image *s = (pp20_image *)state->internal_state;
-    const xx_var *option = xx_pp20_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    const xx_var *option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     const char *base = NULL;
     char *owned = NULL, *path = NULL, name[40];
     uint8_t *plain = NULL;

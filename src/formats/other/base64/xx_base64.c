@@ -27,6 +27,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/other/base64/xx_base64.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -943,34 +944,6 @@ static bool base64_decode(Abstractformat *format, const base64_context *context,
 /* ---------------------------------------------------------------------- */
 /* Records                                                                 */
 
-static bool base64_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *base64_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static uint64_t base64_name_hash(const char *name)
 {
     uint64_t hash = UINT64_C(0xcbf29ce484222325);
@@ -1191,7 +1164,7 @@ xx_archive_record_state *xx_base64_create_archive_records_reading(Abstractformat
     state->internal_state = stream;
     state->free_internal = base64_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!base64_copy_options(&state->options, options) || !base64_set_record(format, &state->current_record, stream)) {
+    if (!xx_format_append_options(&state->options, options) || !base64_set_record(format, &state->current_record, stream)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1235,7 +1208,7 @@ bool xx_base64_unpack_current_archive_record(Abstractformat *format, xx_archive_
     if (!format || !state || state->format != format || !state->has_record || !(stream = (base64_stream *)state->internal_state) || stream->index >= stream->count ||
         (pd && xx_pd_is_stopped(pd)))
         return false;
-    path_option = base64_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         /* No destination: prove the text still decodes and report that. */
         return base64_decode(format, &stream->context, NULL, pd);

@@ -23,6 +23,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/filesystem/qemu_enhanced_disk/xx_qemu_enhanced_disk.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/data/xx_data.h"
@@ -624,36 +625,6 @@ bool xx_qemu_enhanced_disk_unpack_to_device(xx_qemu_enhanced_disk *archive, xx_i
 
 /* -------------------------------------------------------------- records -- */
 
-static bool xx_qed_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-
-    if (!destination || !source) return source == NULL;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_qed_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 static bool xx_qed_populate_record(xx_archive_record *record, const xx_qed_private *parsed)
 {
     uint64_t stored = (uint64_t)(parsed->input_size - parsed->base_address);
@@ -695,7 +666,7 @@ xx_archive_record_state *xx_qemu_enhanced_disk_create_archive_records_reading(Ab
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_qed_copy_options(&state->options, options) || !xx_qed_parse(self, parsed, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_qed_parse(self, parsed, pd)) {
         xx_qed_private_free(parsed);
         xx_archive_record_state_free(state);
         return NULL;
@@ -751,7 +722,7 @@ bool xx_qemu_enhanced_disk_unpack_current_archive_record(Abstractformat *self, x
     parsed = (xx_qed_private *)state->internal_state;
     if (!parsed || parsed->consumed) return false;
 
-    option = xx_qed_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         /* No destination: map the first clusters and discard them, which is
          * a real check that the L2 tables hold up. */

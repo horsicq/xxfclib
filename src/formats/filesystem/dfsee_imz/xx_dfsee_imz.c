@@ -8,6 +8,7 @@
  * authentication of the omitted bytes. Unsupported variants fail closed.
  */
 #include "xxfclib/formats/filesystem/dfsee_imz/xx_dfsee_imz.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/io/xx_io.h"
@@ -107,17 +108,6 @@ static bool df_parse(Abstractformat *f, dfsee_info *info, xx_pd_struct *pd)
         if (minimum > image) return false;
     }
     return count != 0U && at == info->input_size;
-}
-
-static const xx_var *df_option(const xx_list_s *options, uint32_t id)
-{
-    size_t i;
-    if (!options) return NULL;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (m && m->meta_id == id) return &m->var;
-    }
-    return NULL;
 }
 
 static uint64_t df_budget(Abstractformat *f, const xx_list_s *options, uint32_t id)
@@ -512,7 +502,7 @@ bool xx_dfsee_imz_unpack_current_archive_record(Abstractformat *f, xx_archive_re
     size_t done = 0U;
     bool ok = false, created = false;
     if (!f || !s || s->format != f || !s->has_record || !(info = (const dfsee_info *)s->internal_state) || !df_decode(f, info, &s->options, &plain, pd)) return false;
-    option = df_option(&s->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&s->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         xx_mem_free(plain);
         return true;

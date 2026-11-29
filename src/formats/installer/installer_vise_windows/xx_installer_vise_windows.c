@@ -19,6 +19,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/installer_vise_windows/xx_installer_vise_windows.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/store/xx_store.h"
@@ -1618,34 +1619,6 @@ static vise_parsed *vise_clone(const vise_parsed *source)
 
 /* --- record plumbing ------------------------------------------------------ */
 
-static bool vise_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *vise_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool vise_set_record(Abstractformat *format, xx_archive_record *record, const vise_member *member)
 {
     xx_archive_record_cleanup(record);
@@ -1779,7 +1752,7 @@ xx_archive_record_state *xx_installer_vise_windows_create_archive_records_readin
     state->internal_state = parsed;
     state->free_internal = vise_parsed_free;
     state->total_records = parsed->count;
-    if (!vise_copy_options(&state->options, options) || !vise_set_record(format, &state->current_record, &parsed->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !vise_set_record(format, &state->current_record, &parsed->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -1821,7 +1794,7 @@ bool xx_installer_vise_windows_unpack_current_archive_record(Abstractformat *for
         return false;
     member = &parsed->items[parsed->index];
     if (member->unpacked_size > (uint64_t)INT64_MAX) return false;
-    path_option = vise_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option)
         return vise_decode_device(format->device, format->base_address + member->data_offset, (uint64_t)member->packed_size, (int64_t)member->unpacked_size, 0U, NULL,
                                   NULL, NULL, &crc, pd) &&

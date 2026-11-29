@@ -50,54 +50,24 @@ static xx_format_search_state *xx_overlay_search(Abstractextractor *self, xx_io_
     (void)self;
     return xx_format_search_create(&xx_overlay_desc, device, options, pd);
 }
-static const xx_format_search_info *xx_overlay_current(Abstractextractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    return xx_format_search_current(state);
-}
-static bool xx_overlay_next(Abstractextractor *self, xx_format_search_state *state, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_find_next(state, pd);
-}
-static void xx_overlay_free_search(Abstractextractor *self, xx_format_search_state *state)
-{
-    (void)self;
-    xx_format_search_free(state);
-}
 static xx_format_search_state *xx_overlay_legacy_create(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
 {
     (void)x;
     return xx_format_search_create(&xx_overlay_desc, d, o, pd);
 }
-static const xx_format_search_info *xx_overlay_legacy_current(xx_format_extractor *x, xx_format_search_state *s)
-{
-    (void)x;
-    return xx_format_search_current(s);
-}
-static bool xx_overlay_legacy_next(xx_format_extractor *x, xx_format_search_state *s, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_find_next(s, pd);
-}
-static void xx_overlay_legacy_free(xx_format_extractor *x, xx_format_search_state *s)
-{
-    (void)x;
-    xx_format_search_free(s);
-}
 /* The legacy search makes the overlay a family of its own
  * (XFU_SUPPORT_FORMAT_EXECUTABLE_OVERLAY); the complete library reaches the
  * same descriptor through the Abstractextractor below. */
-xx_format_extractor xx_executable_overlay_extractor = {xx_overlay_legacy_create, xx_overlay_legacy_current, xx_overlay_legacy_next, xx_overlay_legacy_free};
+xx_format_extractor xx_executable_overlay_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_overlay_legacy_create);
 
 Abstractextractor *xx_executable_overlay_get_abstract_extractor(void)
 {
     static Abstractextractor descriptor = {.fast_detect = xx_overlay_no_physical_signature,
                                            .size = xx_overlay_size,
                                            .create_format_search = xx_overlay_search,
-                                           .get_current_format_info = xx_overlay_current,
-                                           .format_search_find_next = xx_overlay_next,
-                                           .free_format_search = xx_overlay_free_search,
+                                           .get_current_format_info = xx_abstract_search_current,
+                                           .format_search_find_next = xx_abstract_search_next,
+                                           .free_format_search = xx_abstract_search_free,
                                            .file_type = xx_overlay_reader_type,
                                            .get_version = xx_overlay_version,
                                            .create_reader = xx_overlay_open,

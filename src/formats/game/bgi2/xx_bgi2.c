@@ -13,6 +13,7 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/bgi2/xx_bgi2.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/global/xx_global.h"
@@ -402,34 +403,6 @@ static bool bgi2_load_name(Abstractformat *format, bgi2_stream *stream, size_t i
     return true;
 }
 
-static bool bgi2_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *bgi2_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool bgi2_set_record(Abstractformat *format, xx_archive_record *record, bgi2_stream *stream, size_t index)
 {
     const bgi2_member *member = &stream->items[index];
@@ -537,7 +510,7 @@ xx_archive_record_state *xx_bgi2_create_archive_records_reading(Abstractformat *
     state->internal_state = stream;
     state->free_internal = bgi2_stream_free;
     state->total_records = stream->count;
-    if (!bgi2_copy_options(&state->options, options) || !bgi2_set_record(format, &state->current_record, stream, 0U)) {
+    if (!xx_format_append_options(&state->options, options) || !bgi2_set_record(format, &state->current_record, stream, 0U)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -581,7 +554,7 @@ bool xx_bgi2_unpack_current_archive_record(Abstractformat *format, xx_archive_re
         return false;
     member = &stream->items[stream->index];
     if (member->size < 0 || member->data_offset < 0) return false;
-    path_option = bgi2_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return bgi2_copy_range(format->device, member->data_offset, member->size, NULL, pd);
     if (!bgi2_safe_name(stream->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(path_option);

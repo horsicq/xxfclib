@@ -5,6 +5,7 @@
  */
 #ifndef XX_DISK_CONTAINERS_NATIVE_H
 #define XX_DISK_CONTAINERS_NATIVE_H
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/io/xx_io.h"
@@ -225,7 +226,6 @@ static xx_archive_record_state *dc_create_records(Abstractformat *f, const xx_li
 {
     dc_image *image = dc_open(f, options, pd);
     xx_archive_record_state *state;
-    size_t i;
     if (!image) return NULL;
     state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
     if (!state) {
@@ -236,16 +236,9 @@ static xx_archive_record_state *dc_create_records(Abstractformat *f, const xx_li
     state->internal_state = image;
     state->free_internal = dc_free_image;
     state->total_records = image->count;
-    for (i = 0U; options && i < options->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at(options, i);
-        xx_meta copy;
-        if (!item) continue;
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(&state->options, &copy)) {
-            xx_meta_cleanup(&copy);
-            xx_archive_record_state_free(state);
-            return NULL;
-        }
+    if (!xx_format_append_options(&state->options, options)) {
+        xx_archive_record_state_free(state);
+        return NULL;
     }
     state->has_record = dc_record(state);
     if (!state->has_record) {

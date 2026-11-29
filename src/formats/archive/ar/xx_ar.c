@@ -22,6 +22,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xx_ar_private.h"
 #include "xxfclib/formats/archive/ar/xx_ar.h"
+#include "../../common/xx_format_options.h"
 #include "xx_ar_defs.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/data/xx_data.h"
@@ -1150,40 +1151,6 @@ bool xx_ar_parse_archive(Abstractformat *self, xx_ar_members *members, unsigned 
     return true;
 }
 
-static bool xx_ar_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    if (!destination || !source) {
-        return source == NULL;
-    }
-    for (size_t i = 0; i < source->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!item) {
-            continue;
-        }
-        xx_meta_init(&copy, item->meta_id);
-        if (!xx_var_copy(&copy.var, &item->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_ar_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    if (!options) {
-        return NULL;
-    }
-    for (size_t i = 0; i < options->count; ++i) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (item && item->meta_id == meta_id) {
-            return &item->var;
-        }
-    }
-    return NULL;
-}
-
 static bool xx_ar_populate_archive_record(xx_archive_record *record, const xx_ar_member *member)
 {
     if (!record || !member || member->special) {
@@ -1373,7 +1340,7 @@ xx_archive_record_state *xx_ar_create_archive_records_reading(Abstractformat *se
     }
     xx_archive_record_state_init(state, self);
     xx_mem_zero(stream, sizeof(*stream));
-    if (!xx_ar_copy_options(&state->options, options) || !xx_ar_parse_archive(self, &stream->members, XX_AR_PARSE_MEMBERS | XX_AR_PARSE_EXTRACT_NAMES, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_ar_parse_archive(self, &stream->members, XX_AR_PARSE_MEMBERS | XX_AR_PARSE_EXTRACT_NAMES, pd)) {
         xx_ar_archive_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;
@@ -1449,7 +1416,7 @@ bool xx_ar_unpack_current_archive_record(Abstractformat *self, xx_archive_record
     if (!name) {
         return false;
     }
-    path_value = xx_ar_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_value = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_value) {
         int64_t total = xx_io_total_size(self->device);
         return record->data_offset >= 0 && record->compressed_size >= 0 && record->data_offset <= total && record->compressed_size <= total - record->data_offset;

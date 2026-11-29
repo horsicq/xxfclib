@@ -16,6 +16,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/maxis_far_archive/xx_maxis_far_archive.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -424,34 +425,6 @@ static void far_stream_free(void *opaque)
     xx_mem_free(stream);
 }
 
-static bool far_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *far_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool far_set_record(xx_archive_record *record, const far_walk *walk, size_t index, int64_t base)
 {
     const far_member *m = &walk->items[index];
@@ -563,7 +536,7 @@ xx_archive_record_state *xx_maxis_far_archive_create_archive_records_reading(Abs
     state->internal_state = stream;
     state->free_internal = far_stream_free;
     state->total_records = (int64_t)stream->walk.count;
-    if (!far_copy_options(&state->options, options)) {
+    if (!xx_format_append_options(&state->options, options)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -617,9 +590,9 @@ bool xx_maxis_far_archive_unpack_current_archive_record(Abstractformat *format, 
         return false;
     m = &stream->walk.items[stream->index];
     data = format->base_address + (int64_t)m->offset;
-    option = far_option(&state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     if (option && (uint64_t)m->size > xx_var_get_u64(option)) return false;
-    option = far_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (m->bad) return false;
     if (!option) /* No destination: verify the data is present. */
         return xx_io_total_size(format->device) >= data + (int64_t)m->size;

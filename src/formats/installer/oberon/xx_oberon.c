@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "xxfclib/formats/installer/oberon/xx_oberon.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/algo/mscompress/xx_mscompress.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -191,22 +192,6 @@ bad:
     ob_view_free(view);
     return NULL;
 }
-static bool ob_copy_options(xx_list_s *dest, const xx_list_s *source)
-{
-    size_t i;
-    if (!source) return true;
-    for (i = 0U; i < source->count; ++i) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, i);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(dest, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
 static bool ob_set_record(xx_archive_record *record, const ob_member *item)
 {
     xx_archive_record_cleanup(record);
@@ -219,16 +204,6 @@ static bool ob_set_record(xx_archive_record *record, const ob_member *item)
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, item->compressed) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, item->compressed ? 1U : 0U) &&
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, false);
-}
-static XXFC_MAYBE_UNUSED const xx_var *ob_option(const xx_list_s *options, uint32_t id)
-{
-    size_t i;
-    if (!options) return NULL;
-    for (i = 0U; i < options->count; ++i) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, i);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
 }
 static bool ob_write(xx_io_device *out, const uint8_t *data, size_t size, xx_pd_struct *pd)
 {
@@ -341,7 +316,7 @@ xx_archive_record_state *xx_oberon_create_archive_records_reading(Abstractformat
     state->internal_state = view;
     state->free_internal = ob_view_free;
     state->total_records = (int64_t)view->count;
-    if (!ob_copy_options(&state->options, options) || !ob_set_record(&state->current_record, &view->items[0])) {
+    if (!xx_format_append_options(&state->options, options) || !ob_set_record(&state->current_record, &view->items[0])) {
         xx_archive_record_state_free(state);
         return NULL;
     }

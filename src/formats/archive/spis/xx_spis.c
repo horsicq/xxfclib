@@ -39,6 +39,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/spis/xx_spis.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -1112,36 +1113,6 @@ static bool xx_spis_set_record(xx_archive_record *record, const xx_spis_member *
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, member->is_folder) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false);
 }
 
-static bool xx_spis_copy_options(xx_list_s *target, const xx_list_s *options)
-{
-    size_t index;
-
-    if (!target || !options) return options == NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *source = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        xx_meta copied;
-        if (!source) continue;
-        xx_meta_init(&copied, source->meta_id);
-        if (!xx_var_copy(&copied.var, &source->var) || !xx_list_append(target, &copied)) {
-            xx_meta_cleanup(&copied);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *xx_spis_get_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == meta_id) return &meta->var;
-    }
-    return NULL;
-}
-
 /* A single tiny flag-2 LH5 member can bound the caller's numeric key through
  * checksum = sum(decoded bytes) + key. This is format-key recovery, not a
  * general password search. Ordinary/default and two-LZH paths remain separate.
@@ -1179,11 +1150,11 @@ static bool xx_spis_small_limits(Abstractformat *self, xx_archive_record_state *
     /* An operation may tighten, but never raise, a format-level budget. */
     v = xx_format_resolve_extra_parameter(self, NULL, XX_META_ID_OPT_MEMORY_LIMIT);
     if (v && charge > xx_var_get_u64(v)) return false;
-    v = xx_spis_get_option(&state->options, XX_META_ID_OPT_MEMORY_LIMIT);
+    v = xx_format_find_option(&state->options, XX_META_ID_OPT_MEMORY_LIMIT);
     if (v && charge > xx_var_get_u64(v)) return false;
     v = xx_format_resolve_extra_parameter(self, NULL, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     if (v && (uint64_t)m->uncompressed_size > xx_var_get_u64(v)) return false;
-    v = xx_spis_get_option(&state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
+    v = xx_format_find_option(&state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     return !v || (uint64_t)m->uncompressed_size <= xx_var_get_u64(v);
 }
 
@@ -1402,11 +1373,11 @@ static bool xx_spis_multi_limits(Abstractformat *self, xx_archive_record_state *
     charge = XX_SPIS_SMALL_FIXED_MEMORY + (uint64_t)s->archive_size + b.max_packed + b.max_raw;
     v = xx_format_resolve_extra_parameter(self, NULL, XX_META_ID_OPT_MEMORY_LIMIT);
     if (v && charge > xx_var_get_u64(v)) return false;
-    v = xx_spis_get_option(&state->options, XX_META_ID_OPT_MEMORY_LIMIT);
+    v = xx_format_find_option(&state->options, XX_META_ID_OPT_MEMORY_LIMIT);
     if (v && charge > xx_var_get_u64(v)) return false;
     v = xx_format_resolve_extra_parameter(self, NULL, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     if (v && b.max_raw > xx_var_get_u64(v)) return false;
-    v = xx_spis_get_option(&state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
+    v = xx_format_find_option(&state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     return !v || b.max_raw <= xx_var_get_u64(v);
 }
 
@@ -1708,7 +1679,7 @@ xx_archive_record_state *xx_spis_create_archive_records_reading(Abstractformat *
     state->internal_state = stream;
     state->free_internal = xx_spis_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!xx_spis_copy_options(&state->options, options) || !xx_spis_small_prepare(self, state, pd) || !xx_spis_multi_prepare(self, state, pd) ||
+    if (!xx_format_append_options(&state->options, options) || !xx_spis_small_prepare(self, state, pd) || !xx_spis_multi_prepare(self, state, pd) ||
         (stream->count != 0U && !xx_spis_set_record(&state->current_record, &stream->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
@@ -1773,7 +1744,7 @@ bool xx_spis_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
     if (!stream->small && !stream->multi && !xx_spis_prepare_key(self, stream, pd)) return false;
 
     path_option = (stream->small || stream->multi) ? xx_format_resolve_extra_parameter(self, &state->options, XX_META_ID_OPT_UNPACK_PATH)
-                                                   : xx_spis_get_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+                                                   : xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         /* No destination: decode and discard, which verifies the member
          * without writing anything. */

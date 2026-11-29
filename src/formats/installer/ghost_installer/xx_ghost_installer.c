@@ -60,6 +60,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/ghost_installer/xx_ghost_installer.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/lzx/xx_lzx.h"
@@ -1283,23 +1284,6 @@ done:
 
 /* ------------------------------------------------------------ records -- */
 
-static bool gi_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
 static bool gi_set_record(xx_archive_record *record, const gi_package *package, size_t index)
 {
     const gi_member *member = &package->members[index];
@@ -1468,7 +1452,7 @@ xx_archive_record_state *xx_ghost_installer_create_archive_records_reading(Abstr
     state->internal_state = package;
     state->free_internal = gi_package_free;
     state->total_records = (int64_t)package->member_count;
-    if (!gi_copy_options(&state->options, options) || !gi_set_record(&state->current_record, package, 0U)) {
+    if (!xx_format_append_options(&state->options, options) || !gi_set_record(&state->current_record, package, 0U)) {
         xx_archive_record_state_free(state);
         return NULL;
     }

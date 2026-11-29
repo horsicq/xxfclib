@@ -3,6 +3,7 @@
  */
 
 #include "xxfclib/formats/archive/tar_gz/xx_tar_gz.h"
+#include "../../common/xx_format_options.h"
 #include "xx_tar_gz_private.h"
 
 #include "../tar_common/xx_tar_common.h"
@@ -70,20 +71,9 @@ bool xx_tar_gz_decode(Abstractformat *outer, xx_io_device *destination, int64_t 
     return false;
 }
 
-static const xx_var *xx_tar_gz_find_option(const xx_list_s *options, uint32_t meta_id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *item = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (item && item->meta_id == meta_id) return &item->var;
-    }
-    return NULL;
-}
-
 static int xx_tar_gz_compression_level(const xx_list_s *options)
 {
-    const xx_var *value = xx_tar_gz_find_option(options, XX_META_ID_OPT_COMPRESSION_LEVEL);
+    const xx_var *value = xx_format_find_option(options, XX_META_ID_OPT_COMPRESSION_LEVEL);
     int64_t requested;
     if (!value) return XX_DEFLATE_LEVEL_DEFAULT;
     requested = xx_var_get_i64(value);

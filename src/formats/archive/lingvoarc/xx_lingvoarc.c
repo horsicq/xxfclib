@@ -37,6 +37,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/lingvoarc/xx_lingvoarc.h"
+#include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/lzh/xx_lzh.h"
@@ -602,34 +603,6 @@ static bool lva_decode_member(Abstractformat *format, const lva_member *member, 
 
 /* ---- records ------------------------------------------------------------ */
 
-static bool lva_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *lva_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static bool lva_set_record(Abstractformat *format, const lva_stream *stream, xx_archive_record *record, const lva_member *member, bool raw)
 {
     char *raw_name = NULL;
@@ -780,7 +753,7 @@ xx_archive_record_state *xx_lingvoarc_create_archive_records_reading(Abstractfor
     state->internal_state = stream;
     state->free_internal = lva_stream_free;
     state->total_records = archive->number_of_records;
-    if (!lva_copy_options(&state->options, options) || !lva_set_record(format, stream, &state->current_record, &stream->items[0], false)) {
+    if (!xx_format_append_options(&state->options, options) || !lva_set_record(format, stream, &state->current_record, &stream->items[0], false)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -853,7 +826,7 @@ bool xx_lingvoarc_unpack_current_archive_record(Abstractformat *format, xx_archi
     name = xx_archive_record_get_original_name(&state->current_record);
     if (!name || !lva_safe_output_name(name)) return false;
     if (stream->variant == XX_LINGVOARC_VARIANT_CONTAINER && !raw && !lva_decode_member(format, member, &plain, &plain_size, pd)) return false;
-    path_option = lva_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         /* No destination: report whether the member decodes.  A container
          * member was just decoded and CRC-checked; a stream was walked in

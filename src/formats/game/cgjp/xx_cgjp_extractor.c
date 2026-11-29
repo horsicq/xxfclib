@@ -13,19 +13,4 @@ static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_devic
     (void)x;
     return xx_format_search_create(&xx_cgjp_search_desc, d, o, pd);
 }
-static const xx_format_search_info *current_search(xx_format_extractor *x, xx_format_search_state *s)
-{
-    (void)x;
-    return xx_format_search_current(s);
-}
-static bool next_search(xx_format_extractor *x, xx_format_search_state *s, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_find_next(s, pd);
-}
-static void free_search(xx_format_extractor *x, xx_format_search_state *s)
-{
-    (void)x;
-    xx_format_search_free(s);
-}
-xx_format_extractor xx_cgjp_extractor = {create_search, current_search, next_search, free_search};
+xx_format_extractor xx_cgjp_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);

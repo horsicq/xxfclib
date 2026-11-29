@@ -41,6 +41,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/cloop/xx_cloop.h"
+#include "../../common/xx_format_options.h"
 #include "xxfclib/formats/filesystem/iso9660/xx_iso9660.h"
 
 #include "xxfclib/algo/deflate/xx_deflate.h"
@@ -666,34 +667,6 @@ static const char *cloop_member_name(const cloop_info *info)
     return info->iso ? "disk.iso" : "disk.img";
 }
 
-static bool cloop_copy_options(xx_list_s *destination, const xx_list_s *source)
-{
-    size_t index;
-    if (!source) return true;
-    for (index = 0U; index < source->count; ++index) {
-        const xx_meta *original = (const xx_meta *)xx_list_at((const xx_list_t *)source, index);
-        xx_meta copy;
-        if (!original) continue;
-        xx_meta_init(&copy, original->meta_id);
-        if (!xx_var_copy(&copy.var, &original->var) || !xx_list_append(destination, &copy)) {
-            xx_meta_cleanup(&copy);
-            return false;
-        }
-    }
-    return true;
-}
-
-static const xx_var *cloop_option(const xx_list_s *options, uint32_t id)
-{
-    size_t index;
-    if (!options) return NULL;
-    for (index = 0U; index < options->count; ++index) {
-        const xx_meta *meta = (const xx_meta *)xx_list_at((const xx_list_t *)options, index);
-        if (meta && meta->meta_id == id) return &meta->var;
-    }
-    return NULL;
-}
-
 static xx_iso9660 *cloop_iso_open(Abstractformat *source, const cloop_info *info, xx_io_device **disk_out, xx_pd_struct *pd)
 {
     xx_io_device *disk = cloop_disk_open(source, info, pd);
@@ -893,7 +866,7 @@ xx_archive_record_state *xx_cloop_create_archive_records_reading(Abstractformat 
     state->internal_state = stream;
     state->free_internal = cloop_stream_free;
     state->total_records = 1;
-    if (!cloop_copy_options(&state->options, options) || !cloop_set_record(format, &state->current_record, &stream->info)) {
+    if (!xx_format_append_options(&state->options, options) || !cloop_set_record(format, &state->current_record, &stream->info)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -942,7 +915,7 @@ bool xx_cloop_unpack_current_archive_record(Abstractformat *format, xx_archive_r
         return false;
     /* The name is one of two constants chosen here, never file data. */
     name = cloop_member_name(&stream->info);
-    path_option = cloop_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
+    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return cloop_unpack_to_device(format, &stream->info, NULL, pd);
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(path_option);
     else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {
