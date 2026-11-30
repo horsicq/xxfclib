@@ -18,5 +18,19 @@ xxfclib_add_family_console(setup_factory
         src/algo/crc/xx_crc32.c
         src/algo/crc/xx_crc64.c
         src/algo/crc/xx_crc8.c
+        src/algo/lzma/platforms/xx_lzma_avx2.c
+        src/algo/lzma/platforms/xx_lzma_neon.c
+        src/algo/lzma/platforms/xx_lzma_sse2.c
+        src/algo/lzma/xx_lzma.c
+        src/algo/lzma/xx_lzma2_filters.c
+        src/algo/lzma/xx_lzma_dec.c
+        src/algo/lzma/xx_lzma_enc.c
+        src/algo/sha/platforms/xx_sha_arm_crypto.c
+        src/algo/sha/platforms/xx_sha_neon.c
+        src/algo/sha/xx_sha.c
+        src/algo/sha/xx_sha_simd.c
         src/formats/installer/setup_factory/xx_setup_factory.c
-        src/formats/installer/setup_factory/xx_setup_factory_extractor.c)
+        src/formats/installer/setup_factory/xx_setup_factory_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

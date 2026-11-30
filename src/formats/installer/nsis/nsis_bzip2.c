@@ -591,6 +591,10 @@ static Int32 BZ2_decompress(DState *s)
             GET_BITS(BZ_X_RANDBIT, s->blockRandomised, 1);
             */
 
+            if (s->nsisLegacy) {
+                GET_BITS(BZ_X_RANDBIT, s->blockRandomised, 1);
+                if (s->blockRandomised) RETURN(BZ_DATA_ERROR);
+            }
             s->origPtr = 0;
             GET_UCHAR(BZ_X_ORIGPTR_1, uc);
             s->origPtr = (s->origPtr << 8) | ((Int32)uc);
@@ -1012,6 +1016,7 @@ int NSIS_BZ_API(nsis_BZ2_bzDecompressInit)(nsis_bzstream *strm, int verbosity, i
     s->strm = strm;
     strm->state = s;
     s->state = BZ_X_MAGIC_1;
+    s->nsisLegacy = False;
     s->bsLive = 0;
     s->bsBuff = 0;
     s->calculatedCombinedCRC = 0;
@@ -1030,6 +1035,13 @@ int NSIS_BZ_API(nsis_BZ2_bzDecompressInit)(nsis_bzstream *strm, int verbosity, i
 }
 
 /*---------------------------------------------------*/
+int NSIS_BZ_API(nsis_BZ2_bzDecompressInitLegacy)(nsis_bzstream *strm)
+{
+    int result = nsis_BZ2_bzDecompressInit(strm, 0, 0);
+    if (result == BZ_OK) ((DState *)strm->state)->nsisLegacy = True;
+    return result;
+}
+
 int NSIS_BZ_API(nsis_BZ2_bzDecompress)(nsis_bzstream *strm)
 {
     Bool corrupt;
@@ -1066,6 +1078,7 @@ int NSIS_BZ_API(nsis_BZ2_bzDecompress)(nsis_bzstream *strm)
         if (s->state >= BZ_X_MAGIC_1) {
             Int32 r = BZ2_decompress(s);
             if (r == BZ_STREAM_END) {
+                if (s->bsLive > 7 || (s->bsLive && (s->bsBuff & ((1U << s->bsLive) - 1U)))) return BZ_DATA_ERROR;
                 /* aCaB
                      if (s->verbosity >= 3)
                         VPrintf2 ( "\n    combined CRCs: stored = 0x%08x, computed = 0x%08x",

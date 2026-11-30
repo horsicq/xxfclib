@@ -25,7 +25,11 @@ extern "C" {
  * length, so the chain can only be walked by decoding it.
  *
  *   block    the installer runtime (ginstall.dll); its decoder state is reset
- *   20 bytes archive header (u32 at +0 is the end of the archive in the file)
+ *   20 bytes archive header (u32 at +0 is the end of the archive in the file;
+ *            u16 at +14 is zero or 0x0100). The 0x0100 variant is published
+ *            only after its END command reaches that exact declared end
+ *            and its member sizes sum to the u32 total at header +8.
+ *            A PE certificate may follow; flag bit 0 remains unsupported.
  *   2 blocks language strings and a table, not members
  *   blocks   the command chain: u16 tag, then the command body at +3.
  *            0x87F4 is a file member, 0x87F0 ends the archive.  A member's

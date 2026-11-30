@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-/** @file xx_gksetup.h @brief GkSetup installer data file (SETUP.DAT) reader. */
+/** @file xx_gksetup.h @brief GkSetup SETUP.DAT and PE32 SFX reader. */
 
 #ifndef XXFCLIB_FORMAT_GKSETUP_H
 #define XXFCLIB_FORMAT_GKSETUP_H
@@ -13,13 +13,14 @@
 extern "C" {
 #endif
 
-/* GkSetup's SETUP.DAT / SETUP.DA_ payload container.  Every member is stored
- * verbatim, so the only codec involved is a byte copy. */
+/* GkSetup's SETUP.DAT / SETUP.DA_ payload container and V1.01/V1.93/V2.xx
+ * self-extractors. Raw DAT members are stored; SFX members reside in one
+ * verified SZDD or zlib stream owned by the record iterator. */
 typedef struct xx_gksetup {
     Abstractformat format;
     uint64_t number_of_records; /**< Files only; directory records are paths. */
-    int64_t data_offset;        /**< Offset of the first chain record. */
-    int64_t archive_end;        /**< End of the last member's payload. */
+    int64_t data_offset;        /**< First raw record, or SFX compressed envelope. */
+    int64_t archive_end;        /**< End of the raw members, or complete SFX. */
     bool has_padding;           /**< A zero uint32 sits before every payload. */
 } xx_gksetup;
 

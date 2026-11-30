@@ -13,6 +13,7 @@ xxfclib_add_family_console(alz
         src/algo/bzip2/xx_bzip2.c
         src/algo/bzip2/xx_bzip2_bwt.c
         src/algo/bzip2/xx_bzip2_dec.c
+        src/algo/bzip2/xx_bzip2_dec_mt.c
         src/algo/bzip2/xx_bzip2_enc.c
         src/algo/bzip2/xx_bzip2_huffman.c
         src/algo/bzip2/xx_bzip2_mtf.c
@@ -34,4 +35,7 @@ xxfclib_add_family_console(alz
         src/algo/deflate/xx_deflate_dec.c
         src/algo/deflate/xx_deflate_enc.c
         src/formats/archive/alz/xx_alz.c
-        src/formats/archive/alz/xx_alz_extractor.c)
+        src/formats/archive/alz/xx_alz_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

@@ -3433,6 +3433,10 @@ set(XXFCLIB_SOURCES
     src/formats/installer/eschalon_setup_epsf/xx_eschalon_setup_epsf.c
     src/formats/installer/eschalon_setup_epsf/xx_eschalon_setup_epsf_extractor.c
     src/formats/installer/gentee_installer/xx_gentee_installer.c
+    src/formats/installer/gentee_installer/xx_gentee_gea.c
+    src/formats/installer/gentee_installer/xx_gentee_ppm.c
+    src/formats/installer/gentee_installer/xx_gentee_later.c
+    src/formats/installer/gentee_installer/xx_gentee_lzge.c
     src/formats/installer/gentee_installer/xx_gentee_installer_extractor.c
     src/formats/installer/clickteam_install_creator/xx_clickteam_install_creator.c
     src/formats/installer/clickteam_install_creator/xx_clickteam_install_creator_extractor.c

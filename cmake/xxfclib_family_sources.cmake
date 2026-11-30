@@ -575,6 +575,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/algo/hzl
     src/algo/imp
     src/algo/implode
+    src/algo/intmath
     src/algo/irwinpac
     src/algo/ivt
     src/algo/kolibrikpack
@@ -594,6 +595,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/algo/lzma/platforms
     src/algo/lzma
     src/algo/lzma_alone
+    src/algo/lzmat
     src/algo/lzo
     src/algo/lzop
     src/algo/lzpis2
@@ -607,6 +609,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/algo/md5
     src/algo/mi10
     src/algo/mscompress
+    src/algo/nchash
     src/algo/netwarepack
     src/algo/nid
     src/algo/npack
@@ -1252,11 +1255,13 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/installer/createinstall_instcrin_extractor
     src/formats/installer/crx
     src/formats/installer/desksoft
+    src/formats/installer/director_projector
     src/formats/installer/dsl1
     src/formats/installer/dsl2
     src/formats/installer/ej_technologies_install
     src/formats/installer/eschalon_setup_epsf
     src/formats/installer/excelsior
+    src/formats/installer/fasoft_auto_extractor
     src/formats/installer/fead/encoder
     src/formats/installer/fead
     src/formats/installer/finstall
@@ -1304,6 +1309,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/installer/omaha_meta_installer
     src/formats/installer/opc
     src/formats/installer/palminput_360
+    src/formats/installer/paquet_sfx
     src/formats/installer/pc_install_setup
     src/formats/installer/pcinstall
     src/formats/installer/qip1
@@ -1585,6 +1591,9 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_imp
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_implode
     src/algo/implode/xx_implode.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_intmath
+    src/algo/intmath/xx_intmath.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_irwinpac
     src/algo/irwinpac/xx_irwinpac.c
 )
@@ -1656,6 +1665,9 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzma
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzma_alone
     src/algo/lzma_alone/xx_lzma_alone.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzmat
+    src/algo/lzmat/xx_lzmat.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzo
     src/algo/lzo/xx_lzo.c
 )
@@ -1695,6 +1707,9 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_mi10
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_mscompress
     src/algo/mscompress/xx_mscompress.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_nchash
+    src/algo/nchash/xx_nchash.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_netwarepack
     src/algo/netwarepack/xx_netwarepack.c
@@ -3448,7 +3463,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_molebox
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_ne
     src/formats/executable/ne/xx_ne.c
+    src/formats/executable/ne/xx_ne_export.c
     src/formats/executable/ne/xx_ne_extractor.c
+    src/formats/executable/ne/xx_ne_import.c
+    src/formats/executable/ne/xx_ne_resources.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_node_pkg
     src/formats/executable/node_pkg/xx_node_pkg.c
@@ -3461,10 +3479,15 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_nuitka_onefile
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_pe
     src/formats/executable/pe/xx_pe.c
     src/formats/executable/pe/xx_pe_exception.c
+    src/formats/executable/pe/xx_pe_export.c
     src/formats/executable/pe/xx_pe_extractor.c
+    src/formats/executable/pe/xx_pe_import.c
     src/formats/executable/pe/xx_pe_inspect.c
     src/formats/executable/pe/xx_pe_make.c
+    src/formats/executable/pe/xx_pe_metadata.c
+    src/formats/executable/pe/xx_pe_resources.c
     src/formats/executable/pe/xx_pe_stream_common.c
+    src/formats/executable/pe/xx_pe_symbols.c
     src/formats/executable/pe/xx_pe_unwind_validate.c
     src/formats/executable/pe/xx_pe_yx.c
     src/formats/executable/pe/xx_pe_yx_authenticode.c
@@ -4248,6 +4271,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_desksoft
     src/formats/installer/desksoft/xx_desksoft.c
     src/formats/installer/desksoft/xx_desksoft_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_director_projector
+    src/formats/installer/director_projector/xx_director_projector.c
+    src/formats/installer/director_projector/xx_director_projector_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_dsl1
     src/formats/installer/dsl1/xx_dsl1.c
     src/formats/installer/dsl1/xx_dsl1_extractor.c
@@ -4267,6 +4294,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_eschalon_setup_epsf
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_excelsior
     src/formats/installer/excelsior/xx_excelsior.c
     src/formats/installer/excelsior/xx_excelsior_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_fasoft_auto_extractor
+    src/formats/installer/fasoft_auto_extractor/xx_fasoft_auto_extractor.c
+    src/formats/installer/fasoft_auto_extractor/xx_fasoft_auto_extractor_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_fead_encoder
     src/formats/installer/fead/encoder/adler32.c
@@ -4295,8 +4326,12 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_fpak
     src/formats/installer/fpak/xx_fpak_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_gentee_installer
+    src/formats/installer/gentee_installer/xx_gentee_gea.c
     src/formats/installer/gentee_installer/xx_gentee_installer.c
     src/formats/installer/gentee_installer/xx_gentee_installer_extractor.c
+    src/formats/installer/gentee_installer/xx_gentee_later.c
+    src/formats/installer/gentee_installer/xx_gentee_lzge.c
+    src/formats/installer/gentee_installer/xx_gentee_ppm.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_ghost_installer
     src/formats/installer/ghost_installer/xx_ghost_installer.c
@@ -4462,6 +4497,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_opc
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_palminput_360
     src/formats/installer/palminput_360/xx_palminput_360.c
     src/formats/installer/palminput_360/xx_palminput_360_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_paquet_sfx
+    src/formats/installer/paquet_sfx/xx_paquet_sfx.c
+    src/formats/installer/paquet_sfx/xx_paquet_sfx_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_pc_install_setup
     src/formats/installer/pc_install_setup/xx_pc_install_setup.c
@@ -4747,10 +4786,14 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_sort_platforms
 set(XXFCLIB_FAMILY_DIRECTORY_src_sort
     src/sort/xx_sort.c
     src/sort/xx_sort_list.c
+    src/sort/xx_sort_scan.c
+    src/sort/xx_sort_u32.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_threads_platforms
     src/threads/platforms/xx_threads_posix.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_threads
+    src/threads/xx_parallel.c
+    src/threads/xx_thread_pool.c
     src/threads/xx_threads.c
 )

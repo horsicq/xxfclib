@@ -324,6 +324,7 @@ typedef struct {
     Int32 state;
 
     /* for doing the final run-length decoding */
+    Bool nsisLegacy;
     UChar state_out_ch;
     Int32 state_out_len;
     Bool blockRandomised;

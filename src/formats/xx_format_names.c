@@ -145,6 +145,9 @@ const char *xx_format_file_type_to_string(xx_file_type_t type)
         case XX_FILE_TYPE_METAPRODUCTS: return "MetaProducts installer";
         case XX_FILE_TYPE_VISUALWARE: return "VisualWare installer";
         case XX_FILE_TYPE_LYME_SFX: return "Lyme SFX installer";
+        case XX_FILE_TYPE_FASOFT_AUTO_EXTRACTOR: return "FASoft Auto Extractor";
+        case XX_FILE_TYPE_DIRECTOR_PROJECTOR: return "Director projector";
+        case XX_FILE_TYPE_PAQUET_SFX: return "Paquet SFX";
         case XX_FILE_TYPE_AUDIALS: return "Audials CMP resources";
         case XX_FILE_TYPE_PSA_DISK: return "PSA diagnostic FAT image";
         case XX_FILE_TYPE_WEBEXE: return "WebExe M2E container";

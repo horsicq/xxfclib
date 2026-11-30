@@ -1,4 +1,7 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
+ * Later GEA format reference: Copyright (c) 2026 Aron Strandberg.
+ * Copyright (c) 2006-2009 The Gentee Group. All rights reserved.
+ * See LICENSE.gea-unpack and LICENSE.GENTEE.
  * SPDX-License-Identifier: MIT
  *
  * Gentee installer (the script-driven setup builder from gentee.com).
@@ -40,8 +43,8 @@
  *
  * Layout after the runtime block (whose state is then reset):
  *   20 raw bytes   u32 at +0 is the archive end as a file offset; u16 at +14
- *                  must be zero (other values are a form this reader does
- *                  not know)
+ *                  is zero or 0x0100 (observed in a signed carrier). Bit 0
+ *                  marks protected commands and is not supported here.
  *   2 blocks       language strings and a table, decoded and dropped
  *   command blocks same state as the two above; u16 tag at +0, body at +3.
  *                  0x87F0 ends the archive; 0x87F4 is a file member:
@@ -57,6 +60,14 @@
  * Once the payload signature is found, the walk always reports the extent
  * it read, even when the chain yields nothing, so a format search skips the
  * decoded bytes instead of decoding them again from every stub before them.
+ *
+ * Early GEA1 / PPM variant: xx_gentee_gea.c locates the section descriptor,
+ * validates the runtime/script CRC and bounded volume/table, and reads solid
+ * PPM groups using xx_gentee_ppm.c. This adapter retains the existing naming
+ * policy. A complete group is validated in private memory before any member
+ * bytes are written; protected groups fail.
+ * Later GEA 1.0/2.0 uses xx_gentee_later.c and xx_gentee_lzge.c with bounded
+ * reads, member CRCs, and the same PPM model. It does not load the whole file.
  */
 
 #include "xxfclib/codepages/xx_codepage.h"
@@ -73,6 +84,8 @@
 
 #include <limits.h>
 #include "xxfclib/data/xx_data.h"
+#include "xx_gentee_gea.h"
+#include "xx_gentee_later.h"
 
 #ifdef GENTEE_INSTALLER
 #define XX_GENTEE_INSTALLER_FILE_TYPE XX_FILE_TYPE_GENTEE_INSTALLER
@@ -598,6 +611,7 @@ typedef struct gi_member_s {
     bool safe;
     bool stored;
     bool broken; /**< Its data is cut off or does not decode. */
+    bool encrypted;
     uint32_t size;
     uint32_t attributes;
     uint64_t filetime;
@@ -624,6 +638,9 @@ typedef struct gi_list_s {
     int64_t end; /**< Base-relative end of what was walked. */
     bool complete;
     gi_replay replay;
+    xx_gea_archive *gea; /**< Early GEA1 variant; borrows gea_input. */
+    uint8_t *gea_input;
+    xx_later_archive *later; /**< Later GEA, reads bounded ranges on demand. */
 } gi_list;
 
 static void gi_list_free(void *opaque)
@@ -640,6 +657,9 @@ static void gi_list_free(void *opaque)
     if (list->replay.input) xx_mem_free(list->replay.input);
     if (list->replay.codec) xx_mem_free(list->replay.codec);
     if (list->replay.out_buffer) xx_mem_free(list->replay.out_buffer);
+    xx_gea_close(list->gea);
+    xx_later_close(list->later);
+    if (list->gea_input) xx_mem_free(list->gea_input);
     xx_mem_free(list);
 }
 
@@ -924,12 +944,12 @@ static bool gi_walk_layout(Abstractformat *format, gi_list **result, bool names,
     gi_codec *cmd = NULL, *data = NULL;
     uint8_t *buffer = NULL;
     gi_raw_names raw;
-    int64_t base, last_good;
+    int64_t base, last_good, declared_end = 0;
     unsigned long commands = 0UL;
-    uint64_t cmd_bytes = 0U, other_cmd_bytes = 0U;
+    uint64_t cmd_bytes = 0U, other_cmd_bytes = 0U, member_bytes = 0U;
     size_t name_bytes = 0U;
-    uint32_t decoded;
-    bool ok = false;
+    uint32_t decoded, declared_bytes = 0U;
+    bool ok = false, flagged_header = false;
     xx_mem_zero(&raw, sizeof(raw));
     if (!result) return false;
     *result = NULL;
@@ -963,7 +983,22 @@ static bool gi_walk_layout(Abstractformat *format, gi_list **result, bool names,
             if (list->location.total > UINT32_MAX || xx_data_get_u32(header, 4, 0, false) != (uint32_t)list->location.total ||
                 xx_data_get_u16(header + 12U, 2, 0, false) != 1U)
                 goto stop;
-        } else if (xx_data_get_u16(header + GI_ARCHIVE_HEADER_FLAG, 2, 0, false) != 0U) goto stop;
+        } else {
+            uint32_t flag = xx_data_get_u16(header + GI_ARCHIVE_HEADER_FLAG, 2, 0, false);
+            if (flag != 0U) {
+                /* Do not treat password-protected commands (bit 0) or
+                 * unknown flags as this variant. Require the complete
+                 * chain to end at its declared extent before publishing. */
+                if (flag != 0x0100U) goto stop;
+                flagged_header = true;
+                declared_end = (int64_t)xx_data_get_u32(header, 4, 0, false);
+                declared_bytes = xx_data_get_u32(header + 8U, 4, 0, false);
+                if (declared_end <= gi_in_tell(in) - base || declared_end > list->location.total) goto done;
+                in->end = base + declared_end;
+                /* Discard any bytes buffered beyond the new bound. */
+                gi_in_seek(in, gi_in_tell(in));
+            }
+        }
     }
     {
         uint32_t index;
@@ -1043,6 +1078,7 @@ static bool gi_walk_layout(Abstractformat *format, gi_list **result, bool names,
             }
         }
         member.data_size = gi_in_tell(in) - member.data_offset;
+        member_bytes += member.size;
         /* The same caps with and without names, so counting and listing
          * always agree on where the chain stops. */
         name_length = name_end - GI_RECORD_NAME_OFFSET;
@@ -1083,6 +1119,7 @@ static bool gi_walk_layout(Abstractformat *format, gi_list **result, bool names,
 
 stop:
     if (gi_stopped(pd)) goto done;
+    if (flagged_header && (!list->complete || last_good - base != declared_end || member_bytes != declared_bytes)) goto done;
     /* A chain that stops early (a truncated or damaged carrier) keeps the
      * members that were listed, and its extent is everything the walk read,
      * so that no later search candidate decodes these bytes again.  Even a
@@ -1141,9 +1178,188 @@ done:
 /* Old builders put the two shared-state table blocks after a 14-byte
  * prelude. Retry that layout only when the ordinary walk found no records,
  * and publish it only after every data block and END reach exact EOF. */
+/* Cheap gate before the early-GEA reader loads the whole input: a PE whose
+ * overlay (the end of the last section's raw data) starts 02 06 0a 04 05,
+ * as every early GEA1 sample does. */
+static bool gi_gea_probe(xx_io_device *device, int64_t base, int64_t total)
+{
+    uint8_t head[4096];
+    uint8_t mark[5];
+    uint32_t pe, i, count, optional, table;
+    uint64_t overlay = 0U;
+    size_t avail = total < (int64_t)sizeof(head) ? (size_t)total : sizeof(head);
+    if (avail < 64U || !gi_read_at(device, base, head, avail)) return false;
+    if (head[0] != 'M' || head[1] != 'Z') return false;
+    pe = (uint32_t)head[60] | ((uint32_t)head[61] << 8) | ((uint32_t)head[62] << 16) | ((uint32_t)head[63] << 24);
+    if (pe < 64U || (size_t)pe + 24U > avail || xx_rt_memcmp(head + pe, "PE\0\0", 4) != 0) return false;
+    count = (uint32_t)head[pe + 6U] | ((uint32_t)head[pe + 7U] << 8);
+    optional = (uint32_t)head[pe + 20U] | ((uint32_t)head[pe + 21U] << 8);
+    table = pe + 24U + optional;
+    if (count == 0U || count > 96U || (size_t)table + (size_t)count * 40U > avail) return false;
+    for (i = 0U; i < count; ++i) {
+        const uint8_t *s = head + table + i * 40U;
+        uint64_t size = (uint32_t)s[16] | ((uint32_t)s[17] << 8) | ((uint32_t)s[18] << 16) | ((uint32_t)s[19] << 24);
+        uint64_t offset = (uint32_t)s[20] | ((uint32_t)s[21] << 8) | ((uint32_t)s[22] << 16) | ((uint32_t)s[23] << 24);
+        if (size && offset + size > overlay) overlay = offset + size;
+    }
+    if (overlay == 0U || overlay + 5U > (uint64_t)total) return false;
+    if (!gi_read_at(device, base + (int64_t)overlay, mark, sizeof(mark))) return false;
+    return mark[0] == 0x02U && mark[1] == 0x06U && mark[2] == 0x0aU && mark[3] == 0x04U && mark[4] == 0x05U;
+}
+
+static int gi_later_read(void *context, const char *volume, uint64_t offset, void *buffer, size_t size)
+{
+    Abstractformat *format = (Abstractformat *)context;
+    /* The generic device API has no sibling-volume resolver. The container
+     * lists absent diskN.pak spans and refuses their extraction. */
+    if (volume || !format || format->base_address < 0 || offset > (uint64_t)INT64_MAX - (uint64_t)format->base_address) return 0;
+    return gi_read_at(format->device, format->base_address + (int64_t)offset, buffer, size);
+}
+
+static uint64_t gi_later_size(void *context, const char *volume)
+{
+    Abstractformat *format = (Abstractformat *)context;
+    int64_t size;
+    if (volume || !format || format->base_address < 0) return 0;
+    size = xx_io_total_size(format->device);
+    return size < format->base_address ? 0 : (uint64_t)(size - format->base_address);
+}
+
+static bool gi_later_walk(Abstractformat *format, gi_list **result, xx_pd_struct *pd)
+{
+    gi_list *list = NULL;
+    gi_names set;
+    size_t i, slots = 16U;
+    bool ok = false;
+    uint64_t total = gi_later_size(format, NULL);
+    xx_mem_zero(&set, sizeof(set));
+    if (!format || !result || !total || !xx_later_probe(gi_later_read, format, total) || gi_stopped(pd)) return false;
+    list = (gi_list *)xx_mem_calloc(1U, sizeof(*list));
+    if (!list) return false;
+    list->later = xx_later_open(gi_later_read, gi_later_size, format);
+    if (!list->later) goto done;
+    list->location.total = (int64_t)total;
+    list->location.payload = (int64_t)list->later->gea;
+    list->end = (int64_t)list->later->end;
+    list->complete = true;
+    while (slots < list->later->count * 2U) slots *= 2U;
+    set.slots = (const char **)xx_mem_calloc(slots, sizeof(char *));
+    set.hints = (uint32_t *)xx_mem_calloc(slots, sizeof(uint32_t));
+    set.mask = slots - 1U;
+    if (!set.slots || !set.hints) goto done;
+    for (i = 0; i < list->later->count; ++i) {
+        const xx_later_member *lm = &list->later->members[i];
+        const uint8_t *raw = (const uint8_t *)lm->name;
+        size_t length = xx_str_len(lm->name);
+        gi_member m;
+        if (gi_stopped(pd)) goto done;
+        xx_mem_zero(&m, sizeof(m));
+        m.size = (uint32_t)lm->size;
+        m.attributes = lm->attributes;
+        m.filetime = lm->filetime;
+        m.encrypted = lm->password != 0;
+        m.broken = m.encrypted || lm->missing;
+        m.safe = gi_name_safe(raw, length);
+        m.name = gi_make_name(raw, length, 0U);
+        m.command_offset = format->base_address + (int64_t)list->later->gea;
+        m.command_size = (int64_t)(list->later->data_start - list->later->gea);
+        /* Logical offsets may rotate or cross volumes. Do not claim one
+         * contiguous physical source span in the public record. */
+        m.data_offset = -1;
+        m.data_size = (int64_t)lm->packed;
+        if (!m.name) goto done;
+        if (m.safe && !gi_unique_name(&set, &m, raw, length, list->later->count)) { xx_mem_free(m.name); goto done; }
+        if (!gi_list_add(list, &m)) { xx_mem_free(m.name); goto done; }
+    }
+    *result = list;
+    ok = true;
+done:
+    if (set.slots) xx_mem_free((void *)set.slots);
+    if (set.hints) xx_mem_free(set.hints);
+    if (!ok) gi_list_free(list);
+    return ok;
+}
+
+static bool gi_gea_walk(Abstractformat *format, gi_list **result, bool names, xx_pd_struct *pd)
+{
+    gi_list *list = NULL;
+    int64_t total;
+    size_t i, slots = 16U;
+    gi_names set;
+    bool ok = false;
+    (void)names;
+    xx_mem_zero(&set, sizeof(set));
+    if (!result) return false;
+    *result = NULL;
+    if (!format || !format->device || format->base_address < 0 || gi_stopped(pd)) return false;
+    total = xx_io_total_size(format->device);
+    if (total < format->base_address) return false;
+    total -= format->base_address;
+    if (total < 64 || total > 0x20000000) return false;
+    if (!gi_gea_probe(format->device, format->base_address, total)) return gi_later_walk(format, result, pd);
+    list = (gi_list *)xx_mem_calloc(1U, sizeof(*list));
+    if (!list) return false;
+    list->gea_input = (uint8_t *)xx_mem_alloc((size_t)total);
+    if (!list->gea_input || !gi_read_at(format->device, format->base_address, list->gea_input, (size_t)total)) goto done;
+    list->gea = xx_gea_open(list->gea_input, (size_t)total);
+    if (!list->gea) goto done;
+    list->location.total = total;
+    list->location.payload = (int64_t)list->gea->payload;
+    list->end = (int64_t)list->gea->end;
+    list->complete = true;
+    while (slots < list->gea->count * 2U) slots *= 2U;
+    set.slots = (const char **)xx_mem_calloc(slots, sizeof(char *));
+    set.hints = (uint32_t *)xx_mem_calloc(slots, sizeof(uint32_t));
+    set.mask = slots - 1U;
+    if (!set.slots || !set.hints) goto done;
+    for (i = 0U; i < list->gea->count; ++i) {
+        const xx_gea_member *gm = &list->gea->members[i];
+        const xx_gea_group *gg = &list->gea->groups[gm->group];
+        const uint8_t *raw = (const uint8_t *)gm->name;
+        size_t length = xx_str_len(gm->name);
+        gi_member m;
+        if (gi_stopped(pd)) goto done;
+        xx_mem_zero(&m, sizeof(m));
+        m.size = gm->size;
+        m.attributes = gm->attributes;
+        m.filetime = gm->filetime;
+        m.encrypted = gg->protected_group != 0;
+        m.broken = m.encrypted || gg->packed == 0U;
+        if (gg->packed != 0U) {
+            size_t physical = (size_t)gg->offset + list->gea->moved;
+            if (physical >= list->gea->data_size) physical -= list->gea->data_size;
+            m.stored = list->gea_input[list->gea->data_start + physical] == 0U;
+        }
+        m.safe = gi_name_safe(raw, length);
+        m.name = gi_make_name(raw, length, 0U);
+        m.command_offset = format->base_address + (int64_t)list->gea->gea;
+        m.command_size = (int64_t)(list->gea->data_start - list->gea->gea);
+        m.data_offset = format->base_address + (int64_t)list->gea->data_start;
+        m.data_size = gg->packed;
+        if (!m.name) goto done;
+        if (m.safe && !gi_unique_name(&set, &m, raw, length, list->gea->count)) {
+            xx_mem_free(m.name);
+            goto done;
+        }
+        if (!gi_list_add(list, &m)) {
+            xx_mem_free(m.name);
+            goto done;
+        }
+    }
+    *result = list;
+    ok = true;
+done:
+    if (set.slots) xx_mem_free((void *)set.slots);
+    if (set.hints) xx_mem_free(set.hints);
+    if (!ok) gi_list_free(list);
+    return ok;
+}
+
 static bool gi_walk(Abstractformat *format, gi_list **result, bool names, xx_pd_struct *pd)
 {
     gi_list *legacy = NULL;
+    gi_location probe;
+    if (!gi_locate(format, &probe)) return gi_gea_walk(format, result, names, pd);
     if (!gi_walk_layout(format, result, names, pd, GI_ARCHIVE_HEADER)) return false;
     if ((*result)->count == 0U && !(*result)->complete && !gi_stopped(pd)) {
         bool decoded = gi_walk_layout(format, &legacy, names, pd, 14U);
@@ -1170,6 +1386,29 @@ static bool gi_replay_member(Abstractformat *format, gi_list *list, size_t targe
     const gi_member *m;
     size_t k;
     if (target >= list->count || list->items[target].broken) return false;
+    if (list->gea || list->later) {
+        uint8_t *bytes = NULL;
+        size_t size = 0U, done = 0U;
+        bool ok = false;
+        /* Validate in private memory before the first output byte. */
+        if (gi_stopped(pd)) return false;
+        if (list->later) {
+            if (!xx_later_extract(list->later, target, &bytes, &size)) return false;
+        } else if (!xx_gea_extract(list->gea, target, &bytes, &size)) return false;
+        while (destination && done < size) {
+            size_t request = size - done;
+            ssize_t written;
+            if (gi_stopped(pd)) goto gea_done;
+            if (request > xx_get_file_buffer_size()) request = xx_get_file_buffer_size();
+            written = xx_io_write(destination, bytes + done, request);
+            if (written <= 0 || (size_t)written > request) goto gea_done;
+            done += (size_t)written;
+        }
+        ok = true;
+gea_done:
+        xx_mem_free(bytes);
+        return ok;
+    }
     if (!r->input) {
         r->input = gi_input_create();
         if (!r->input) return false;
@@ -1243,7 +1482,7 @@ static bool gi_set_record(xx_archive_record *record, const gi_member *m)
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, (uint64_t)m->data_size) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, m->stored ? 0U : 1U) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_ATTRIBUTES, m->attributes) && xx_archive_record_set_meta_u64(record, XX_META_ID_TIMESTAMP, m->filetime) &&
-           xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, false);
+           xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, m->encrypted) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, false);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1295,8 +1534,11 @@ void xx_gentee_installer_free(xx_gentee_installer *archive)
 bool xx_gentee_installer_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {
     gi_location location;
-    (void)pd;
-    return gi_locate(format, &location);
+    gi_list *list = NULL;
+    if (gi_locate(format, &location)) return true;
+    if (!gi_gea_walk(format, &list, false, pd)) return false;
+    gi_list_free(list);
+    return true;
 }
 
 bool xx_gentee_installer_handle_base_info(Abstractformat *format, xx_pd_struct *pd)

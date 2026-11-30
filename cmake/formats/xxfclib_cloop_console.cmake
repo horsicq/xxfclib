@@ -13,6 +13,7 @@ xxfclib_add_family_console(cloop
         src/algo/bzip2/xx_bzip2.c
         src/algo/bzip2/xx_bzip2_bwt.c
         src/algo/bzip2/xx_bzip2_dec.c
+        src/algo/bzip2/xx_bzip2_dec_mt.c
         src/algo/bzip2/xx_bzip2_enc.c
         src/algo/bzip2/xx_bzip2_huffman.c
         src/algo/bzip2/xx_bzip2_mtf.c
@@ -54,4 +55,7 @@ xxfclib_add_family_console(cloop
         src/formats/filesystem/cloop/xx_cloop.c
         src/formats/filesystem/cloop/xx_cloop_extractor.c
         src/formats/filesystem/iso9660/xx_iso9660.c
-        src/formats/filesystem/iso9660/xx_iso_zisofs_native.c)
+        src/formats/filesystem/iso9660/xx_iso_zisofs_native.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

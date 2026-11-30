@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  */
 
-/** @file xx_setup_factory.h @brief Setup Factory 5/6 installer reader. */
+/** @file xx_setup_factory.h @brief Setup Factory 4/5/6/9 installer reader. */
 
 #ifndef XXFCLIB_FORMAT_SETUP_FACTORY_H
 #define XXFCLIB_FORMAT_SETUP_FACTORY_H
@@ -14,7 +14,7 @@ extern "C" {
 #endif
 
 /**
- * @brief An Indigo Rose Setup Factory 5/6 installer.
+ * @brief An Indigo Rose Setup Factory 4/5/6/9 installer.
  *
  * The installer is an ordinary Win32 PE (the "irsetup" stub). Its payload
  * starts at the PE overlay, the first byte behind the last section's raw
@@ -44,6 +44,26 @@ extern "C" {
  * and any other leading "%Var%" kept as a folder named Var. Only the payload
  * is listed; the engine files (irsetup.exe, the manifest, language and
  * bitmap files) are not.
+ *
+ * Setup Factory 4 uses E0..E6 followed immediately by a u8 engine count.
+ * Its 16-byte engine names frame the same DCL streams. CFileInfo schema 0
+ * or 2 appears later in the manifest: packed size and CRC precede the full
+ * source path; schema 2 carries a stored/DCL flag, schema 0 implies DCL.
+ *
+ * Setup Factory 9 has E0 E0 E1 E1 ... E7 E7 at the overlay, followed by:
+ *   +16  u8 zero, u8 codec (0: LZMA, 3: LZMA2)
+ *   +18  u64 payload end (zero if unspecified)
+ *   +26  u64 XOR-7 PE helper size, then that helper
+ *        u64 plain PE helper size, then that helper
+ *        u32 engine count, then the engine chain:
+ *          char[260] name, u32 zero alignment padding
+ *          u64 packed size, u32 unpacked CRC-32, u32 zero padding
+ *          packed bytes
+ * Its manifest contains CSetupFileData schema 1 and 64-bit member sizes.
+ * Compressed streams carry properties (5 bytes LZMA, 1 byte LZMA2), a
+ * little-endian u64 raw size, then the raw codec stream. LZMA1 terminates
+ * by known size; LZMA2 has a zero end marker.
+ * A leading %AppFolder% is dropped for this layout only.
  */
 typedef struct xx_setup_factory {
     Abstractformat format;
@@ -59,6 +79,12 @@ typedef struct xx_setup_factory {
 
 typedef xx_setup_factory xx_setup_factory_t;
 
+/** Seven-byte marker, u8 engine count, CFileInfo schema 0/2. */
+#define XX_SETUP_FACTORY_LAYOUT_V4 1U
+/** 64-bit engine sizes and CSetupFileData schema 1. */
+#define XX_SETUP_FACTORY_LAYOUT_LZMA 4U
+#define XX_SETUP_FACTORY_LAYOUT_LZMA2 5U
+
 /** Engine records with 16-byte names (older CFileInfo schema). */
 #define XX_SETUP_FACTORY_LAYOUT_SHORT 2U
 /** Engine records with 260-byte names (Setup Factory 6). */
@@ -67,6 +93,8 @@ typedef xx_setup_factory xx_setup_factory_t;
 /** XX_META_ID_COMPRESSION_METHOD values. */
 #define XX_SETUP_FACTORY_METHOD_STORED 0U
 #define XX_SETUP_FACTORY_METHOD_DCL 1U
+#define XX_SETUP_FACTORY_METHOD_LZMA 2U
+#define XX_SETUP_FACTORY_METHOD_LZMA2 3U
 #define XX_SETUP_FACTORY_METHOD_UNKNOWN 0xFFU
 
 XXFC_API void xx_setup_factory_init(xx_setup_factory *archive, xx_io_device *device, int64_t base_address);

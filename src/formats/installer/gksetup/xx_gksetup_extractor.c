@@ -6,8 +6,10 @@
  *
  * Scans for:
  *   54 68 69 73 20 69 73 20 61 20 62 69 6E 61 72 79 20 64 61 74 61 20 66 69 6C 65 2E 20 4B 65 65 70 20 6F 75 74 20 21 1A at +0  ("This is a binary data file. Keep out
- * !.") Offset 0 is always tried as well. Each candidate must be accepted by the gksetup reader, which also measures it, and named by the detector, both on a view that
- * starts at the candidate. See xx_format_extractor_engine.h.
+ * !.") Offset 0 is always tried as well. The reader validates and measures
+ * each candidate on a view starting there. See xx_format_extractor_engine.h.
+ * SFX candidates use the complete GkWare stub tags at their observed positions;
+ * a generic MZ signature would make signature-only detection too broad.
  */
 
 #include "../../xx_format_extractor_engine.h"
@@ -18,6 +20,10 @@ static const uint8_t k_anchor0[] = {0x54, 0x68, 0x69, 0x73, 0x20, 0x69, 0x73, 0x
 
 static const xx_format_search_anchor k_anchors[] = {
     {k_anchor0, sizeof(k_anchor0), 0U},
+    {(const uint8_t *)"!this is a GkSetup self-extracting executable", sizeof("!this is a GkSetup self-extracting executable") - 1U, 0x4dU},
+    {(const uint8_t *)"GKSSFX200", 9U, 0x5028U},
+    {(const uint8_t *)"GKSSFX200", 9U, 0x6028U},
+    {(const uint8_t *)"GKSSFX210", 9U, 0x5028U},
 };
 
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_GKSETUP};
@@ -34,8 +40,9 @@ static void xx_gksetup_search_close(Abstractformat *format)
     xx_gksetup_free((xx_gksetup *)format);
 }
 
+/* A verified SFX is more specific than the generic detector's PE result. */
 static const xx_format_search_desc k_desc = {
-    k_types, sizeof(k_types) / sizeof(k_types[0]), k_anchors, sizeof(k_anchors) / sizeof(k_anchors[0]), xx_gksetup_search_open, xx_gksetup_search_close, false};
+    k_types, sizeof(k_types) / sizeof(k_types[0]), k_anchors, sizeof(k_anchors) / sizeof(k_anchors[0]), xx_gksetup_search_open, xx_gksetup_search_close, true};
 
 static xx_format_search_state *xx_gksetup_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
 {

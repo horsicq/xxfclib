@@ -164,6 +164,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -207,7 +208,10 @@
     "src/formats/archive/7zip/xx_7zip_branch.c",
     "src/formats/archive/7zip/xx_7zip_extractor.c",
     "src/formats/archive/7zip/xx_7zip_stream.c",
-    "src/formats/archive/7zip/xx_7zip_writer.c"
+    "src/formats/archive/7zip/xx_7zip_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "ace": {
@@ -349,6 +353,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -370,7 +375,10 @@
     "src/algo/deflate/xx_deflate_dec.c",
     "src/algo/deflate/xx_deflate_enc.c",
     "src/formats/archive/alz/xx_alz.c",
-    "src/formats/archive/alz/xx_alz_extractor.c"
+    "src/formats/archive/alz/xx_alz_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "amigalzx": {
@@ -873,6 +881,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -894,7 +903,10 @@
     "src/algo/deflate/xx_deflate_dec.c",
     "src/algo/deflate/xx_deflate_enc.c",
     "src/formats/archive/bga/xx_bga.c",
-    "src/formats/archive/bga/xx_bga_extractor.c"
+    "src/formats/archive/bga/xx_bga_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "bigaf": {
@@ -1192,6 +1204,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -1225,7 +1238,10 @@
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/archive/bz2/xx_bz2.c",
     "src/formats/archive/bz2/xx_bz2_extractor.c",
-    "src/formats/archive/xz/xx_xz_writer.c"
+    "src/formats/archive/xz/xx_xz_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "bzip1": {
@@ -1332,9 +1348,6 @@
    "sort": false,
    "codepages": true,
    "codecs": [
-    "adler32",
-    "crc",
-    "deflate",
     "lzx",
     "quantum"
    ],
@@ -1342,32 +1355,13 @@
     "archive/cab"
    ],
    "sources": [
-    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
-    "src/algo/adler32/platforms/xx_adler32_avx2.c",
-    "src/algo/adler32/platforms/xx_adler32_neon.c",
-    "src/algo/adler32/platforms/xx_adler32_sse2.c",
-    "src/algo/adler32/xx_adler32.c",
-    "src/algo/crc/platforms/xx_crc32_arm.c",
-    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
-    "src/algo/crc/platforms/xx_crc32c_sse42.c",
-    "src/algo/crc/platforms/xx_crc64_avx2.c",
-    "src/algo/crc/platforms/xx_crc64_sse2.c",
-    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
-    "src/algo/crc/xx_crc.c",
-    "src/algo/crc/xx_crc16.c",
-    "src/algo/crc/xx_crc32.c",
-    "src/algo/crc/xx_crc64.c",
-    "src/algo/crc/xx_crc8.c",
-    "src/algo/deflate/platforms/xx_deflate_avx2.c",
-    "src/algo/deflate/platforms/xx_deflate_neon.c",
-    "src/algo/deflate/platforms/xx_deflate_sse2.c",
-    "src/algo/deflate/xx_deflate.c",
-    "src/algo/deflate/xx_deflate_dec.c",
-    "src/algo/deflate/xx_deflate_enc.c",
     "src/algo/lzx/xx_lzx.c",
     "src/algo/quantum/xx_quantum.c",
     "src/formats/archive/cab/xx_cab.c",
-    "src/formats/archive/cab/xx_cab_extractor.c"
+    "src/formats/archive/cab/xx_cab_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "cadc": {
@@ -1889,6 +1883,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -1926,7 +1921,10 @@
     "src/formats/archive/cpio/xx_cpio_extractor.c",
     "src/formats/archive/gz/xx_gz.c",
     "src/formats/archive/xz/xx_xz.c",
-    "src/formats/archive/xz/xx_xz_writer.c"
+    "src/formats/archive/xz/xx_xz_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "cpx": {
@@ -2652,6 +2650,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -2680,7 +2679,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/archive/eid/xx_eid.c",
-    "src/formats/archive/eid/xx_eid_extractor.c"
+    "src/formats/archive/eid/xx_eid_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "esp_archive": {
@@ -2914,7 +2916,10 @@
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/archive/dgca/xx_dgca_cipher.c",
     "src/formats/archive/freearc/xx_freearc.c",
-    "src/formats/archive/freearc/xx_freearc_extractor.c"
+    "src/formats/archive/freearc/xx_freearc_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "freeze": {
@@ -3057,6 +3062,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -3120,7 +3126,10 @@
     "src/formats/archive/zip/xx_zip_inspect.c",
     "src/formats/archive/zip/xx_zip_legacy_encoder.c",
     "src/formats/executable/pe/xx_pe.c",
-    "src/formats/executable/pe/xx_pe_stream_common.c"
+    "src/formats/executable/pe/xx_pe_stream_common.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "genius": {
@@ -3231,6 +3240,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -3264,7 +3274,10 @@
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/archive/gz/xx_gz.c",
     "src/formats/archive/gz/xx_gz_extractor.c",
-    "src/formats/archive/xz/xx_xz_writer.c"
+    "src/formats/archive/xz/xx_xz_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "ha": {
@@ -3582,7 +3595,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/archive/installjammer/xx_installjammer.c",
-    "src/formats/archive/installjammer/xx_installjammer_extractor.c"
+    "src/formats/archive/installjammer/xx_installjammer_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "installshield_obl": {
@@ -4475,7 +4491,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/archive/lzip/xx_lzip.c",
-    "src/formats/archive/lzip/xx_lzip_extractor.c"
+    "src/formats/archive/lzip/xx_lzip_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "lzk00": {
@@ -4541,7 +4560,10 @@
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/archive/lzma/xx_lzma.c",
     "src/formats/archive/lzma/xx_lzma_extractor.c",
-    "src/formats/archive/lzma/xx_lzma_writer.c"
+    "src/formats/archive/lzma/xx_lzma_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "lzop": {
@@ -5185,6 +5207,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -5201,7 +5224,10 @@
     "src/algo/crc/xx_crc8.c",
     "src/formats/archive/patchwise/xx_patchwise.c",
     "src/formats/archive/patchwise/xx_patchwise_extractor.c",
-    "src/formats/executable/pe/xx_pe.c"
+    "src/formats/executable/pe/xx_pe.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "pax": {
@@ -5364,9 +5390,6 @@
    "sort": false,
    "codepages": true,
    "codecs": [
-    "adler32",
-    "crc",
-    "deflate",
     "lzx",
     "quantum"
    ],
@@ -5375,33 +5398,14 @@
     "archive/pftw_pkg"
    ],
    "sources": [
-    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
-    "src/algo/adler32/platforms/xx_adler32_avx2.c",
-    "src/algo/adler32/platforms/xx_adler32_neon.c",
-    "src/algo/adler32/platforms/xx_adler32_sse2.c",
-    "src/algo/adler32/xx_adler32.c",
-    "src/algo/crc/platforms/xx_crc32_arm.c",
-    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
-    "src/algo/crc/platforms/xx_crc32c_sse42.c",
-    "src/algo/crc/platforms/xx_crc64_avx2.c",
-    "src/algo/crc/platforms/xx_crc64_sse2.c",
-    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
-    "src/algo/crc/xx_crc.c",
-    "src/algo/crc/xx_crc16.c",
-    "src/algo/crc/xx_crc32.c",
-    "src/algo/crc/xx_crc64.c",
-    "src/algo/crc/xx_crc8.c",
-    "src/algo/deflate/platforms/xx_deflate_avx2.c",
-    "src/algo/deflate/platforms/xx_deflate_neon.c",
-    "src/algo/deflate/platforms/xx_deflate_sse2.c",
-    "src/algo/deflate/xx_deflate.c",
-    "src/algo/deflate/xx_deflate_dec.c",
-    "src/algo/deflate/xx_deflate_enc.c",
     "src/algo/lzx/xx_lzx.c",
     "src/algo/quantum/xx_quantum.c",
     "src/formats/archive/cab/xx_cab.c",
     "src/formats/archive/pftw_pkg/xx_pftw_pkg.c",
-    "src/formats/archive/pftw_pkg/xx_pftw_pkg_extractor.c"
+    "src/formats/archive/pftw_pkg/xx_pftw_pkg_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "phar": {
@@ -5432,6 +5436,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -5453,7 +5458,10 @@
     "src/algo/deflate/xx_deflate_dec.c",
     "src/algo/deflate/xx_deflate_enc.c",
     "src/formats/archive/phar/xx_phar.c",
-    "src/formats/archive/phar/xx_phar_extractor.c"
+    "src/formats/archive/phar/xx_phar_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "pklite": {
@@ -5575,6 +5583,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -5590,7 +5599,10 @@
     "src/algo/crc/xx_crc64.c",
     "src/algo/crc/xx_crc8.c",
     "src/formats/archive/powerarc/xx_powerarc.c",
-    "src/formats/archive/powerarc/xx_powerarc_extractor.c"
+    "src/formats/archive/powerarc/xx_powerarc_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "powerboardbbs": {
@@ -5769,7 +5781,10 @@
     "src/formats/archive/rar/xx_rar.c",
     "src/formats/archive/rar/xx_rar_extractor.c",
     "src/formats/executable/pe/xx_pe.c",
-    "src/formats/executable/pe/xx_pe_stream_common.c"
+    "src/formats/executable/pe/xx_pe_stream_common.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "raw_deflate_compressed_data": {
@@ -6544,6 +6559,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -6559,7 +6575,10 @@
     "src/algo/crc/xx_crc64.c",
     "src/algo/crc/xx_crc8.c",
     "src/formats/archive/sfx_bzip2/xx_sfx_bzip2.c",
-    "src/formats/archive/sfx_bzip2/xx_sfx_bzip2_extractor.c"
+    "src/formats/archive/sfx_bzip2/xx_sfx_bzip2_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "sfx_cab": {
@@ -6573,9 +6592,6 @@
    "sort": false,
    "codepages": true,
    "codecs": [
-    "adler32",
-    "crc",
-    "deflate",
     "lzx",
     "quantum"
    ],
@@ -6584,33 +6600,14 @@
     "archive/sfx_cab"
    ],
    "sources": [
-    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
-    "src/algo/adler32/platforms/xx_adler32_avx2.c",
-    "src/algo/adler32/platforms/xx_adler32_neon.c",
-    "src/algo/adler32/platforms/xx_adler32_sse2.c",
-    "src/algo/adler32/xx_adler32.c",
-    "src/algo/crc/platforms/xx_crc32_arm.c",
-    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
-    "src/algo/crc/platforms/xx_crc32c_sse42.c",
-    "src/algo/crc/platforms/xx_crc64_avx2.c",
-    "src/algo/crc/platforms/xx_crc64_sse2.c",
-    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
-    "src/algo/crc/xx_crc.c",
-    "src/algo/crc/xx_crc16.c",
-    "src/algo/crc/xx_crc32.c",
-    "src/algo/crc/xx_crc64.c",
-    "src/algo/crc/xx_crc8.c",
-    "src/algo/deflate/platforms/xx_deflate_avx2.c",
-    "src/algo/deflate/platforms/xx_deflate_neon.c",
-    "src/algo/deflate/platforms/xx_deflate_sse2.c",
-    "src/algo/deflate/xx_deflate.c",
-    "src/algo/deflate/xx_deflate_dec.c",
-    "src/algo/deflate/xx_deflate_enc.c",
     "src/algo/lzx/xx_lzx.c",
     "src/algo/quantum/xx_quantum.c",
     "src/formats/archive/cab/xx_cab.c",
     "src/formats/archive/sfx_cab/xx_sfx_cab.c",
-    "src/formats/archive/sfx_cab/xx_sfx_cab_extractor.c"
+    "src/formats/archive/sfx_cab/xx_sfx_cab_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "sfx_cazip": {
@@ -7101,7 +7098,10 @@
     "src/formats/archive/sfx_rsfx/xx_sfx_rsfx.c",
     "src/formats/archive/sfx_rsfx/xx_sfx_rsfx_extractor.c",
     "src/formats/executable/pe/xx_pe.c",
-    "src/formats/executable/pe/xx_pe_stream_common.c"
+    "src/formats/executable/pe/xx_pe_stream_common.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "sfx_rta": {
@@ -7436,6 +7436,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -7495,7 +7496,10 @@
     "src/formats/archive/zip/xx_zip_inspect.c",
     "src/formats/archive/zip/xx_zip_legacy_encoder.c",
     "src/formats/executable/pe/xx_pe.c",
-    "src/formats/executable/pe/xx_pe_stream_common.c"
+    "src/formats/executable/pe/xx_pe_stream_common.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "sfx_zoo": {
@@ -8148,6 +8152,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -8184,7 +8189,10 @@
     "src/formats/archive/tar_bz2/xx_tar_bz2.c",
     "src/formats/archive/tar_bz2/xx_tar_bz2_extractor.c",
     "src/formats/archive/tar_common/xx_tar_common.c",
-    "src/formats/archive/xz/xx_xz_writer.c"
+    "src/formats/archive/xz/xx_xz_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "tar_compress": {
@@ -8247,6 +8255,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -8283,7 +8292,10 @@
     "src/formats/archive/tar_common/xx_tar_common.c",
     "src/formats/archive/tar_gz/xx_tar_gz.c",
     "src/formats/archive/tar_gz/xx_tar_gz_extractor.c",
-    "src/formats/archive/xz/xx_xz_writer.c"
+    "src/formats/archive/xz/xx_xz_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "tar_lz4": {
@@ -8360,7 +8372,10 @@
     "src/formats/archive/tar/xx_tar.c",
     "src/formats/archive/tar_common/xx_tar_common.c",
     "src/formats/archive/tar_lzip/xx_tar_lzip.c",
-    "src/formats/archive/tar_lzip/xx_tar_lzip_extractor.c"
+    "src/formats/archive/tar_lzip/xx_tar_lzip_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "tar_lzma": {
@@ -8411,7 +8426,10 @@
     "src/formats/archive/tar/xx_tar.c",
     "src/formats/archive/tar_common/xx_tar_common.c",
     "src/formats/archive/tar_lzma/xx_tar_lzma.c",
-    "src/formats/archive/tar_lzma/xx_tar_lzma_extractor.c"
+    "src/formats/archive/tar_lzma/xx_tar_lzma_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "tar_lzop": {
@@ -8507,6 +8525,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -8545,7 +8564,10 @@
     "src/formats/archive/tar_xz/xx_tar_xz.c",
     "src/formats/archive/tar_xz/xx_tar_xz_extractor.c",
     "src/formats/archive/xz/xx_xz.c",
-    "src/formats/archive/xz/xx_xz_writer.c"
+    "src/formats/archive/xz/xx_xz_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "tar_zstd": {
@@ -8660,6 +8682,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -8697,7 +8720,10 @@
     "src/formats/archive/tar_common/xx_tar_common.c",
     "src/formats/archive/tarx2/xx_tarx2.c",
     "src/formats/archive/tarx2/xx_tarx2_extractor.c",
-    "src/formats/archive/xz/xx_xz_writer.c"
+    "src/formats/archive/xz/xx_xz_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "terse": {
@@ -9239,6 +9265,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -9277,7 +9304,10 @@
     "src/formats/archive/xar/xx_xar.c",
     "src/formats/archive/xar/xx_xar_extractor.c",
     "src/formats/archive/xz/xx_xz.c",
-    "src/formats/archive/xz/xx_xz_writer.c"
+    "src/formats/archive/xz/xx_xz_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "xeditpack": {
@@ -9373,6 +9403,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -9430,7 +9461,10 @@
     "src/formats/archive/xz/xx_xz_writer.c",
     "src/formats/archive/zip/xx_zip.c",
     "src/formats/archive/zip/xx_zip_inspect.c",
-    "src/formats/archive/zip/xx_zip_legacy_encoder.c"
+    "src/formats/archive/zip/xx_zip_legacy_encoder.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "xpak": {
@@ -9483,6 +9517,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -9518,7 +9553,10 @@
     "src/formats/archive/7zip/xx_7zip_branch.c",
     "src/formats/archive/xz/xx_xz.c",
     "src/formats/archive/xz/xx_xz_extractor.c",
-    "src/formats/archive/xz/xx_xz_writer.c"
+    "src/formats/archive/xz/xx_xz_writer.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "zap": {
@@ -9680,6 +9718,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -9737,7 +9776,10 @@
     "src/formats/archive/zip/xx_zip_inspect.c",
     "src/formats/archive/zip/xx_zip_legacy_encoder.c",
     "src/formats/archive/zip/xx_zip_py.c",
-    "src/formats/archive/zip/xx_zip_yx.c"
+    "src/formats/archive/zip/xx_zip_yx.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "zip_psc": {
@@ -9789,6 +9831,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -9845,7 +9888,10 @@
     "src/formats/archive/zip/xx_zip_inspect.c",
     "src/formats/archive/zip/xx_zip_legacy_encoder.c",
     "src/formats/archive/zip_psc/xx_zip_psc.c",
-    "src/formats/archive/zip_psc/xx_zip_psc_extractor.c"
+    "src/formats/archive/zip_psc/xx_zip_psc_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "zlib": {
@@ -11254,6 +11300,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -11288,7 +11335,10 @@
     "src/formats/archive/gz/xx_gz.c",
     "src/formats/archive/xz/xx_xz_writer.c",
     "src/formats/executable/node_pkg/xx_node_pkg.c",
-    "src/formats/executable/node_pkg/xx_node_pkg_extractor.c"
+    "src/formats/executable/node_pkg/xx_node_pkg_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "nuitka_onefile": {
@@ -12018,6 +12068,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -12059,7 +12110,10 @@
     "src/formats/filesystem/cloop/xx_cloop.c",
     "src/formats/filesystem/cloop/xx_cloop_extractor.c",
     "src/formats/filesystem/iso9660/xx_iso9660.c",
-    "src/formats/filesystem/iso9660/xx_iso_zisofs_native.c"
+    "src/formats/filesystem/iso9660/xx_iso_zisofs_native.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "copydisk": {
@@ -12157,7 +12211,10 @@
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/filesystem/cramfs/xx_cramfs.c",
     "src/formats/filesystem/cramfs/xx_cramfs_direct_native.c",
-    "src/formats/filesystem/cramfs/xx_cramfs_extractor.c"
+    "src/formats/filesystem/cramfs/xx_cramfs_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "csidos": {
@@ -12425,6 +12482,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -12464,7 +12522,10 @@
     "src/formats/archive/xz/xx_xz_writer.c",
     "src/formats/filesystem/apple_disk_copy_6_ndif_image/xx_apple_disk_copy_6_ndif_image.c",
     "src/formats/filesystem/dmg/xx_dmg.c",
-    "src/formats/filesystem/dmg/xx_dmg_extractor.c"
+    "src/formats/filesystem/dmg/xx_dmg_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "dms": {
@@ -12649,7 +12710,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/filesystem/gbi/xx_gbi.c",
-    "src/formats/filesystem/gbi/xx_gbi_extractor.c"
+    "src/formats/filesystem/gbi/xx_gbi_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "hdcopy": {
@@ -12773,6 +12837,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -12799,7 +12864,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/filesystem/isz/xx_isz.c",
-    "src/formats/filesystem/isz/xx_isz_extractor.c"
+    "src/formats/filesystem/isz/xx_isz_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "lofi": {
@@ -12863,7 +12931,10 @@
     "src/formats/filesystem/iso9660/xx_iso9660.c",
     "src/formats/filesystem/iso9660/xx_iso_zisofs_native.c",
     "src/formats/filesystem/lofi/xx_lofi.c",
-    "src/formats/filesystem/lofi/xx_lofi_extractor.c"
+    "src/formats/filesystem/lofi/xx_lofi_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "mds": {
@@ -13275,6 +13346,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -13317,7 +13389,10 @@
     "src/formats/archive/xz/xx_xz_writer.c",
     "src/formats/filesystem/squashfs/xx_squashfs.c",
     "src/formats/filesystem/squashfs/xx_squashfs_extractor.c",
-    "src/formats/filesystem/squashfs_sqlz/xx_squashfs_sqlz.c"
+    "src/formats/filesystem/squashfs_sqlz/xx_squashfs_sqlz.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "t64": {
@@ -13467,7 +13542,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/filesystem/uif/xx_uif.c",
-    "src/formats/filesystem/uif/xx_uif_extractor.c"
+    "src/formats/filesystem/uif/xx_uif_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "vdi": {
@@ -13974,6 +14052,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -14015,7 +14094,10 @@
     "src/formats/archive/xz/xx_xz_writer.c",
     "src/formats/firmware/uimage/xx_uimage.c",
     "src/formats/firmware/uimage/xx_uimage_extractor.c",
-    "src/formats/firmware/uimage/xx_uimage_lz4_native.c"
+    "src/formats/firmware/uimage/xx_uimage_lz4_native.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "zbeos": {
@@ -14059,6 +14141,7 @@
     "src/algo/deflate/xx_deflate.c",
     "src/algo/deflate/xx_deflate_dec.c",
     "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
     "src/formats/firmware/zbeos/xx_zbeos.c",
     "src/formats/firmware/zbeos/xx_zbeos_extractor.c"
    ]
@@ -14955,6 +15038,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -14989,7 +15073,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/game/mpq/xx_mpq.c",
-    "src/formats/game/mpq/xx_mpq_extractor.c"
+    "src/formats/game/mpq/xx_mpq_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "mxs": {
@@ -15051,6 +15138,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -15066,7 +15154,10 @@
     "src/algo/crc/xx_crc64.c",
     "src/algo/crc/xx_crc8.c",
     "src/formats/game/nsa/xx_nsa.c",
-    "src/formats/game/nsa/xx_nsa_extractor.c"
+    "src/formats/game/nsa/xx_nsa_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "pam_pak": {
@@ -15531,6 +15622,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -15566,7 +15658,10 @@
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/game/mpq/xx_mpq.c",
     "src/formats/game/sfx_mpq/xx_sfx_mpq.c",
-    "src/formats/game/sfx_mpq/xx_sfx_mpq_extractor.c"
+    "src/formats/game/sfx_mpq/xx_sfx_mpq_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "silmarilsft": {
@@ -16866,6 +16961,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -16899,7 +16995,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/installer/bitrock/xx_bitrock.c",
-    "src/formats/installer/bitrock/xx_bitrock_extractor.c"
+    "src/formats/installer/bitrock/xx_bitrock_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "bnd": {
@@ -16975,6 +17074,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -17033,7 +17133,10 @@
     "src/formats/archive/zip/xx_zip_inspect.c",
     "src/formats/archive/zip/xx_zip_legacy_encoder.c",
     "src/formats/installer/calibre_portable/xx_calibre_portable.c",
-    "src/formats/installer/calibre_portable/xx_calibre_portable_extractor.c"
+    "src/formats/installer/calibre_portable/xx_calibre_portable_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "chromium_mini_installer": {
@@ -17079,6 +17182,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -17124,7 +17228,10 @@
     "src/formats/archive/7zip/xx_7zip_writer.c",
     "src/formats/archive/tar/xx_tar.c",
     "src/formats/installer/chromium_mini_installer/xx_chromium_mini_installer.c",
-    "src/formats/installer/chromium_mini_installer/xx_chromium_mini_installer_extractor.c"
+    "src/formats/installer/chromium_mini_installer/xx_chromium_mini_installer_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "clickteam_install_creator": {
@@ -17155,6 +17262,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -17177,7 +17285,10 @@
     "src/algo/deflate/xx_deflate_enc.c",
     "src/algo/deflate/xx_zlib_stream.c",
     "src/formats/installer/clickteam_install_creator/xx_clickteam_install_creator.c",
-    "src/formats/installer/clickteam_install_creator/xx_clickteam_install_creator_extractor.c"
+    "src/formats/installer/clickteam_install_creator/xx_clickteam_install_creator_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "corelltec": {
@@ -17306,6 +17417,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -17371,7 +17483,10 @@
     "src/formats/archive/zip/xx_zip_legacy_encoder.c",
     "src/formats/installer/crx/xx_crx.c",
     "src/formats/installer/crx/xx_crx_extractor.c",
-    "src/formats/installer/crx/xx_crx_yx.c"
+    "src/formats/installer/crx/xx_crx_yx.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "desksoft": {
@@ -17538,7 +17653,10 @@
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/archive/7zip/xx_7zip_branch.c",
     "src/formats/installer/excelsior/xx_excelsior.c",
-    "src/formats/installer/excelsior/xx_excelsior_extractor.c"
+    "src/formats/installer/excelsior/xx_excelsior_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "fead": {
@@ -17591,7 +17709,10 @@
     "src/formats/installer/fead/xx_fead_bcj2.c",
     "src/formats/installer/fead/xx_fead_extractor.c",
     "src/formats/installer/fead/xx_fead_restore.c",
-    "src/formats/installer/fead/xx_fead_zlib_encoder.c"
+    "src/formats/installer/fead/xx_fead_zlib_encoder.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "finstall": {
@@ -17686,8 +17807,12 @@
     "installer/gentee_installer"
    ],
    "sources": [
+    "src/formats/installer/gentee_installer/xx_gentee_gea.c",
     "src/formats/installer/gentee_installer/xx_gentee_installer.c",
-    "src/formats/installer/gentee_installer/xx_gentee_installer_extractor.c"
+    "src/formats/installer/gentee_installer/xx_gentee_installer_extractor.c",
+    "src/formats/installer/gentee_installer/xx_gentee_later.c",
+    "src/formats/installer/gentee_installer/xx_gentee_lzge.c",
+    "src/formats/installer/gentee_installer/xx_gentee_ppm.c"
    ]
   },
   "ghost_installer": {
@@ -17749,11 +17874,40 @@
    "own_component": false,
    "sort": false,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate",
+    "mscompress"
+   ],
    "formats": [
     "installer/gksetup"
    ],
    "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/algo/mscompress/xx_mscompress.c",
     "src/formats/installer/gksetup/xx_gksetup.c",
     "src/formats/installer/gksetup/xx_gksetup_extractor.c"
    ]
@@ -17936,6 +18090,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -17970,7 +18125,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/installer/inno_setup/xx_inno_setup.c",
-    "src/formats/installer/inno_setup/xx_inno_setup_extractor.c"
+    "src/formats/installer/inno_setup/xx_inno_setup_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "instalit_data": {
@@ -18046,6 +18204,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -18102,7 +18261,10 @@
     "src/formats/archive/zip/xx_zip_inspect.c",
     "src/formats/archive/zip/xx_zip_legacy_encoder.c",
     "src/formats/installer/install4j/xx_install4j.c",
-    "src/formats/installer/install4j/xx_install4j_extractor.c"
+    "src/formats/installer/install4j/xx_install4j_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "installanywhere_unix": {
@@ -18609,6 +18771,117 @@
     "src/formats/installer/lyme_sfx/xx_lyme_sfx_extractor.c"
    ]
   },
+  "fasoft_auto_extractor": {
+   "flag": "FASOFT_AUTO_EXTRACTOR",
+   "types": [
+    "FASOFT_AUTO_EXTRACTOR"
+   ],
+   "label": "FASoft Auto Extractor",
+   "directory": "installer/fasoft_auto_extractor",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "installer/fasoft_auto_extractor"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/formats/installer/fasoft_auto_extractor/xx_fasoft_auto_extractor.c",
+    "src/formats/installer/fasoft_auto_extractor/xx_fasoft_auto_extractor_extractor.c"
+   ]
+  },
+  "director_projector": {
+   "flag": "DIRECTOR_PROJECTOR",
+   "types": [
+    "DIRECTOR_PROJECTOR"
+   ],
+   "label": "Director projector",
+   "directory": "installer/director_projector",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [],
+   "formats": [
+    "installer/director_projector"
+   ],
+   "sources": [
+    "src/formats/installer/director_projector/xx_director_projector.c",
+    "src/formats/installer/director_projector/xx_director_projector_extractor.c"
+   ]
+  },
+  "paquet_sfx": {
+   "flag": "PAQUET_SFX",
+   "types": [
+    "PAQUET_SFX"
+   ],
+   "label": "Paquet SFX",
+   "directory": "installer/paquet_sfx",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "installer/paquet_sfx"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/formats/installer/paquet_sfx/xx_paquet_sfx.c",
+    "src/formats/installer/paquet_sfx/xx_paquet_sfx_extractor.c"
+   ]
+  },
   "makeself": {
    "flag": "MAKESELF",
    "types": [
@@ -18642,6 +18915,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -18679,7 +18953,10 @@
     "src/formats/archive/xz/xx_xz.c",
     "src/formats/archive/xz/xx_xz_writer.c",
     "src/formats/installer/makeself/xx_makeself.c",
-    "src/formats/installer/makeself/xx_makeself_extractor.c"
+    "src/formats/installer/makeself/xx_makeself_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "metaproducts": {
@@ -18940,7 +19217,10 @@
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/installer/nsis/nsis_bzip2.c",
     "src/formats/installer/nsis/xx_nsis.c",
-    "src/formats/installer/nsis/xx_nsis_extractor.c"
+    "src/formats/installer/nsis/xx_nsis_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "oberon": {
@@ -19071,7 +19351,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/installer/palminput_360/xx_palminput_360.c",
-    "src/formats/installer/palminput_360/xx_palminput_360_extractor.c"
+    "src/formats/installer/palminput_360/xx_palminput_360_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "pc_install_setup": {
@@ -19451,7 +19734,9 @@
    "sort": true,
    "codepages": true,
    "codecs": [
-    "crc"
+    "crc",
+    "lzma",
+    "sha"
    ],
    "formats": [
     "installer/setup_factory"
@@ -19468,8 +19753,22 @@
     "src/algo/crc/xx_crc32.c",
     "src/algo/crc/xx_crc64.c",
     "src/algo/crc/xx_crc8.c",
+    "src/algo/lzma/platforms/xx_lzma_avx2.c",
+    "src/algo/lzma/platforms/xx_lzma_neon.c",
+    "src/algo/lzma/platforms/xx_lzma_sse2.c",
+    "src/algo/lzma/xx_lzma.c",
+    "src/algo/lzma/xx_lzma2_filters.c",
+    "src/algo/lzma/xx_lzma_dec.c",
+    "src/algo/lzma/xx_lzma_enc.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
     "src/formats/installer/setup_factory/xx_setup_factory.c",
-    "src/formats/installer/setup_factory/xx_setup_factory_extractor.c"
+    "src/formats/installer/setup_factory/xx_setup_factory_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "sfx_abbyy_fine_objects": {
@@ -19733,6 +20032,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -19792,7 +20092,10 @@
     "src/formats/archive/zip/xx_zip_inspect.c",
     "src/formats/archive/zip/xx_zip_legacy_encoder.c",
     "src/formats/installer/sfx_inftool/xx_sfx_inftool.c",
-    "src/formats/installer/sfx_inftool/xx_sfx_inftool_extractor.c"
+    "src/formats/installer/sfx_inftool/xx_sfx_inftool_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "sfx_krzip": {
@@ -20012,6 +20315,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -20027,7 +20331,10 @@
     "src/algo/crc/xx_crc64.c",
     "src/algo/crc/xx_crc8.c",
     "src/formats/installer/sfx_warpin_package/xx_sfx_warpin_package.c",
-    "src/formats/installer/sfx_warpin_package/xx_sfx_warpin_package_extractor.c"
+    "src/formats/installer/sfx_warpin_package/xx_sfx_warpin_package_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "sfxstart": {
@@ -20272,6 +20579,7 @@
     "src/algo/deflate/xx_deflate.c",
     "src/algo/deflate/xx_deflate_dec.c",
     "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
     "src/formats/installer/solarispkg_zip/xx_solarispkg_zip.c",
     "src/formats/installer/solarispkg_zip/xx_solarispkg_zip_extractor.c"
    ]
@@ -20338,6 +20646,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -20353,7 +20662,10 @@
     "src/algo/crc/xx_crc64.c",
     "src/algo/crc/xx_crc8.c",
     "src/formats/installer/spoon_installer/xx_spoon_installer.c",
-    "src/formats/installer/spoon_installer/xx_spoon_installer_extractor.c"
+    "src/formats/installer/spoon_installer/xx_spoon_installer_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "squirrel": {
@@ -20405,6 +20717,7 @@
     "src/algo/bzip2/xx_bzip2.c",
     "src/algo/bzip2/xx_bzip2_bwt.c",
     "src/algo/bzip2/xx_bzip2_dec.c",
+    "src/algo/bzip2/xx_bzip2_dec_mt.c",
     "src/algo/bzip2/xx_bzip2_enc.c",
     "src/algo/bzip2/xx_bzip2_huffman.c",
     "src/algo/bzip2/xx_bzip2_mtf.c",
@@ -20461,7 +20774,10 @@
     "src/formats/archive/zip/xx_zip_inspect.c",
     "src/formats/archive/zip/xx_zip_legacy_encoder.c",
     "src/formats/installer/squirrel/xx_squirrel.c",
-    "src/formats/installer/squirrel/xx_squirrel_extractor.c"
+    "src/formats/installer/squirrel/xx_squirrel_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "stork": {
@@ -20530,7 +20846,10 @@
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/archive/7zip/xx_7zip_branch.c",
     "src/formats/installer/sumatra_lzsa/xx_sumatra_lzsa.c",
-    "src/formats/installer/sumatra_lzsa/xx_sumatra_lzsa_extractor.c"
+    "src/formats/installer/sumatra_lzsa/xx_sumatra_lzsa_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "sun_java_binsh": {
@@ -21221,7 +21540,10 @@
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
     "src/formats/video/swf/xx_swf.c",
-    "src/formats/video/swf/xx_swf_extractor.c"
+    "src/formats/video/swf/xx_swf_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "impressions_res": {

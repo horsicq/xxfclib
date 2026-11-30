@@ -18,6 +18,7 @@ xxfclib_add_family_console(chromium_mini_installer
         src/algo/bzip2/xx_bzip2.c
         src/algo/bzip2/xx_bzip2_bwt.c
         src/algo/bzip2/xx_bzip2_dec.c
+        src/algo/bzip2/xx_bzip2_dec_mt.c
         src/algo/bzip2/xx_bzip2_enc.c
         src/algo/bzip2/xx_bzip2_huffman.c
         src/algo/bzip2/xx_bzip2_mtf.c
@@ -63,4 +64,7 @@ xxfclib_add_family_console(chromium_mini_installer
         src/formats/archive/7zip/xx_7zip_writer.c
         src/formats/archive/tar/xx_tar.c
         src/formats/installer/chromium_mini_installer/xx_chromium_mini_installer.c
-        src/formats/installer/chromium_mini_installer/xx_chromium_mini_installer_extractor.c)
+        src/formats/installer/chromium_mini_installer/xx_chromium_mini_installer_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

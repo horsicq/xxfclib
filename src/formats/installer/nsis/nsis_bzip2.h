@@ -88,6 +88,8 @@ NSIS_BZ_EXTERN int NSIS_BZ_API(BZ2_bzCompressEnd) (
    );
 */
 NSIS_BZ_EXTERN int NSIS_BZ_API(nsis_BZ2_bzDecompressInit)(nsis_bzstream *strm, int verbosity, int small);
+/* Early NSIS retains the randomization bit before origPtr. */
+NSIS_BZ_EXTERN int NSIS_BZ_API(nsis_BZ2_bzDecompressInitLegacy)(nsis_bzstream *strm);
 
 NSIS_BZ_EXTERN int NSIS_BZ_API(nsis_BZ2_bzDecompress)(nsis_bzstream *strm);
 

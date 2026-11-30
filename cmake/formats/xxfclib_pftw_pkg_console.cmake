@@ -6,30 +6,11 @@ xxfclib_add_family_console(pftw_pkg
     FORMATS PFTW_PKG
     CODEPAGES
     SOURCES
-        src/algo/adler32/platforms/xx_adler32_arm_dotprod.c
-        src/algo/adler32/platforms/xx_adler32_avx2.c
-        src/algo/adler32/platforms/xx_adler32_neon.c
-        src/algo/adler32/platforms/xx_adler32_sse2.c
-        src/algo/adler32/xx_adler32.c
-        src/algo/crc/platforms/xx_crc32_arm.c
-        src/algo/crc/platforms/xx_crc32_arm_pmull.c
-        src/algo/crc/platforms/xx_crc32c_sse42.c
-        src/algo/crc/platforms/xx_crc64_avx2.c
-        src/algo/crc/platforms/xx_crc64_sse2.c
-        src/algo/crc/platforms/xx_crc64_vpclmul.c
-        src/algo/crc/xx_crc.c
-        src/algo/crc/xx_crc16.c
-        src/algo/crc/xx_crc32.c
-        src/algo/crc/xx_crc64.c
-        src/algo/crc/xx_crc8.c
-        src/algo/deflate/platforms/xx_deflate_avx2.c
-        src/algo/deflate/platforms/xx_deflate_neon.c
-        src/algo/deflate/platforms/xx_deflate_sse2.c
-        src/algo/deflate/xx_deflate.c
-        src/algo/deflate/xx_deflate_dec.c
-        src/algo/deflate/xx_deflate_enc.c
         src/algo/lzx/xx_lzx.c
         src/algo/quantum/xx_quantum.c
         src/formats/archive/cab/xx_cab.c
         src/formats/archive/pftw_pkg/xx_pftw_pkg.c
-        src/formats/archive/pftw_pkg/xx_pftw_pkg_extractor.c)
+        src/formats/archive/pftw_pkg/xx_pftw_pkg_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

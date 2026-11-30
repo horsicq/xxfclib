@@ -29,4 +29,7 @@ xxfclib_add_family_console(sumatra_lzsa
         src/algo/sha/xx_sha_simd.c
         src/formats/archive/7zip/xx_7zip_branch.c
         src/formats/installer/sumatra_lzsa/xx_sumatra_lzsa.c
-        src/formats/installer/sumatra_lzsa/xx_sumatra_lzsa_extractor.c)
+        src/formats/installer/sumatra_lzsa/xx_sumatra_lzsa_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

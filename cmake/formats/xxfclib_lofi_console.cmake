@@ -43,4 +43,7 @@ xxfclib_add_family_console(lofi
         src/formats/filesystem/iso9660/xx_iso9660.c
         src/formats/filesystem/iso9660/xx_iso_zisofs_native.c
         src/formats/filesystem/lofi/xx_lofi.c
-        src/formats/filesystem/lofi/xx_lofi_extractor.c)
+        src/formats/filesystem/lofi/xx_lofi_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

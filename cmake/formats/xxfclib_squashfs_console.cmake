@@ -13,6 +13,7 @@ xxfclib_add_family_console(squashfs
         src/algo/bzip2/xx_bzip2.c
         src/algo/bzip2/xx_bzip2_bwt.c
         src/algo/bzip2/xx_bzip2_dec.c
+        src/algo/bzip2/xx_bzip2_dec_mt.c
         src/algo/bzip2/xx_bzip2_enc.c
         src/algo/bzip2/xx_bzip2_huffman.c
         src/algo/bzip2/xx_bzip2_mtf.c
@@ -55,4 +56,7 @@ xxfclib_add_family_console(squashfs
         src/formats/archive/xz/xx_xz_writer.c
         src/formats/filesystem/squashfs/xx_squashfs.c
         src/formats/filesystem/squashfs/xx_squashfs_extractor.c
-        src/formats/filesystem/squashfs_sqlz/xx_squashfs_sqlz.c)
+        src/formats/filesystem/squashfs_sqlz/xx_squashfs_sqlz.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

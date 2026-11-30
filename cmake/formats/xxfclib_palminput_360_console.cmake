@@ -28,4 +28,7 @@ xxfclib_add_family_console(palminput_360
         src/algo/sha/xx_sha.c
         src/algo/sha/xx_sha_simd.c
         src/formats/installer/palminput_360/xx_palminput_360.c
-        src/formats/installer/palminput_360/xx_palminput_360_extractor.c)
+        src/formats/installer/palminput_360/xx_palminput_360_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

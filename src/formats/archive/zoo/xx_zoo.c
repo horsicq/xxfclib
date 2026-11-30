@@ -201,6 +201,15 @@ static bool xx_zoo_append_name(char *name, size_t *used, const uint8_t *source, 
          * the length, so the NUL ends the string rather than being copied. */
         if (byte == 0U) break;
         if (byte == (uint8_t)'\\') byte = (uint8_t)'/';
+        if (byte >= 0xA0U) {
+            /* Amiga zoo writes ISO-8859-1 names ("Skr\xe4bel-src"): the
+             * printable Latin-1 half is accepted and stored as UTF-8. The
+             * C1 range 0x80..0x9F stays a rejection. */
+            if (*used + 2U >= (size_t)(XX_ZOO_MAX_NAME - 2)) return false;
+            name[(*used)++] = (char)(0xC0U | (byte >> 6));
+            name[(*used)++] = (char)(0x80U | (byte & 0x3FU));
+            continue;
+        }
         if (!xx_zoo_name_byte_ok(byte)) return false;
         if (*used >= (size_t)(XX_ZOO_MAX_NAME - 2)) return false;
         name[(*used)++] = (char)byte;
@@ -323,7 +332,12 @@ static xx_zoo_stream *xx_zoo_parse(Abstractformat *self, xx_pd_struct *pd)
                 dir_name_length = (int32_t)entry[57];
                 /* The two name runs live inside the variable part, after the
                  * five bytes of fixed variable-part fields. */
-                if ((XX_ZOO_VAR_MIN + long_name_length + dir_name_length) > var_length) {
+                /* Writers disagree on what var_dir_len counts: PC zoo 2.x
+                 * includes tz + dir CRC (and the system id/attribute tail),
+                 * the Amiga zoo 2.0 / 1.50 ports count only the two length
+                 * bytes and the names (ln 11, dn 0, var_dir_len 13). The
+                 * names must fit the smaller of the two readings. */
+                if ((2 + long_name_length + dir_name_length) > var_length) {
                     goto fail;
                 }
             }

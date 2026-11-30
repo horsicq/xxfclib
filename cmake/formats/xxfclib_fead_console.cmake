@@ -36,4 +36,7 @@ xxfclib_add_family_console(fead
         src/formats/installer/fead/xx_fead_bcj2.c
         src/formats/installer/fead/xx_fead_extractor.c
         src/formats/installer/fead/xx_fead_restore.c
-        src/formats/installer/fead/xx_fead_zlib_encoder.c)
+        src/formats/installer/fead/xx_fead_zlib_encoder.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

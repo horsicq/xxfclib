@@ -41,4 +41,7 @@ xxfclib_add_family_console(cramfs
         src/algo/sha/xx_sha_simd.c
         src/formats/filesystem/cramfs/xx_cramfs.c
         src/formats/filesystem/cramfs/xx_cramfs_direct_native.c
-        src/formats/filesystem/cramfs/xx_cramfs_extractor.c)
+        src/formats/filesystem/cramfs/xx_cramfs_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

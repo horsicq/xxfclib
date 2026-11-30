@@ -14,6 +14,7 @@ xxfclib_add_family_console(tarx2
         src/algo/bzip2/xx_bzip2.c
         src/algo/bzip2/xx_bzip2_bwt.c
         src/algo/bzip2/xx_bzip2_dec.c
+        src/algo/bzip2/xx_bzip2_dec_mt.c
         src/algo/bzip2/xx_bzip2_enc.c
         src/algo/bzip2/xx_bzip2_huffman.c
         src/algo/bzip2/xx_bzip2_mtf.c
@@ -51,4 +52,7 @@ xxfclib_add_family_console(tarx2
         src/formats/archive/tar_common/xx_tar_common.c
         src/formats/archive/tarx2/xx_tarx2.c
         src/formats/archive/tarx2/xx_tarx2_extractor.c
-        src/formats/archive/xz/xx_xz_writer.c)
+        src/formats/archive/xz/xx_xz_writer.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

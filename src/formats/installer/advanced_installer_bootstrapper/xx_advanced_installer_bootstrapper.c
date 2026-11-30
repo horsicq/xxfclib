@@ -22,12 +22,12 @@
  *     well-formed certificate table that ends at EOF, each allowing up to
  *     fifteen zero bytes of alignment after the marker (the footer's own
  *     trailing u16 plus 8-byte alignment: eight on Hex Workshop 6.7);
- *   - mode 0/1, version 100, 1..4096 files, metadata_end equal to the
+ *   - 0..4096 external names, version 100, 1..4096 files, metadata_end equal to the
  *     footer's own offset, 32 hex digits, data_offset <= info_offset <
  *     footer, data_offset behind the PE headers;
  *   - every record: xor_flag 0 or 2, a name of 1..2048 UTF-16 units without
  *     NUL, data inside [data_offset, info_offset); the table ends exactly at
- *     the footer (mode 0) or at a well-formed external name block (mode 1);
+ *     the footer (mode 0) or at exactly `mode` external name blocks;
  *   - no two non-empty data regions overlap, so the output can never be
  *     larger than the input, whatever the table says.
  *
@@ -489,7 +489,7 @@ static bool aib_check_footer(const uint8_t *raw, int64_t footer, const aib_pe *p
     metadata_end = xx_data_get_u32(raw + 16, 4, 0, false);
     out->info = xx_data_get_u32(raw + 20, 4, 0, false);
     out->data = xx_data_get_u32(raw + 24, 4, 0, false);
-    if (out->mode > 1U || xx_data_get_u32(raw + 12, 4, 0, false) != AIB_VERSION || out->count == 0U || out->count > AIB_MAX_FILES || (int64_t)metadata_end != footer ||
+    if (out->mode > AIB_MAX_FILES || xx_data_get_u32(raw + 12, 4, 0, false) != AIB_VERSION || out->count == 0U || out->count > AIB_MAX_FILES || (int64_t)metadata_end != footer ||
         (int64_t)out->info >= footer || out->data > out->info || (int64_t)out->data < pe->headers_end) {
         return false;
     }
@@ -503,7 +503,7 @@ static bool aib_check_footer(const uint8_t *raw, int64_t footer, const aib_pe *p
         if ((int64_t)out->external != footer) return false;
         out->table_end = footer;
     } else {
-        if (out->external < out->info || (int64_t)out->external + 8 > footer) {
+        if (out->external < out->info || (int64_t)out->external + (int64_t)out->mode * 10 > footer) {
             return false;
         }
         out->table_end = out->external;
@@ -511,36 +511,44 @@ static bool aib_check_footer(const uint8_t *raw, int64_t footer, const aib_pe *p
     return out->table_end - (int64_t)out->info >= (int64_t)out->count * (int64_t)AIB_RECORD_SIZE;
 }
 
-/* Mode 1: {u32 0, u32 n, UTF-16LE name[n]} from `external` to the footer. */
+/* `mode` is the external file count, not a 0/1 enum.  Each entry is
+ * {u32 type, u32 n, UTF-16LE name[n]}; the primary has type 0 and the
+ * additional MSI/MSP entries observed on AutoForm have type 4.  Keep the
+ * primary name for the existing getter; never open an external file. */
 static bool aib_read_external(xx_io_device *device, int64_t base, const aib_footer *footer, int64_t footer_offset, aib_stream *stream)
 {
     uint8_t header[8];
-    uint8_t *units;
-    uint32_t count;
-    size_t index;
-    bool unsafe = false;
-    if (!aib_read_at(device, base + footer->external, header, sizeof(header)) || xx_data_get_u32(header, 4, 0, false) != 0U) {
-        return false;
-    }
-    count = xx_data_get_u32(header + 4, 4, 0, false);
-    if (count == 0U || count > AIB_MAX_NAME || (int64_t)footer->external + 8 + (int64_t)count * 2 != footer_offset) {
-        return false;
-    }
-    units = (uint8_t *)xx_mem_alloc((size_t)count * 2U);
+    uint8_t *units = (uint8_t *)xx_mem_alloc((size_t)AIB_MAX_NAME * 2U);
+    uint32_t entry;
+    int64_t position = footer->external;
+    bool result = false;
     if (!units) return false;
-    if (!aib_read_at(device, base + footer->external + 8, units, (size_t)count * 2U)) {
-        xx_mem_free(units);
-        return false;
-    }
-    for (index = 0U; index < count; ++index) {
-        if (xx_data_get_u16(units + index * 2U, 2, 0, false) == 0U) {
-            xx_mem_free(units);
-            return false;
+    for (entry = 0U; entry < footer->mode; ++entry) {
+        uint32_t count;
+        size_t index;
+        bool unsafe = false;
+        if (position > footer_offset - 8 || !aib_read_at(device, base + position, header, sizeof(header)) ||
+            xx_data_get_u32(header, 4, 0, false) != (entry == 0U ? 0U : 4U)) {
+            goto done;
         }
+        count = xx_data_get_u32(header + 4, 4, 0, false);
+        if (count == 0U || count > AIB_MAX_NAME || position + 8 + (int64_t)count * 2 > footer_offset ||
+            !aib_read_at(device, base + position + 8, units, (size_t)count * 2U)) {
+            goto done;
+        }
+        for (index = 0U; index < count; ++index) {
+            if (xx_data_get_u16(units + index * 2U, 2, 0, false) == 0U) goto done;
+        }
+        if (entry == 0U) {
+            stream->external_name = aib_name_to_utf8(units, count, &unsafe);
+            if (!stream->external_name) goto done;
+        }
+        position += 8 + (int64_t)count * 2;
     }
-    stream->external_name = aib_name_to_utf8(units, count, &unsafe);
+    result = position == footer_offset;
+done:
     xx_mem_free(units);
-    return stream->external_name != NULL;
+    return result;
 }
 
 static bool aib_read_table(xx_io_device *device, int64_t base, const aib_footer *footer, aib_stream *stream, xx_pd_struct *pd)
@@ -633,7 +641,7 @@ static bool aib_try_trailer(xx_io_device *device, int64_t base, const aib_pe *pe
     if (footer_offset < pe->headers_end || !aib_read_at(device, base + footer_offset, raw, sizeof(raw)) || !aib_check_footer(raw, footer_offset, pe, &footer)) {
         return false;
     }
-    if (footer.mode == 1U && !aib_read_external(device, base, &footer, footer_offset, stream)) {
+    if (footer.mode != 0U && !aib_read_external(device, base, &footer, footer_offset, stream)) {
         return false;
     }
     if (!aib_read_table(device, base, &footer, stream, pd)) return false;

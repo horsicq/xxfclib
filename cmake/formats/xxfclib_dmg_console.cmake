@@ -13,6 +13,7 @@ xxfclib_add_family_console(dmg
         src/algo/bzip2/xx_bzip2.c
         src/algo/bzip2/xx_bzip2_bwt.c
         src/algo/bzip2/xx_bzip2_dec.c
+        src/algo/bzip2/xx_bzip2_dec_mt.c
         src/algo/bzip2/xx_bzip2_enc.c
         src/algo/bzip2/xx_bzip2_huffman.c
         src/algo/bzip2/xx_bzip2_mtf.c
@@ -52,4 +53,7 @@ xxfclib_add_family_console(dmg
         src/formats/archive/xz/xx_xz_writer.c
         src/formats/filesystem/apple_disk_copy_6_ndif_image/xx_apple_disk_copy_6_ndif_image.c
         src/formats/filesystem/dmg/xx_dmg.c
-        src/formats/filesystem/dmg/xx_dmg_extractor.c)
+        src/formats/filesystem/dmg/xx_dmg_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

@@ -9,14 +9,15 @@
  * An Advanced Installer "EXE setup" is a PE stub with its payload appended
  * as overlay and a 74-byte trailer at the very end of the file (or, for a
  * signed bootstrapper, just in front of the Authenticode certificate table,
- * followed by at most seven zero bytes of alignment):
+ * followed by at most fifteen zero bytes of footer/alignment padding):
  *
  *   footer, 64 bytes, all u32 little endian:
- *     +0x00  mode             0: payload inside; 1: the MSI is an external
- *                             sibling file named at +0x04
- *     +0x04  external_name    mode 0: the footer offset; mode 1: offset of
- *                             {u32 0, u32 n, UTF-16LE name[n]} ending at
- *                             the footer
+ *     +0x00  mode             number of external file names (0..4096);
+ *                             0: all table members are embedded
+ *     +0x04  external_name    mode 0: the footer offset; otherwise start of
+ *                             `mode` {u32 type, u32 n, UTF-16LE name[n]}
+ *                             entries ending exactly at the footer.
+ *                             First type 0; additional types 4 (MSI/MSP).
  *     +0x08  file_count       records in the file table
  *     +0x0C  version          100
  *     +0x10  metadata_end     the footer's own offset
@@ -30,7 +31,7 @@
  *     u32 type, u32 index, u32 xor_flag, u32 size, u32 offset, u32 name_len
  *     followed by name_len UTF-16LE code units (no terminator; '\' separates
  *     directories).  The table ends exactly at the footer (mode 0) or at
- *     the external name block (mode 1).
+ *     the external name block (mode > 0).
  *
  * Every offset is absolute from the start of the executable.  Files are
  * stored; xor_flag 2 means the first min(size, 0x200) bytes are XORed with
@@ -38,8 +39,8 @@
  * DLLs, the 7z decoder DLL, the MSI (or a 7z holding it), CABs, a FILES.7z
  * and the bootstrapper's .ini.  Members are extracted as stored (after the
  * XOR is undone); nested MSI / CAB / 7z payloads are left to their own
- * readers.  Mode 1 bootstrappers list their table (normally only the .ini);
- * the external MSI they name is reported by
+ * readers.  External-file bootstrappers list their embedded table (normally
+ * only the .ini); the first external file name is reported by
  * xx_advanced_installer_bootstrapper_get_external_name() and never opened.
  *
  * The executable is parsed only as far as needed to find the trailer: the
@@ -68,14 +69,14 @@ extern "C" {
 typedef struct xx_advanced_installer_bootstrapper {
     Abstractformat format;
     uint64_t number_of_records;
-    uint32_t mode;         /**< 0 payload inside, 1 external MSI. */
+    uint32_t mode;         /**< Number of external file names; 0 embedded only. */
     uint32_t info_offset;  /**< File table, from the executable start. */
     uint32_t data_offset;  /**< First stored file. */
     int64_t footer_offset; /**< Absolute device offset of the footer. */
     bool is_signed;        /**< Trailer sits before a certificate table. */
     bool is_pe64;
     char guid[33];       /**< The 32 hex digits, NUL terminated. */
-    char *external_name; /**< Mode 1 only: UTF-8, owned. */
+    char *external_name; /**< First external name when mode > 0: UTF-8, owned. */
 } xx_advanced_installer_bootstrapper;
 
 typedef xx_advanced_installer_bootstrapper xx_advanced_installer_bootstrapper_t;
@@ -96,11 +97,11 @@ XXFC_API bool xx_advanced_installer_bootstrapper_unpack_current_archive_record(A
 XXFC_API bool xx_advanced_installer_bootstrapper_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd);
 XXFC_API void xx_advanced_installer_bootstrapper_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state);
 
-/** 0 or 1 after handle_base_info. */
+/** External file count (0..4096) after handle_base_info. */
 XXFC_API uint32_t xx_advanced_installer_bootstrapper_get_mode(const xx_advanced_installer_bootstrapper *archive);
 /** The footer's 32 hex digits, or NULL before handle_base_info. */
 XXFC_API const char *xx_advanced_installer_bootstrapper_get_guid(const xx_advanced_installer_bootstrapper *archive);
-/** Mode 1: the external MSI name (UTF-8) the footer names, else NULL. */
+/** First external file name (UTF-8) when mode > 0, else NULL. */
 XXFC_API const char *xx_advanced_installer_bootstrapper_get_external_name(const xx_advanced_installer_bootstrapper *archive);
 
 #ifdef __cplusplus

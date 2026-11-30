@@ -146,6 +146,7 @@ done:
 static bool lyme_sfx_lyme_table(Abstractformat *f, pm_stream *s, int64_t at, uint32_t count, xx_pd_struct *pd)
 {
     uint8_t h[12];
+    uint64_t last_payload_end = 0;
     uint32_t i;
     if (!count || count > 65536) return false;
     for (i = 0; i < count; ++i) {
@@ -169,7 +170,9 @@ static bool lyme_sfx_lyme_table(Abstractformat *f, pm_stream *s, int64_t at, uin
         s->items[s->count - 1].size = plain;
         s->items[s->count - 1].compression_method = 8;
         s->items[s->count - 1].read_all = lyme_sfx_zlib_read;
+        if ((uint64_t)offset + packed > last_payload_end) last_payload_end = (uint64_t)offset + packed;
     }
+    if (last_payload_end > (uint64_t)at) return false;
     s->size = pm_available(f);
     return true;
 }
@@ -217,13 +220,33 @@ static bool lyme_sfx_extended_table(Abstractformat *f, pm_stream *s, int64_t at,
     s->size = pm_available(f);
     return !lyme_sfx_stop(pd);
 }
+/* AS_SFX uses the identical compact directory with a shorter footer.
+ * A supplied Lyme sample also has an external 12-byte suffix: opaque u32,
+ * logical file end, UINT32_MAX. Accept only that bounded envelope, not an
+ * arbitrary backwards signature search. The first word remains opaque. */
+static bool lyme_sfx_footer(Abstractformat *f, int64_t *at, uint32_t *count)
+{
+    uint8_t h[18];
+    int64_t n = pm_available(f);
+    if (n >= 30 && pm_read(f, n - 12, h, 12) && lyme_sfx_u32(h + 8) == UINT32_MAX && lyme_sfx_u32(h + 4) == (uint64_t)n - 12U &&
+        pm_read(f, n - 26, h, 14) && !xx_rt_memcmp(h, "1.10!LYME_SFX!", 14))
+        n -= 12;
+    if (n >= 18 && pm_read(f, n - 18, h, 18) && !xx_rt_memcmp(h + 4, "1.10!LYME_SFX!", 14)) {
+        *at = n - 18;
+    } else if (n >= 16 && pm_read(f, n - 16, h, 16) && !xx_rt_memcmp(h + 4, "1.00!AS_SFX!", 12)) {
+        *at = n - 16;
+    } else {
+        return false;
+    }
+    *count = lyme_sfx_u32(h);
+    return *count && *count <= 65536U;
+}
 static bool lyme_sfx_lyme(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
     uint8_t h[18];
-    int64_t n = pm_available(f), at = n - 18;
+    int64_t at;
     uint32_t count;
-    if (!pm_read(f, at, h, 18) || xx_rt_memcmp(h + 4, "1.10!LYME_SFX!", 14)) return false;
-    count = lyme_sfx_u32(h);
+    if (!lyme_sfx_footer(f, &at, &count)) return false;
     /* Optional application label preceding the count: zero, string, length,
      * then label kind (1 or 3). It is not another file-table record. */
     if (at >= 12 && pm_read(f, at - 8, h, 8) && (lyme_sfx_u32(h + 4) == 1 || lyme_sfx_u32(h + 4) == 3)) {
@@ -286,8 +309,8 @@ void xx_lyme_sfx_free(Abstractformat *f)
 xx_file_type_t xx_lyme_sfx_detect(xx_io_device *d, int64_t base)
 {
     Abstractformat f;
-    uint8_t h[40];
-    int64_t cursor, n;
+    int64_t cursor, at;
+    uint32_t count;
     xx_file_type_t type = XX_FILE_TYPE_UNKNOWN;
     if (!d || base < 0 || xx_io_size(d) < base) return type;
     cursor = xx_io_tell(d);
@@ -295,8 +318,7 @@ xx_file_type_t xx_lyme_sfx_detect(xx_io_device *d, int64_t base)
     xx_mem_zero(&f, sizeof(f));
     f.device = d;
     f.base_address = base;
-    n = pm_available(&f);
-    if (n >= 24 && pm_read(&f, 0, h, 24) && pm_read(&f, n - 14, h, 14) && !xx_rt_memcmp(h, "1.10!LYME_SFX!", 14)) type = XX_FILE_TYPE_LYME_SFX;
+    if (lyme_sfx_footer(&f, &at, &count)) type = XX_FILE_TYPE_LYME_SFX;
     if (xx_io_seek64(d, cursor, SEEK_SET)) return XX_FILE_TYPE_UNKNOWN;
     return type;
 }

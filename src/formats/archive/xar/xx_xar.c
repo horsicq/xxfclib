@@ -745,6 +745,13 @@ static xx_xar_stream *xx_xar_parse(Abstractformat *self, xx_pd_struct *pd)
                     }
                     text = decoded;
                 }
+                /* Some pkg writers (DLC/plugin installers) repeat <name> two
+                 * or three times with the same value; only a CONFLICTING
+                 * second name leaves the member's path undecided. */
+                if (frame->name_seen && frame->name && xx_xar_name_is_ok(text) && xx_str_equals(frame->name, text)) {
+                    xx_mem_free(decoded);
+                    continue;
+                }
                 if (frame->name_seen || !xx_xar_name_is_ok(text)) {
                     xx_mem_free(decoded);
                     bad = true;

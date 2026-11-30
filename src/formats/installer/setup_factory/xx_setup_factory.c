@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * Indigo Rose Setup Factory 5/6 installers.  xx_setup_factory.h carries the
+ * Indigo Rose Setup Factory 4/5/6/9 installers.  xx_setup_factory.h carries the
  * overlay layout.
  *
  * The installer is located the way XArchive's installers/xsetupfactory.cpp
@@ -25,6 +25,7 @@
 #include "../../common/xx_format_options.h"
 
 #include "xxfclib/algo/crc/xx_crc.h"
+#include "xxfclib/algo/lzma/xx_lzma.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -57,6 +58,7 @@
  * per file, so even the u16 maximum of 65535 files stays under 28 MiB. */
 #define SF_MANIFEST_MAX_PACKED (16U * 1024U * 1024U)
 #define SF_MANIFEST_MAX_RAW (48U * 1024U * 1024U)
+#define SF_ENGINE_MAX_RAW (512U * 1024U * 1024U)
 #define SF_MAX_STRING 0x10000U
 #define SF_MAX_NAME 1024U
 #define SF_MAX_VARIABLE 64U
@@ -66,6 +68,7 @@
  * allocated for the member table. */
 #define SF_MIN_RECORD_LONG 132U
 #define SF_MIN_RECORD_SHORT 134U
+#define SF_MIN_RECORD_V4 62U
 
 /* ---- DCL ---------------------------------------------------------------- */
 
@@ -80,6 +83,8 @@
 #define SF_METHOD_DCL XX_SETUP_FACTORY_METHOD_DCL
 #define SF_METHOD_STORED XX_SETUP_FACTORY_METHOD_STORED
 #define SF_METHOD_UNKNOWN XX_SETUP_FACTORY_METHOD_UNKNOWN
+#define SF_METHOD_LZMA XX_SETUP_FACTORY_METHOD_LZMA
+#define SF_METHOD_LZMA2 XX_SETUP_FACTORY_METHOD_LZMA2
 
 static const uint8_t sf_magic[8] = {0xE0, 0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xE6, 0xE7};
 
@@ -146,18 +151,20 @@ typedef struct sf_locate_s {
     int64_t size;    /**< Bytes from the base address to EOF. */
     int64_t overlay; /**< All offsets here are base-relative. */
     int64_t payload;
+    int64_t engines_offset;
     int64_t manifest_offset;
     uint32_t manifest_packed;
     uint32_t manifest_crc;
     uint32_t engine_count;
     uint32_t layout;
+    uint64_t declared_end; /**< Modern payload end, zero if unspecified. */
     char version[8];
 } sf_locate;
 
 typedef struct sf_member_s {
     int64_t data_offset; /**< Absolute device offset. */
-    uint32_t packed_size;
-    uint32_t raw_size;
+    uint64_t packed_size;
+    uint64_t raw_size;
     uint32_t crc;
     uint32_t mtime;
     char *name;
@@ -187,6 +194,11 @@ typedef struct sf_stream_s {
 static uint32_t sf_le16(const uint8_t *bytes)
 {
     return (uint32_t)bytes[0] | ((uint32_t)bytes[1] << 8U);
+}
+
+static uint64_t sf_le64(const uint8_t *bytes)
+{
+    return (uint64_t)xx_data_get_u32(bytes, 4, 0, false) | ((uint64_t)xx_data_get_u32(bytes + 4U, 4, 0, false) << 32U);
 }
 
 static bool sf_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
@@ -403,6 +415,9 @@ static bool sf_dcl_decode(sf_input *in, sf_output *out, xx_pd_struct *pd)
             out->total += length;
         }
     }
+    /* The size-framed stream must finish at its last byte (unused bits in
+     * that byte are the DCL padding). */
+    if (in->remaining != 0U || in->position != in->length) return false;
     return sf_deliver(out);
 }
 
@@ -476,6 +491,66 @@ static void sf_note_version(const uint8_t *name, size_t length, char *version)
     (void)xx_rt_snprintf(version, 8U, "%u.0", value);
 }
 
+/* Setup Factory 9: doubled marker, two size-framed PE helpers and
+ * 260-byte engine names with four alignment bytes. The first PE helper is
+ * XOR 7, never executed. */
+static bool sf_locate_modern(Abstractformat *format, sf_locate *located)
+{
+    uint8_t header[34], record[280], signature[2];
+    int64_t cursor, data;
+    uint64_t packed;
+    uint32_t index;
+    size_t name_length;
+    bool have_manifest = false;
+    if (located->size - located->overlay < 34 ||
+        !sf_read_at(format->device, format->base_address + located->overlay, header, sizeof(header))) return false;
+    for (index = 0U; index < 16U; ++index)
+        if (header[index] != (uint8_t)(0xE0U + index / 2U)) return false;
+    if (header[16] != 0U || (header[17] != 0U && header[17] != 3U)) return false;
+    located->layout = header[17] == 3U ? XX_SETUP_FACTORY_LAYOUT_LZMA2 : XX_SETUP_FACTORY_LAYOUT_LZMA;
+    packed = sf_le64(header + 18U); /* payload end, zero when absent */
+    located->declared_end = packed;
+    if (packed > (uint64_t)located->size) return false;
+    cursor = located->overlay + 34;
+    packed = sf_le64(header + 26U);
+    if (packed < SF_MIN_FILE || packed > (uint64_t)(located->size - cursor) ||
+        !sf_read_at(format->device, format->base_address + cursor, signature, sizeof(signature)) ||
+        signature[0] != ('M' ^ 7U) || signature[1] != ('Z' ^ 7U)) return false;
+    cursor += (int64_t)packed;
+    if (located->size - cursor < 8 || !sf_read_at(format->device, format->base_address + cursor, record, 8U)) return false;
+    packed = sf_le64(record);
+    cursor += 8;
+    if (packed < SF_MIN_FILE || packed > (uint64_t)(located->size - cursor) ||
+        !sf_read_at(format->device, format->base_address + cursor, signature, sizeof(signature)) ||
+        signature[0] != 'M' || signature[1] != 'Z') return false;
+    cursor += (int64_t)packed;
+    if (located->size - cursor < 4 || !sf_read_at(format->device, format->base_address + cursor, record, 4U)) return false;
+    located->engine_count = xx_data_get_u32(record, 4, 0, false);
+    if (located->engine_count == 0U || located->engine_count > SF_MAX_ENGINES) return false;
+    cursor += 4;
+    located->engines_offset = cursor;
+    for (index = 0U; index < located->engine_count; ++index) {
+        if (located->size - cursor < 280 || !sf_read_at(format->device, format->base_address + cursor, record, sizeof(record)) ||
+            !sf_engine_name(record, SF_LONG_NAME, &name_length) || xx_data_get_u32(record + 260U, 4, 0, false) != 0U ||
+            xx_data_get_u32(record + 276U, 4, 0, false) != 0U) return false;
+        packed = sf_le64(record + 264U);
+        data = cursor + 280;
+        if (packed == 0U || packed > (uint64_t)(located->size - data)) return false;
+        if (sf_same_ascii(record, name_length, "irsetup.dat")) {
+            if (have_manifest || packed > SF_MANIFEST_MAX_PACKED || packed < 10U) return false;
+            located->manifest_offset = data;
+            located->manifest_packed = (uint32_t)packed;
+            located->manifest_crc = xx_data_get_u32(record + 272U, 4, 0, false);
+            have_manifest = true;
+        }
+        cursor = data + (int64_t)packed;
+    }
+    if (!have_manifest) return false;
+    located->payload = cursor;
+    (void)xx_rt_snprintf(located->version, sizeof(located->version), "9.x");
+    return true;
+}
+
 /* The overlay marker and the whole engine chain.  This is also the
  * detection probe, so it reads nothing but headers: the PE headers, 12
  * bytes of overlay header and one fixed record per engine file (at most
@@ -494,17 +569,31 @@ static bool sf_locate_installer(Abstractformat *format, sf_locate *out)
     total = xx_io_total_size(format->device);
     if (total < format->base_address) return false;
     located.size = total - format->base_address;
-    if (!sf_find_overlay(format, located.size, &located.overlay) || !sf_read_at(format->device, format->base_address + located.overlay, header, sizeof(header)) ||
-        xx_rt_memcmp(header, sf_magic, sizeof(sf_magic)) != 0)
-        return false;
-    located.engine_count = xx_data_get_u32(header + 8U, 4, 0, false);
+    if (!sf_find_overlay(format, located.size, &located.overlay) ||
+        !sf_read_at(format->device, format->base_address + located.overlay, header, sizeof(header))) return false;
+    if (header[0] == 0xE0U && header[1] == 0xE0U) {
+        if (!sf_locate_modern(format, &located)) return false;
+        *out = located;
+        return true;
+    }
+    if (xx_rt_memcmp(header, sf_magic, 7U) != 0) return false;
+    if (header[7] == sf_magic[7]) {
+        located.engine_count = xx_data_get_u32(header + 8U, 4, 0, false);
+        cursor = located.overlay + SF_OVERLAY_HEADER;
+    } else {
+        located.engine_count = header[7];
+        located.layout = XX_SETUP_FACTORY_LAYOUT_V4;
+        field = SF_SHORT_NAME;
+        cursor = located.overlay + 8;
+        (void)xx_rt_snprintf(located.version, sizeof(located.version), "4.x");
+    }
     if (located.engine_count == 0U || located.engine_count > SF_MAX_ENGINES) return false;
-    cursor = located.overlay + SF_OVERLAY_HEADER;
+    located.engines_offset = cursor;
     for (index = 0U; index < located.engine_count; ++index) {
         size_t name_length = 0U;
         uint32_t packed;
         int64_t data;
-        if (index == 0U) {
+        if (index == 0U && field == 0U) {
             /* The long layout pads its 260-byte field with zeros, which in
              * the short layout would be a zero packed size: exactly one of
              * the two readings can succeed. */
@@ -550,6 +639,7 @@ typedef struct sf_cursor_s {
     const uint8_t *data;
     size_t size;
     size_t position;
+    uint32_t class_tag; /**< Class-map reference for embedded object lists. */
 } sf_cursor;
 
 static bool sf_take(sf_cursor *cursor, size_t amount, const uint8_t **view)
@@ -598,7 +688,14 @@ static bool sf_take_object(sf_cursor *cursor, bool first, uint32_t *schema)
     uint32_t tag, name_length;
     const uint8_t *name;
     if (!sf_take_u16(cursor, &tag)) return false;
-    if (!first) return tag == 0x8001U;
+    if (!first) {
+        if (*schema == 0U || *schema == 2U) {
+            if (tag <= 0x8000U || tag == 0xFFFFU) return false;
+            if (cursor->class_tag == 0U) cursor->class_tag = tag;
+            return tag == cursor->class_tag;
+        }
+        return tag == 0x8001U;
+    }
     if (tag != 0xFFFFU || !sf_take_u16(cursor, schema) || !sf_take_u16(cursor, &name_length) || name_length != 9U || !sf_take(cursor, 9U, &name)) return false;
     return xx_rt_memcmp(name, "CFileInfo", 9U) == 0;
 }
@@ -608,9 +705,9 @@ typedef struct sf_entry_s {
     size_t name_length;
     const uint8_t *destination;
     size_t destination_length;
-    uint32_t raw_size;
+    uint64_t raw_size;
     uint32_t mtime;
-    uint32_t packed_size;
+    uint64_t packed_size;
     uint32_t crc;
     uint8_t method;
 } sf_entry;
@@ -620,6 +717,29 @@ static bool sf_take_entry(sf_cursor *cursor, uint32_t layout, bool first, uint32
     const uint8_t *block;
     uint32_t extra, index;
     if (!sf_take_object(cursor, first, schema)) return false;
+    if (layout == XX_SETUP_FACTORY_LAYOUT_V4) {
+        size_t at;
+        if ((*schema != 0U && *schema != 2U) || !sf_take(cursor, 8U, &block)) return false;
+        entry->packed_size = xx_data_get_u32(block, 4, 0, false);
+        entry->crc = xx_data_get_u32(block + 4U, 4, 0, false);
+        if (!sf_take_string(cursor, &entry->name, &entry->name_length)) return false;
+        /* Schema 0/2 stores the source path, without a separate basename. */
+        for (at = entry->name_length; at > 0U; --at)
+            if (entry->name[at - 1U] == '\\' || entry->name[at - 1U] == '/') {
+                entry->name += at;
+                entry->name_length -= at;
+                break;
+            }
+        if (!sf_take(cursor, 24U, NULL) || !sf_take(cursor, 5U, &block)) return false;
+        entry->raw_size = xx_data_get_u32(block, 4, 0, false);
+        if (!sf_take_string(cursor, &entry->destination, &entry->destination_length) || !sf_take(cursor, 2U, NULL)) return false;
+        for (index = 0U; index < 4U; ++index)
+            if (!sf_take_string(cursor, NULL, NULL)) return false;
+        if (!sf_take(cursor, 12U, NULL) || !sf_take_string(cursor, NULL, NULL) ||
+            !sf_take(cursor, *schema == 0U ? 2U : 14U, &block)) return false;
+        entry->method = *schema == 0U ? 0U : block[3];
+        return true;
+    }
     if (layout == XX_SETUP_FACTORY_LAYOUT_LONG && !sf_take(cursor, 4U, NULL)) return false;
     /* source path, file name, source folder, extension */
     if (!sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, &entry->name, &entry->name_length) || !sf_take_string(cursor, NULL, NULL) ||
@@ -629,8 +749,11 @@ static bool sf_take_entry(sf_cursor *cursor, uint32_t layout, bool first, uint32
     entry->mtime = xx_data_get_u32(block + 10U, 4, 0, false);
     if (!sf_take_string(cursor, &entry->destination, &entry->destination_length) || !sf_take(cursor, 5U, NULL) || !sf_take_string(cursor, NULL, NULL)) return false;
     if (layout == XX_SETUP_FACTORY_LAYOUT_LONG) {
-        if (!sf_take(cursor, 3U, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 5U, NULL) || !sf_take_string(cursor, NULL, NULL) ||
-            !sf_take(cursor, 13U, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take_u16(cursor, &extra))
+        /* Arguments, working directory and font name are variable CStrings. */
+        if (!sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 1U, NULL) ||
+            !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 5U, NULL) || !sf_take_string(cursor, NULL, NULL) ||
+            !sf_take(cursor, 1U, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 11U, NULL) ||
+            !sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take_u16(cursor, &extra))
             return false;
         /* Each string is at least one byte, so this ends with the data. */
         for (index = 0U; index < extra; ++index)
@@ -640,12 +763,52 @@ static bool sf_take_entry(sf_cursor *cursor, uint32_t layout, bool first, uint32
         entry->crc = xx_data_get_u32(block + 4U, 4, 0, false);
         entry->method = block[8];
     } else {
-        if (!sf_take(cursor, 9U, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 68U, &block)) return false;
-        entry->packed_size = xx_data_get_u32(block + 23U, 4, 0, false);
-        entry->crc = xx_data_get_u32(block + 27U, 4, 0, false);
-        entry->method = block[31];
+        if (!sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 1U, NULL) ||
+            !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 5U, NULL) || !sf_take_string(cursor, NULL, NULL) ||
+            !sf_take(cursor, 1U, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 66U, &block)) return false;
+        entry->packed_size = xx_data_get_u32(block + 21U, 4, 0, false);
+        entry->crc = xx_data_get_u32(block + 25U, 4, 0, false);
+        entry->method = block[29];
     }
     return true;
+}
+
+/* CSetupFileData schema 1 (Setup Factory 9), with language/package lists. */
+static bool sf_take_modern_entry(sf_cursor *cursor, bool first, uint32_t *schema, sf_entry *entry)
+{
+    const uint8_t *block;
+    uint32_t tag, length, count, index;
+    if (!sf_take_u16(cursor, &tag)) return false;
+    if (first) {
+        if (tag != 0xFFFFU || !sf_take_u16(cursor, schema) || *schema != 1U || !sf_take_u16(cursor, &length) || length != 14U ||
+            !sf_take(cursor, 14U, &block) || xx_rt_memcmp(block, "CSetupFileData", 14U) != 0) return false;
+    } else {
+        if (tag <= 0x8000U || tag == 0xFFFFU) return false;
+        if (cursor->class_tag == 0U) cursor->class_tag = tag;
+        if (tag != cursor->class_tag) return false;
+    }
+    if (!sf_take(cursor, 5U, NULL) || !sf_take_string(cursor, NULL, NULL) ||
+        !sf_take_string(cursor, &entry->name, &entry->name_length)) return false;
+    for (index = 0U; index < 4U; ++index)
+        if (!sf_take_string(cursor, NULL, NULL)) return false;
+    if (!sf_take(cursor, 2U, NULL) || !sf_take(cursor, 8U, &block)) return false;
+    entry->raw_size = sf_le64(block);
+    if (!sf_take(cursor, 62U, NULL) || !sf_take_string(cursor, &entry->destination, &entry->destination_length) || !sf_take(cursor, 12U, NULL)) return false;
+    /* Description, title, arguments, working directory, icon selector/path. */
+    if (!sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) ||
+        !sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) ||
+        !sf_take(cursor, 1U, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 60U, NULL)) return false;
+    if (!sf_take_u16(cursor, &count)) return false;
+    for (index = 0U; index < count; ++index)
+        if (!sf_take_string(cursor, NULL, NULL)) return false;
+    if (!sf_take_string(cursor, NULL, NULL) || !sf_take_u16(cursor, &count)) return false;
+    for (index = 0U; index < count; ++index)
+        if (!sf_take_string(cursor, NULL, NULL)) return false;
+    if (!sf_take(cursor, 14U, &block)) return false;
+    entry->packed_size = sf_le64(block + 1U);
+    entry->crc = xx_data_get_u32(block + 9U, 4, 0, false);
+    entry->method = block[13];
+    return entry->raw_size <= INT64_MAX && entry->packed_size <= INT64_MAX;
 }
 
 /* ---- member names ------------------------------------------------------ */
@@ -741,7 +904,7 @@ static void sf_add_path(sf_name *name, const uint8_t *text, size_t length)
 /* "<destination>/<file name>": a leading %AppDir% is dropped, any other
  * leading %Variable% becomes a folder of that name, and a drive letter is
  * dropped. */
-static void sf_compose_name(const sf_entry *entry, sf_name *name)
+static void sf_compose_name(const sf_entry *entry, sf_name *name, bool modern)
 {
     const uint8_t *rest = entry->destination;
     size_t rest_length = entry->destination_length;
@@ -756,7 +919,7 @@ static void sf_compose_name(const sf_entry *entry, sf_name *name)
         if (close < rest_length && rest[close] == '%' && close >= 2U) {
             /* The variable body is split like the rest of the path, so a
              * body such as "../x" cannot pass as one component. */
-            if (!sf_same_ascii(rest + 1U, close - 1U, "AppDir")) sf_add_path(name, rest + 1U, close - 1U);
+            if (!sf_same_ascii(rest + 1U, close - 1U, "AppDir") && !(modern && sf_same_ascii(rest + 1U, close - 1U, "AppFolder"))) sf_add_path(name, rest + 1U, close - 1U);
             rest += close + 1U;
             rest_length -= close + 1U;
         }
@@ -883,6 +1046,142 @@ static void sf_archive_clear(sf_archive *archive)
     xx_mem_zero(archive, sizeof(*archive));
 }
 
+/* Codec sink: enforce the declared output bound before writing and update
+ * the same CRC/size accumulator used by DCL and stored members. */
+static ssize_t sf_codec_write(xx_io_device *device, const void *buffer, size_t size)
+{
+    sf_output *out = (sf_output *)device->priv;
+    const uint8_t *data = (const uint8_t *)buffer;
+    size_t done = 0U;
+    if ((uint64_t)size > out->limit - out->total) return -1;
+    while (done < size) {
+        size_t amount = size - done;
+        if (amount > SF_OUT_WINDOW) amount = SF_OUT_WINDOW;
+        xx_rt_memcpy(out->window, data + done, amount);
+        out->length = amount;
+        out->delivered = 0U;
+        if (!sf_deliver(out)) return -1;
+        out->total += amount;
+        done += amount;
+    }
+    return (ssize_t)size;
+}
+
+/* Walk LZMA2 chunk envelopes independently of the decoder. This checks
+ * exact compressed extent, the zero end byte and the sum of chunk sizes. */
+static bool sf_lzma2_framing(Abstractformat *format, int64_t offset, uint64_t size, uint64_t expected)
+{
+    uint8_t header[5];
+    uint64_t total = 0U, raw, packed;
+    unsigned control;
+    while (size > 0U) {
+        if (!sf_read_at(format->device, offset, header, 1U)) return false;
+        control = header[0];
+        ++offset;
+        --size;
+        if (control == 0U) return size == 0U && total == expected;
+        if (control == 1U || control == 2U) {
+            if (size < 2U || !sf_read_at(format->device, offset, header, 2U)) return false;
+            raw = ((uint64_t)header[0] << 8U) + header[1] + 1U;
+            packed = raw;
+            offset += 2;
+            size -= 2U;
+        } else if (control >= 0x80U) {
+            size_t bytes = control >= 0xC0U ? 5U : 4U;
+            if (size < bytes || !sf_read_at(format->device, offset, header, bytes)) return false;
+            raw = ((uint64_t)(control & 31U) << 16U) + ((uint64_t)header[0] << 8U) + header[1] + 1U;
+            packed = ((uint64_t)header[2] << 8U) + header[3] + 1U;
+            offset += (int64_t)bytes;
+            size -= bytes;
+        } else {
+            return false;
+        }
+        if (raw > expected - total || packed > size) return false;
+        total += raw;
+        offset += (int64_t)packed;
+        size -= packed;
+    }
+    return false;
+}
+
+static bool sf_lzma_decode(Abstractformat *format, int64_t offset, uint64_t packed, uint8_t method, sf_output *out, xx_pd_struct *pd)
+{
+    uint8_t header[13];
+    size_t props = method == SF_METHOD_LZMA ? 5U : 1U;
+    uint64_t raw;
+    xx_io_device sink;
+    bool ok;
+    if (packed <= props + 8U || !sf_read_at(format->device, offset, header, props + 8U)) return false;
+    raw = sf_le64(header + props);
+    if (raw > out->limit) return false;
+    xx_mem_zero(&sink, sizeof(sink));
+    sink.priv = out;
+    sink.write = sf_codec_write;
+    out->limit = raw;
+    if (method == SF_METHOD_LZMA) {
+        /* These LZMA1 streams terminate by known size, without an EOS code.
+         * Unknown-size mode would reject valid Setup Factory 9 files. */
+        ok = xx_lzma_unpack_device(format->device, offset + 13, (int64_t)(packed - 13U), header, 5U, (int64_t)raw, &sink, pd);
+    } else {
+        if (header[0] > 34U || !sf_lzma2_framing(format, offset + 9, packed - 9U, raw)) return false;
+        ok = xx_lzma2_unpack_device(format->device, offset + 9, (int64_t)(packed - 9U), header[0], &sink, pd);
+    }
+    return ok && out->total == raw;
+}
+
+/* Engine files are not published as members, but their recorded CRCs and
+ * stream termination are part of the container's integrity data too. */
+static bool sf_verify_engines(Abstractformat *format, const sf_locate *where, xx_pd_struct *pd)
+{
+    uint8_t record[280];
+    uint8_t *window = (uint8_t *)xx_mem_alloc(SF_OUT_WINDOW);
+    int64_t cursor = where->engines_offset;
+    bool modern = where->layout >= XX_SETUP_FACTORY_LAYOUT_LZMA;
+    size_t field = where->layout == XX_SETUP_FACTORY_LAYOUT_LONG ? SF_LONG_NAME : SF_SHORT_NAME;
+    size_t header_size = modern ? 280U : field + 8U;
+    uint32_t index;
+    bool ok = window != NULL;
+    for (index = 0U; ok && index < where->engine_count; ++index) {
+        uint64_t packed;
+        uint32_t crc;
+        int64_t data;
+        sf_output out;
+        if ((pd && xx_pd_is_stopped(pd)) || !sf_read_at(format->device, format->base_address + cursor, record, header_size)) {
+            ok = false;
+            break;
+        }
+        packed = modern ? sf_le64(record + 264U) : xx_data_get_u32(record + field, 4, 0, false);
+        crc = xx_data_get_u32(record + (modern ? 272U : field + 4U), 4, 0, false);
+        data = cursor + (int64_t)header_size;
+        if (data > where->size || packed > (uint64_t)(where->size - data)) {
+            ok = false;
+            break;
+        }
+        cursor = data + (int64_t)packed;
+        if (data == where->manifest_offset) continue; /* checked by the caller */
+        xx_mem_zero(&out, sizeof(out));
+        out.window = window;
+        out.limit = SF_ENGINE_MAX_RAW;
+        if (modern) {
+            ok = sf_lzma_decode(format, format->base_address + data, packed,
+                                where->layout == XX_SETUP_FACTORY_LAYOUT_LZMA ? SF_METHOD_LZMA : SF_METHOD_LZMA2, &out, pd);
+        } else {
+            sf_input *in = sf_input_create();
+            ok = in != NULL;
+            if (in) {
+                in->device = format->device;
+                in->offset = format->base_address + data;
+                in->remaining = packed;
+                ok = sf_dcl_decode(in, &out, pd);
+                xx_mem_free(in);
+            }
+        }
+        ok = ok && out.crc == crc;
+    }
+    if (window) xx_mem_free(window);
+    return ok;
+}
+
 static bool sf_decode_manifest(Abstractformat *format, const sf_locate *where, uint8_t **data, size_t *size, xx_pd_struct *pd)
 {
     sf_input *in;
@@ -903,7 +1202,14 @@ static bool sf_decode_manifest(Abstractformat *format, const sf_locate *where, u
     in->remaining = where->manifest_packed;
     out.limit = SF_MANIFEST_MAX_RAW;
     out.to_memory = true;
-    ok = sf_dcl_decode(in, &out, pd) && out.crc == where->manifest_crc && out.memory_size == out.total && out.total >= 2U;
+    if (where->layout >= XX_SETUP_FACTORY_LAYOUT_LZMA) {
+        ok = sf_lzma_decode(format, format->base_address + where->manifest_offset, where->manifest_packed,
+                            where->layout == XX_SETUP_FACTORY_LAYOUT_LZMA ? SF_METHOD_LZMA : SF_METHOD_LZMA2, &out, pd);
+    } else {
+        ok = sf_dcl_decode(in, &out, pd);
+    }
+    ok = ok && out.crc == where->manifest_crc && out.memory_size == out.total && out.total >= 2U;
+    if (ok) ok = sf_verify_engines(format, where, pd);
     xx_mem_free(in);
     xx_mem_free(out.window);
     if (!ok) {
@@ -926,10 +1232,13 @@ static bool sf_parse(Abstractformat *format, sf_archive *archive, xx_pd_struct *
     bool ok = false, have = false;
     xx_mem_zero(archive, sizeof(*archive));
     if (!sf_locate_installer(format, &archive->locate) || !sf_decode_manifest(format, &archive->locate, &manifest, &manifest_size, pd)) return false;
-    /* The object list starts 6 bytes before the class name: u16 count,
+    /* The list starts six bytes before the class-name length: u16 count,
      * u16 0xFFFF new-class tag, u16 schema. */
     for (start = 6U; start + 11U <= manifest_size; ++start) {
-        if (manifest[start] == 9U && manifest[start + 1U] == 0U && xx_rt_memcmp(manifest + start + 2U, "CFileInfo", 9U) == 0) {
+        bool modern = archive->locate.layout >= XX_SETUP_FACTORY_LAYOUT_LZMA;
+        size_t length = modern ? 14U : 9U;
+        if (start + 2U + length <= manifest_size && manifest[start] == length && manifest[start + 1U] == 0U &&
+            xx_rt_memcmp(manifest + start + 2U, modern ? "CSetupFileData" : "CFileInfo", length) == 0) {
             found = start - 6U;
             have = true;
             break;
@@ -941,8 +1250,10 @@ static bool sf_parse(Abstractformat *format, sf_archive *archive, xx_pd_struct *
     cursor.data = manifest;
     cursor.size = manifest_size;
     cursor.position = found;
+    cursor.class_tag = 0U;
     if (!sf_take_u16(&cursor, &count) || count == 0U ||
-        (uint64_t)count * (archive->locate.layout == XX_SETUP_FACTORY_LAYOUT_LONG ? SF_MIN_RECORD_LONG : SF_MIN_RECORD_SHORT) >
+        (uint64_t)count * (archive->locate.layout == XX_SETUP_FACTORY_LAYOUT_V4 ? SF_MIN_RECORD_V4 :
+                           (archive->locate.layout == XX_SETUP_FACTORY_LAYOUT_SHORT ? SF_MIN_RECORD_SHORT : SF_MIN_RECORD_LONG)) >
             (uint64_t)(manifest_size - cursor.position))
         goto done;
     archive->members = (sf_member *)xx_mem_calloc(count, sizeof(sf_member));
@@ -954,8 +1265,10 @@ static bool sf_parse(Abstractformat *format, sf_archive *archive, xx_pd_struct *
         sf_member *member = &archive->members[index];
         if ((index & 0xFFU) == 0U && pd && xx_pd_is_stopped(pd)) goto done;
         xx_mem_zero(&entry, sizeof(entry));
-        if (!sf_take_entry(&cursor, archive->locate.layout, index == 0U, &archive->schema, &entry)) goto done;
-        sf_compose_name(&entry, name);
+        if (archive->locate.layout >= XX_SETUP_FACTORY_LAYOUT_LZMA) {
+            if (!sf_take_modern_entry(&cursor, index == 0U, &archive->schema, &entry)) goto done;
+        } else if (!sf_take_entry(&cursor, archive->locate.layout, index == 0U, &archive->schema, &entry)) goto done;
+        sf_compose_name(&entry, name, archive->locate.layout >= XX_SETUP_FACTORY_LAYOUT_LZMA);
         if (name->length == 0U) {
             (void)xx_rt_snprintf(name->text, sizeof(name->text), "unnamed_%u", (unsigned)index);
             name->unsafe = true;
@@ -970,7 +1283,8 @@ static bool sf_parse(Abstractformat *format, sf_archive *archive, xx_pd_struct *
         member->crc = entry.crc;
         member->mtime = entry.mtime;
         if (entry.method == 0U || entry.method == 'r') {
-            member->method = SF_METHOD_DCL;
+            member->method = archive->locate.layout == XX_SETUP_FACTORY_LAYOUT_LZMA ? SF_METHOD_LZMA :
+                             (archive->locate.layout == XX_SETUP_FACTORY_LAYOUT_LZMA2 ? SF_METHOD_LZMA2 : SF_METHOD_DCL);
         } else if (entry.method == 1U || entry.method == 'n') {
             member->method = entry.packed_size == entry.raw_size ? SF_METHOD_STORED : SF_METHOD_UNKNOWN;
         } else {
@@ -978,12 +1292,14 @@ static bool sf_parse(Abstractformat *format, sf_archive *archive, xx_pd_struct *
         }
         /* The streams follow each other with no framing; a member whose
          * bytes are not all present is listed but cannot be unpacked. */
-        if ((int64_t)entry.packed_size > archive->locate.size - offset || offset > archive->locate.size) {
+        if (entry.packed_size > (uint64_t)INT64_MAX || offset > INT64_MAX - (int64_t)entry.packed_size) goto done;
+        if (offset > archive->locate.size || entry.packed_size > (uint64_t)(archive->locate.size - offset)) {
             member->missing = true;
             archive->truncated = true;
         }
         offset += (int64_t)entry.packed_size;
     }
+    if (archive->locate.declared_end != 0U && (uint64_t)offset != archive->locate.declared_end) goto done;
     archive->payload_end = offset < archive->locate.size ? offset : archive->locate.size;
     if (!sf_resolve_duplicates(archive->members, archive->count)) goto done;
     ok = true;
@@ -1027,6 +1343,8 @@ static bool sf_extract(Abstractformat *format, const sf_member *member, xx_io_de
             at += (int64_t)chunk;
             left -= chunk;
         }
+    } else if (member->method == SF_METHOD_LZMA || member->method == SF_METHOD_LZMA2) {
+        ok = sf_lzma_decode(format, member->data_offset, member->packed_size, member->method, &out, pd);
     } else {
         sf_input *in = sf_input_create();
         if (in) {

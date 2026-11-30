@@ -39,4 +39,7 @@ xxfclib_add_family_console(installjammer
         src/algo/sha/xx_sha.c
         src/algo/sha/xx_sha_simd.c
         src/formats/archive/installjammer/xx_installjammer.c
-        src/formats/archive/installjammer/xx_installjammer_extractor.c)
+        src/formats/archive/installjammer/xx_installjammer_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

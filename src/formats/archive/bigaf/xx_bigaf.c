@@ -303,10 +303,24 @@ static xx_bigaf_stream *xx_bigaf_parse(Abstractformat *self, xx_pd_struct *pd)
         {
             uint8_t terminator[2];
             int64_t terminator_offset = offset + XX_BIGAF_MEMBER_HEADER + name_length;
+            bool odd_name = (terminator_offset & 1) != 0;
             if (terminator_offset & 1) ++terminator_offset;
-            if (!xx_bigaf_read_at(self, self->base_address + terminator_offset, terminator, 2) || terminator[0] != '`' || terminator[1] != '\n') {
+            if (!xx_bigaf_read_at(self, self->base_address + terminator_offset, terminator, 2)) {
                 xx_str_free(name);
                 goto partial;
+            }
+            if (terminator[0] != '`' || terminator[1] != '\n') {
+                /* AIX installp liblpp.a archives (IBM's own writer) leave the
+                 * terminator after an ODD-length name as NULs or stray bytes,
+                 * while the NUL pad byte and the even payload offset stay as
+                 * usual (849 such files, every chain intact). Accept that one
+                 * shape; the decimal fields and the forward-only chain still
+                 * validate the member. */
+                uint8_t pad = 0xFFU;
+                if (!odd_name || !xx_bigaf_read_at(self, self->base_address + terminator_offset - 1, &pad, 1) || pad != 0U) {
+                    xx_str_free(name);
+                    goto partial;
+                }
             }
         }
 

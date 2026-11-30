@@ -34,4 +34,7 @@ xxfclib_add_family_console(sfx_rsfx
         src/formats/archive/sfx_rsfx/xx_sfx_rsfx.c
         src/formats/archive/sfx_rsfx/xx_sfx_rsfx_extractor.c
         src/formats/executable/pe/xx_pe.c
-        src/formats/executable/pe/xx_pe_stream_common.c)
+        src/formats/executable/pe/xx_pe_stream_common.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

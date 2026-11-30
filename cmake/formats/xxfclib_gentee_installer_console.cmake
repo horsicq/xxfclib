@@ -6,5 +6,9 @@ xxfclib_add_family_console(gentee_installer
     FORMATS GENTEE_INSTALLER
     CODEPAGES
     SOURCES
+        src/formats/installer/gentee_installer/xx_gentee_gea.c
         src/formats/installer/gentee_installer/xx_gentee_installer.c
-        src/formats/installer/gentee_installer/xx_gentee_installer_extractor.c)
+        src/formats/installer/gentee_installer/xx_gentee_installer_extractor.c
+        src/formats/installer/gentee_installer/xx_gentee_later.c
+        src/formats/installer/gentee_installer/xx_gentee_lzge.c
+        src/formats/installer/gentee_installer/xx_gentee_ppm.c)

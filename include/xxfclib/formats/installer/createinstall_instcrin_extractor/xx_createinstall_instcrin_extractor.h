@@ -24,7 +24,8 @@ extern "C" {
  *             The runtime is a PE and the coder starts from a fixed state, so
  *             the first eight bytes are always 61 57 41 57 AE 40 60 1B.
  *   ...       ASCII '0' padding up to a multiple of 100 bytes
- *   prelude   0x12 bytes {u32 carrier size, u32, u32 script size, ...}, then
+ *   prelude   0x12 bytes {u32 carrier size, u32 total file size excluding
+ *             the runtime, u32 script size, ...}, then
  *             0x0c or 0x0e bytes, then 0x2f bytes, then the builder script
  *             (script size bytes)
  *   records   17-byte headers {u8 type, u8 flag, u32 attributes, u64 FILETIME,
@@ -39,6 +40,8 @@ extern "C" {
  * Codec: LZ77 over an adaptive Huffman coder of 629 symbols (0..255 literal,
  * 256 end of stream, 257..628 a length 3..64 and one of six distance slots),
  * 32 KiB window, bits read MSB first; every stream restarts the model.
+ * Model weights wrap as signed 16-bit words and are halved arithmetically;
+ * unsigned weight comparisons are not equivalent on long streams.
  *
  * Member 0 is the runtime, "instcrin.dll"; then one member per type 1 record,
  * in container order, named by the directory records around it.

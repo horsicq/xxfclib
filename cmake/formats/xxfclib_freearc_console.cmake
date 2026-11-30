@@ -32,4 +32,7 @@ xxfclib_add_family_console(freearc
         src/algo/sha/xx_sha_simd.c
         src/formats/archive/dgca/xx_dgca_cipher.c
         src/formats/archive/freearc/xx_freearc.c
-        src/formats/archive/freearc/xx_freearc_extractor.c)
+        src/formats/archive/freearc/xx_freearc_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)
