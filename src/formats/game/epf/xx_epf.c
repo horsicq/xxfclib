@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -205,11 +206,7 @@ void xx_epf_init(xx_epf *archive, xx_io_device *device, int64_t base_address)
     archive->format.archive_record_move_to_next = epf_next;
 }
 xx_epf *xx_epf_create(xx_io_device *device, int64_t base_address)
-{
-    xx_epf *archive = (xx_epf *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_epf_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_epf, archive, xx_epf_init, device, base_address)
 void xx_epf_destroy(xx_epf *archive)
 {
     if (archive) xx_format_cleanup_extra_parameters(&archive->format);

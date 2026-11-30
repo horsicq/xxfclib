@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded PE carrier parser; embedded ACE bytes are never executed.
@@ -209,11 +210,7 @@ void xx_sfx_ace_init(xx_sfx_ace *reader, xx_io_device *device, int64_t base)
 }
 
 xx_sfx_ace *xx_sfx_ace_create(xx_io_device *device, int64_t base)
-{
-    xx_sfx_ace *reader = (xx_sfx_ace *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_sfx_ace_init(reader, device, base);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sfx_ace, reader, xx_sfx_ace_init, device, base)
 
 void xx_sfx_ace_destroy(xx_sfx_ace *reader)
 {
@@ -224,11 +221,7 @@ void xx_sfx_ace_destroy(xx_sfx_ace *reader)
 }
 
 void xx_sfx_ace_free(xx_sfx_ace *reader)
-{
-    if (!reader) return;
-    xx_sfx_ace_destroy(reader);
-    xx_mem_free(reader);
-}
+XX_ARCHIVE_FREE_BODY(reader, xx_sfx_ace_destroy)
 
 bool xx_sfx_ace_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {

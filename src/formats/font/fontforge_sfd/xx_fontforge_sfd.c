@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -151,18 +152,9 @@ done:
 }
 
 void xx_fontforge_sfd_init(xx_fontforge_sfd *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_FONTFORGE_SFD, "sfd");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_FONTFORGE_SFD, "sfd")
 xx_fontforge_sfd *xx_fontforge_sfd_create(xx_io_device *d, int64_t at)
-{
-    xx_fontforge_sfd *r = (xx_fontforge_sfd *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_fontforge_sfd_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_fontforge_sfd, r, xx_fontforge_sfd_init, d, at)
 void xx_fontforge_sfd_destroy(xx_fontforge_sfd *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

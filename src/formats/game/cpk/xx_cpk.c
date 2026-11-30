@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -572,23 +574,7 @@ static void cpk_insert_suffix(char *name, size_t length, uint32_t index)
 
 static bool cpk_reserved_component(const char *segment, size_t length)
 {
-    static const char *const devices[] = {"CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"};
-    char stem[8];
-    size_t stem_length = 0U, index;
-    while (stem_length < length && segment[stem_length] != '.') ++stem_length;
-    while (stem_length != 0U && segment[stem_length - 1U] == ' ') --stem_length;
-    if (stem_length < 3U || stem_length > sizeof(stem) - 1U) return false;
-    for (index = 0U; index < stem_length; ++index) {
-        char c = segment[index];
-        stem[index] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
-    }
-    stem[stem_length] = 0;
-    if (stem_length == 4U && stem[3] >= '0' && stem[3] <= '9' &&
-        ((stem[0] == 'C' && stem[1] == 'O' && stem[2] == 'M') || (stem[0] == 'L' && stem[1] == 'P' && stem[2] == 'T')))
-        return true;
-    for (index = 0U; index < sizeof(devices) / sizeof(devices[0]); ++index)
-        if (xx_str_len(devices[index]) == stem_length && xx_rt_memcmp(stem, devices[index], stem_length) == 0) return true;
-    return false;
+    return xx_archive_reserved_component_legacy(segment, length);
 }
 
 /* Relative, '/'-separated, no empty / "." / ".." components, no drive
@@ -967,11 +953,7 @@ void xx_cpk_init(xx_cpk *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_cpk *xx_cpk_create(xx_io_device *device, int64_t base_address)
-{
-    xx_cpk *archive = (xx_cpk *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_cpk_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_cpk, archive, xx_cpk_init, device, base_address)
 
 void xx_cpk_destroy(xx_cpk *archive)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Original music framing derived independently from primary AdPlug loader. */
@@ -29,18 +30,9 @@ done:
     return ok;
 }
 void xx_adlib_xsm_init(xx_adlib_xsm *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_ADLIB_XSM, "adlib_xsm");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_ADLIB_XSM, "adlib_xsm")
 xx_adlib_xsm *xx_adlib_xsm_create(xx_io_device *d, int64_t b)
-{
-    xx_adlib_xsm *r = (xx_adlib_xsm *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_adlib_xsm_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_adlib_xsm, r, xx_adlib_xsm_init, d, b)
 void xx_adlib_xsm_destroy(xx_adlib_xsm *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

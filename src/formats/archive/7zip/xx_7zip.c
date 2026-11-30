@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -1965,11 +1966,7 @@ void xx_7zip_init(xx_7zip *archive, xx_io_device *dev, int64_t base_address)
 }
 
 xx_7zip *xx_7zip_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_7zip *archive = (xx_7zip *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_7zip_init(archive, dev, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_7zip, archive, xx_7zip_init, dev, base_address)
 
 static bool xx_7zip_get_password_utf16le(const Abstractformat *self, uint8_t **password, size_t *password_size)
 {
@@ -2103,11 +2100,7 @@ static void xx_7zip_vtable_destroy(Abstractformat *self)
 }
 
 void xx_7zip_free(xx_7zip *archive)
-{
-    if (!archive) return;
-    xx_7zip_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_7zip_destroy)
 
 bool xx_7zip_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {

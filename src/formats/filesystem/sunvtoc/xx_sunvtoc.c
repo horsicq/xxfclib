@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -65,17 +67,7 @@ static void xx_sunvtoc_vtable_destroy(Abstractformat *self);
 
 static bool xx_sunvtoc_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 /* The label is sound when the magic sits at +508 in the expected byte order
@@ -385,11 +377,7 @@ void xx_sunvtoc_init(xx_sunvtoc *sunvtoc, xx_io_device *dev, int64_t base_addres
 }
 
 xx_sunvtoc *xx_sunvtoc_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_sunvtoc *sunvtoc = (xx_sunvtoc *)xx_mem_alloc(sizeof(*sunvtoc));
-    if (sunvtoc) xx_sunvtoc_init(sunvtoc, dev, base_address);
-    return sunvtoc;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sunvtoc, sunvtoc, xx_sunvtoc_init, dev, base_address)
 
 void xx_sunvtoc_destroy(xx_sunvtoc *sunvtoc)
 {

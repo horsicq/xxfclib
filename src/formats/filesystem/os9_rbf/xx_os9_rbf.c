@@ -1,3 +1,5 @@
+#include "../../xx_archive_staging.h"
+#include "../../xx_archive_option_limits.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original implementation of the classic Microware OS-9/6809 RBF structures.
@@ -581,24 +583,7 @@ bool xx_os9_rbf_archive_record_move_to_next(Abstractformat *self, xx_archive_rec
     return true;
 }
 static uint64_t rb_limit(Abstractformat *self, const xx_list_s *options, uint32_t id, uint64_t fallback)
-{
-    const xx_var *value = xx_format_resolve_extra_parameter(self, options, id);
-    if (!value) return fallback;
-    switch (value->type) {
-        case XX_VAR_TYPE_UINT8:
-        case XX_VAR_TYPE_UINT16:
-        case XX_VAR_TYPE_UINT32:
-        case XX_VAR_TYPE_UINT64: return xx_var_get_u64(value);
-        case XX_VAR_TYPE_INT8:
-        case XX_VAR_TYPE_INT16:
-        case XX_VAR_TYPE_INT32:
-        case XX_VAR_TYPE_INT64: {
-            int64_t n = xx_var_get_i64(value);
-            return n < 0 ? fallback : (uint64_t)n;
-        }
-        default: return fallback;
-    }
-}
+{ return xx_archive_option_limit(self, options, id, fallback); }
 static bool rb_limits(Abstractformat *self, xx_archive_record_state *state, const rb_view *v, const rb_member *m)
 {
     uint64_t copy = m->directory ? 0U : RB_SECTOR;
@@ -636,34 +621,7 @@ bool xx_os9_rbf_extract_record_to_device(Abstractformat *self, xx_archive_record
 }
 static xx_io_device *rb_stage(const char *destination, char **stage_path)
 {
-    unsigned attempt;
-    size_t i, parent = 0U;
-    char *directory = xx_str_dup(destination);
-    *stage_path = NULL;
-    if (!directory) return NULL;
-    for (i = 0U; directory[i]; ++i)
-        if (directory[i] == '/' || directory[i] == '\\') parent = i + 1U;
-    directory[parent] = 0;
-    for (attempt = 0U; attempt < 128U; ++attempt) {
-        char suffix[48], *candidate;
-        xx_io_device *output;
-        xx_rt_snprintf(suffix, sizeof(suffix), ".xx_os9_rbf.tmp.%u", attempt);
-        candidate = xx_str_concat(directory, suffix);
-        if (!candidate) break;
-        if (rb_equal(candidate, destination)) {
-            xx_str_free(candidate);
-            continue;
-        }
-        output = xx_io_file_open(candidate, "wbx");
-        if (output) {
-            *stage_path = candidate;
-            xx_str_free(directory);
-            return output;
-        }
-        xx_str_free(candidate);
-    }
-    xx_str_free(directory);
-    return NULL;
+    return xx_archive_stage_file(destination, stage_path, ".xx_os9_rbf.tmp.%u", rb_equal);
 }
 bool xx_os9_rbf_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {

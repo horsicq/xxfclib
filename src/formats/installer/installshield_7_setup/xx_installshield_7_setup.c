@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -126,35 +129,9 @@ static size_t gb_installshield_7_setup_capacity(void)
     return n > (SIZE_MAX >> 1) ? SIZE_MAX >> 1 : n;
 }
 static ssize_t gb_installshield_7_setup_read(xx_io_device *device, void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_read(device, (uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_read_chunks(device, buffer, size, capacity); }
 static ssize_t gb_installshield_7_setup_write(xx_io_device *device, const void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_write(device, (const uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_write_chunks(device, buffer, size, capacity); }
 
 static uint32_t is7_le16(const uint8_t *bytes)
 {
@@ -464,23 +441,7 @@ static void is7_insert_suffix(char *name, size_t length, uint32_t index)
  * trailing spaces ignored. */
 static bool is7_reserved_component(const char *segment, size_t length)
 {
-    static const char *const devices[] = {"CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"};
-    char stem[8];
-    size_t stem_length = 0U, index;
-    while (stem_length < length && segment[stem_length] != '.') ++stem_length;
-    while (stem_length != 0U && segment[stem_length - 1U] == ' ') --stem_length;
-    if (stem_length < 3U || stem_length > sizeof(stem) - 1U) return false;
-    for (index = 0U; index < stem_length; ++index) {
-        char c = segment[index];
-        stem[index] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
-    }
-    stem[stem_length] = 0;
-    if (stem_length == 4U && stem[3] >= '0' && stem[3] <= '9' &&
-        ((stem[0] == 'C' && stem[1] == 'O' && stem[2] == 'M') || (stem[0] == 'L' && stem[1] == 'P' && stem[2] == 'T')))
-        return true;
-    for (index = 0U; index < sizeof(devices) / sizeof(devices[0]); ++index)
-        if (xx_str_len(devices[index]) == stem_length && xx_rt_memcmp(stem, devices[index], stem_length) == 0) return true;
-    return false;
+    return xx_archive_reserved_component_legacy(segment, length);
 }
 
 /* Refuse absolute paths, drive letters and streams (any ':'), empty
@@ -681,11 +642,7 @@ void xx_installshield_7_setup_init(xx_installshield_7_setup *archive, xx_io_devi
 }
 
 xx_installshield_7_setup *xx_installshield_7_setup_create(xx_io_device *device, int64_t base_address)
-{
-    xx_installshield_7_setup *archive = (xx_installshield_7_setup *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_installshield_7_setup_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_installshield_7_setup, archive, xx_installshield_7_setup_init, device, base_address)
 
 void xx_installshield_7_setup_destroy(xx_installshield_7_setup *archive)
 {

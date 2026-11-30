@@ -6,14 +6,9 @@
 #include "../../xx_format_extractor_engine.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_DOTNET_METADATA};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_dotnet_metadata *r = xx_dotnet_metadata_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_dotnet_metadata, r, xx_dotnet_metadata_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_dotnet_metadata_free((xx_dotnet_metadata *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_dotnet_metadata, xx_dotnet_metadata_free, f)
 static const uint8_t signature_0[] = {66, 83, 74, 66};
 
 static const xx_format_search_anchor anchors[] = {{signature_0, sizeof(signature_0), 0}};

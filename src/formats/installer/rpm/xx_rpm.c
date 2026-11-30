@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -615,11 +616,7 @@ void xx_rpm_init(xx_rpm *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_rpm *xx_rpm_create(xx_io_device *device, int64_t base_address)
-{
-    xx_rpm *archive = (xx_rpm *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_rpm_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_rpm, archive, xx_rpm_init, device, base_address)
 
 void xx_rpm_destroy(xx_rpm *archive)
 {

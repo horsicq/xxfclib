@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * DFSee framing and LZW dialect are documented by Jan van Wijk's MIT-licensed
  * DFSee 17.1 sources (dfsimage.c, dfsimzci.c, dfsulzw.c). This bounded reader
@@ -388,11 +389,7 @@ void xx_dfsee_imz_init(xx_dfsee_imz *a, xx_io_device *device, int64_t base)
     a->archive_end = -1;
 }
 xx_dfsee_imz *xx_dfsee_imz_create(xx_io_device *device, int64_t base)
-{
-    xx_dfsee_imz *a = (xx_dfsee_imz *)xx_mem_alloc(sizeof(*a));
-    if (a) xx_dfsee_imz_init(a, device, base);
-    return a;
-}
+XX_ARCHIVE_CREATE_BODY(xx_dfsee_imz, a, xx_dfsee_imz_init, device, base)
 void xx_dfsee_imz_destroy(xx_dfsee_imz *a)
 {
     if (a) xx_format_cleanup_extra_parameters(&a->format);

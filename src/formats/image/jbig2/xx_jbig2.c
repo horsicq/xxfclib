@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://www.itu.int/rec/T-REC-T.88-201808-I/en, https://raw.githubusercontent.com/ArtifexSoftware/jbig2dec/master/jbig2_segment.c
@@ -109,18 +110,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_jbig2_init(xx_jbig2 *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_JBIG2, "jb2");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_JBIG2, "jb2")
 xx_jbig2 *xx_jbig2_create(xx_io_device *d, int64_t b)
-{
-    xx_jbig2 *r = (xx_jbig2 *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_jbig2_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_jbig2, r, xx_jbig2_init, d, b)
 void xx_jbig2_destroy(xx_jbig2 *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

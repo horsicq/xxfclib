@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -422,11 +423,7 @@ void xx_aixbff_init(xx_aixbff *archive, xx_io_device *device, int64_t base_addre
 }
 
 xx_aixbff *xx_aixbff_create(xx_io_device *device, int64_t base_address)
-{
-    xx_aixbff *archive = (xx_aixbff *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_aixbff_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_aixbff, archive, xx_aixbff_init, device, base_address)
 
 void xx_aixbff_destroy(xx_aixbff *archive)
 {

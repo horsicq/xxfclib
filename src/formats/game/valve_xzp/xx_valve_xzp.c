@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -352,27 +353,8 @@ fail:
 /* ----------------------------------------------------------- lifecycle -- */
 
 void xx_valve_xzp_init(xx_valve_xzp *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_VALVE_XZP_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-valve-xzp");
-    xx_format_set_extension(&archive->format, "xzp");
-    archive->format.check_is_valid = xx_valve_xzp_check_is_valid;
-    archive->format.handle_base_info = xx_valve_xzp_handle_base_info;
-    archive->format.get_format_size = xx_valve_xzp_get_format_size;
-    archive->format.get_number_of_archive_records = xx_valve_xzp_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_valve_xzp_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_valve_xzp_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_valve_xzp_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_valve_xzp_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_valve_xzp_free_archive_records_reading;
-    archive->format.destroy = xx_valve_xzp_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_VALVE_XZP_FILE_TYPE,
+    "application/x-valve-xzp", "xzp", xx_valve_xzp, archive->format.destroy = xx_valve_xzp_vtable_destroy;)
 
 xx_valve_xzp *xx_valve_xzp_create(xx_io_device *device, int64_t base_address)
 {
@@ -383,13 +365,7 @@ xx_valve_xzp *xx_valve_xzp_create(xx_io_device *device, int64_t base_address)
 }
 
 void xx_valve_xzp_destroy(xx_valve_xzp *archive)
-{
-    if (!archive) return;
-    /* Not xx_format_destroy: it dispatches through format.destroy. */
-    if (archive->format.close) archive->format.close(&archive->format);
-    xx_format_cleanup_extra_parameters(&archive->format);
-    archive->number_of_records = 0U;
-}
+XX_ARCHIVE_DESTROY_BODY(archive)
 
 void xx_valve_xzp_free(xx_valve_xzp *archive)
 {

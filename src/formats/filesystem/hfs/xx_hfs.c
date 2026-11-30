@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_staging.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native implementation of Apple's published classic HFS layout.
@@ -843,11 +845,7 @@ void xx_hfs_init(xx_hfs *v, xx_io_device *device, int64_t base)
     v->format.destroy = hfs_vtable_destroy;
 }
 xx_hfs *xx_hfs_create(xx_io_device *device, int64_t base)
-{
-    xx_hfs *v = (xx_hfs *)xx_mem_alloc(sizeof(*v));
-    if (v) xx_hfs_init(v, device, base);
-    return v;
-}
+XX_ARCHIVE_CREATE_BODY(xx_hfs, v, xx_hfs_init, device, base)
 void xx_hfs_destroy(xx_hfs *v)
 {
     if (v) xx_format_cleanup_extra_parameters(&v->format);
@@ -1036,34 +1034,7 @@ bool xx_hfs_extract_record_to_device(Abstractformat *self, xx_archive_record_sta
 }
 static xx_io_device *hfs_stage(const char *destination, char **stage_path)
 {
-    unsigned attempt;
-    size_t i, parent = 0U;
-    char *directory = xx_str_dup(destination);
-    *stage_path = NULL;
-    if (!directory) return NULL;
-    for (i = 0U; directory[i]; ++i)
-        if (directory[i] == '/' || directory[i] == '\\') parent = i + 1U;
-    directory[parent] = 0;
-    for (attempt = 0U; attempt < 128U; ++attempt) {
-        char suffix[48], *candidate;
-        xx_io_device *output;
-        xx_rt_snprintf(suffix, sizeof(suffix), ".xx_hfs.tmp.%u", attempt);
-        candidate = xx_str_concat(directory, suffix);
-        if (!candidate) break;
-        if (hfs_equal(candidate, destination)) {
-            xx_str_free(candidate);
-            continue;
-        }
-        output = xx_io_file_open(candidate, "wbx");
-        if (output) {
-            *stage_path = candidate;
-            xx_str_free(directory);
-            return output;
-        }
-        xx_str_free(candidate);
-    }
-    xx_str_free(directory);
-    return NULL;
+    return xx_archive_stage_file(destination, stage_path, ".xx_hfs.tmp.%u", hfs_equal);
 }
 bool xx_hfs_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/include/bootimg/bootimg.h
@@ -58,18 +59,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_android_vendor_boot_init(xx_android_vendor_boot *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_ANDROID_VENDOR_BOOT, "android_vendor_boot");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_ANDROID_VENDOR_BOOT, "android_vendor_boot")
 xx_android_vendor_boot *xx_android_vendor_boot_create(xx_io_device *d, int64_t b)
-{
-    xx_android_vendor_boot *r = (xx_android_vendor_boot *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_android_vendor_boot_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_android_vendor_boot, r, xx_android_vendor_boot_init, d, b)
 void xx_android_vendor_boot_destroy(xx_android_vendor_boot *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

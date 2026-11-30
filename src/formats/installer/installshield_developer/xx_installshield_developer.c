@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -119,35 +121,9 @@ static size_t gb_installshield_developer_capacity(void)
     return n > (SIZE_MAX >> 1) ? SIZE_MAX >> 1 : n;
 }
 static ssize_t gb_installshield_developer_read(xx_io_device *device, void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_read(device, (uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_read_chunks(device, buffer, size, capacity); }
 static ssize_t gb_installshield_developer_write(xx_io_device *device, const void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_write(device, (const uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_write_chunks(device, buffer, size, capacity); }
 
 static uint32_t isd_le16(const uint8_t *bytes)
 {
@@ -639,11 +615,7 @@ void xx_installshield_developer_init(xx_installshield_developer *archive, xx_io_
 }
 
 xx_installshield_developer *xx_installshield_developer_create(xx_io_device *device, int64_t base_address)
-{
-    xx_installshield_developer *archive = (xx_installshield_developer *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_installshield_developer_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_installshield_developer, archive, xx_installshield_developer_init, device, base_address)
 
 void xx_installshield_developer_destroy(xx_installshield_developer *archive)
 {

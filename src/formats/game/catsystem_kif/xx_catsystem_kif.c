@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent native C implementation of CatSystem KIF/INT.
@@ -361,11 +362,7 @@ void xx_catsystem_kif_init(xx_catsystem_kif *archive, xx_io_device *device, int6
     archive->format.free_archive_records_reading = xx_catsystem_kif_free_archive_records_reading;
 }
 xx_catsystem_kif *xx_catsystem_kif_create(xx_io_device *device, int64_t base)
-{
-    xx_catsystem_kif *archive = (xx_catsystem_kif *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_catsystem_kif_init(archive, device, base);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_catsystem_kif, archive, xx_catsystem_kif_init, device, base)
 void xx_catsystem_kif_destroy(xx_catsystem_kif *archive)
 {
     if (archive) {

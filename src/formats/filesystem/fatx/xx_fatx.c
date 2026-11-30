@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_staging.h"
+#include "../../xx_archive_option_limits.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent read-only FATX filesystem image implementation.
@@ -392,11 +395,7 @@ void xx_fatx_init(xx_fatx *volume, xx_io_device *device, int64_t base)
     volume->format.destroy = fx_vtable_destroy;
 }
 xx_fatx *xx_fatx_create(xx_io_device *device, int64_t base)
-{
-    xx_fatx *volume = (xx_fatx *)xx_mem_alloc(sizeof(*volume));
-    if (volume) xx_fatx_init(volume, device, base);
-    return volume;
-}
+XX_ARCHIVE_CREATE_BODY(xx_fatx, volume, xx_fatx_init, device, base)
 void xx_fatx_destroy(xx_fatx *volume)
 {
     if (volume) xx_format_cleanup_extra_parameters(&volume->format);
@@ -509,24 +508,7 @@ bool xx_fatx_archive_record_move_to_next(Abstractformat *self, xx_archive_record
     return true;
 }
 static uint64_t fx_limit(Abstractformat *self, const xx_list_s *options, uint32_t id, uint64_t fallback)
-{
-    const xx_var *value = xx_format_resolve_extra_parameter(self, options, id);
-    if (!value) return fallback;
-    switch (value->type) {
-        case XX_VAR_TYPE_UINT8:
-        case XX_VAR_TYPE_UINT16:
-        case XX_VAR_TYPE_UINT32:
-        case XX_VAR_TYPE_UINT64: return xx_var_get_u64(value);
-        case XX_VAR_TYPE_INT8:
-        case XX_VAR_TYPE_INT16:
-        case XX_VAR_TYPE_INT32:
-        case XX_VAR_TYPE_INT64: {
-            int64_t n = xx_var_get_i64(value);
-            return n < 0 ? fallback : (uint64_t)n;
-        }
-        default: return fallback;
-    }
-}
+{ return xx_archive_option_limit(self, options, id, fallback); }
 static bool fx_limits(Abstractformat *self, xx_archive_record_state *state, const fx_view *v, const fx_member *m, size_t *buffer_size)
 {
     *buffer_size = m->directory ? 0U : m->size < FX_COPY ? (size_t)m->size : FX_COPY;
@@ -594,34 +576,7 @@ bool xx_fatx_extract_record_to_device(Abstractformat *self, xx_archive_record_st
 }
 static xx_io_device *fx_stage(const char *destination, char **stage_path)
 {
-    unsigned attempt;
-    size_t i, parent = 0U;
-    char *directory = xx_str_dup(destination);
-    *stage_path = NULL;
-    if (!directory) return NULL;
-    for (i = 0U; directory[i]; ++i)
-        if (directory[i] == '/' || directory[i] == '\\') parent = i + 1U;
-    directory[parent] = 0;
-    for (attempt = 0U; attempt < 128U; ++attempt) {
-        char suffix[48], *candidate;
-        xx_io_device *output;
-        xx_rt_snprintf(suffix, sizeof(suffix), ".xx_fatx.tmp.%u", attempt);
-        candidate = xx_str_concat(directory, suffix);
-        if (!candidate) break;
-        if (fx_case_equal(candidate, destination)) {
-            xx_str_free(candidate);
-            continue;
-        }
-        output = xx_io_file_open(candidate, "wbx");
-        if (output) {
-            *stage_path = candidate;
-            xx_str_free(directory);
-            return output;
-        }
-        xx_str_free(candidate);
-    }
-    xx_str_free(directory);
-    return NULL;
+    return xx_archive_stage_file(destination, stage_path, ".xx_fatx.tmp.%u", fx_case_equal);
 }
 bool xx_fatx_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {

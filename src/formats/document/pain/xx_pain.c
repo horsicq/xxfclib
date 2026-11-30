@@ -1,3 +1,7 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_names.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -75,14 +79,7 @@ typedef struct pain_stream_s {
 
 static bool pain_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 /* Every name field in these containers is a fixed-width buffer whose tail is
@@ -90,62 +87,14 @@ static bool pain_read_at(xx_io_device *device, int64_t offset, void *buffer, siz
  * surfaced, and separators and traversal components are made harmless. */
 static char *pain_normalize_name(const uint8_t *bytes, size_t size)
 {
-    char *name;
-    size_t input = 0U, output = 0U, limit = 0U;
-    if ((!bytes && size != 0U) || size > SIZE_MAX - 2U) return NULL;
-    /* The field is fixed width and its tail is stale builder heap, so the
-     * name ends at the first NUL and everything after it is discarded. */
-    while (limit < size && bytes[limit] != 0U) ++limit;
-    size = limit;
-    name = (char *)xx_mem_alloc(size + 2U);
-    if (!name) return NULL;
-    while (input < size) {
-        size_t start, end, component_start;
-        while (input < size && (bytes[input] == '/' || bytes[input] == '\\')) ++input;
-        start = input;
-        while (input < size && bytes[input] != '/' && bytes[input] != '\\') ++input;
-        end = input;
-        if (end == start || (end - start == 1U && bytes[start] == '.')) continue;
-        if (end - start == 2U && bytes[start] == '.' && bytes[start + 1U] == '.') {
-            if (output != 0U) {
-                while (output != 0U && name[output - 1U] != '/') --output;
-                if (output != 0U) --output;
-            }
-            continue;
-        }
-        if (output != 0U) name[output++] = '/';
-        component_start = output;
-        while (start < end) {
-            uint8_t c = bytes[start++];
-            if (c < 0x20U || c == '"' || c == '*' || c == ':' || c == '<' || c == '>' || c == '?' || c == '|' || c == 0U) name[output++] = '_';
-            else name[output++] = (char)c;
-        }
-        while (output > component_start && (name[output - 1U] == ' ' || name[output - 1U] == '.')) --output;
-        if (output == component_start) name[output++] = '_';
-    }
-    if (output == 0U) name[output++] = '_';
-    name[output] = 0;
-    return name;
+    return xx_archive_normalize_legacy_name(bytes, size, true);
 }
 
 /* A member name that survives to the filesystem must be a plain relative
  * path; anything else makes the member invalid rather than renamed. */
 static bool pain_safe_output_name(const char *name)
 {
-    const char *segment;
-    const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
-    segment = name;
-    for (at = name;; ++at) {
-        unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U)) return false;
-        if (c == '/' || c == '\\' || c == 0U) {
-            size_t length = (size_t)(at - segment);
-            if (length == 0U || (length == 1U && segment[0] == '.') || (length == 2U && segment[0] == '.' && segment[1] == '.')) return false;
-            if (c == 0U) return true;
-            segment = at + 1;
-        }
-    }
+    return xx_archive_name_policy_ok(name, XX_NAME_LEGACY_COMPONENTS);
 }
 
 /* The raw 8.3 fields of these DOS-era containers are the only evidence that a
@@ -434,34 +383,11 @@ static bool pain_decode_member(Abstractformat *format, const pain_member *member
 }
 
 void xx_pain_init(xx_pain *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_PAIN_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-crdata");
-    xx_format_set_extension(&archive->format, "dat");
-    archive->format.check_is_valid = xx_pain_check_is_valid;
-    archive->format.handle_base_info = xx_pain_handle_base_info;
-    archive->format.get_format_size = xx_pain_get_format_size;
-    archive->format.get_number_of_archive_records = xx_pain_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_pain_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_pain_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_pain_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_pain_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_pain_free_archive_records_reading;
-    archive->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_PAIN_FILE_TYPE,
+    "application/x-crdata", "dat", xx_pain, archive->archive_end = -1;)
 
 xx_pain *xx_pain_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pain *archive = (xx_pain *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_pain_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pain, archive, xx_pain_init, device, base_address)
 
 void xx_pain_destroy(xx_pain *archive)
 {

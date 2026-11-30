@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -134,14 +136,7 @@ typedef struct ardi_stream_s {
 
 static bool ardi_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 /* OS/2 stores 8-bit names in the system code page; code page 850 is taken,
@@ -767,11 +762,7 @@ void xx_ardi_installer_init(xx_ardi_installer *archive, xx_io_device *device, in
 }
 
 xx_ardi_installer *xx_ardi_installer_create(xx_io_device *device, int64_t base_address)
-{
-    xx_ardi_installer *archive = (xx_ardi_installer *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_ardi_installer_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ardi_installer, archive, xx_ardi_installer_init, device, base_address)
 
 void xx_ardi_installer_destroy(xx_ardi_installer *archive)
 {

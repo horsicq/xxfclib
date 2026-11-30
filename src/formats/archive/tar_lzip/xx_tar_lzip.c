@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -96,11 +97,7 @@ void xx_tar_lzip_init(xx_tar_lzip *archive, xx_io_device *device, int64_t base_a
 }
 
 xx_tar_lzip *xx_tar_lzip_create(xx_io_device *device, int64_t base_address)
-{
-    xx_tar_lzip *archive = (xx_tar_lzip *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_tar_lzip_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_tar_lzip, archive, xx_tar_lzip_init, device, base_address)
 
 void xx_tar_lzip_destroy(xx_tar_lzip *archive)
 {
@@ -121,11 +118,7 @@ static void xx_tar_lzip_vtable_destroy(Abstractformat *self)
 }
 
 void xx_tar_lzip_free(xx_tar_lzip *archive)
-{
-    if (!archive) return;
-    xx_tar_lzip_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_tar_lzip_destroy)
 
 bool xx_tar_lzip_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {

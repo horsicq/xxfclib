@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -449,27 +450,8 @@ static bool xx_bcm_probe(Abstractformat *self, uint8_t *signature_out)
 /* ------------------------------------------------------------------------ */
 
 void xx_bcm_init(xx_bcm *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_UNKNOWN;
-    archive->format.file_type = XX_BCM_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-bcm");
-    xx_format_set_extension(&archive->format, "bcm");
-    archive->format.check_is_valid = xx_bcm_check_is_valid;
-    archive->format.handle_base_info = xx_bcm_handle_base_info;
-    archive->format.get_format_size = xx_bcm_get_format_size;
-    archive->format.get_number_of_archive_records = xx_bcm_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_bcm_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_bcm_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_bcm_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_bcm_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_bcm_free_archive_records_reading;
-    archive->format.destroy = xx_bcm_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_UNKNOWN, XX_BCM_FILE_TYPE,
+    "application/x-bcm", "bcm", xx_bcm, archive->format.destroy = xx_bcm_vtable_destroy;)
 
 xx_bcm *xx_bcm_create(xx_io_device *device, int64_t base_address)
 {
@@ -491,11 +473,7 @@ void xx_bcm_destroy(xx_bcm *archive)
 }
 
 void xx_bcm_free(xx_bcm *archive)
-{
-    if (!archive) return;
-    xx_bcm_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_bcm_destroy)
 
 static void xx_bcm_vtable_destroy(Abstractformat *self)
 {

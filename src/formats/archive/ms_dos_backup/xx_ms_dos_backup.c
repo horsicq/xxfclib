@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -221,34 +222,11 @@ static bool mdb_set_record(xx_archive_record *record, const mdb_context *context
 }
 
 void xx_ms_dos_backup_init(xx_ms_dos_backup *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_MS_DOS_BACKUP_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-ms-dos-backup");
-    xx_format_set_extension(&archive->format, "bak");
-    archive->format.check_is_valid = xx_ms_dos_backup_check_is_valid;
-    archive->format.handle_base_info = xx_ms_dos_backup_handle_base_info;
-    archive->format.get_format_size = xx_ms_dos_backup_get_format_size;
-    archive->format.get_number_of_archive_records = xx_ms_dos_backup_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_ms_dos_backup_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_ms_dos_backup_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_ms_dos_backup_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_ms_dos_backup_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_ms_dos_backup_free_archive_records_reading;
-    archive->data_size = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_MS_DOS_BACKUP_FILE_TYPE,
+    "application/x-ms-dos-backup", "bak", xx_ms_dos_backup, archive->data_size = -1;)
 
 xx_ms_dos_backup *xx_ms_dos_backup_create(xx_io_device *device, int64_t base_address)
-{
-    xx_ms_dos_backup *archive = (xx_ms_dos_backup *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_ms_dos_backup_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ms_dos_backup, archive, xx_ms_dos_backup_init, device, base_address)
 
 void xx_ms_dos_backup_destroy(xx_ms_dos_backup *archive)
 {
@@ -256,11 +234,7 @@ void xx_ms_dos_backup_destroy(xx_ms_dos_backup *archive)
 }
 
 void xx_ms_dos_backup_free(xx_ms_dos_backup *archive)
-{
-    if (!archive) return;
-    xx_ms_dos_backup_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_ms_dos_backup_destroy)
 
 bool xx_ms_dos_backup_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {

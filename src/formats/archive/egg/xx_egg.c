@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/dterracino/UnEgg/blob/master/EGG_Specification.pdf
@@ -102,29 +103,15 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     return archive_carrier_parse(f, s, pd) && true;
 }
 void xx_egg_init(xx_egg *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_EGG, "egg");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_EGG, "egg")
 xx_egg *xx_egg_create(xx_io_device *d, int64_t b)
-{
-    xx_egg *r = (xx_egg *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_egg_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_egg, r, xx_egg_init, d, b)
 void xx_egg_destroy(xx_egg *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);
 }
 void xx_egg_free(xx_egg *r)
-{
-    if (r) {
-        xx_egg_destroy(r);
-        xx_mem_free(r);
-    }
-}
+XX_ARCHIVE_FREE_BODY(r, xx_egg_destroy)
 bool xx_egg_check_is_valid(Abstractformat *f, xx_pd_struct *pd)
 {
     return pm_valid(f, pd);

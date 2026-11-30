@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native reader for Hampa Hug's PCE PRI version-0 chunk grammar.
@@ -125,11 +126,7 @@ void xx_pce_pri_init(xx_pce_pri *reader, xx_io_device *device, int64_t base_addr
 }
 
 xx_pce_pri *xx_pce_pri_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pce_pri *reader = (xx_pce_pri *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_pce_pri_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pce_pri, reader, xx_pce_pri_init, device, base_address)
 
 void xx_pce_pri_destroy(xx_pce_pri *reader)
 {

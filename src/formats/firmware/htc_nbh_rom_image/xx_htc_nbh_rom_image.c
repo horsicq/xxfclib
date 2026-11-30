@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -84,17 +87,7 @@ static void xx_nbh_vtable_destroy(Abstractformat *self);
 
 static bool xx_nbh_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static void xx_nbh_private_cleanup(xx_nbh_private *parsed)
@@ -399,35 +392,11 @@ static bool xx_nbh_write_section(xx_io_device *source, const xx_nbh_private *par
 /* ------------------------------------------------------------------------ */
 
 void xx_htc_nbh_rom_image_init(xx_htc_nbh_rom_image *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_HTC_NBH_ROM_IMAGE_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-htc-nbh");
-    xx_format_set_extension(&archive->format, "nbh");
-    archive->format.check_is_valid = xx_htc_nbh_rom_image_check_is_valid;
-    archive->format.handle_base_info = xx_htc_nbh_rom_image_handle_base_info;
-    archive->format.get_format_size = xx_htc_nbh_rom_image_get_format_size;
-    archive->format.get_number_of_archive_records = xx_htc_nbh_rom_image_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_htc_nbh_rom_image_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_htc_nbh_rom_image_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_htc_nbh_rom_image_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_htc_nbh_rom_image_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_htc_nbh_rom_image_free_archive_records_reading;
-    archive->format.destroy = xx_nbh_vtable_destroy;
-    archive->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_HTC_NBH_ROM_IMAGE_FILE_TYPE,
+    "application/x-htc-nbh", "nbh", xx_htc_nbh_rom_image, archive->format.destroy = xx_nbh_vtable_destroy; archive->archive_end = -1;)
 
 xx_htc_nbh_rom_image *xx_htc_nbh_rom_image_create(xx_io_device *device, int64_t base_address)
-{
-    xx_htc_nbh_rom_image *archive = (xx_htc_nbh_rom_image *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_htc_nbh_rom_image_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_htc_nbh_rom_image, archive, xx_htc_nbh_rom_image_init, device, base_address)
 
 void xx_htc_nbh_rom_image_destroy(xx_htc_nbh_rom_image *archive)
 {
@@ -505,10 +474,7 @@ bool xx_htc_nbh_rom_image_handle_base_info(Abstractformat *self, xx_pd_struct *p
 
 int64_t xx_htc_nbh_rom_image_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_htc_nbh_rom_image_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

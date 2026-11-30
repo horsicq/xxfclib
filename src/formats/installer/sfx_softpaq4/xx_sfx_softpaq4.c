@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -229,11 +230,7 @@ void xx_sfx_softpaq4_init(xx_sfx_softpaq4 *archive, xx_io_device *device, int64_
 }
 
 xx_sfx_softpaq4 *xx_sfx_softpaq4_create(xx_io_device *device, int64_t base_address)
-{
-    xx_sfx_softpaq4 *archive = (xx_sfx_softpaq4 *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_sfx_softpaq4_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sfx_softpaq4, archive, xx_sfx_softpaq4_init, device, base_address)
 
 void xx_sfx_softpaq4_destroy(xx_sfx_softpaq4 *archive)
 {

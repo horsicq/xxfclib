@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -105,17 +107,7 @@ static void minix_vtable_destroy(Abstractformat *self);
 
 static bool minix_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static uint32_t minix_u16(const minix_geometry *geo, const uint8_t *p)
@@ -686,34 +678,11 @@ static bool minix_copy_file(xx_io_device *device, const minix_geometry *geo, uin
 }
 
 void xx_minix_init(xx_minix *minix, xx_io_device *dev, int64_t base_address)
-{
-    if (!minix) return;
-    xx_mem_zero(minix, sizeof(*minix));
-    xx_format_init(&minix->format, dev, base_address);
-    minix->format.endian = XX_ENDIAN_LITTLE;
-    minix->format.file_type = XX_MINIX_FILE_TYPE;
-    minix->format.format_type = XX_TYPE_ARCHIVE;
-    minix->format.is_archive = true;
-    xx_format_set_mime_type(&minix->format, "application/x-minix-fs");
-    xx_format_set_extension(&minix->format, "img");
-    minix->format.check_is_valid = xx_minix_check_is_valid;
-    minix->format.handle_base_info = xx_minix_handle_base_info;
-    minix->format.get_format_size = xx_minix_get_format_size;
-    minix->format.get_number_of_archive_records = xx_minix_get_number_of_archive_records;
-    minix->format.create_archive_records_reading = xx_minix_create_archive_records_reading;
-    minix->format.get_current_archive_record = xx_minix_get_current_archive_record;
-    minix->format.unpack_current_archive_record = xx_minix_unpack_current_archive_record;
-    minix->format.archive_record_move_to_next = xx_minix_archive_record_move_to_next;
-    minix->format.free_archive_records_reading = xx_minix_free_archive_records_reading;
-    minix->format.destroy = minix_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(minix, dev, base_address, XX_ENDIAN_LITTLE, XX_MINIX_FILE_TYPE,
+    "application/x-minix-fs", "img", xx_minix, minix->format.destroy = minix_vtable_destroy;)
 
 xx_minix *xx_minix_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_minix *minix = (xx_minix *)xx_mem_alloc(sizeof(*minix));
-    if (minix) xx_minix_init(minix, dev, base_address);
-    return minix;
-}
+XX_ARCHIVE_CREATE_BODY(xx_minix, minix, xx_minix_init, dev, base_address)
 
 void xx_minix_destroy(xx_minix *minix)
 {

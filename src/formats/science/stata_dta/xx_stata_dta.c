@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -110,18 +111,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_stata_dta_init(xx_stata_dta *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_STATA_DTA, "stata_dta");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_STATA_DTA, "stata_dta")
 xx_stata_dta *xx_stata_dta_create(xx_io_device *d, int64_t b)
-{
-    xx_stata_dta *r = (xx_stata_dta *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_stata_dta_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_stata_dta, r, xx_stata_dta_init, d, b)
 void xx_stata_dta_destroy(xx_stata_dta *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

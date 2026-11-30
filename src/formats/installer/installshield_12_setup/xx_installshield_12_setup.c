@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -114,14 +116,7 @@ typedef struct is12_header_s {
 
 static bool is12_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 static bool is12_range_within(int64_t total, int64_t offset, int64_t size)
@@ -805,11 +800,7 @@ void xx_installshield_12_setup_init(xx_installshield_12_setup *archive, xx_io_de
 }
 
 xx_installshield_12_setup *xx_installshield_12_setup_create(xx_io_device *device, int64_t base_address)
-{
-    xx_installshield_12_setup *archive = (xx_installshield_12_setup *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_installshield_12_setup_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_installshield_12_setup, archive, xx_installshield_12_setup_init, device, base_address)
 
 void xx_installshield_12_setup_destroy(xx_installshield_12_setup *archive)
 {

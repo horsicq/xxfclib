@@ -16,16 +16,10 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_NINTENDO_J3D_BTK};
 
 static Abstractformat *xx_nintendo_j3d_btk_search_open(xx_io_device *window)
-{
-    xx_nintendo_j3d_btk *reader = xx_nintendo_j3d_btk_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_nintendo_j3d_btk, reader, xx_nintendo_j3d_btk_create, window)
 
 static void xx_nintendo_j3d_btk_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_nintendo_j3d_btk_free((xx_nintendo_j3d_btk *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_nintendo_j3d_btk, xx_nintendo_j3d_btk_free, format)
 
 static const uint8_t anchor_bytes[] = {0x4a, 0x33, 0x44, 0x31, 0x62, 0x74, 0x6b, 0x31};
 static const xx_format_search_anchor anchors[] = {{anchor_bytes, sizeof(anchor_bytes), 0}};
@@ -34,10 +28,7 @@ static const xx_format_search_desc k_desc = {
     k_types, sizeof(k_types) / sizeof(k_types[0]), anchors, 1U, xx_nintendo_j3d_btk_search_open, xx_nintendo_j3d_btk_search_close, false};
 
 static xx_format_search_state *xx_nintendo_j3d_btk_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_nintendo_j3d_btk_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_nintendo_j3d_btk_create_format_search);
 

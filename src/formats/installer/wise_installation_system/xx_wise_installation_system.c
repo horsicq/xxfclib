@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -1844,11 +1845,7 @@ void xx_wise_installation_system_init(xx_wise_installation_system *archive, xx_i
 }
 
 xx_wise_installation_system *xx_wise_installation_system_create(xx_io_device *device, int64_t base_address)
-{
-    xx_wise_installation_system *archive = (xx_wise_installation_system *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_wise_installation_system_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_wise_installation_system, archive, xx_wise_installation_system_init, device, base_address)
 
 void xx_wise_installation_system_destroy(xx_wise_installation_system *archive)
 {

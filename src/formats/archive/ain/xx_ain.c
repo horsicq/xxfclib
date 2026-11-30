@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -219,44 +220,16 @@ fail:
     return false;
 }
 void xx_ain_init(xx_ain *a, xx_io_device *d, int64_t b)
-{
-    if (!a) return;
-    xx_mem_zero(a, sizeof(*a));
-    xx_format_init(&a->format, d, b);
-    a->format.endian = XX_ENDIAN_LITTLE;
-    a->format.file_type = XX_FILE_TYPE_AIN;
-    a->format.format_type = XX_TYPE_ARCHIVE;
-    a->format.is_archive = true;
-    xx_format_set_mime_type(&a->format, "application/x-ain");
-    xx_format_set_extension(&a->format, "ain");
-    a->format.check_is_valid = xx_ain_check_is_valid;
-    a->format.handle_base_info = xx_ain_handle_base_info;
-    a->format.get_format_size = xx_ain_get_format_size;
-    a->format.get_number_of_archive_records = xx_ain_get_number_of_archive_records;
-    a->format.create_archive_records_reading = xx_ain_create_archive_records_reading;
-    a->format.get_current_archive_record = xx_ain_get_current_archive_record;
-    a->format.unpack_current_archive_record = xx_ain_unpack_current_archive_record;
-    a->format.archive_record_move_to_next = xx_ain_archive_record_move_to_next;
-    a->format.free_archive_records_reading = xx_ain_free_archive_records_reading;
-    a->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(a, d, b, XX_ENDIAN_LITTLE, XX_FILE_TYPE_AIN,
+    "application/x-ain", "ain", xx_ain, a->archive_end = -1;)
 xx_ain *xx_ain_create(xx_io_device *d, int64_t b)
-{
-    xx_ain *a = (xx_ain *)xx_mem_alloc(sizeof(*a));
-    if (a) xx_ain_init(a, d, b);
-    return a;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ain, a, xx_ain_init, d, b)
 void xx_ain_destroy(xx_ain *a)
 {
     if (a) xx_format_cleanup_extra_parameters(&a->format);
 }
 void xx_ain_free(xx_ain *a)
-{
-    if (a) {
-        xx_ain_destroy(a);
-        xx_mem_free(a);
-    }
-}
+XX_ARCHIVE_FREE_BODY(a, xx_ain_destroy)
 bool xx_ain_check_is_valid(Abstractformat *f, xx_pd_struct *p)
 {
     ain_stream *s;

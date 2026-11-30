@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -53,18 +56,7 @@ static void xx_riff_vtable_destroy(Abstractformat *self);
  * sit past 2 GiB, and long is 32-bit on Win64. */
 static bool xx_riff_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 /* A FOURCC as the RIFF specification defines it: four ASCII characters,
@@ -224,12 +216,7 @@ void xx_riff_init(xx_riff *riff, xx_io_device *dev, int64_t base_address)
 }
 
 xx_riff *xx_riff_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_riff *riff = (xx_riff *)xx_mem_alloc(sizeof(*riff));
-
-    if (riff) xx_riff_init(riff, dev, base_address);
-    return riff;
-}
+XX_ARCHIVE_CREATE_BODY(xx_riff, riff, xx_riff_init, dev, base_address)
 
 void xx_riff_destroy(xx_riff *riff)
 {
@@ -303,10 +290,7 @@ bool xx_riff_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_riff_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 /* ------------------------------------------------------------ accessors -- */

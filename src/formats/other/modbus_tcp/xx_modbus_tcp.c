@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
@@ -54,18 +55,9 @@ done:
 }
 
 void xx_modbus_tcp_init(xx_modbus_tcp *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_MODBUS_TCP, "bin");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_MODBUS_TCP, "bin")
 xx_modbus_tcp *xx_modbus_tcp_create(xx_io_device *d, int64_t b)
-{
-    xx_modbus_tcp *r = (xx_modbus_tcp *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_modbus_tcp_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_modbus_tcp, r, xx_modbus_tcp_init, d, b)
 void xx_modbus_tcp_destroy(xx_modbus_tcp *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

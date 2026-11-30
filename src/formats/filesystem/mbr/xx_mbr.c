@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -92,17 +94,7 @@ static void xx_mbr_vtable_destroy(Abstractformat *self);
  * larger than 2 GiB, so the legacy seek would silently cap the reader. */
 static bool xx_mbr_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -575,35 +567,11 @@ static bool xx_mbr_safe_name(const char *name)
 /* ------------------------------------------------------------------ */
 
 void xx_mbr_init(xx_mbr *mbr, xx_io_device *dev, int64_t base_address)
-{
-    if (!mbr) return;
-    xx_mem_zero(mbr, sizeof(*mbr));
-    xx_format_init(&mbr->format, dev, base_address);
-    mbr->format.endian = XX_ENDIAN_LITTLE;
-    mbr->format.file_type = XX_MBR_FILE_TYPE;
-    mbr->format.format_type = XX_TYPE_ARCHIVE;
-    mbr->format.is_archive = true;
-    xx_format_set_mime_type(&mbr->format, "application/x-mbr");
-    xx_format_set_extension(&mbr->format, "img");
-    mbr->format.check_is_valid = xx_mbr_check_is_valid;
-    mbr->format.handle_base_info = xx_mbr_handle_base_info;
-    mbr->format.get_format_size = xx_mbr_get_format_size;
-    mbr->format.get_number_of_archive_records = xx_mbr_get_number_of_archive_records;
-    mbr->format.create_archive_records_reading = xx_mbr_create_archive_records_reading;
-    mbr->format.get_current_archive_record = xx_mbr_get_current_archive_record;
-    mbr->format.unpack_current_archive_record = xx_mbr_unpack_current_archive_record;
-    mbr->format.archive_record_move_to_next = xx_mbr_archive_record_move_to_next;
-    mbr->format.free_archive_records_reading = xx_mbr_free_archive_records_reading;
-    mbr->format.destroy = xx_mbr_vtable_destroy;
-    mbr->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(mbr, dev, base_address, XX_ENDIAN_LITTLE, XX_MBR_FILE_TYPE,
+    "application/x-mbr", "img", xx_mbr, mbr->format.destroy = xx_mbr_vtable_destroy; mbr->archive_end = -1;)
 
 xx_mbr *xx_mbr_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_mbr *mbr = (xx_mbr *)xx_mem_alloc(sizeof(*mbr));
-    if (mbr) xx_mbr_init(mbr, dev, base_address);
-    return mbr;
-}
+XX_ARCHIVE_CREATE_BODY(xx_mbr, mbr, xx_mbr_init, dev, base_address)
 
 void xx_mbr_destroy(xx_mbr *mbr)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native North Star NSI sector-image reader. Greaseweazle is used only as
@@ -67,11 +68,7 @@ void xx_northstar_nsi_init(xx_northstar_nsi *reader, xx_io_device *device, int64
 }
 
 xx_northstar_nsi *xx_northstar_nsi_create(xx_io_device *device, int64_t base_address)
-{
-    xx_northstar_nsi *reader = (xx_northstar_nsi *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_northstar_nsi_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_northstar_nsi, reader, xx_northstar_nsi_init, device, base_address)
 
 void xx_northstar_nsi_destroy(xx_northstar_nsi *reader)
 {

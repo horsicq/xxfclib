@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * References: Chromium components/crx_file/crx3.proto and crx_verifier.cc
@@ -160,18 +161,9 @@ done:
 }
 
 void xx_crx_init(xx_crx *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_CRX, "crx");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_CRX, "crx")
 xx_crx *xx_crx_create(xx_io_device *d, int64_t b)
-{
-    xx_crx *r = (xx_crx *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_crx_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_crx, r, xx_crx_init, d, b)
 void xx_crx_destroy(xx_crx *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

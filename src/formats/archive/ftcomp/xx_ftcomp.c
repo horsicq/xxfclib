@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -1492,27 +1494,8 @@ fail:
 static void xx_ftcomp_vtable_destroy(Abstractformat *self);
 
 void xx_ftcomp_init(xx_ftcomp *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_FTCOMP_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-ftcomp");
-    xx_format_set_extension(&archive->format, "ftc");
-    archive->format.check_is_valid = xx_ftcomp_check_is_valid;
-    archive->format.handle_base_info = xx_ftcomp_handle_base_info;
-    archive->format.get_format_size = xx_ftcomp_get_format_size;
-    archive->format.get_number_of_archive_records = xx_ftcomp_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_ftcomp_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_ftcomp_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_ftcomp_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_ftcomp_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_ftcomp_free_archive_records_reading;
-    archive->format.destroy = xx_ftcomp_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FTCOMP_FILE_TYPE,
+    "application/x-ftcomp", "ftc", xx_ftcomp, archive->format.destroy = xx_ftcomp_vtable_destroy;)
 
 xx_ftcomp *xx_ftcomp_create(xx_io_device *device, int64_t base_address)
 {
@@ -1524,19 +1507,10 @@ xx_ftcomp *xx_ftcomp_create(xx_io_device *device, int64_t base_address)
 }
 
 void xx_ftcomp_destroy(xx_ftcomp *archive)
-{
-    if (!archive) return;
-    if (archive->format.close) archive->format.close(&archive->format);
-    xx_format_cleanup_extra_parameters(&archive->format);
-    archive->number_of_records = 0U;
-}
+XX_ARCHIVE_DESTROY_BODY(archive)
 
 void xx_ftcomp_free(xx_ftcomp *archive)
-{
-    if (!archive) return;
-    xx_ftcomp_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_ftcomp_destroy)
 
 static void xx_ftcomp_vtable_destroy(Abstractformat *self)
 {
@@ -1547,13 +1521,7 @@ static void xx_ftcomp_vtable_destroy(Abstractformat *self)
 
 bool xx_ftcomp_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_ftcomp_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = xx_ftcomp_parse(self, pd);
-    if (!stream) return false;
-    xx_ftcomp_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(xx_ftcomp_stream, xx_ftcomp_parse, xx_ftcomp_stream_free)
 }
 
 bool xx_ftcomp_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
@@ -1615,28 +1583,7 @@ static bool xx_ftcomp_set_record(xx_archive_record *record, const xx_ftcomp_memb
 
 xx_archive_record_state *xx_ftcomp_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    xx_ftcomp_stream *stream;
-    xx_archive_record_state *state;
-
-    if (!self || !self->device) return NULL;
-    stream = xx_ftcomp_parse(self, pd);
-    if (!stream) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        xx_ftcomp_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = stream;
-    state->free_internal = xx_ftcomp_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_ftcomp_set_record(&state->current_record, &stream->items[0]))) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = stream->count != 0U;
-    state->current_index = 0;
-    return state;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(xx_ftcomp_stream, xx_ftcomp_parse, xx_ftcomp_stream_free, xx_ftcomp_set_record)
 }
 
 const xx_archive_record *xx_ftcomp_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)
@@ -1666,21 +1613,7 @@ bool xx_ftcomp_archive_record_move_to_next(Abstractformat *self, xx_archive_reco
  * anything else makes the member unextractable rather than renamed. */
 static bool xx_ftcomp_safe_output_name(const char *name)
 {
-    const char *segment;
-    const char *at;
-
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
-    segment = name;
-    for (at = name;; ++at) {
-        unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U)) return false;
-        if (c == '/' || c == '\\' || c == 0U) {
-            size_t length = (size_t)(at - segment);
-            if (length == 0U || (length == 1U && segment[0] == '.') || (length == 2U && segment[0] == '.' && segment[1] == '.')) return false;
-            if (c == 0U) return true;
-            segment = at + 1;
-        }
-    }
+    return xx_archive_name_policy_ok(name, XX_NAME_LEGACY_COMPONENTS);
 }
 
 bool xx_ftcomp_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

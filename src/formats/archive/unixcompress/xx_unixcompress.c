@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -401,35 +402,11 @@ static bool xx_unixcompress_populate_record(Abstractformat *self, xx_archive_rec
 }
 
 void xx_unixcompress_init(xx_unixcompress *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_FILE_TYPE_UNIX_COMPRESS;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-compress");
-    xx_format_set_extension(&archive->format, "Z");
-    archive->format.check_is_valid = xx_unixcompress_check_is_valid;
-    archive->format.handle_base_info = xx_unixcompress_handle_base_info;
-    archive->format.get_format_size = xx_unixcompress_get_format_size;
-    archive->format.get_number_of_archive_records = xx_unixcompress_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_unixcompress_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_unixcompress_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_unixcompress_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_unixcompress_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_unixcompress_free_archive_records_reading;
-    archive->format.destroy = xx_unixcompress_vtable_destroy;
-    archive->stream_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TYPE_UNIX_COMPRESS,
+    "application/x-compress", "Z", xx_unixcompress, archive->format.destroy = xx_unixcompress_vtable_destroy; archive->stream_end = -1;)
 
 xx_unixcompress *xx_unixcompress_create(xx_io_device *device, int64_t base_address)
-{
-    xx_unixcompress *archive = (xx_unixcompress *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_unixcompress_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_unixcompress, archive, xx_unixcompress_init, device, base_address)
 
 void xx_unixcompress_destroy(xx_unixcompress *archive)
 {
@@ -447,11 +424,7 @@ static void xx_unixcompress_vtable_destroy(Abstractformat *self)
 }
 
 void xx_unixcompress_free(xx_unixcompress *archive)
-{
-    if (!archive) return;
-    xx_unixcompress_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_unixcompress_destroy)
 
 bool xx_unixcompress_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {

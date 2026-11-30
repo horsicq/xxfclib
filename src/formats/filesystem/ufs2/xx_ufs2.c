@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -116,17 +118,7 @@ static void ufs2_vtable_destroy(Abstractformat *self);
 
 static bool ufs2_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static uint32_t ufs2_u16(bool big, const uint8_t *p)
@@ -708,34 +700,11 @@ static bool ufs2_copy_file(xx_io_device *device, const ufs2_geometry *geo, uint3
 }
 
 void xx_ufs2_init(xx_ufs2 *ufs2, xx_io_device *dev, int64_t base_address)
-{
-    if (!ufs2) return;
-    xx_mem_zero(ufs2, sizeof(*ufs2));
-    xx_format_init(&ufs2->format, dev, base_address);
-    ufs2->format.endian = XX_ENDIAN_LITTLE;
-    ufs2->format.file_type = XX_UFS2_FILE_TYPE;
-    ufs2->format.format_type = XX_TYPE_ARCHIVE;
-    ufs2->format.is_archive = true;
-    xx_format_set_mime_type(&ufs2->format, "application/x-ufs2");
-    xx_format_set_extension(&ufs2->format, "img");
-    ufs2->format.check_is_valid = xx_ufs2_check_is_valid;
-    ufs2->format.handle_base_info = xx_ufs2_handle_base_info;
-    ufs2->format.get_format_size = xx_ufs2_get_format_size;
-    ufs2->format.get_number_of_archive_records = xx_ufs2_get_number_of_archive_records;
-    ufs2->format.create_archive_records_reading = xx_ufs2_create_archive_records_reading;
-    ufs2->format.get_current_archive_record = xx_ufs2_get_current_archive_record;
-    ufs2->format.unpack_current_archive_record = xx_ufs2_unpack_current_archive_record;
-    ufs2->format.archive_record_move_to_next = xx_ufs2_archive_record_move_to_next;
-    ufs2->format.free_archive_records_reading = xx_ufs2_free_archive_records_reading;
-    ufs2->format.destroy = ufs2_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(ufs2, dev, base_address, XX_ENDIAN_LITTLE, XX_UFS2_FILE_TYPE,
+    "application/x-ufs2", "img", xx_ufs2, ufs2->format.destroy = ufs2_vtable_destroy;)
 
 xx_ufs2 *xx_ufs2_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_ufs2 *ufs2 = (xx_ufs2 *)xx_mem_alloc(sizeof(*ufs2));
-    if (ufs2) xx_ufs2_init(ufs2, dev, base_address);
-    return ufs2;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ufs2, ufs2, xx_ufs2_init, dev, base_address)
 
 void xx_ufs2_destroy(xx_ufs2 *ufs2)
 {

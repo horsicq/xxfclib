@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -91,11 +92,7 @@ void xx_machofat_init(xx_machofat *reader, xx_io_device *device, int64_t base)
     xx_format_set_mime_type(&reader->format, "application/x-mach-binary");
 }
 xx_machofat *xx_machofat_create(xx_io_device *device, int64_t base)
-{
-    xx_machofat *reader = (xx_machofat *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_machofat_init(reader, device, base);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_machofat, reader, xx_machofat_init, device, base)
 void xx_machofat_destroy(xx_machofat *reader)
 {
     if (reader) xx_format_cleanup_extra_parameters(&reader->format);

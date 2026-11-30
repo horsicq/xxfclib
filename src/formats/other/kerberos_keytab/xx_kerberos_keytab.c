@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
@@ -75,18 +76,9 @@ done:
 }
 
 void xx_kerberos_keytab_init(xx_kerberos_keytab *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_KERBEROS_KEYTAB, "keytab");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_KERBEROS_KEYTAB, "keytab")
 xx_kerberos_keytab *xx_kerberos_keytab_create(xx_io_device *d, int64_t b)
-{
-    xx_kerberos_keytab *r = (xx_kerberos_keytab *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_kerberos_keytab_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_kerberos_keytab, r, xx_kerberos_keytab_init, d, b)
 void xx_kerberos_keytab_destroy(xx_kerberos_keytab *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

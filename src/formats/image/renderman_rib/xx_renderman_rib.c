@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -216,18 +217,9 @@ static bool palette_cad_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_renderman_rib_init(xx_renderman_rib *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_RENDERMAN_RIB, "rib");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_RENDERMAN_RIB, "rib")
 xx_renderman_rib *xx_renderman_rib_create(xx_io_device *d, int64_t at)
-{
-    xx_renderman_rib *r = (xx_renderman_rib *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_renderman_rib_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_renderman_rib, r, xx_renderman_rib_init, d, at)
 void xx_renderman_rib_destroy(xx_renderman_rib *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

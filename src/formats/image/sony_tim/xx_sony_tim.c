@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://psx-spx.consoledev.net/cdromfileformats/#cdrom-file-video-tim-textures
@@ -74,18 +75,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_sony_tim_init(xx_sony_tim *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_SONY_TIM, "tim");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_SONY_TIM, "tim")
 xx_sony_tim *xx_sony_tim_create(xx_io_device *d, int64_t b)
-{
-    xx_sony_tim *r = (xx_sony_tim *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_sony_tim_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sony_tim, r, xx_sony_tim_init, d, b)
 void xx_sony_tim_destroy(xx_sony_tim *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

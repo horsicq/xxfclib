@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -1392,11 +1394,7 @@ void xx_tar_init(xx_tar *tar, xx_io_device *dev, int64_t base_address)
 }
 
 xx_tar *xx_tar_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_tar *tar = (xx_tar *)xx_mem_alloc(sizeof(*tar));
-    if (tar) xx_tar_init(tar, dev, base_address);
-    return tar;
-}
+XX_ARCHIVE_CREATE_BODY(xx_tar, tar, xx_tar_init, dev, base_address)
 
 void xx_tar_destroy(xx_tar *tar)
 {
@@ -1415,11 +1413,7 @@ static void xx_tar_vtable_destroy(Abstractformat *self)
 }
 
 void xx_tar_free(xx_tar *tar)
-{
-    if (!tar) return;
-    xx_tar_destroy(tar);
-    xx_mem_free(tar);
-}
+XX_ARCHIVE_FREE_BODY(tar, xx_tar_destroy)
 
 bool xx_tar_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
@@ -1509,10 +1503,7 @@ bool xx_tar_last_cut(const Abstractformat *self)
 
 int64_t xx_tar_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_tar_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

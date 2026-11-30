@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://raw.githubusercontent.com/libxmp/libxmp/master/src/loaders/669_load.c
@@ -78,18 +79,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_tracker_669_init(xx_tracker_669 *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_TRACKER_669, "669");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_TRACKER_669, "669")
 xx_tracker_669 *xx_tracker_669_create(xx_io_device *d, int64_t b)
-{
-    xx_tracker_669 *r = (xx_tracker_669 *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_tracker_669_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_tracker_669, r, xx_tracker_669_init, d, b)
 void xx_tracker_669_destroy(xx_tracker_669 *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

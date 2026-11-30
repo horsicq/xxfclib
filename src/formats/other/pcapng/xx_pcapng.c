@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -334,11 +336,7 @@ void xx_pcapng_init(xx_pcapng *pcapng, xx_io_device *dev, int64_t base_address)
 }
 
 xx_pcapng *xx_pcapng_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_pcapng *pcapng = (xx_pcapng *)xx_mem_alloc(sizeof(*pcapng));
-    if (pcapng) xx_pcapng_init(pcapng, dev, base_address);
-    return pcapng;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pcapng, pcapng, xx_pcapng_init, dev, base_address)
 
 void xx_pcapng_destroy(xx_pcapng *pcapng)
 {
@@ -411,10 +409,7 @@ bool xx_pcapng_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_pcapng_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 bool xx_pcapng_is_big_endian(const xx_pcapng *pcapng)

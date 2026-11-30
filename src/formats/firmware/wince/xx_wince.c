@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -280,35 +281,11 @@ static void xx_wince_archive_stream_free(void *pointer)
 }
 
 void xx_wince_init(xx_wince *wince, xx_io_device *dev, int64_t base_address)
-{
-    if (!wince) return;
-    xx_mem_zero(wince, sizeof(*wince));
-    xx_format_init(&wince->format, dev, base_address);
-    wince->format.endian = XX_ENDIAN_LITTLE;
-    wince->format.file_type = XX_WINCE_FILE_TYPE;
-    wince->format.format_type = XX_TYPE_ARCHIVE;
-    wince->format.is_archive = true;
-    xx_format_set_mime_type(&wince->format, "application/x-wince-bin");
-    xx_format_set_extension(&wince->format, "bin");
-    wince->format.check_is_valid = xx_wince_check_is_valid;
-    wince->format.handle_base_info = xx_wince_handle_base_info;
-    wince->format.get_format_size = xx_wince_get_format_size;
-    wince->format.get_number_of_archive_records = xx_wince_get_number_of_archive_records;
-    wince->format.create_archive_records_reading = xx_wince_create_archive_records_reading;
-    wince->format.get_current_archive_record = xx_wince_get_current_archive_record;
-    wince->format.unpack_current_archive_record = xx_wince_unpack_current_archive_record;
-    wince->format.archive_record_move_to_next = xx_wince_archive_record_move_to_next;
-    wince->format.free_archive_records_reading = xx_wince_free_archive_records_reading;
-    wince->format.destroy = xx_wince_vtable_destroy;
-    wince->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(wince, dev, base_address, XX_ENDIAN_LITTLE, XX_WINCE_FILE_TYPE,
+    "application/x-wince-bin", "bin", xx_wince, wince->format.destroy = xx_wince_vtable_destroy; wince->archive_end = -1;)
 
 xx_wince *xx_wince_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_wince *wince = (xx_wince *)xx_mem_alloc(sizeof(*wince));
-    if (wince) xx_wince_init(wince, dev, base_address);
-    return wince;
-}
+XX_ARCHIVE_CREATE_BODY(xx_wince, wince, xx_wince_init, dev, base_address)
 
 void xx_wince_destroy(xx_wince *wince)
 {

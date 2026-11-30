@@ -1,3 +1,5 @@
+#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -157,17 +159,9 @@ typedef enum pit_step_e {
 
 static bool pit_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
     const size_t io_capacity = xx_get_file_buffer_size();
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        size_t request = size - done;
-        if (request > io_capacity) request = io_capacity;
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, request);
-        if (amount <= 0 || (size_t)amount > request) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    if (!device || (!buffer && size != 0U)) return false;
+    return xx_format_read_exact_abs(device, offset, buffer, size, io_capacity);
 }
 
 /* ---------------------------------------------------------------------- */
@@ -850,34 +844,11 @@ static bool pit_set_record(xx_archive_record *record, const pit_stream *stream, 
 /* Public API                                                              */
 
 void xx_packit_mac_init(xx_packit_mac *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_BIG;
-    archive->format.file_type = XX_PACKIT_MAC_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-packit");
-    xx_format_set_extension(&archive->format, "pit");
-    archive->format.check_is_valid = xx_packit_mac_check_is_valid;
-    archive->format.handle_base_info = xx_packit_mac_handle_base_info;
-    archive->format.get_format_size = xx_packit_mac_get_format_size;
-    archive->format.get_number_of_archive_records = xx_packit_mac_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_packit_mac_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_packit_mac_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_packit_mac_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_packit_mac_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_packit_mac_free_archive_records_reading;
-    archive->archive_size = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_BIG, XX_PACKIT_MAC_FILE_TYPE,
+    "application/x-packit", "pit", xx_packit_mac, archive->archive_size = -1;)
 
 xx_packit_mac *xx_packit_mac_create(xx_io_device *device, int64_t base_address)
-{
-    xx_packit_mac *archive = (xx_packit_mac *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_packit_mac_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_packit_mac, archive, xx_packit_mac_init, device, base_address)
 
 void xx_packit_mac_destroy(xx_packit_mac *archive)
 {
@@ -885,11 +856,7 @@ void xx_packit_mac_destroy(xx_packit_mac *archive)
 }
 
 void xx_packit_mac_free(xx_packit_mac *archive)
-{
-    if (!archive) return;
-    xx_packit_mac_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_packit_mac_destroy)
 
 bool xx_packit_mac_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {

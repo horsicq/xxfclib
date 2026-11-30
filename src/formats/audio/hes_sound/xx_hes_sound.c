@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -49,18 +50,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_hes_sound_init(xx_hes_sound *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_HES_SOUND, "hes");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_HES_SOUND, "hes")
 xx_hes_sound *xx_hes_sound_create(xx_io_device *d, int64_t b)
-{
-    xx_hes_sound *r = (xx_hes_sound *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_hes_sound_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_hes_sound, r, xx_hes_sound_init, d, b)
 void xx_hes_sound_destroy(xx_hes_sound *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

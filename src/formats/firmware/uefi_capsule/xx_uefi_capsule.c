@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -112,19 +114,7 @@ static void xx_uefi_capsule_vtable_destroy(Abstractformat *self);
 
 static bool xx_uefi_capsule_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    /* The 64-bit seek is the only correct one: xx_io_seek() takes a long,
-     * and a long is 32 bits on Win64 while a capsule can be larger. */
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -542,35 +532,11 @@ static bool xx_uefi_capsule_safe_name(const char *name)
 /* --------------------------------------------------------- the public API */
 
 void xx_uefi_capsule_init(xx_uefi_capsule *capsule, xx_io_device *dev, int64_t base_address)
-{
-    if (!capsule) return;
-    xx_mem_zero(capsule, sizeof(*capsule));
-    xx_format_init(&capsule->format, dev, base_address);
-    capsule->format.endian = XX_ENDIAN_LITTLE;
-    capsule->format.file_type = XX_UEFI_CAPSULE_FILE_TYPE;
-    capsule->format.format_type = XX_TYPE_ARCHIVE;
-    capsule->format.is_archive = true;
-    xx_format_set_mime_type(&capsule->format, "application/x-uefi-capsule");
-    xx_format_set_extension(&capsule->format, "cap");
-    capsule->format.check_is_valid = xx_uefi_capsule_check_is_valid;
-    capsule->format.handle_base_info = xx_uefi_capsule_handle_base_info;
-    capsule->format.get_format_size = xx_uefi_capsule_get_format_size;
-    capsule->format.get_number_of_archive_records = xx_uefi_capsule_get_number_of_archive_records;
-    capsule->format.create_archive_records_reading = xx_uefi_capsule_create_archive_records_reading;
-    capsule->format.get_current_archive_record = xx_uefi_capsule_get_current_archive_record;
-    capsule->format.unpack_current_archive_record = xx_uefi_capsule_unpack_current_archive_record;
-    capsule->format.archive_record_move_to_next = xx_uefi_capsule_archive_record_move_to_next;
-    capsule->format.free_archive_records_reading = xx_uefi_capsule_free_archive_records_reading;
-    capsule->format.destroy = xx_uefi_capsule_vtable_destroy;
-    capsule->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(capsule, dev, base_address, XX_ENDIAN_LITTLE, XX_UEFI_CAPSULE_FILE_TYPE,
+    "application/x-uefi-capsule", "cap", xx_uefi_capsule, capsule->format.destroy = xx_uefi_capsule_vtable_destroy; capsule->archive_end = -1;)
 
 xx_uefi_capsule *xx_uefi_capsule_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_uefi_capsule *capsule = (xx_uefi_capsule *)xx_mem_alloc(sizeof(*capsule));
-    if (capsule) xx_uefi_capsule_init(capsule, dev, base_address);
-    return capsule;
-}
+XX_ARCHIVE_CREATE_BODY(xx_uefi_capsule, capsule, xx_uefi_capsule_init, dev, base_address)
 
 void xx_uefi_capsule_destroy(xx_uefi_capsule *capsule)
 {

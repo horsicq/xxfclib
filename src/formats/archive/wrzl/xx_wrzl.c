@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -45,14 +47,7 @@ typedef struct wrzl_stream_s {
 
 static bool wrzl_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 /* A block begins with 0x40 (coded) or 0x80 (verbatim). In coded blocks each
@@ -269,11 +264,7 @@ void xx_wrzl_init(xx_wrzl *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_wrzl *xx_wrzl_create(xx_io_device *device, int64_t base_address)
-{
-    xx_wrzl *archive = (xx_wrzl *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_wrzl_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_wrzl, archive, xx_wrzl_init, device, base_address)
 
 void xx_wrzl_destroy(xx_wrzl *archive)
 {
@@ -281,11 +272,7 @@ void xx_wrzl_destroy(xx_wrzl *archive)
 }
 
 void xx_wrzl_free(xx_wrzl *archive)
-{
-    if (!archive) return;
-    xx_wrzl_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_wrzl_destroy)
 
 /* -------------------------------------------------------------- format -- */
 

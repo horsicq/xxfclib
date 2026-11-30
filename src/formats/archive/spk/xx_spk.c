@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -70,14 +72,7 @@ typedef struct spk_stream_s {
 
 static bool spk_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 static bool spk_known_method(uint8_t method)
@@ -372,11 +367,7 @@ void xx_spk_init(xx_spk *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_spk *xx_spk_create(xx_io_device *device, int64_t base_address)
-{
-    xx_spk *archive = (xx_spk *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_spk_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_spk, archive, xx_spk_init, device, base_address)
 
 void xx_spk_destroy(xx_spk *archive)
 {
@@ -384,11 +375,7 @@ void xx_spk_destroy(xx_spk *archive)
 }
 
 void xx_spk_free(xx_spk *archive)
-{
-    if (!archive) return;
-    xx_spk_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_spk_destroy)
 
 /* -------------------------------------------------------------- format -- */
 

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * A native executable carrying a Metakit mk4vfs filesystem. Share the
@@ -45,11 +46,7 @@ void xx_sfx_starkit_init(xx_sfx_starkit *r, xx_io_device *d, int64_t b)
     r->format.destroy = sfx_starkit_destroy;
 }
 xx_sfx_starkit *xx_sfx_starkit_create(xx_io_device *d, int64_t b)
-{
-    xx_sfx_starkit *r = (xx_sfx_starkit *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_sfx_starkit_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sfx_starkit, r, xx_sfx_starkit_init, d, b)
 void xx_sfx_starkit_destroy(xx_sfx_starkit *r)
 {
     if (r) {
@@ -58,12 +55,7 @@ void xx_sfx_starkit_destroy(xx_sfx_starkit *r)
     }
 }
 void xx_sfx_starkit_free(xx_sfx_starkit *r)
-{
-    if (r) {
-        xx_sfx_starkit_destroy(r);
-        xx_mem_free(r);
-    }
-}
+XX_ARCHIVE_FREE_BODY(r, xx_sfx_starkit_destroy)
 bool xx_sfx_starkit_check_is_valid(Abstractformat *f, xx_pd_struct *pd)
 {
     return sfx_starkit_carrier(f) && xx_starkit_check_is_valid(f, pd);

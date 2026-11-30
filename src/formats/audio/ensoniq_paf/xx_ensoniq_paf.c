@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/libsndfile/libsndfile/blob/master/src/paf.c
@@ -37,18 +38,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_ensoniq_paf_init(xx_ensoniq_paf *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_ENSONIQ_PAF, "paf");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_ENSONIQ_PAF, "paf")
 xx_ensoniq_paf *xx_ensoniq_paf_create(xx_io_device *d, int64_t b)
-{
-    xx_ensoniq_paf *r = (xx_ensoniq_paf *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_ensoniq_paf_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ensoniq_paf, r, xx_ensoniq_paf_init, d, b)
 void xx_ensoniq_paf_destroy(xx_ensoniq_paf *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

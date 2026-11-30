@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -47,17 +49,7 @@ static void xx_binhdr_vtable_destroy(Abstractformat *self);
  * a 32-bit `long` would silently clamp to on Win64. */
 static bool xx_binhdr_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_binhdr_range_within(int64_t total_size, int64_t offset, int64_t size)
@@ -153,35 +145,11 @@ static void xx_binhdr_archive_stream_free(void *pointer)
 }
 
 void xx_binhdr_init(xx_binhdr *binhdr, xx_io_device *dev, int64_t base_address)
-{
-    if (!binhdr) return;
-    xx_mem_zero(binhdr, sizeof(*binhdr));
-    xx_format_init(&binhdr->format, dev, base_address);
-    binhdr->format.endian = XX_ENDIAN_LITTLE;
-    binhdr->format.file_type = XX_BINHDR_FILE_TYPE;
-    binhdr->format.format_type = XX_TYPE_ARCHIVE;
-    binhdr->format.is_archive = true;
-    xx_format_set_mime_type(&binhdr->format, "application/x-binhdr-firmware");
-    xx_format_set_extension(&binhdr->format, "bin");
-    binhdr->format.check_is_valid = xx_binhdr_check_is_valid;
-    binhdr->format.handle_base_info = xx_binhdr_handle_base_info;
-    binhdr->format.get_format_size = xx_binhdr_get_format_size;
-    binhdr->format.get_number_of_archive_records = xx_binhdr_get_number_of_archive_records;
-    binhdr->format.create_archive_records_reading = xx_binhdr_create_archive_records_reading;
-    binhdr->format.get_current_archive_record = xx_binhdr_get_current_archive_record;
-    binhdr->format.unpack_current_archive_record = xx_binhdr_unpack_current_archive_record;
-    binhdr->format.archive_record_move_to_next = xx_binhdr_archive_record_move_to_next;
-    binhdr->format.free_archive_records_reading = xx_binhdr_free_archive_records_reading;
-    binhdr->format.destroy = xx_binhdr_vtable_destroy;
-    binhdr->payload_offset = -1;
-}
+XX_ARCHIVE_INIT_BODY(binhdr, dev, base_address, XX_ENDIAN_LITTLE, XX_BINHDR_FILE_TYPE,
+    "application/x-binhdr-firmware", "bin", xx_binhdr, binhdr->format.destroy = xx_binhdr_vtable_destroy; binhdr->payload_offset = -1;)
 
 xx_binhdr *xx_binhdr_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_binhdr *binhdr = (xx_binhdr *)xx_mem_alloc(sizeof(*binhdr));
-    if (binhdr) xx_binhdr_init(binhdr, dev, base_address);
-    return binhdr;
-}
+XX_ARCHIVE_CREATE_BODY(xx_binhdr, binhdr, xx_binhdr_init, dev, base_address)
 
 void xx_binhdr_destroy(xx_binhdr *binhdr)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -29,19 +30,10 @@ done:
 }
 
 void xx_rprj_init(xx_rprj *reader, xx_io_device *device, int64_t base_address)
-{
-    if (reader) {
-        xx_mem_zero(reader, sizeof(*reader));
-        pm_init(&reader->format, device, base_address, XX_FILE_TYPE_RPRJ, "rprj");
-    }
-}
+XX_PAYLOAD_INIT_BODY(reader, device, base_address, XX_FILE_TYPE_RPRJ, "rprj")
 
 xx_rprj *xx_rprj_create(xx_io_device *device, int64_t base_address)
-{
-    xx_rprj *reader = (xx_rprj *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_rprj_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_rprj, reader, xx_rprj_init, device, base_address)
 
 void xx_rprj_destroy(xx_rprj *reader)
 {

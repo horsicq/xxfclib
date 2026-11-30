@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -1352,36 +1354,11 @@ static void xx_jffs2_old_archive_stream_free(void *pointer)
 /* ---------------------------------------------------------- lifetime --- */
 
 void xx_jffs2_old_init(xx_jffs2_old *jffs2_old, xx_io_device *dev, int64_t base_address)
-{
-    if (!jffs2_old) return;
-    xx_mem_zero(jffs2_old, sizeof(*jffs2_old));
-    xx_format_init(&jffs2_old->format, dev, base_address);
-    /* Overwritten by handle_base_info() once the image has been read. */
-    jffs2_old->format.endian = XX_ENDIAN_LITTLE;
-    jffs2_old->format.file_type = XX_JFFS2_OLD_FILE_TYPE;
-    jffs2_old->format.format_type = XX_TYPE_ARCHIVE;
-    jffs2_old->format.is_archive = true;
-    xx_format_set_mime_type(&jffs2_old->format, "application/x-jffs2");
-    xx_format_set_extension(&jffs2_old->format, "jffs2");
-    jffs2_old->format.check_is_valid = xx_jffs2_old_check_is_valid;
-    jffs2_old->format.handle_base_info = xx_jffs2_old_handle_base_info;
-    jffs2_old->format.get_format_size = xx_jffs2_old_get_format_size;
-    jffs2_old->format.get_number_of_archive_records = xx_jffs2_old_get_number_of_archive_records;
-    jffs2_old->format.create_archive_records_reading = xx_jffs2_old_create_archive_records_reading;
-    jffs2_old->format.get_current_archive_record = xx_jffs2_old_get_current_archive_record;
-    jffs2_old->format.unpack_current_archive_record = xx_jffs2_old_unpack_current_archive_record;
-    jffs2_old->format.archive_record_move_to_next = xx_jffs2_old_archive_record_move_to_next;
-    jffs2_old->format.free_archive_records_reading = xx_jffs2_old_free_archive_records_reading;
-    jffs2_old->format.destroy = xx_jffs2_old_vtable_destroy;
-    jffs2_old->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(jffs2_old, dev, base_address, XX_ENDIAN_LITTLE, XX_JFFS2_OLD_FILE_TYPE,
+    "application/x-jffs2", "jffs2", xx_jffs2_old, jffs2_old->format.destroy = xx_jffs2_old_vtable_destroy; jffs2_old->archive_end = -1;)
 
 xx_jffs2_old *xx_jffs2_old_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_jffs2_old *jffs2_old = (xx_jffs2_old *)xx_mem_alloc(sizeof(*jffs2_old));
-    if (jffs2_old) xx_jffs2_old_init(jffs2_old, dev, base_address);
-    return jffs2_old;
-}
+XX_ARCHIVE_CREATE_BODY(xx_jffs2_old, jffs2_old, xx_jffs2_old_init, dev, base_address)
 
 void xx_jffs2_old_destroy(xx_jffs2_old *jffs2_old)
 {
@@ -1463,10 +1440,7 @@ bool xx_jffs2_old_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_jffs2_old_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_jffs2_old_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

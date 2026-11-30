@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -61,14 +63,7 @@ static char emt_from_ebcdic(uint8_t value)
  * offset inside a larger dump, and long is 32-bit on Win64. */
 static bool emt_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 /* --------------------------------------------------------------- parse -- */
@@ -243,11 +238,7 @@ void xx_emt_init(xx_emt *image, xx_io_device *device, int64_t base_address)
 }
 
 xx_emt *xx_emt_create(xx_io_device *device, int64_t base_address)
-{
-    xx_emt *image = (xx_emt *)xx_mem_alloc(sizeof(*image));
-    if (image) xx_emt_init(image, device, base_address);
-    return image;
-}
+XX_ARCHIVE_CREATE_BODY(xx_emt, image, xx_emt_init, device, base_address)
 
 void xx_emt_destroy(xx_emt *image)
 {

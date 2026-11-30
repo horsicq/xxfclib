@@ -10,20 +10,12 @@ static const xx_file_type_t types[] = {XX_FILE_TYPE_ABYLIGHT_STRM};
 static const uint8_t a0[] = {'S', 'T', 'R', 'M', 0xe8, 0x03, 0x00, 0x00};
 static const xx_format_search_anchor anchors[] = {{a0, sizeof(a0), 0}};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_abylight_strm *r = xx_abylight_strm_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_abylight_strm, r, xx_abylight_strm_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_abylight_strm_free((xx_abylight_strm *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_abylight_strm, xx_abylight_strm_free, f)
 static const xx_format_search_desc desc = {types, 1U, anchors, 1U, open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *self, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, self, d, o, pd)
 xx_format_extractor xx_abylight_strm_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

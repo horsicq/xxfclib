@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -271,11 +272,7 @@ void xx_xiaomi_hdr1_init(xx_xiaomi_hdr1 *hdr, xx_io_device *dev, int64_t base_ad
 }
 
 xx_xiaomi_hdr1 *xx_xiaomi_hdr1_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_xiaomi_hdr1 *hdr = (xx_xiaomi_hdr1 *)xx_mem_alloc(sizeof(*hdr));
-    if (hdr) xx_xiaomi_hdr1_init(hdr, dev, base_address);
-    return hdr;
-}
+XX_ARCHIVE_CREATE_BODY(xx_xiaomi_hdr1, hdr, xx_xiaomi_hdr1_init, dev, base_address)
 
 void xx_xiaomi_hdr1_destroy(xx_xiaomi_hdr1 *hdr)
 {

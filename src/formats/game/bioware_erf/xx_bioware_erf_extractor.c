@@ -12,20 +12,12 @@ static const uint8_t a2[] = {0x48, 0x41, 0x4b, 0x20};
 static const uint8_t a3[] = {0x53, 0x41, 0x56, 0x20};
 static const xx_format_search_anchor anchors[] = {{a0, sizeof(a0), 0}, {a1, sizeof(a1), 0}, {a2, sizeof(a2), 0}, {a3, sizeof(a3), 0}};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_bioware_erf *r = xx_bioware_erf_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_bioware_erf, r, xx_bioware_erf_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_bioware_erf_free((xx_bioware_erf *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_bioware_erf, xx_bioware_erf_free, f)
 static const xx_format_search_desc desc = {types, 1U, anchors, sizeof(anchors) / sizeof(anchors[0]), open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *self, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, self, d, o, pd)
 xx_format_extractor xx_bioware_erf_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

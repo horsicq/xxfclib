@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -333,33 +334,11 @@ static void base16_stream_free(void *opaque)
 }
 
 void xx_base16_init(xx_base16 *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_BASE16_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "text/plain");
-    xx_format_set_extension(&archive->format, "hex");
-    archive->format.check_is_valid = xx_base16_check_is_valid;
-    archive->format.handle_base_info = xx_base16_handle_base_info;
-    archive->format.get_format_size = xx_base16_get_format_size;
-    archive->format.get_number_of_archive_records = xx_base16_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_base16_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_base16_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_base16_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_base16_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_base16_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_BASE16_FILE_TYPE,
+    "text/plain", "hex", xx_base16, )
 
 xx_base16 *xx_base16_create(xx_io_device *device, int64_t base_address)
-{
-    xx_base16 *archive = (xx_base16 *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_base16_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_base16, archive, xx_base16_init, device, base_address)
 
 void xx_base16_destroy(xx_base16 *archive)
 {

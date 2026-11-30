@@ -1,3 +1,4 @@
+#include "../../xx_archive_staging.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native implementation from the published Apple DOS disk layout.
@@ -501,34 +502,7 @@ bool xx_apple_dos32_extract_record_to_device(Abstractformat *self, xx_archive_re
 }
 static xx_io_device *dos32_stage(const char *destination, char **stage_path)
 {
-    unsigned attempt;
-    size_t i, parent = 0U;
-    char *directory = xx_str_dup(destination);
-    *stage_path = NULL;
-    if (!directory) return NULL;
-    for (i = 0U; directory[i]; ++i)
-        if (directory[i] == '/' || directory[i] == '\\') parent = i + 1U;
-    directory[parent] = 0;
-    for (attempt = 0U; attempt < 128U; ++attempt) {
-        char suffix[48], *candidate;
-        xx_io_device *output;
-        xx_rt_snprintf(suffix, sizeof(suffix), ".xx_dos32.tmp.%u", attempt);
-        candidate = xx_str_concat(directory, suffix);
-        if (!candidate) break;
-        if (dos32_equal(candidate, destination)) {
-            xx_str_free(candidate);
-            continue;
-        }
-        output = xx_io_file_open(candidate, "wbx");
-        if (output) {
-            *stage_path = candidate;
-            xx_str_free(directory);
-            return output;
-        }
-        xx_str_free(candidate);
-    }
-    xx_str_free(directory);
-    return NULL;
+    return xx_archive_stage_file(destination, stage_path, ".xx_dos32.tmp.%u", dos32_equal);
 }
 bool xx_apple_dos32_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {

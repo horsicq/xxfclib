@@ -7,22 +7,14 @@
 #include "xxfclib/formats/image/jpeg2000_jp2/xx_jpeg2000_jp2.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_JPEG2000_JP2};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_jpeg2000_jp2 *r = xx_jpeg2000_jp2_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_jpeg2000_jp2, r, xx_jpeg2000_jp2_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_jpeg2000_jp2_free((xx_jpeg2000_jp2 *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_jpeg2000_jp2, xx_jpeg2000_jp2_free, f)
 static const uint8_t bytes_0[] = {0x00, 0x00, 0x00, 0x0C, 0x6A, 0x50, 0x20, 0x20, 0x0D, 0x0A, 0x87, 0x0A};
 static const xx_format_search_anchor anchors[] = {{bytes_0, sizeof(bytes_0), 0}};
 static const xx_format_search_desc desc = {types, 1U, anchors, sizeof(anchors) / sizeof(anchors[0]), open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_jpeg2000_jp2_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

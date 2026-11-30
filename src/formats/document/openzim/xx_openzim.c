@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
@@ -244,18 +245,9 @@ done:
     return ok;
 }
 void xx_openzim_init(xx_openzim *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_OPENZIM, "zim");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_OPENZIM, "zim")
 xx_openzim *xx_openzim_create(xx_io_device *d, int64_t b)
-{
-    xx_openzim *r = (xx_openzim *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_openzim_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_openzim, r, xx_openzim_init, d, b)
 void xx_openzim_destroy(xx_openzim *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -139,18 +140,9 @@ done:
 }
 
 void xx_tex_vf_init(xx_tex_vf *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_TEX_VF, "vf");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_TEX_VF, "vf")
 xx_tex_vf *xx_tex_vf_create(xx_io_device *d, int64_t at)
-{
-    xx_tex_vf *r = (xx_tex_vf *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_tex_vf_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_tex_vf, r, xx_tex_vf_init, d, at)
 void xx_tex_vf_destroy(xx_tex_vf *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

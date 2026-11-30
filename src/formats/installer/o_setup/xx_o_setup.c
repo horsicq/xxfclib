@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -105,35 +107,9 @@ static size_t gb_o_setup_capacity(void)
     return n > (SIZE_MAX >> 1) ? SIZE_MAX >> 1 : n;
 }
 static ssize_t gb_o_setup_read(xx_io_device *device, void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_read(device, (uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_read_chunks(device, buffer, size, capacity); }
 static ssize_t gb_o_setup_write(xx_io_device *device, const void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_write(device, (const uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_write_chunks(device, buffer, size, capacity); }
 
 static uint32_t os_le16(const uint8_t *bytes)
 {
@@ -562,33 +538,11 @@ static bool os_extract(Abstractformat *format, const os_item *item, xx_io_device
 /* ---- public API -------------------------------------------------------- */
 
 void xx_o_setup_init(xx_o_setup *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_O_SETUP_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-msdownload");
-    xx_format_set_extension(&archive->format, "exe");
-    archive->format.check_is_valid = xx_o_setup_check_is_valid;
-    archive->format.handle_base_info = xx_o_setup_handle_base_info;
-    archive->format.get_format_size = xx_o_setup_get_format_size;
-    archive->format.get_number_of_archive_records = xx_o_setup_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_o_setup_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_o_setup_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_o_setup_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_o_setup_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_o_setup_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_O_SETUP_FILE_TYPE,
+    "application/x-msdownload", "exe", xx_o_setup, )
 
 xx_o_setup *xx_o_setup_create(xx_io_device *device, int64_t base_address)
-{
-    xx_o_setup *archive = (xx_o_setup *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_o_setup_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_o_setup, archive, xx_o_setup_init, device, base_address)
 
 void xx_o_setup_destroy(xx_o_setup *archive)
 {

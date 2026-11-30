@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -224,19 +227,7 @@ static void xx_fat_vtable_destroy(Abstractformat *self);
 
 static bool xx_fat_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    /* xx_io_seek64 rather than xx_io_seek: `long` is 32 bits on Win64 and a
-     * FAT32 volume can run well past 2 GiB. */
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -2457,35 +2448,11 @@ static void xx_fat_archive_stream_free(void *pointer)
 /* ---------------------------------------------------------- lifecycle --- */
 
 void xx_fat_init(xx_fat *fat, xx_io_device *dev, int64_t base_address)
-{
-    if (!fat) return;
-    xx_mem_zero(fat, sizeof(*fat));
-    xx_format_init(&fat->format, dev, base_address);
-    fat->format.endian = XX_ENDIAN_LITTLE;
-    fat->format.file_type = XX_FAT_FILE_TYPE;
-    fat->format.format_type = XX_TYPE_ARCHIVE;
-    fat->format.is_archive = true;
-    xx_format_set_mime_type(&fat->format, "application/octet-stream");
-    xx_format_set_extension(&fat->format, "img");
-    fat->format.check_is_valid = xx_fat_check_is_valid;
-    fat->format.handle_base_info = xx_fat_handle_base_info;
-    fat->format.get_format_size = xx_fat_get_format_size;
-    fat->format.get_number_of_archive_records = xx_fat_get_number_of_archive_records;
-    fat->format.create_archive_records_reading = xx_fat_create_archive_records_reading;
-    fat->format.get_current_archive_record = xx_fat_get_current_archive_record;
-    fat->format.unpack_current_archive_record = xx_fat_unpack_current_archive_record;
-    fat->format.archive_record_move_to_next = xx_fat_archive_record_move_to_next;
-    fat->format.free_archive_records_reading = xx_fat_free_archive_records_reading;
-    fat->format.destroy = xx_fat_vtable_destroy;
-    fat->volume_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(fat, dev, base_address, XX_ENDIAN_LITTLE, XX_FAT_FILE_TYPE,
+    "application/octet-stream", "img", xx_fat, fat->format.destroy = xx_fat_vtable_destroy; fat->volume_end = -1;)
 
 xx_fat *xx_fat_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_fat *fat = (xx_fat *)xx_mem_alloc(sizeof(*fat));
-    if (fat) xx_fat_init(fat, dev, base_address);
-    return fat;
-}
+XX_ARCHIVE_CREATE_BODY(xx_fat, fat, xx_fat_init, dev, base_address)
 
 void xx_fat_destroy(xx_fat *fat)
 {
@@ -2563,10 +2530,7 @@ bool xx_fat_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_fat_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_fat_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

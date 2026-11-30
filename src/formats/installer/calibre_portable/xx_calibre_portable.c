@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * calibre portable installer for Windows (calibre's own setup code), measured
@@ -181,11 +182,7 @@ void xx_calibre_portable_init(xx_calibre_portable *r, xx_io_device *d, int64_t b
     r->format.free_archive_records_reading = cp_free_records;
 }
 xx_calibre_portable *xx_calibre_portable_create(xx_io_device *d, int64_t b)
-{
-    xx_calibre_portable *r = (xx_calibre_portable *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_calibre_portable_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_calibre_portable, r, xx_calibre_portable_init, d, b)
 void xx_calibre_portable_destroy(xx_calibre_portable *r)
 {
     if (!r) return;

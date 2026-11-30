@@ -5,23 +5,15 @@
 #include "xxfclib/formats/audio/snes_spc/xx_snes_spc.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_SNES_SPC};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_snes_spc *r = xx_snes_spc_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_snes_spc, r, xx_snes_spc_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_snes_spc_free((xx_snes_spc *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_snes_spc, xx_snes_spc_free, f)
 static const uint8_t bytes_0[] = {0x53, 0x4e, 0x45, 0x53, 0x2d, 0x53, 0x50, 0x43, 0x37, 0x30, 0x30, 0x20, 0x53, 0x6f, 0x75, 0x6e, 0x64,
                                   0x20, 0x46, 0x69, 0x6c, 0x65, 0x20, 0x44, 0x61, 0x74, 0x61, 0x20, 0x76, 0x30, 0x2e, 0x33, 0x30};
 static const xx_format_search_anchor anchors[] = {{bytes_0, sizeof(bytes_0), 0}};
 static const xx_format_search_desc desc = {types, 1U, anchors, 1U, open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_snes_spc_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -380,11 +381,7 @@ void xx_tar_lz4_init(xx_tar_lz4 *tar_lz4, xx_io_device *dev, int64_t base_addres
 }
 
 xx_tar_lz4 *xx_tar_lz4_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_tar_lz4 *tar_lz4 = (xx_tar_lz4 *)xx_mem_alloc(sizeof(*tar_lz4));
-    if (tar_lz4) xx_tar_lz4_init(tar_lz4, dev, base_address);
-    return tar_lz4;
-}
+XX_ARCHIVE_CREATE_BODY(xx_tar_lz4, tar_lz4, xx_tar_lz4_init, dev, base_address)
 
 void xx_tar_lz4_destroy(xx_tar_lz4 *tar_lz4)
 {
@@ -405,11 +402,7 @@ static void xx_tar_lz4_vtable_destroy(Abstractformat *self)
 }
 
 void xx_tar_lz4_free(xx_tar_lz4 *tar_lz4)
-{
-    if (!tar_lz4) return;
-    xx_tar_lz4_destroy(tar_lz4);
-    xx_mem_free(tar_lz4);
-}
+XX_ARCHIVE_FREE_BODY(tar_lz4, xx_tar_lz4_destroy)
 
 bool xx_tar_lz4_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {

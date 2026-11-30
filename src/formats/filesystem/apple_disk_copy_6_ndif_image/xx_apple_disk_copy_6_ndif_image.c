@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -586,33 +587,11 @@ static bool ndif_set_record(xx_archive_record *record, const ndif_context *c)
 }
 
 void xx_apple_disk_copy_6_ndif_image_init(xx_apple_disk_copy_6_ndif_image *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_BIG;
-    archive->format.file_type = XX_APPLE_DISK_COPY_6_NDIF_IMAGE_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-macbinary");
-    xx_format_set_extension(&archive->format, "img");
-    archive->format.check_is_valid = xx_apple_disk_copy_6_ndif_image_check_is_valid;
-    archive->format.handle_base_info = xx_apple_disk_copy_6_ndif_image_handle_base_info;
-    archive->format.get_format_size = xx_apple_disk_copy_6_ndif_image_get_format_size;
-    archive->format.get_number_of_archive_records = xx_apple_disk_copy_6_ndif_image_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_apple_disk_copy_6_ndif_image_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_apple_disk_copy_6_ndif_image_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_apple_disk_copy_6_ndif_image_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_apple_disk_copy_6_ndif_image_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_apple_disk_copy_6_ndif_image_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_BIG, XX_APPLE_DISK_COPY_6_NDIF_IMAGE_FILE_TYPE,
+    "application/x-macbinary", "img", xx_apple_disk_copy_6_ndif_image, )
 
 xx_apple_disk_copy_6_ndif_image *xx_apple_disk_copy_6_ndif_image_create(xx_io_device *device, int64_t base_address)
-{
-    xx_apple_disk_copy_6_ndif_image *archive = (xx_apple_disk_copy_6_ndif_image *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_apple_disk_copy_6_ndif_image_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_apple_disk_copy_6_ndif_image, archive, xx_apple_disk_copy_6_ndif_image_init, device, base_address)
 
 void xx_apple_disk_copy_6_ndif_image_destroy(xx_apple_disk_copy_6_ndif_image *archive)
 {

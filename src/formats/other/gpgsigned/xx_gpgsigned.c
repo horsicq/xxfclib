@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -305,17 +308,7 @@ typedef struct xx_gpgsigned_result_s {
 
 static bool xx_gpgsigned_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 /* Inflate the packet body through the library's RFC 1951 engine, keeping the
@@ -444,11 +437,7 @@ void xx_gpgsigned_init(xx_gpgsigned *gpg, xx_io_device *dev, int64_t base_addres
 }
 
 xx_gpgsigned *xx_gpgsigned_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_gpgsigned *gpg = (xx_gpgsigned *)xx_mem_alloc(sizeof(*gpg));
-    if (gpg) xx_gpgsigned_init(gpg, dev, base_address);
-    return gpg;
-}
+XX_ARCHIVE_CREATE_BODY(xx_gpgsigned, gpg, xx_gpgsigned_init, dev, base_address)
 
 void xx_gpgsigned_destroy(xx_gpgsigned *gpg)
 {
@@ -518,10 +507,7 @@ bool xx_gpgsigned_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_gpgsigned_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_gpgsigned_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

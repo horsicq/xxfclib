@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -564,34 +565,11 @@ static bool csidos_verify_data(Abstractformat *format, const csidos_member *memb
 }
 
 void xx_csidos_init(xx_csidos *image, xx_io_device *device, int64_t base_address)
-{
-    if (!image) return;
-    xx_mem_zero(image, sizeof(*image));
-    xx_format_init(&image->format, device, base_address);
-    image->format.endian = XX_ENDIAN_LITTLE;
-    image->format.file_type = XX_CSIDOS_FILE_TYPE;
-    image->format.format_type = XX_TYPE_ARCHIVE;
-    image->format.is_archive = true;
-    xx_format_set_mime_type(&image->format, "application/x-csidos-disk-image");
-    xx_format_set_extension(&image->format, "img");
-    image->format.check_is_valid = xx_csidos_check_is_valid;
-    image->format.handle_base_info = xx_csidos_handle_base_info;
-    image->format.get_format_size = xx_csidos_get_format_size;
-    image->format.get_number_of_archive_records = xx_csidos_get_number_of_archive_records;
-    image->format.create_archive_records_reading = xx_csidos_create_archive_records_reading;
-    image->format.get_current_archive_record = xx_csidos_get_current_archive_record;
-    image->format.unpack_current_archive_record = xx_csidos_unpack_current_archive_record;
-    image->format.archive_record_move_to_next = xx_csidos_archive_record_move_to_next;
-    image->format.free_archive_records_reading = xx_csidos_free_archive_records_reading;
-    image->image_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(image, device, base_address, XX_ENDIAN_LITTLE, XX_CSIDOS_FILE_TYPE,
+    "application/x-csidos-disk-image", "img", xx_csidos, image->image_end = -1;)
 
 xx_csidos *xx_csidos_create(xx_io_device *device, int64_t base_address)
-{
-    xx_csidos *image = (xx_csidos *)xx_mem_alloc(sizeof(*image));
-    if (image) xx_csidos_init(image, device, base_address);
-    return image;
-}
+XX_ARCHIVE_CREATE_BODY(xx_csidos, image, xx_csidos_init, device, base_address)
 
 void xx_csidos_destroy(xx_csidos *image)
 {

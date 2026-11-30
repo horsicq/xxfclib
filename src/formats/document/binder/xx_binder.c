@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -98,14 +101,7 @@ typedef struct binder_stream_s {
 
 static bool binder_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 static void binder_stream_free(void *opaque)
@@ -310,20 +306,7 @@ static size_t cfbf_name_to_utf8(const uint8_t *raw, size_t size, char *out, size
 
 static bool binder_safe_output_name(const char *name)
 {
-    const char *segment;
-    const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
-    segment = name;
-    for (at = name;; ++at) {
-        unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U)) return false;
-        if (c == '/' || c == '\\' || c == 0U) {
-            size_t length = (size_t)(at - segment);
-            if (length == 0U || (length == 1U && segment[0] == '.') || (length == 2U && segment[0] == '.' && segment[1] == '.')) return false;
-            if (c == 0U) return true;
-            segment = at + 1;
-        }
-    }
+    return xx_archive_name_policy_ok(name, XX_NAME_LEGACY_COMPONENTS);
 }
 
 static bool binder_add_member(binder_stream *stream, const binder_member *member)
@@ -837,34 +820,11 @@ static xx_io_device *binder_stage(const char *destination, char **stage)
 }
 
 void xx_binder_init(xx_binder *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_BINDER_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-msbinder");
-    xx_format_set_extension(&archive->format, "obd");
-    archive->format.check_is_valid = xx_binder_check_is_valid;
-    archive->format.handle_base_info = xx_binder_handle_base_info;
-    archive->format.get_format_size = xx_binder_get_format_size;
-    archive->format.get_number_of_archive_records = xx_binder_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_binder_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_binder_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_binder_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_binder_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_binder_free_archive_records_reading;
-    archive->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_BINDER_FILE_TYPE,
+    "application/x-msbinder", "obd", xx_binder, archive->archive_end = -1;)
 
 xx_binder *xx_binder_create(xx_io_device *device, int64_t base_address)
-{
-    xx_binder *archive = (xx_binder *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_binder_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_binder, archive, xx_binder_init, device, base_address)
 
 void xx_binder_destroy(xx_binder *archive)
 {

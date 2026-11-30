@@ -6,20 +6,12 @@
 #include "xxfclib/formats/database/postgres_custom/xx_postgres_custom.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_POSTGRES_CUSTOM};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_postgres_custom *r = xx_postgres_custom_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_postgres_custom, r, xx_postgres_custom_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_postgres_custom_free((xx_postgres_custom *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_postgres_custom, xx_postgres_custom_free, f)
 static const xx_format_search_desc desc = {types, 1U, NULL, 0U, open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_postgres_custom_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

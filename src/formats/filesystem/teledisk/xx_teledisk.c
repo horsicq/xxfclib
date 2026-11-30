@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_names.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -49,56 +52,14 @@ typedef struct teledisk_stream_s {
 
 static bool teledisk_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 /* Reader-owned names are built here, never taken from the container, so they
  * are safe by construction.  The helper only has to be CRT free. */
 static char *teledisk_make_name(const char *prefix, int a, int b, const char *suffix)
 {
-    char buffer[64];
-    size_t used = 0U;
-    size_t index;
-    char *result;
-    for (index = 0U; prefix && prefix[index]; ++index) {
-        if (used >= sizeof(buffer) - 1U) return NULL;
-        buffer[used++] = prefix[index];
-    }
-    if (a >= 0) {
-        char digits[8];
-        size_t count = 0U;
-        int value = a;
-        do {
-            digits[count++] = (char)('0' + (value % 10));
-            value /= 10;
-        } while (value != 0 && count < sizeof(digits));
-        while (count < 2U) digits[count++] = '0';
-        while (count != 0U) {
-            if (used >= sizeof(buffer) - 1U) return NULL;
-            buffer[used++] = digits[--count];
-        }
-    }
-    if (b >= 0) {
-        if (used >= sizeof(buffer) - 2U) return NULL;
-        buffer[used++] = '_';
-        buffer[used++] = (char)('0' + (b % 10));
-    }
-    for (index = 0U; suffix && suffix[index]; ++index) {
-        if (used >= sizeof(buffer) - 1U) return NULL;
-        buffer[used++] = suffix[index];
-    }
-    buffer[used] = 0;
-    result = (char *)xx_mem_alloc(used + 1U);
-    if (!result) return NULL;
-    xx_mem_copy(result, buffer, used + 1U);
-    return result;
+    return xx_archive_numbered_pair_name(prefix, a, b, suffix);
 }
 
 static void teledisk_stream_free(void *opaque)
@@ -723,34 +684,11 @@ static bool teledisk_extract(Abstractformat *format, const teledisk_member *memb
 }
 
 void xx_teledisk_init(xx_teledisk *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_TELEDISK_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-teledisk");
-    xx_format_set_extension(&archive->format, "td0");
-    archive->format.check_is_valid = xx_teledisk_check_is_valid;
-    archive->format.handle_base_info = xx_teledisk_handle_base_info;
-    archive->format.get_format_size = xx_teledisk_get_format_size;
-    archive->format.get_number_of_archive_records = xx_teledisk_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_teledisk_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_teledisk_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_teledisk_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_teledisk_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_teledisk_free_archive_records_reading;
-    archive->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_TELEDISK_FILE_TYPE,
+    "application/x-teledisk", "td0", xx_teledisk, archive->archive_end = -1;)
 
 xx_teledisk *xx_teledisk_create(xx_io_device *device, int64_t base_address)
-{
-    xx_teledisk *archive = (xx_teledisk *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_teledisk_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_teledisk, archive, xx_teledisk_init, device, base_address)
 
 void xx_teledisk_destroy(xx_teledisk *archive)
 {

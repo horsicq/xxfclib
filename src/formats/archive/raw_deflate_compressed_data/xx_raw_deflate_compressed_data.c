@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -587,33 +588,11 @@ static bool rdf_unpack_context(Abstractformat *format, const rdf_context *contex
 /* ---- public API ------------------------------------------------------------- */
 
 void xx_raw_deflate_compressed_data_init(xx_raw_deflate_compressed_data *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_RAW_DEFLATE_COMPRESSED_DATA_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/octet-stream");
-    xx_format_set_extension(&archive->format, "deflate");
-    archive->format.check_is_valid = xx_raw_deflate_compressed_data_check_is_valid;
-    archive->format.handle_base_info = xx_raw_deflate_compressed_data_handle_base_info;
-    archive->format.get_format_size = xx_raw_deflate_compressed_data_get_format_size;
-    archive->format.get_number_of_archive_records = xx_raw_deflate_compressed_data_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_raw_deflate_compressed_data_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_raw_deflate_compressed_data_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_raw_deflate_compressed_data_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_raw_deflate_compressed_data_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_raw_deflate_compressed_data_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_RAW_DEFLATE_COMPRESSED_DATA_FILE_TYPE,
+    "application/octet-stream", "deflate", xx_raw_deflate_compressed_data, )
 
 xx_raw_deflate_compressed_data *xx_raw_deflate_compressed_data_create(xx_io_device *device, int64_t base_address)
-{
-    xx_raw_deflate_compressed_data *archive = (xx_raw_deflate_compressed_data *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_raw_deflate_compressed_data_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_raw_deflate_compressed_data, archive, xx_raw_deflate_compressed_data_init, device, base_address)
 
 void xx_raw_deflate_compressed_data_destroy(xx_raw_deflate_compressed_data *archive)
 {
@@ -621,11 +600,7 @@ void xx_raw_deflate_compressed_data_destroy(xx_raw_deflate_compressed_data *arch
 }
 
 void xx_raw_deflate_compressed_data_free(xx_raw_deflate_compressed_data *archive)
-{
-    if (!archive) return;
-    xx_raw_deflate_compressed_data_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_raw_deflate_compressed_data_destroy)
 
 bool xx_raw_deflate_compressed_data_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {

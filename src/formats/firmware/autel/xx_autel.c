@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -79,17 +82,7 @@ static void xx_autel_vtable_destroy(Abstractformat *self);
  * header can sit at any offset inside a larger carrier. */
 static bool xx_autel_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_autel_add64(int64_t left, uint64_t right, int64_t *result)
@@ -294,11 +287,7 @@ void xx_autel_init(xx_autel *autel, xx_io_device *dev, int64_t base_address)
 }
 
 xx_autel *xx_autel_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_autel *autel = (xx_autel *)xx_mem_alloc(sizeof(*autel));
-    if (autel) xx_autel_init(autel, dev, base_address);
-    return autel;
-}
+XX_ARCHIVE_CREATE_BODY(xx_autel, autel, xx_autel_init, dev, base_address)
 
 void xx_autel_destroy(xx_autel *autel)
 {
@@ -371,10 +360,7 @@ bool xx_autel_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_autel_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_autel_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

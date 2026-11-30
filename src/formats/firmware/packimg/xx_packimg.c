@@ -1,3 +1,7 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -45,17 +49,7 @@ static void xx_packimg_vtable_destroy(Abstractformat *self);
  * tag is normally found deep inside a flash dump, not at offset zero. */
 static bool xx_packimg_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_packimg_add(int64_t left, uint64_t right, int64_t *result)
@@ -187,11 +181,7 @@ void xx_packimg_init(xx_packimg *packimg, xx_io_device *dev, int64_t base_addres
 }
 
 xx_packimg *xx_packimg_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_packimg *packimg = (xx_packimg *)xx_mem_alloc(sizeof(*packimg));
-    if (packimg) xx_packimg_init(packimg, dev, base_address);
-    return packimg;
-}
+XX_ARCHIVE_CREATE_BODY(xx_packimg, packimg, xx_packimg_init, dev, base_address)
 
 void xx_packimg_destroy(xx_packimg *packimg)
 {
@@ -265,10 +255,7 @@ bool xx_packimg_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_packimg_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_packimg_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -332,43 +319,7 @@ bool xx_packimg_archive_record_move_to_next(Abstractformat *self, xx_archive_rec
 
 bool xx_packimg_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    const xx_archive_record *record;
-    const xx_var *option;
-    const char *name;
-    const char *base = NULL;
-    char *owned_base = NULL;
-    char *destination = NULL;
-    bool result = false;
-    if (!self || !self->device || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    record = &state->current_record;
-    name = xx_archive_record_get_original_name(record);
-    if (!name || !name[0]) return false;
-    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
-    if (!option) {
-        int64_t total = xx_io_total_size(self->device);
-        return record->data_offset >= 0 && record->compressed_size >= 0 && record->data_offset <= total && record->compressed_size <= total - record->data_offset;
-    }
-    if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
-        base = xx_var_get_str(option);
-    } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {
-        owned_base = xx_str_unicode_to_utf8(xx_var_get_wstr(option));
-        base = owned_base;
-    }
-    if (!base) goto cleanup;
-    if (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') {
-        destination = xx_str_concat3(base, "/", name);
-    } else {
-        destination = xx_str_concat(base, name);
-    }
-    if (!destination) goto cleanup;
-    if (!xx_store_create_dirs_a(destination, false)) goto cleanup;
-    result = xx_store_unpack_device_to_file(self->device, record->data_offset, record->compressed_size, destination, pd);
-cleanup:
-    if (owned_base) xx_str_free(owned_base);
-    if (destination) xx_str_free(destination);
-    return result;
+    return xx_archive_unpack_stored_legacy(self, state, pd);
 }
 
 void xx_packimg_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

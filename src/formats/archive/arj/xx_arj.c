@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -284,11 +285,7 @@ void xx_arj_init(xx_arj *arj, xx_io_device *device, int64_t base_address)
 }
 
 xx_arj *xx_arj_create(xx_io_device *device, int64_t base_address)
-{
-    xx_arj *arj = (xx_arj *)xx_mem_alloc(sizeof(*arj));
-    if (arj) xx_arj_init(arj, device, base_address);
-    return arj;
-}
+XX_ARCHIVE_CREATE_BODY(xx_arj, arj, xx_arj_init, device, base_address)
 
 void xx_arj_destroy(xx_arj *arj)
 {
@@ -296,11 +293,7 @@ void xx_arj_destroy(xx_arj *arj)
 }
 
 void xx_arj_free(xx_arj *arj)
-{
-    if (!arj) return;
-    xx_arj_destroy(arj);
-    xx_mem_free(arj);
-}
+XX_ARCHIVE_FREE_BODY(arj, xx_arj_destroy)
 
 bool xx_arj_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {

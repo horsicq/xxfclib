@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -81,18 +84,7 @@ static void xx_luks_vtable_destroy(Abstractformat *self);
  * long is 32 bits on Win64. */
 static bool xx_luks_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_luks_range_within(int64_t total_size, int64_t offset, int64_t size)
@@ -348,35 +340,11 @@ static bool xx_luks_parse(Abstractformat *self, xx_luks_private *parsed, xx_pd_s
 /* ------------------------------------------------------------ lifecycle -- */
 
 void xx_luks_init(xx_luks *luks, xx_io_device *dev, int64_t base_address)
-{
-    if (!luks) return;
-    xx_mem_zero(luks, sizeof(*luks));
-    xx_format_init(&luks->format, dev, base_address);
-    luks->format.endian = XX_ENDIAN_BIG;
-    luks->format.file_type = XX_LUKS_FILE_TYPE;
-    luks->format.format_type = XX_TYPE_ARCHIVE;
-    luks->format.is_archive = true;
-    xx_format_set_mime_type(&luks->format, "application/x-luks-volume");
-    xx_format_set_extension(&luks->format, "luks");
-    luks->format.check_is_valid = xx_luks_check_is_valid;
-    luks->format.handle_base_info = xx_luks_handle_base_info;
-    luks->format.get_format_size = xx_luks_get_format_size;
-    luks->format.get_number_of_archive_records = xx_luks_get_number_of_archive_records;
-    luks->format.create_archive_records_reading = xx_luks_create_archive_records_reading;
-    luks->format.get_current_archive_record = xx_luks_get_current_archive_record;
-    luks->format.unpack_current_archive_record = xx_luks_unpack_current_archive_record;
-    luks->format.archive_record_move_to_next = xx_luks_archive_record_move_to_next;
-    luks->format.free_archive_records_reading = xx_luks_free_archive_records_reading;
-    luks->format.destroy = xx_luks_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(luks, dev, base_address, XX_ENDIAN_BIG, XX_LUKS_FILE_TYPE,
+    "application/x-luks-volume", "luks", xx_luks, luks->format.destroy = xx_luks_vtable_destroy;)
 
 xx_luks *xx_luks_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_luks *luks = (xx_luks *)xx_mem_alloc(sizeof(*luks));
-
-    if (luks) xx_luks_init(luks, dev, base_address);
-    return luks;
-}
+XX_ARCHIVE_CREATE_BODY(xx_luks, luks, xx_luks_init, dev, base_address)
 
 void xx_luks_destroy(xx_luks *luks)
 {
@@ -452,10 +420,7 @@ bool xx_luks_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_luks_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_luks_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

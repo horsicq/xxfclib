@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -149,18 +152,7 @@ static void xx_ewf_vtable_destroy(Abstractformat *self);
  * 2 GB and long is 32 bits on Win64. */
 static bool xx_ewf_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_ewf_range_within(int64_t total_size, int64_t offset, int64_t size)
@@ -747,35 +739,11 @@ done:
 /* ------------------------------------------------------------ lifecycle -- */
 
 void xx_ewf_init(xx_ewf *ewf, xx_io_device *dev, int64_t base_address)
-{
-    if (!ewf) return;
-    xx_mem_zero(ewf, sizeof(*ewf));
-    xx_format_init(&ewf->format, dev, base_address);
-    ewf->format.endian = XX_ENDIAN_LITTLE;
-    ewf->format.file_type = XX_EWF_FILE_TYPE;
-    ewf->format.format_type = XX_TYPE_ARCHIVE;
-    ewf->format.is_archive = true;
-    xx_format_set_mime_type(&ewf->format, "application/x-ewf");
-    xx_format_set_extension(&ewf->format, "E01");
-    ewf->format.check_is_valid = xx_ewf_check_is_valid;
-    ewf->format.handle_base_info = xx_ewf_handle_base_info;
-    ewf->format.get_format_size = xx_ewf_get_format_size;
-    ewf->format.get_number_of_archive_records = xx_ewf_get_number_of_archive_records;
-    ewf->format.create_archive_records_reading = xx_ewf_create_archive_records_reading;
-    ewf->format.get_current_archive_record = xx_ewf_get_current_archive_record;
-    ewf->format.unpack_current_archive_record = xx_ewf_unpack_current_archive_record;
-    ewf->format.archive_record_move_to_next = xx_ewf_archive_record_move_to_next;
-    ewf->format.free_archive_records_reading = xx_ewf_free_archive_records_reading;
-    ewf->format.destroy = xx_ewf_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(ewf, dev, base_address, XX_ENDIAN_LITTLE, XX_EWF_FILE_TYPE,
+    "application/x-ewf", "E01", xx_ewf, ewf->format.destroy = xx_ewf_vtable_destroy;)
 
 xx_ewf *xx_ewf_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_ewf *ewf = (xx_ewf *)xx_mem_alloc(sizeof(*ewf));
-
-    if (ewf) xx_ewf_init(ewf, dev, base_address);
-    return ewf;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ewf, ewf, xx_ewf_init, dev, base_address)
 
 void xx_ewf_destroy(xx_ewf *ewf)
 {
@@ -857,10 +825,7 @@ bool xx_ewf_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_ewf_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_ewf_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

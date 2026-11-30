@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -83,18 +84,9 @@ done:
 }
 
 void xx_seismic_seg2_init(xx_seismic_seg2 *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_SEISMIC_SEG2, "seismic_seg2");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_SEISMIC_SEG2, "seismic_seg2")
 xx_seismic_seg2 *xx_seismic_seg2_create(xx_io_device *d, int64_t b)
-{
-    xx_seismic_seg2 *r = (xx_seismic_seg2 *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_seismic_seg2_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_seismic_seg2, r, xx_seismic_seg2_init, d, b)
 void xx_seismic_seg2_destroy(xx_seismic_seg2 *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

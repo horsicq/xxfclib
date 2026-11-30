@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -880,33 +881,11 @@ static void btoa_stream_free(void *opaque)
 /* Public API                                                              */
 
 void xx_btoa_init(xx_btoa *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_BIG;
-    archive->format.file_type = XX_BTOA_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "text/plain");
-    xx_format_set_extension(&archive->format, "btoa");
-    archive->format.check_is_valid = xx_btoa_check_is_valid;
-    archive->format.handle_base_info = xx_btoa_handle_base_info;
-    archive->format.get_format_size = xx_btoa_get_format_size;
-    archive->format.get_number_of_archive_records = xx_btoa_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_btoa_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_btoa_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_btoa_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_btoa_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_btoa_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_BIG, XX_BTOA_FILE_TYPE,
+    "text/plain", "btoa", xx_btoa, )
 
 xx_btoa *xx_btoa_create(xx_io_device *device, int64_t base_address)
-{
-    xx_btoa *archive = (xx_btoa *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_btoa_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_btoa, archive, xx_btoa_init, device, base_address)
 
 void xx_btoa_destroy(xx_btoa *archive)
 {
@@ -914,11 +893,7 @@ void xx_btoa_destroy(xx_btoa *archive)
 }
 
 void xx_btoa_free(xx_btoa *archive)
-{
-    if (!archive) return;
-    xx_btoa_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_btoa_destroy)
 
 bool xx_btoa_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/0x0L/rs-utils/blob/master/bin/psarc.py
@@ -225,18 +226,9 @@ done:
 }
 
 void xx_sony_psarc_init(xx_sony_psarc *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_SONY_PSARC, "psarc");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_SONY_PSARC, "psarc")
 xx_sony_psarc *xx_sony_psarc_create(xx_io_device *d, int64_t b)
-{
-    xx_sony_psarc *r = (xx_sony_psarc *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_sony_psarc_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sony_psarc, r, xx_sony_psarc_init, d, b)
 void xx_sony_psarc_destroy(xx_sony_psarc *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

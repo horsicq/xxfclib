@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -65,18 +66,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_seismic_segy_init(xx_seismic_segy *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_SEISMIC_SEGY, "seismic_segy");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_SEISMIC_SEGY, "seismic_segy")
 xx_seismic_segy *xx_seismic_segy_create(xx_io_device *d, int64_t b)
-{
-    xx_seismic_segy *r = (xx_seismic_segy *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_seismic_segy_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_seismic_segy, r, xx_seismic_segy_init, d, b)
 void xx_seismic_segy_destroy(xx_seismic_segy *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

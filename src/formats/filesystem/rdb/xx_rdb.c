@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -648,11 +649,7 @@ void xx_rdb_init(xx_rdb *rdb, xx_io_device *dev, int64_t base_address)
 }
 
 xx_rdb *xx_rdb_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_rdb *rdb = (xx_rdb *)xx_mem_alloc(sizeof(*rdb));
-    if (rdb) xx_rdb_init(rdb, dev, base_address);
-    return rdb;
-}
+XX_ARCHIVE_CREATE_BODY(xx_rdb, rdb, xx_rdb_init, dev, base_address)
 
 void xx_rdb_destroy(xx_rdb *rdb)
 {

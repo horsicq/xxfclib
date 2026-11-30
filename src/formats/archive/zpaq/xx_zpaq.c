@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -2132,19 +2134,7 @@ static void xx_zpaq_vtable_destroy(Abstractformat *self);
 
 static bool xx_zpaq_read_at(Abstractformat *self, int64_t offset, uint8_t *buffer, size_t size)
 {
-    size_t completed = 0U;
-
-    if (!self || !self->device || offset < 0 || xx_io_seek64(self->device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (completed < size) {
-        ssize_t received = xx_io_read(self->device, buffer + completed, size - completed);
-        if (received <= 0 || (size_t)received > size - completed) {
-            return false;
-        }
-        completed += (size_t)received;
-    }
-    return true;
+    return xx_format_read_exact_abs(self ? self->device : NULL, offset, buffer, size, SIZE_MAX);
 }
 
 /*
@@ -2265,11 +2255,7 @@ void xx_zpaq_destroy(xx_zpaq *archive)
 }
 
 void xx_zpaq_free(xx_zpaq *archive)
-{
-    if (!archive) return;
-    xx_zpaq_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_zpaq_destroy)
 
 static void xx_zpaq_vtable_destroy(Abstractformat *self)
 {

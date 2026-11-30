@@ -5,23 +5,15 @@
 #include "xxfclib/formats/filesystem/apple_a2r/xx_apple_a2r.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_APPLE_A2R};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_apple_a2r *r = xx_apple_a2r_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_apple_a2r, r, xx_apple_a2r_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_apple_a2r_free((xx_apple_a2r *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_apple_a2r, xx_apple_a2r_free, f)
 static const uint8_t bytes_0[] = {0x41, 0x32, 0x52, 0x32, 0xff, 0x0a, 0x0d, 0x0a};
 static const uint8_t bytes_1[] = {0x41, 0x32, 0x52, 0x33, 0xff, 0x0a, 0x0d, 0x0a};
 static const xx_format_search_anchor anchors[] = {{bytes_0, sizeof(bytes_0), 0}, {bytes_1, sizeof(bytes_1), 0}};
 static const xx_format_search_desc desc = {types, 1U, anchors, 2U, open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_apple_a2r_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

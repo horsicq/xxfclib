@@ -16,16 +16,10 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_NINTENDO_NDS};
 
 static Abstractformat *xx_nintendo_nds_search_open(xx_io_device *window)
-{
-    xx_nintendo_nds *reader = xx_nintendo_nds_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_nintendo_nds, reader, xx_nintendo_nds_create, window)
 
 static void xx_nintendo_nds_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_nintendo_nds_free((xx_nintendo_nds *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_nintendo_nds, xx_nintendo_nds_free, format)
 
 static const uint8_t retail_anchor[] = {0x24, 0xff, 0xae, 0x51, 0x69, 0x9a, 0xa2, 0x21, 0x3d, 0x84, 0x82, 0x0a, 0x84, 0xe4, 0x09, 0xad};
 static const uint8_t homebrew_anchor[] = {0xc8, 0x60, 0x4f, 0xe2, 0x01, 0x70};
@@ -38,10 +32,7 @@ static const xx_format_search_desc k_desc = {
     k_types, sizeof(k_types) / sizeof(k_types[0]), anchors, sizeof(anchors) / sizeof(anchors[0]), xx_nintendo_nds_search_open, xx_nintendo_nds_search_close, false};
 
 static xx_format_search_state *xx_nintendo_nds_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_nintendo_nds_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_nintendo_nds_create_format_search);
 

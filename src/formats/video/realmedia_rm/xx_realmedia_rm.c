@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/rmdec.c
@@ -159,18 +160,9 @@ static bool audiovisual_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_realmedia_rm_init(xx_realmedia_rm *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_REALMEDIA_RM, "rm");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_REALMEDIA_RM, "rm")
 xx_realmedia_rm *xx_realmedia_rm_create(xx_io_device *d, int64_t at)
-{
-    xx_realmedia_rm *r = (xx_realmedia_rm *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_realmedia_rm_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_realmedia_rm, r, xx_realmedia_rm_init, d, at)
 void xx_realmedia_rm_destroy(xx_realmedia_rm *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://ftp.zx.net.nz/pub/archive/ftp.sgi.com/graphics/grafica/sgiimage.html
@@ -140,18 +141,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_sgi_rgb_init(xx_sgi_rgb *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_SGI_RGB, "sgi");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_SGI_RGB, "sgi")
 xx_sgi_rgb *xx_sgi_rgb_create(xx_io_device *d, int64_t b)
-{
-    xx_sgi_rgb *r = (xx_sgi_rgb *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_sgi_rgb_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sgi_rgb, r, xx_sgi_rgb_init, d, b)
 void xx_sgi_rgb_destroy(xx_sgi_rgb *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

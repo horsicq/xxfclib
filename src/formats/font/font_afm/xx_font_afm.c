@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -259,18 +260,9 @@ done:
 }
 
 void xx_font_afm_init(xx_font_afm *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_FONT_AFM, "afm");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_FONT_AFM, "afm")
 xx_font_afm *xx_font_afm_create(xx_io_device *d, int64_t at)
-{
-    xx_font_afm *r = (xx_font_afm *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_font_afm_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_font_afm, r, xx_font_afm_init, d, at)
 void xx_font_afm_destroy(xx_font_afm *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

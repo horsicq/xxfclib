@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/libretro/libretro-fceumm/blob/master/src/ines.c
@@ -53,11 +54,7 @@ void xx_nes_rom_init(xx_nes_rom *r, xx_io_device *d, int64_t b)
     }
 }
 xx_nes_rom *xx_nes_rom_create(xx_io_device *d, int64_t b)
-{
-    xx_nes_rom *r = (xx_nes_rom *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_nes_rom_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_nes_rom, r, xx_nes_rom_init, d, b)
 void xx_nes_rom_destroy(xx_nes_rom *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

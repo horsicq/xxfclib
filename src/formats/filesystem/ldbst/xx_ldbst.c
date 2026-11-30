@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent native subset of John Elliott's LDBS text specification.
@@ -652,11 +653,7 @@ void xx_ldbst_init(xx_ldbst *r, xx_io_device *d, int64_t b)
     r->format.destroy = ldbst_destroy_vtable;
 }
 xx_ldbst *xx_ldbst_create(xx_io_device *d, int64_t b)
-{
-    xx_ldbst *r = (xx_ldbst *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_ldbst_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ldbst, r, xx_ldbst_init, d, b)
 void xx_ldbst_destroy(xx_ldbst *r)
 {
     if (r) ldbst_destroy_vtable(&r->format);

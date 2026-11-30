@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://www.color.org/specification/ICC.1-2022-05.pdf
@@ -82,18 +83,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_icc_init(xx_icc *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_ICC, "icc");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_ICC, "icc")
 xx_icc *xx_icc_create(xx_io_device *d, int64_t b)
-{
-    xx_icc *r = (xx_icc *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_icc_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_icc, r, xx_icc_init, d, b)
 void xx_icc_destroy(xx_icc *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

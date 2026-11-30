@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Independently implemented primary framing.
@@ -82,18 +83,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     return ok;
 }
 void xx_atari_pasti_stx_init(xx_atari_pasti_stx *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_ATARI_PASTI_STX, "atari_pasti_stx");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_ATARI_PASTI_STX, "atari_pasti_stx")
 xx_atari_pasti_stx *xx_atari_pasti_stx_create(xx_io_device *d, int64_t b)
-{
-    xx_atari_pasti_stx *r = (xx_atari_pasti_stx *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_atari_pasti_stx_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_atari_pasti_stx, r, xx_atari_pasti_stx_init, d, b)
 void xx_atari_pasti_stx_destroy(xx_atari_pasti_stx *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

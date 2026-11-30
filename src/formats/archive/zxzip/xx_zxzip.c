@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -164,14 +166,7 @@ static char *xx_zxzip_member_name(const uint8_t *entry, size_t index)
 
 static void xx_zxzip_stream_free(void *pointer)
 {
-    xx_zxzip_stream *stream = (xx_zxzip_stream *)pointer;
-    size_t index;
-    if (!stream) return;
-    for (index = 0U; index < stream->count; ++index) {
-        xx_str_free(stream->items[index].name);
-    }
-    xx_mem_free(stream->items);
-    xx_mem_free(stream);
+    XX_ARCHIVE_STREAM_FREE_BODY(xx_zxzip_stream)
 }
 
 /* Append a member, taking ownership of member->name on success. */
@@ -344,37 +339,11 @@ static bool xx_zxzip_decode(Abstractformat *self, const xx_zxzip_member *member,
 /* ------------------------------------------------------------ lifetime -- */
 
 void xx_zxzip_init(xx_zxzip *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    /* Registration pending: xxfc_defs.h is shared and out of scope here, so
-     * the file type stays generic until XX_FILE_TYPE_ZXZIP lands. */
-    archive->format.file_type = XX_FILE_TYPE_ZXZIP;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-zxzip");
-    xx_format_set_extension(&archive->format, "$z");
-    archive->format.check_is_valid = xx_zxzip_check_is_valid;
-    archive->format.handle_base_info = xx_zxzip_handle_base_info;
-    archive->format.get_format_size = xx_zxzip_get_format_size;
-    archive->format.get_number_of_archive_records = xx_zxzip_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_zxzip_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_zxzip_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_zxzip_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_zxzip_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_zxzip_free_archive_records_reading;
-    archive->format.destroy = xx_zxzip_vtable_destroy;
-    archive->archive_size = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TYPE_ZXZIP,
+    "application/x-zxzip", "$z", xx_zxzip, archive->format.destroy = xx_zxzip_vtable_destroy; archive->archive_size = -1;)
 
 xx_zxzip *xx_zxzip_create(xx_io_device *device, int64_t base_address)
-{
-    xx_zxzip *archive = (xx_zxzip *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_zxzip_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_zxzip, archive, xx_zxzip_init, device, base_address)
 
 void xx_zxzip_destroy(xx_zxzip *archive)
 {
@@ -393,11 +362,7 @@ static void xx_zxzip_vtable_destroy(Abstractformat *self)
 }
 
 void xx_zxzip_free(xx_zxzip *archive)
-{
-    if (!archive) return;
-    xx_zxzip_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_zxzip_destroy)
 
 /* -------------------------------------------------------------- format -- */
 
@@ -449,10 +414,7 @@ bool xx_zxzip_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_zxzip_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_zxzip_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -515,21 +477,7 @@ const xx_archive_record *xx_zxzip_get_current_archive_record(Abstractformat *sel
 
 bool xx_zxzip_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    xx_zxzip_stream *stream;
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    stream = (xx_zxzip_stream *)state->internal_state;
-    if (!stream || stream->index + 1U >= stream->count) {
-        xx_archive_record_cleanup(&state->current_record);
-        xx_archive_record_init(&state->current_record);
-        state->has_record = false;
-        return false;
-    }
-    ++stream->index;
-    ++state->current_index;
-    state->has_record = xx_zxzip_set_record(&state->current_record, &stream->items[stream->index]);
-    return state->has_record;
+    XX_ARCHIVE_RECORDS_NEXT_BODY(xx_zxzip_stream, xx_zxzip_set_record)
 }
 
 bool xx_zxzip_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout/validation parity: Formats/audio/xpma.{h,cpp}, explicitly identified
@@ -104,11 +105,7 @@ void xx_palladix_pma_init(xx_palladix_pma *r, xx_io_device *d, int64_t b)
     }
 }
 xx_palladix_pma *xx_palladix_pma_create(xx_io_device *d, int64_t b)
-{
-    xx_palladix_pma *r = (xx_palladix_pma *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_palladix_pma_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_palladix_pma, r, xx_palladix_pma_init, d, b)
 void xx_palladix_pma_destroy(xx_palladix_pma *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

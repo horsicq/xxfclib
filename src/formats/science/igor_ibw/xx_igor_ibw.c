@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -60,18 +61,9 @@ done:
 }
 
 void xx_igor_ibw_init(xx_igor_ibw *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_IGOR_IBW, "igor_ibw");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_IGOR_IBW, "igor_ibw")
 xx_igor_ibw *xx_igor_ibw_create(xx_io_device *d, int64_t b)
-{
-    xx_igor_ibw *r = (xx_igor_ibw *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_igor_ibw_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_igor_ibw, r, xx_igor_ibw_init, d, b)
 void xx_igor_ibw_destroy(xx_igor_ibw *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

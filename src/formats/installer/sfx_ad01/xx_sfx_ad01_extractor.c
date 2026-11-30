@@ -9,14 +9,9 @@ static const uint8_t mz[] = {'M', 'Z'};
 static const xx_format_search_anchor anchors[] = {{mz, sizeof(mz), 0}};
 
 static Abstractformat *open_reader(xx_io_device *device)
-{
-    xx_sfx_ad01 *reader = xx_sfx_ad01_create(device, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_sfx_ad01, reader, xx_sfx_ad01_create, device)
 static void close_reader(Abstractformat *format)
-{
-    xx_sfx_ad01_free((xx_sfx_ad01 *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_sfx_ad01, xx_sfx_ad01_free, format)
 static const xx_format_search_desc search = {types, 1U, anchors, 1U, open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
 {

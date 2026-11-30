@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -52,11 +53,7 @@ void xx_sega_sms_rom_init(xx_sega_sms_rom *reader, xx_io_device *device, int64_t
     reader->format.get_memory_map = xx_sega_sms_rom_get_memory_map;
 }
 xx_sega_sms_rom *xx_sega_sms_rom_create(xx_io_device *device, int64_t base_address)
-{
-    xx_sega_sms_rom *reader = (xx_sega_sms_rom *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_sega_sms_rom_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sega_sms_rom, reader, xx_sega_sms_rom_init, device, base_address)
 void xx_sega_sms_rom_destroy(xx_sega_sms_rom *reader)
 {
     if (reader) xx_format_cleanup_extra_parameters(&reader->format);

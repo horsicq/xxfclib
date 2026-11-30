@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -85,14 +87,7 @@ typedef struct is7inx_stream_s {
 
 static bool is7inx_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 /* Undo the obfuscation in place.  "position" is the offset of buffer[0]
@@ -210,11 +205,7 @@ void xx_is7inx_init(xx_is7inx *script, xx_io_device *device, int64_t base_addres
 }
 
 xx_is7inx *xx_is7inx_create(xx_io_device *device, int64_t base_address)
-{
-    xx_is7inx *script = (xx_is7inx *)xx_mem_alloc(sizeof(*script));
-    if (script) xx_is7inx_init(script, device, base_address);
-    return script;
-}
+XX_ARCHIVE_CREATE_BODY(xx_is7inx, script, xx_is7inx_init, device, base_address)
 
 void xx_is7inx_destroy(xx_is7inx *script)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -781,33 +782,11 @@ static bool uue_set_record(Abstractformat *format, xx_archive_record *record, uu
 /* Public API                                                              */
 
 void xx_uue_init(xx_uue *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_UUE_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "text/x-uuencode");
-    xx_format_set_extension(&archive->format, "uue");
-    archive->format.check_is_valid = xx_uue_check_is_valid;
-    archive->format.handle_base_info = xx_uue_handle_base_info;
-    archive->format.get_format_size = xx_uue_get_format_size;
-    archive->format.get_number_of_archive_records = xx_uue_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_uue_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_uue_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_uue_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_uue_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_uue_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_UUE_FILE_TYPE,
+    "text/x-uuencode", "uue", xx_uue, )
 
 xx_uue *xx_uue_create(xx_io_device *device, int64_t base_address)
-{
-    xx_uue *archive = (xx_uue *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_uue_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_uue, archive, xx_uue_init, device, base_address)
 
 void xx_uue_destroy(xx_uue *archive)
 {
@@ -815,11 +794,7 @@ void xx_uue_destroy(xx_uue *archive)
 }
 
 void xx_uue_free(xx_uue *archive)
-{
-    if (!archive) return;
-    xx_uue_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_uue_destroy)
 
 bool xx_uue_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {

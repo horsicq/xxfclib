@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * INFTool MRI/CAB layout independently recovered from the installer stub.
@@ -421,11 +422,7 @@ void xx_sfx_inftool_init(xx_sfx_inftool *a, xx_io_device *device, int64_t base)
     a->format.free_archive_records_reading = inf_free_records;
 }
 xx_sfx_inftool *xx_sfx_inftool_create(xx_io_device *d, int64_t base)
-{
-    xx_sfx_inftool *a = (xx_sfx_inftool *)xx_mem_alloc(sizeof(*a));
-    if (a) xx_sfx_inftool_init(a, d, base);
-    return a;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sfx_inftool, a, xx_sfx_inftool_init, d, base)
 void xx_sfx_inftool_destroy(xx_sfx_inftool *a)
 {
     if (!a) return;

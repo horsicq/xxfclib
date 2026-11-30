@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -636,11 +637,7 @@ void xx_pe_init(xx_pe *pe, xx_io_device *device, int64_t base_address)
 }
 
 xx_pe *xx_pe_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pe *pe = (xx_pe *)xx_mem_alloc(sizeof(*pe));
-    if (pe) xx_pe_init(pe, device, base_address);
-    return pe;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pe, pe, xx_pe_init, device, base_address)
 
 void xx_pe_destroy(xx_pe *pe)
 {

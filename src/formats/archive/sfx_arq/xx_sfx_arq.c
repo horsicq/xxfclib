@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: ../XArchive/sfx/xsfx.cpp
@@ -45,22 +46,13 @@ void xx_sfx_arq_init(xx_sfx_arq *r, xx_io_device *d, int64_t b)
     }
 }
 xx_sfx_arq *xx_sfx_arq_create(xx_io_device *d, int64_t b)
-{
-    xx_sfx_arq *r = (xx_sfx_arq *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_sfx_arq_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sfx_arq, r, xx_sfx_arq_init, d, b)
 void xx_sfx_arq_destroy(xx_sfx_arq *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);
 }
 void xx_sfx_arq_free(xx_sfx_arq *r)
-{
-    if (r) {
-        xx_sfx_arq_destroy(r);
-        xx_mem_free(r);
-    }
-}
+XX_ARCHIVE_FREE_BODY(r, xx_sfx_arq_destroy)
 bool xx_sfx_arq_check_is_valid(Abstractformat *f, xx_pd_struct *pd)
 {
     return pm_valid(f, pd);

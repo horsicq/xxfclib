@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Validated original encoded music components; no playback. */
@@ -39,18 +40,9 @@ done:
     return ok;
 }
 void xx_softstar_rix_init(xx_softstar_rix *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_SOFTSTAR_RIX, "softstar_rix");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_SOFTSTAR_RIX, "softstar_rix")
 xx_softstar_rix *xx_softstar_rix_create(xx_io_device *d, int64_t b)
-{
-    xx_softstar_rix *r = (xx_softstar_rix *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_softstar_rix_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_softstar_rix, r, xx_softstar_rix_init, d, b)
 void xx_softstar_rix_destroy(xx_softstar_rix *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

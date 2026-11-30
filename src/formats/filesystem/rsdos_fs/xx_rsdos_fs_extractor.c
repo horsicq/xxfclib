@@ -12,20 +12,12 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_RSDOS_FS};
 
 static Abstractformat *xx_rsdos_fs_search_open(xx_io_device *window)
-{
-    xx_rsdos_fs *reader = xx_rsdos_fs_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_rsdos_fs, reader, xx_rsdos_fs_create, window)
 static void xx_rsdos_fs_search_close(Abstractformat *format)
-{
-    xx_rsdos_fs_free((xx_rsdos_fs *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_rsdos_fs, xx_rsdos_fs_free, format)
 static const xx_format_search_desc k_desc = {k_types, sizeof(k_types) / sizeof(k_types[0]), NULL, 0U, xx_rsdos_fs_search_open, xx_rsdos_fs_search_close, false};
 static xx_format_search_state *xx_rsdos_fs_search_create(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 xx_format_extractor xx_rsdos_fs_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_rsdos_fs_search_create);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

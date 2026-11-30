@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Format independently implemented from Chromium's tools/grit/grit/format/data_pack.py.
@@ -111,9 +112,4 @@ void xx_chromium_pak_destroy(xx_chromium_pak *a)
     if (a) ue2_destroy_format(&a->format);
 }
 void xx_chromium_pak_free(xx_chromium_pak *a)
-{
-    if (a) {
-        xx_chromium_pak_destroy(a);
-        xx_mem_free(a);
-    }
-}
+XX_ARCHIVE_FREE_BODY(a, xx_chromium_pak_destroy)

@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -133,20 +135,7 @@ static char *rnca_normalize_name(const uint8_t *bytes, size_t size)
 
 static bool rnca_safe_output_name(const char *name)
 {
-    const char *segment;
-    const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
-    segment = name;
-    for (at = name;; ++at) {
-        unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U)) return false;
-        if (c == '/' || c == '\\' || c == 0U) {
-            size_t length = (size_t)(at - segment);
-            if (length == 0U || (length == 1U && segment[0] == '.') || (length == 2U && segment[0] == '.' && segment[1] == '.')) return false;
-            if (c == 0U) return true;
-            segment = at + 1;
-        }
-    }
+    return xx_archive_name_policy_ok(name, XX_NAME_LEGACY_COMPONENTS);
 }
 
 static void rnca_stream_free(void *opaque)
@@ -349,34 +338,11 @@ static bool rnca_write_member(Abstractformat *format, const rnca_member *member,
 }
 
 void xx_rnca_init(xx_rnca *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_BIG;
-    archive->format.file_type = XX_RNCA_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-rnca");
-    xx_format_set_extension(&archive->format, "rnc");
-    archive->format.check_is_valid = xx_rnca_check_is_valid;
-    archive->format.handle_base_info = xx_rnca_handle_base_info;
-    archive->format.get_format_size = xx_rnca_get_format_size;
-    archive->format.get_number_of_archive_records = xx_rnca_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_rnca_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_rnca_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_rnca_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_rnca_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_rnca_free_archive_records_reading;
-    archive->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_BIG, XX_RNCA_FILE_TYPE,
+    "application/x-rnca", "rnc", xx_rnca, archive->archive_end = -1;)
 
 xx_rnca *xx_rnca_create(xx_io_device *device, int64_t base_address)
-{
-    xx_rnca *archive = (xx_rnca *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_rnca_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_rnca, archive, xx_rnca_init, device, base_address)
 
 void xx_rnca_destroy(xx_rnca *archive)
 {
@@ -384,11 +350,7 @@ void xx_rnca_destroy(xx_rnca *archive)
 }
 
 void xx_rnca_free(xx_rnca *archive)
-{
-    if (!archive) return;
-    xx_rnca_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_rnca_destroy)
 
 bool xx_rnca_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {

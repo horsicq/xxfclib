@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -135,18 +136,9 @@ done:
 }
 
 void xx_mcap_init(xx_mcap *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_MCAP, "mcap");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_MCAP, "mcap")
 xx_mcap *xx_mcap_create(xx_io_device *d, int64_t b)
-{
-    xx_mcap *r = (xx_mcap *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_mcap_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_mcap, r, xx_mcap_init, d, b)
 void xx_mcap_destroy(xx_mcap *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

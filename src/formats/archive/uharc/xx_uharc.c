@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -48,19 +51,7 @@ static void xx_uharc_vtable_destroy(Abstractformat *self);
 
 static bool xx_uharc_read_at(Abstractformat *self, int64_t offset, uint8_t *buffer, size_t size)
 {
-    size_t completed = 0U;
-
-    if (!self || !self->device || offset < 0 || xx_io_seek64(self->device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (completed < size) {
-        ssize_t received = xx_io_read(self->device, buffer + completed, size - completed);
-        if (received <= 0 || (size_t)received > size - completed) {
-            return false;
-        }
-        completed += (size_t)received;
-    }
-    return true;
+    return xx_format_read_exact_abs(self ? self->device : NULL, offset, buffer, size, SIZE_MAX);
 }
 
 static bool xx_uharc_probe(Abstractformat *self, uint8_t *version_out)
@@ -135,11 +126,7 @@ void xx_uharc_destroy(xx_uharc *archive)
 }
 
 void xx_uharc_free(xx_uharc *archive)
-{
-    if (!archive) return;
-    xx_uharc_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_uharc_destroy)
 
 static void xx_uharc_vtable_destroy(Abstractformat *self)
 {
@@ -175,10 +162,7 @@ bool xx_uharc_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_uharc_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_uharc_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

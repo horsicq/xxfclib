@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent implementation of the DEXA container and its simple zlib/XOR
@@ -278,11 +279,7 @@ void xx_scummvm_dxa_init(xx_scummvm_dxa *r, xx_io_device *d, int64_t base)
     r->format.destroy = sdxa_destroy;
 }
 xx_scummvm_dxa *xx_scummvm_dxa_create(xx_io_device *d, int64_t base)
-{
-    xx_scummvm_dxa *r = (xx_scummvm_dxa *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_scummvm_dxa_init(r, d, base);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_scummvm_dxa, r, xx_scummvm_dxa_init, d, base)
 void xx_scummvm_dxa_destroy(xx_scummvm_dxa *r)
 {
     if (r) sdxa_destroy(&r->format);

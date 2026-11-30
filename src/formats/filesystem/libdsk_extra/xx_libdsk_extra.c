@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native implementation of MYZ80, NanoWasp and Gotek layouts.
@@ -446,11 +447,7 @@ void xx_myz80_init(xx_myz80 *r, xx_io_device *d, int64_t b)
     ldsk_init(r, d, b, LDSK_MYZ80, XX_FILE_TYPE_MYZ80, "myz80");
 }
 xx_myz80 *xx_myz80_create(xx_io_device *d, int64_t b)
-{
-    xx_myz80 *r = (xx_myz80 *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_myz80_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_myz80, r, xx_myz80_init, d, b)
 void xx_myz80_destroy(xx_myz80 *r)
 {
     if (r) ldsk_destroy_vtable(&r->format);
@@ -467,11 +464,7 @@ void xx_nanowasp_init(xx_nanowasp *r, xx_io_device *d, int64_t b)
     ldsk_init(r, d, b, LDSK_NANOWASP, XX_FILE_TYPE_NANOWASP, "nwasp");
 }
 xx_nanowasp *xx_nanowasp_create(xx_io_device *d, int64_t b)
-{
-    xx_nanowasp *r = (xx_nanowasp *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_nanowasp_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_nanowasp, r, xx_nanowasp_init, d, b)
 void xx_nanowasp_destroy(xx_nanowasp *r)
 {
     if (r) ldsk_destroy_vtable(&r->format);

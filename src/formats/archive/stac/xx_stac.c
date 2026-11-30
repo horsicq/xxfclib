@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -163,14 +165,7 @@ static bool stac_lzs_run(const uint8_t *input, size_t input_size, uint8_t *outpu
  * offset inside a larger dump, and long is 32-bit on Win64. */
 static bool stac_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 static void stac_stream_free(void *opaque)
@@ -289,11 +284,7 @@ void xx_stac_init(xx_stac *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_stac *xx_stac_create(xx_io_device *device, int64_t base_address)
-{
-    xx_stac *archive = (xx_stac *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_stac_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_stac, archive, xx_stac_init, device, base_address)
 
 void xx_stac_destroy(xx_stac *archive)
 {
@@ -301,11 +292,7 @@ void xx_stac_destroy(xx_stac *archive)
 }
 
 void xx_stac_free(xx_stac *archive)
-{
-    if (!archive) return;
-    xx_stac_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_stac_destroy)
 
 /* -------------------------------------------------------------- format -- */
 

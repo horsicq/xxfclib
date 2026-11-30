@@ -1,3 +1,7 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -189,17 +193,7 @@ static void xx_seama_md5_final(xx_seama_md5 *context, uint8_t digest[16])
  * image can legitimately sit past the 2 GiB mark inside a dump. */
 static bool xx_seama_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_seama_add(int64_t left, uint64_t right, int64_t *result)
@@ -421,35 +415,11 @@ static void xx_seama_archive_stream_free(void *pointer)
 /* ------------------------------------------------------------------------ */
 
 void xx_seama_init(xx_seama *seama, xx_io_device *dev, int64_t base_address)
-{
-    if (!seama) return;
-    xx_mem_zero(seama, sizeof(*seama));
-    xx_format_init(&seama->format, dev, base_address);
-    seama->format.endian = XX_ENDIAN_BIG;
-    seama->format.file_type = XX_SEAMA_FILE_TYPE;
-    seama->format.format_type = XX_TYPE_ARCHIVE;
-    seama->format.is_archive = true;
-    xx_format_set_mime_type(&seama->format, "application/x-seama-firmware");
-    xx_format_set_extension(&seama->format, "seama");
-    seama->format.check_is_valid = xx_seama_check_is_valid;
-    seama->format.handle_base_info = xx_seama_handle_base_info;
-    seama->format.get_format_size = xx_seama_get_format_size;
-    seama->format.get_number_of_archive_records = xx_seama_get_number_of_archive_records;
-    seama->format.create_archive_records_reading = xx_seama_create_archive_records_reading;
-    seama->format.get_current_archive_record = xx_seama_get_current_archive_record;
-    seama->format.unpack_current_archive_record = xx_seama_unpack_current_archive_record;
-    seama->format.archive_record_move_to_next = xx_seama_archive_record_move_to_next;
-    seama->format.free_archive_records_reading = xx_seama_free_archive_records_reading;
-    seama->format.destroy = xx_seama_vtable_destroy;
-    seama->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(seama, dev, base_address, XX_ENDIAN_BIG, XX_SEAMA_FILE_TYPE,
+    "application/x-seama-firmware", "seama", xx_seama, seama->format.destroy = xx_seama_vtable_destroy; seama->archive_end = -1;)
 
 xx_seama *xx_seama_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_seama *seama = (xx_seama *)xx_mem_alloc(sizeof(*seama));
-    if (seama) xx_seama_init(seama, dev, base_address);
-    return seama;
-}
+XX_ARCHIVE_CREATE_BODY(xx_seama, seama, xx_seama_init, dev, base_address)
 
 void xx_seama_destroy(xx_seama *seama)
 {
@@ -523,10 +493,7 @@ bool xx_seama_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_seama_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_seama_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -597,43 +564,7 @@ bool xx_seama_archive_record_move_to_next(Abstractformat *self, xx_archive_recor
 
 bool xx_seama_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    const xx_archive_record *record;
-    const xx_var *option;
-    const char *name;
-    const char *base = NULL;
-    char *owned_base = NULL;
-    char *destination = NULL;
-    bool result = false;
-    if (!self || !self->device || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    record = &state->current_record;
-    name = xx_archive_record_get_original_name(record);
-    if (!name || !name[0]) return false;
-    option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
-    if (!option) {
-        int64_t total = xx_io_total_size(self->device);
-        return record->data_offset >= 0 && record->compressed_size >= 0 && record->data_offset <= total && record->compressed_size <= total - record->data_offset;
-    }
-    if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
-        base = xx_var_get_str(option);
-    } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {
-        owned_base = xx_str_unicode_to_utf8(xx_var_get_wstr(option));
-        base = owned_base;
-    }
-    if (!base) goto cleanup;
-    if (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') {
-        destination = xx_str_concat3(base, "/", name);
-    } else {
-        destination = xx_str_concat(base, name);
-    }
-    if (!destination) goto cleanup;
-    if (!xx_store_create_dirs_a(destination, false)) goto cleanup;
-    result = xx_store_unpack_device_to_file(self->device, record->data_offset, record->compressed_size, destination, pd);
-cleanup:
-    if (owned_base) xx_str_free(owned_base);
-    if (destination) xx_str_free(destination);
-    return result;
+    return xx_archive_unpack_stored_legacy(self, state, pd);
 }
 
 void xx_seama_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

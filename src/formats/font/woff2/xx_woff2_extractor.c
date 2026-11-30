@@ -6,14 +6,9 @@
 #include "../../xx_format_extractor_engine.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_WOFF2};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_woff2 *r = xx_woff2_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_woff2, r, xx_woff2_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_woff2_free((xx_woff2 *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_woff2, xx_woff2_free, f)
 static const uint8_t signature_0[] = {119, 79, 70, 50};
 
 static const xx_format_search_anchor anchors[] = {{signature_0, sizeof(signature_0), 0}};

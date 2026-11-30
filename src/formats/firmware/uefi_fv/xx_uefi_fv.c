@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -185,20 +187,7 @@ static void xx_uefi_fv_walk_sections(Abstractformat *self, xx_uefi_fv_private *p
 
 static bool xx_uefi_fv_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    /* xx_io_seek() takes a long, and a long is 32 bits on Win64 while a
-     * firmware image can easily pass 2 GiB, so the 64-bit seek is the only
-     * correct one here. */
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -1086,35 +1075,11 @@ static bool xx_uefi_fv_safe_name(const char *name)
 /* ----------------------------------------------------------- the public API */
 
 void xx_uefi_fv_init(xx_uefi_fv *fv, xx_io_device *dev, int64_t base_address)
-{
-    if (!fv) return;
-    xx_mem_zero(fv, sizeof(*fv));
-    xx_format_init(&fv->format, dev, base_address);
-    fv->format.endian = XX_ENDIAN_LITTLE;
-    fv->format.file_type = XX_UEFI_FV_FILE_TYPE;
-    fv->format.format_type = XX_TYPE_ARCHIVE;
-    fv->format.is_archive = true;
-    xx_format_set_mime_type(&fv->format, "application/x-uefi-firmware-volume");
-    xx_format_set_extension(&fv->format, "fv");
-    fv->format.check_is_valid = xx_uefi_fv_check_is_valid;
-    fv->format.handle_base_info = xx_uefi_fv_handle_base_info;
-    fv->format.get_format_size = xx_uefi_fv_get_format_size;
-    fv->format.get_number_of_archive_records = xx_uefi_fv_get_number_of_archive_records;
-    fv->format.create_archive_records_reading = xx_uefi_fv_create_archive_records_reading;
-    fv->format.get_current_archive_record = xx_uefi_fv_get_current_archive_record;
-    fv->format.unpack_current_archive_record = xx_uefi_fv_unpack_current_archive_record;
-    fv->format.archive_record_move_to_next = xx_uefi_fv_archive_record_move_to_next;
-    fv->format.free_archive_records_reading = xx_uefi_fv_free_archive_records_reading;
-    fv->format.destroy = xx_uefi_fv_vtable_destroy;
-    fv->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(fv, dev, base_address, XX_ENDIAN_LITTLE, XX_UEFI_FV_FILE_TYPE,
+    "application/x-uefi-firmware-volume", "fv", xx_uefi_fv, fv->format.destroy = xx_uefi_fv_vtable_destroy; fv->archive_end = -1;)
 
 xx_uefi_fv *xx_uefi_fv_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_uefi_fv *fv = (xx_uefi_fv *)xx_mem_alloc(sizeof(*fv));
-    if (fv) xx_uefi_fv_init(fv, dev, base_address);
-    return fv;
-}
+XX_ARCHIVE_CREATE_BODY(xx_uefi_fv, fv, xx_uefi_fv_init, dev, base_address)
 
 void xx_uefi_fv_destroy(xx_uefi_fv *fv)
 {

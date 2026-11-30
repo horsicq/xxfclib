@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://raw.githubusercontent.com/sarnold/urt/master/lib/rle_getrow.c, https://brlcad.org/OLD/doxygen/d6/d94/rle__code_8h-source.html
@@ -144,18 +145,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_utah_rle_init(xx_utah_rle *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_UTAH_RLE, "rle");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_UTAH_RLE, "rle")
 xx_utah_rle *xx_utah_rle_create(xx_io_device *d, int64_t b)
-{
-    xx_utah_rle *r = (xx_utah_rle *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_utah_rle_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_utah_rle, r, xx_utah_rle_init, d, b)
 void xx_utah_rle_destroy(xx_utah_rle *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

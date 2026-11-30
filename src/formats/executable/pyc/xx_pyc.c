@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native PYC extent reader. Marshal layouts follow CPython Python/marshal.c
@@ -723,11 +724,7 @@ void xx_pyc_init(xx_pyc *r, xx_io_device *device, int64_t base_address)
     (void)xx_list_init(&r->constants, sizeof(char *), pyc_constant_free);
 }
 xx_pyc *xx_pyc_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pyc *r = (xx_pyc *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_pyc_init(r, device, base_address);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pyc, r, xx_pyc_init, device, base_address)
 void xx_pyc_destroy(xx_pyc *r)
 {
     if (r) {

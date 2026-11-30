@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -256,34 +257,11 @@ static void hdr2_stream_free(void *opaque)
 }
 
 void xx_xiaomi_hdr2_init(xx_xiaomi_hdr2 *hdr, xx_io_device *device, int64_t base_address)
-{
-    if (!hdr) return;
-    xx_mem_zero(hdr, sizeof(*hdr));
-    xx_format_init(&hdr->format, device, base_address);
-    hdr->format.endian = XX_ENDIAN_LITTLE;
-    hdr->format.file_type = XX_XIAOMI_HDR2_FILE_TYPE;
-    hdr->format.format_type = XX_TYPE_ARCHIVE;
-    hdr->format.is_archive = true;
-    xx_format_set_mime_type(&hdr->format, "application/octet-stream");
-    xx_format_set_extension(&hdr->format, "bin");
-    hdr->format.check_is_valid = xx_xiaomi_hdr2_check_is_valid;
-    hdr->format.handle_base_info = xx_xiaomi_hdr2_handle_base_info;
-    hdr->format.get_format_size = xx_xiaomi_hdr2_get_format_size;
-    hdr->format.get_number_of_archive_records = xx_xiaomi_hdr2_get_number_of_archive_records;
-    hdr->format.create_archive_records_reading = xx_xiaomi_hdr2_create_archive_records_reading;
-    hdr->format.get_current_archive_record = xx_xiaomi_hdr2_get_current_archive_record;
-    hdr->format.unpack_current_archive_record = xx_xiaomi_hdr2_unpack_current_archive_record;
-    hdr->format.archive_record_move_to_next = xx_xiaomi_hdr2_archive_record_move_to_next;
-    hdr->format.free_archive_records_reading = xx_xiaomi_hdr2_free_archive_records_reading;
-    hdr->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(hdr, device, base_address, XX_ENDIAN_LITTLE, XX_XIAOMI_HDR2_FILE_TYPE,
+    "application/octet-stream", "bin", xx_xiaomi_hdr2, hdr->archive_end = -1;)
 
 xx_xiaomi_hdr2 *xx_xiaomi_hdr2_create(xx_io_device *device, int64_t base_address)
-{
-    xx_xiaomi_hdr2 *hdr = (xx_xiaomi_hdr2 *)xx_mem_alloc(sizeof(*hdr));
-    if (hdr) xx_xiaomi_hdr2_init(hdr, device, base_address);
-    return hdr;
-}
+XX_ARCHIVE_CREATE_BODY(xx_xiaomi_hdr2, hdr, xx_xiaomi_hdr2_init, device, base_address)
 
 void xx_xiaomi_hdr2_destroy(xx_xiaomi_hdr2 *hdr)
 {

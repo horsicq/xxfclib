@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -71,11 +72,7 @@ void xx_menuet_init(xx_menuet *reader, xx_io_device *device, int64_t base_addres
     reader->format.get_memory_map = xx_menuet_get_memory_map;
 }
 xx_menuet *xx_menuet_create(xx_io_device *device, int64_t base_address)
-{
-    xx_menuet *reader = (xx_menuet *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_menuet_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_menuet, reader, xx_menuet_init, device, base_address)
 void xx_menuet_destroy(xx_menuet *reader)
 {
     if (reader) xx_format_cleanup_extra_parameters(&reader->format);

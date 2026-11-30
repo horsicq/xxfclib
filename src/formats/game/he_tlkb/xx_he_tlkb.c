@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Humongous Entertainment TLKB speech packs, adapted from XArchive XHETLKB.
@@ -78,11 +79,7 @@ void xx_he_tlkb_init(xx_he_tlkb *r, xx_io_device *d, int64_t base)
 }
 
 xx_he_tlkb *xx_he_tlkb_create(xx_io_device *d, int64_t base)
-{
-    xx_he_tlkb *r = (xx_he_tlkb *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_he_tlkb_init(r, d, base);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_he_tlkb, r, xx_he_tlkb_init, d, base)
 
 void xx_he_tlkb_destroy(xx_he_tlkb *r)
 {

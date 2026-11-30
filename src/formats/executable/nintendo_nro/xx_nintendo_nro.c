@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -49,11 +50,7 @@ void xx_nintendo_nro_init(xx_nintendo_nro *reader, xx_io_device *device, int64_t
 }
 
 xx_nintendo_nro *xx_nintendo_nro_create(xx_io_device *device, int64_t base_address)
-{
-    xx_nintendo_nro *reader = (xx_nintendo_nro *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_nintendo_nro_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_nintendo_nro, reader, xx_nintendo_nro_init, device, base_address)
 
 void xx_nintendo_nro_destroy(xx_nintendo_nro *reader)
 {

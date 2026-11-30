@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -824,10 +825,7 @@ bool xx_advanced_installer_bootstrapper_handle_base_info(Abstractformat *self, x
 
 int64_t xx_advanced_installer_bootstrapper_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_advanced_installer_bootstrapper_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

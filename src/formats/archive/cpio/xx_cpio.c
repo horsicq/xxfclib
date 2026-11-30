@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -1297,11 +1298,7 @@ void xx_cpio_init(xx_cpio *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_cpio *xx_cpio_create(xx_io_device *device, int64_t base_address)
-{
-    xx_cpio *archive = (xx_cpio *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_cpio_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_cpio, archive, xx_cpio_init, device, base_address)
 
 void xx_cpio_destroy(xx_cpio *archive)
 {
@@ -1315,11 +1312,7 @@ static void cpio_vtable_destroy(Abstractformat *self)
 }
 
 void xx_cpio_free(xx_cpio *archive)
-{
-    if (!archive) return;
-    xx_cpio_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_cpio_destroy)
 
 bool xx_cpio_set_read_options(xx_cpio *archive, bool names_cp437, bool pwb_binary_mode)
 {

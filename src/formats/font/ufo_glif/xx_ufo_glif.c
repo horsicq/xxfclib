@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -441,18 +442,9 @@ done:
 }
 
 void xx_ufo_glif_init(xx_ufo_glif *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_UFO_GLIF, "glif");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_UFO_GLIF, "glif")
 xx_ufo_glif *xx_ufo_glif_create(xx_io_device *d, int64_t at)
-{
-    xx_ufo_glif *r = (xx_ufo_glif *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_ufo_glif_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ufo_glif, r, xx_ufo_glif_init, d, at)
 void xx_ufo_glif_destroy(xx_ufo_glif *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

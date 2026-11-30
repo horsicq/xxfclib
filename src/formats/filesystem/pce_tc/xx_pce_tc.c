@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native TransCopy TC table/track reader. Original PCE is used for oracles.
@@ -67,11 +68,7 @@ void xx_pce_tc_init(xx_pce_tc *reader, xx_io_device *device, int64_t base_addres
 }
 
 xx_pce_tc *xx_pce_tc_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pce_tc *reader = (xx_pce_tc *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_pce_tc_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pce_tc, reader, xx_pce_tc_init, device, base_address)
 
 void xx_pce_tc_destroy(xx_pce_tc *reader)
 {

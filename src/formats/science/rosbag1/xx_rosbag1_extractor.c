@@ -6,22 +6,14 @@
 #include "xxfclib/formats/science/rosbag1/xx_rosbag1.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_ROSBAG1};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_rosbag1 *r = xx_rosbag1_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_rosbag1, r, xx_rosbag1_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_rosbag1_free((xx_rosbag1 *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_rosbag1, xx_rosbag1_free, f)
 static const uint8_t bytes_0[] = {35, 82, 79, 83, 66, 65, 71, 32, 86, 50, 46, 48, 10};
 static const xx_format_search_anchor anchors[] = {{bytes_0, sizeof(bytes_0), 0}};
 static const xx_format_search_desc desc = {types, 1U, anchors, sizeof(anchors) / sizeof(anchors[0]), open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_rosbag1_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

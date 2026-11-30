@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -259,34 +260,10 @@ static void ace_clear(xx_ace *a)
     }
 }
 void xx_ace_init(xx_ace *a, xx_io_device *d, int64_t b)
-{
-    if (!a) return;
-    xx_mem_zero(a, sizeof(*a));
-    xx_format_init(&a->format, d, b);
-    a->format.endian = XX_ENDIAN_LITTLE;
-    a->format.file_type = XX_FILE_TYPE_ACE;
-    a->format.format_type = XX_TYPE_ARCHIVE;
-    a->format.is_archive = true;
-    xx_format_set_mime_type(&a->format, "application/x-ace");
-    xx_format_set_extension(&a->format, "ace");
-    a->format.check_is_valid = xx_ace_check_is_valid;
-    a->format.handle_base_info = xx_ace_handle_base_info;
-    a->format.get_format_size = xx_ace_get_format_size;
-    a->format.get_number_of_archive_records = xx_ace_get_number_of_archive_records;
-    a->format.create_archive_records_reading = xx_ace_create_archive_records_reading;
-    a->format.get_current_archive_record = xx_ace_get_current_archive_record;
-    a->format.unpack_current_archive_record = xx_ace_unpack_current_archive_record;
-    a->format.archive_record_move_to_next = xx_ace_archive_record_move_to_next;
-    a->format.free_archive_records_reading = xx_ace_free_archive_records_reading;
-    a->format.destroy = ace_vdestroy;
-    a->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(a, d, b, XX_ENDIAN_LITTLE, XX_FILE_TYPE_ACE,
+    "application/x-ace", "ace", xx_ace, a->format.destroy = ace_vdestroy; a->archive_end = -1;)
 xx_ace *xx_ace_create(xx_io_device *d, int64_t b)
-{
-    xx_ace *a = (xx_ace *)xx_mem_alloc(sizeof(*a));
-    if (a) xx_ace_init(a, d, b);
-    return a;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ace, a, xx_ace_init, d, b)
 void xx_ace_destroy(xx_ace *a)
 {
     if (a) {
@@ -295,12 +272,7 @@ void xx_ace_destroy(xx_ace *a)
     }
 }
 void xx_ace_free(xx_ace *a)
-{
-    if (a) {
-        xx_ace_destroy(a);
-        xx_mem_free(a);
-    }
-}
+XX_ARCHIVE_FREE_BODY(a, xx_ace_destroy)
 bool xx_ace_check_is_valid(Abstractformat *s, xx_pd_struct *pd)
 {
     ace_parsed p;

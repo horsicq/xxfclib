@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Validated original encoded music components; no playback. */
@@ -63,18 +64,9 @@ done:
     return ok;
 }
 void xx_adlib_rol_init(xx_adlib_rol *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_ADLIB_ROL, "adlib_rol");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_ADLIB_ROL, "adlib_rol")
 xx_adlib_rol *xx_adlib_rol_create(xx_io_device *d, int64_t b)
-{
-    xx_adlib_rol *r = (xx_adlib_rol *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_adlib_rol_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_adlib_rol, r, xx_adlib_rol_init, d, b)
 void xx_adlib_rol_destroy(xx_adlib_rol *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

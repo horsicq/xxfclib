@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -39,14 +41,7 @@ typedef struct bagf_stream_s {
 
 static bool bagf_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 /*
@@ -167,11 +162,7 @@ void xx_bagf_init(xx_bagf *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_bagf *xx_bagf_create(xx_io_device *device, int64_t base_address)
-{
-    xx_bagf *archive = (xx_bagf *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_bagf_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_bagf, archive, xx_bagf_init, device, base_address)
 
 void xx_bagf_destroy(xx_bagf *archive)
 {
@@ -179,11 +170,7 @@ void xx_bagf_destroy(xx_bagf *archive)
 }
 
 void xx_bagf_free(xx_bagf *archive)
-{
-    if (!archive) return;
-    xx_bagf_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_bagf_destroy)
 
 /* -------------------------------------------------------------- format -- */
 

@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -78,17 +80,7 @@ static void xx_logfs_vtable_destroy(Abstractformat *self);
 
 static bool xx_logfs_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -259,11 +251,7 @@ void xx_logfs_init(xx_logfs *logfs, xx_io_device *dev, int64_t base_address)
 }
 
 xx_logfs *xx_logfs_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_logfs *logfs = (xx_logfs *)xx_mem_alloc(sizeof(*logfs));
-    if (logfs) xx_logfs_init(logfs, dev, base_address);
-    return logfs;
-}
+XX_ARCHIVE_CREATE_BODY(xx_logfs, logfs, xx_logfs_init, dev, base_address)
 
 void xx_logfs_destroy(xx_logfs *logfs)
 {

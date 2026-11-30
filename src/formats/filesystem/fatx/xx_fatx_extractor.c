@@ -9,14 +9,9 @@ static const uint8_t fatx_magic[] = {'F', 'A', 'T', 'X'};
 static const xx_format_search_anchor fatx_anchors[] = {{fatx_magic, sizeof(fatx_magic), 0}};
 
 static Abstractformat *fatx_search_open(xx_io_device *window)
-{
-    xx_fatx *reader = xx_fatx_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_fatx, reader, xx_fatx_create, window)
 static void fatx_search_close(Abstractformat *format)
-{
-    xx_fatx_free((xx_fatx *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_fatx, xx_fatx_free, format)
 static const xx_format_search_desc fatx_desc = {
     fatx_types, sizeof(fatx_types) / sizeof(fatx_types[0]), fatx_anchors, sizeof(fatx_anchors) / sizeof(fatx_anchors[0]), fatx_search_open, fatx_search_close, false};
 static xx_format_search_state *fatx_search_create(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)

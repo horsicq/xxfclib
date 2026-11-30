@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -147,35 +150,9 @@ static size_t gb_microfox_put_capacity(void)
     return n > (SIZE_MAX >> 1) ? SIZE_MAX >> 1 : n;
 }
 static ssize_t gb_microfox_put_read(xx_io_device *device, void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_read(device, (uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_read_chunks(device, buffer, size, capacity); }
 static ssize_t gb_microfox_put_write(xx_io_device *device, const void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_write(device, (const uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_write_chunks(device, buffer, size, capacity); }
 
 static bool put_read_at(xx_io_device *device, int64_t offset, uint8_t *buffer, size_t size)
 {
@@ -788,52 +765,17 @@ done:
 /* ------------------------------------------------------------ lifecycle -- */
 
 void xx_microfox_put_init(xx_microfox_put *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_MICROFOX_PUT_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-microfox-put");
-    xx_format_set_extension(&archive->format, "put");
-    archive->format.check_is_valid = xx_microfox_put_check_is_valid;
-    archive->format.handle_base_info = xx_microfox_put_handle_base_info;
-    archive->format.get_format_size = xx_microfox_put_get_format_size;
-    archive->format.get_number_of_archive_records = xx_microfox_put_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_microfox_put_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_microfox_put_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_microfox_put_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_microfox_put_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_microfox_put_free_archive_records_reading;
-    archive->format.destroy = put_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_MICROFOX_PUT_FILE_TYPE,
+    "application/x-microfox-put", "put", xx_microfox_put, archive->format.destroy = put_vtable_destroy;)
 
 xx_microfox_put *xx_microfox_put_create(xx_io_device *device, int64_t base_address)
-{
-    xx_microfox_put *archive = (xx_microfox_put *)xx_mem_alloc(sizeof(*archive));
-
-    if (archive) xx_microfox_put_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_microfox_put, archive, xx_microfox_put_init, device, base_address)
 
 void xx_microfox_put_destroy(xx_microfox_put *archive)
-{
-    if (!archive) return;
-    /* Not xx_format_destroy: that dispatches through format.destroy, which
-     * is the wrapper below, and the two would recurse. */
-    if (archive->format.close) archive->format.close(&archive->format);
-    xx_format_cleanup_extra_parameters(&archive->format);
-    archive->number_of_records = 0U;
-}
+XX_ARCHIVE_DESTROY_BODY(archive)
 
 void xx_microfox_put_free(xx_microfox_put *archive)
-{
-    if (!archive) return;
-    xx_microfox_put_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_microfox_put_destroy)
 
 static void put_vtable_destroy(Abstractformat *self)
 {
@@ -844,42 +786,17 @@ static void put_vtable_destroy(Abstractformat *self)
 
 bool xx_microfox_put_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    put_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = put_parse(self, pd);
-    if (!stream) return false;
-    put_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(put_stream, put_parse, put_stream_free)
 }
 
 bool xx_microfox_put_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_microfox_put *archive = (xx_microfox_put *)self;
-    put_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    self->base_info_handled = true;
-    stream = put_parse(self, pd);
-    if (!stream) {
-        self->is_valid = false;
-        self->format_size = 0;
-        return false;
-    }
-    self->is_valid = true;
-    self->format_size = stream->archive_size;
-    self->number_of_archive_records = stream->count;
-    archive->number_of_records = stream->count;
-    put_stream_free(stream);
-    return true;
+    XX_ARCHIVE_HANDLE_BASE_BODY(xx_microfox_put, put_stream, put_parse, put_stream_free)
 }
 
 int64_t xx_microfox_put_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_microfox_put_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -956,22 +873,7 @@ const xx_archive_record *xx_microfox_put_get_current_archive_record(Abstractform
 
 bool xx_microfox_put_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    put_stream *stream;
-
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    stream = (put_stream *)state->internal_state;
-    if (!stream || stream->index + 1U >= stream->count) {
-        xx_archive_record_cleanup(&state->current_record);
-        xx_archive_record_init(&state->current_record);
-        state->has_record = false;
-        return false;
-    }
-    ++stream->index;
-    ++state->current_index;
-    state->has_record = put_set_record(&state->current_record, &stream->items[stream->index]);
-    return state->has_record;
+    XX_ARCHIVE_RECORDS_NEXT_BODY(put_stream, put_set_record)
 }
 
 bool xx_microfox_put_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

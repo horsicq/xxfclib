@@ -16,16 +16,10 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_WESTWOOD_VQA};
 
 static Abstractformat *xx_westwood_vqa_search_open(xx_io_device *window)
-{
-    xx_westwood_vqa *reader = xx_westwood_vqa_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_westwood_vqa, reader, xx_westwood_vqa_create, window)
 
 static void xx_westwood_vqa_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_westwood_vqa_free((xx_westwood_vqa *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_westwood_vqa, xx_westwood_vqa_free, format)
 
 static const uint8_t anchor_0[] = {0x57, 0x56, 0x51, 0x41};
 static const xx_format_search_anchor anchors[] = {{anchor_0, sizeof(anchor_0), 8}};
@@ -34,10 +28,7 @@ static const xx_format_search_desc k_desc = {k_types, sizeof(k_types) / sizeof(k
                                              false};
 
 static xx_format_search_state *xx_westwood_vqa_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_westwood_vqa_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_westwood_vqa_create_format_search);
 

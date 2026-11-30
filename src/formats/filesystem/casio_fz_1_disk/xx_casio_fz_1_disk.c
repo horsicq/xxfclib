@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -108,14 +110,7 @@ static bool fz1_read_at(Abstractformat *self, int64_t offset, uint8_t *buffer, s
 
 static void fz1_stream_free(void *pointer)
 {
-    fz1_stream *stream = (fz1_stream *)pointer;
-    size_t index;
-    if (!stream) return;
-    for (index = 0U; index < stream->count; ++index) {
-        xx_str_free(stream->items[index].name);
-    }
-    xx_mem_free(stream->items);
-    xx_mem_free(stream);
+    XX_ARCHIVE_STREAM_FREE_BODY(fz1_stream)
 }
 
 static char fz1_upper(char c)
@@ -416,27 +411,8 @@ static bool fz1_copy(Abstractformat *self, const fz1_member *member, xx_io_devic
 /* ------------------------------------------------------------ lifecycle -- */
 
 void xx_casio_fz_1_disk_init(xx_casio_fz_1_disk *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_CASIO_FZ_1_DISK_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-casio-fz1-disk");
-    xx_format_set_extension(&archive->format, "img");
-    archive->format.check_is_valid = xx_casio_fz_1_disk_check_is_valid;
-    archive->format.handle_base_info = xx_casio_fz_1_disk_handle_base_info;
-    archive->format.get_format_size = xx_casio_fz_1_disk_get_format_size;
-    archive->format.get_number_of_archive_records = xx_casio_fz_1_disk_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_casio_fz_1_disk_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_casio_fz_1_disk_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_casio_fz_1_disk_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_casio_fz_1_disk_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_casio_fz_1_disk_free_archive_records_reading;
-    archive->format.destroy = fz1_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_CASIO_FZ_1_DISK_FILE_TYPE,
+    "application/x-casio-fz1-disk", "img", xx_casio_fz_1_disk, archive->format.destroy = fz1_vtable_destroy;)
 
 xx_casio_fz_1_disk *xx_casio_fz_1_disk_create(xx_io_device *device, int64_t base_address)
 {
@@ -447,14 +423,7 @@ xx_casio_fz_1_disk *xx_casio_fz_1_disk_create(xx_io_device *device, int64_t base
 }
 
 void xx_casio_fz_1_disk_destroy(xx_casio_fz_1_disk *archive)
-{
-    if (!archive) return;
-    /* Not xx_format_destroy: it dispatches through format.destroy, which is
-     * the wrapper below, and the two would recurse. */
-    if (archive->format.close) archive->format.close(&archive->format);
-    xx_format_cleanup_extra_parameters(&archive->format);
-    archive->number_of_records = 0U;
-}
+XX_ARCHIVE_DESTROY_BODY(archive)
 
 void xx_casio_fz_1_disk_free(xx_casio_fz_1_disk *archive)
 {
@@ -472,12 +441,7 @@ static void fz1_vtable_destroy(Abstractformat *self)
 
 bool xx_casio_fz_1_disk_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    fz1_stream *stream;
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = fz1_parse(self, pd);
-    if (!stream) return false;
-    fz1_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(fz1_stream, fz1_parse, fz1_stream_free)
 }
 
 bool xx_casio_fz_1_disk_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
@@ -506,10 +470,7 @@ bool xx_casio_fz_1_disk_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_casio_fz_1_disk_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_casio_fz_1_disk_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -538,28 +499,7 @@ static bool fz1_set_record(xx_archive_record *record, const fz1_member *member)
 
 xx_archive_record_state *xx_casio_fz_1_disk_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    fz1_stream *stream;
-    xx_archive_record_state *state;
-
-    if (!self || !self->device) return NULL;
-    stream = fz1_parse(self, pd);
-    if (!stream) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        fz1_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = stream;
-    state->free_internal = fz1_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !fz1_set_record(&state->current_record, &stream->items[0]))) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = stream->count != 0U;
-    state->current_index = 0;
-    return state;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(fz1_stream, fz1_parse, fz1_stream_free, fz1_set_record)
 }
 
 const xx_archive_record *xx_casio_fz_1_disk_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)
@@ -569,21 +509,7 @@ const xx_archive_record *xx_casio_fz_1_disk_get_current_archive_record(Abstractf
 
 bool xx_casio_fz_1_disk_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    fz1_stream *stream;
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    stream = (fz1_stream *)state->internal_state;
-    if (!stream || stream->index + 1U >= stream->count) {
-        xx_archive_record_cleanup(&state->current_record);
-        xx_archive_record_init(&state->current_record);
-        state->has_record = false;
-        return false;
-    }
-    ++stream->index;
-    ++state->current_index;
-    state->has_record = fz1_set_record(&state->current_record, &stream->items[stream->index]);
-    return state->has_record;
+    XX_ARCHIVE_RECORDS_NEXT_BODY(fz1_stream, fz1_set_record)
 }
 
 bool xx_casio_fz_1_disk_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

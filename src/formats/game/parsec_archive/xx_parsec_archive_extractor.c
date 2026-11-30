@@ -6,14 +6,9 @@
 
 static const xx_file_type_t types[] = {XX_FILE_TYPE_PARSEC_ARCHIVE};
 static Abstractformat *open_reader(xx_io_device *device)
-{
-    xx_parsec_archive *reader = xx_parsec_archive_create(device, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_parsec_archive, reader, xx_parsec_archive_create, device)
 static void close_reader(Abstractformat *format)
-{
-    xx_parsec_archive_free((xx_parsec_archive *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_parsec_archive, xx_parsec_archive_free, format)
 /* No fixed signature: the offset table is validated at candidate offset 0. */
 static const xx_format_search_desc desc = {types, 1U, NULL, 0U, open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)

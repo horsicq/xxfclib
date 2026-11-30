@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://raw.githubusercontent.com/emutos/emutos/master/include/fonthdr.h
@@ -86,18 +87,9 @@ static bool model_image_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_font_gem_fnt_init(xx_font_gem_fnt *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_FONT_GEM_FNT, "fnt");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_FONT_GEM_FNT, "fnt")
 xx_font_gem_fnt *xx_font_gem_fnt_create(xx_io_device *d, int64_t at)
-{
-    xx_font_gem_fnt *r = (xx_font_gem_fnt *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_font_gem_fnt_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_font_gem_fnt, r, xx_font_gem_fnt_init, d, at)
 void xx_font_gem_fnt_destroy(xx_font_gem_fnt *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

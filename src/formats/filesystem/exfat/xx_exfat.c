@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native reader written from Microsoft's exFAT specification;
@@ -749,11 +750,7 @@ void xx_exfat_init(xx_exfat *volume, xx_io_device *device, int64_t base_address)
     volume->format.destroy = exfat_vtable_destroy;
 }
 xx_exfat *xx_exfat_create(xx_io_device *device, int64_t base_address)
-{
-    xx_exfat *volume = (xx_exfat *)xx_mem_alloc(sizeof(*volume));
-    if (volume) xx_exfat_init(volume, device, base_address);
-    return volume;
-}
+XX_ARCHIVE_CREATE_BODY(xx_exfat, volume, xx_exfat_init, device, base_address)
 void xx_exfat_destroy(xx_exfat *volume)
 {
     if (!volume) return;

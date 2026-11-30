@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent SoundFont 2 RIFF/sfbk reader. Layout reference:
@@ -201,18 +202,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_soundfont2_init(xx_soundfont2 *r, xx_io_device *d, int64_t base)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, base, XX_FILE_TYPE_SOUNDFONT2, "sf2");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, base, XX_FILE_TYPE_SOUNDFONT2, "sf2")
 xx_soundfont2 *xx_soundfont2_create(xx_io_device *d, int64_t base)
-{
-    xx_soundfont2 *r = (xx_soundfont2 *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_soundfont2_init(r, d, base);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_soundfont2, r, xx_soundfont2_init, d, base)
 void xx_soundfont2_destroy(xx_soundfont2 *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

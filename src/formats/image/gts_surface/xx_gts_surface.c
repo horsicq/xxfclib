@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -96,18 +97,9 @@ done:
 }
 
 void xx_gts_surface_init(xx_gts_surface *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_GTS_SURFACE, "gts");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_GTS_SURFACE, "gts")
 xx_gts_surface *xx_gts_surface_create(xx_io_device *d, int64_t at)
-{
-    xx_gts_surface *r = (xx_gts_surface *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_gts_surface_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_gts_surface, r, xx_gts_surface_init, d, at)
 void xx_gts_surface_destroy(xx_gts_surface *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

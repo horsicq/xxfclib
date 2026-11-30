@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -2427,35 +2429,11 @@ static bool xx_yaffs_write_file(Abstractformat *self, const xx_yaffs_private *pa
 /* ------------------------------------------------------------------------ */
 
 void xx_yaffs_init(xx_yaffs *yaffs, xx_io_device *dev, int64_t base_address)
-{
-    if (!yaffs) return;
-    xx_mem_zero(yaffs, sizeof(*yaffs));
-    xx_format_init(&yaffs->format, dev, base_address);
-    yaffs->format.endian = XX_ENDIAN_LITTLE;
-    yaffs->format.file_type = XX_YAFFS_FILE_TYPE;
-    yaffs->format.format_type = XX_TYPE_ARCHIVE;
-    yaffs->format.is_archive = true;
-    xx_format_set_mime_type(&yaffs->format, "application/x-yaffs");
-    xx_format_set_extension(&yaffs->format, "yaffs");
-    yaffs->format.check_is_valid = xx_yaffs_check_is_valid;
-    yaffs->format.handle_base_info = xx_yaffs_handle_base_info;
-    yaffs->format.get_format_size = xx_yaffs_get_format_size;
-    yaffs->format.get_number_of_archive_records = xx_yaffs_get_number_of_archive_records;
-    yaffs->format.create_archive_records_reading = xx_yaffs_create_archive_records_reading;
-    yaffs->format.get_current_archive_record = xx_yaffs_get_current_archive_record;
-    yaffs->format.unpack_current_archive_record = xx_yaffs_unpack_current_archive_record;
-    yaffs->format.archive_record_move_to_next = xx_yaffs_archive_record_move_to_next;
-    yaffs->format.free_archive_records_reading = xx_yaffs_free_archive_records_reading;
-    yaffs->format.destroy = xx_yaffs_vtable_destroy;
-    yaffs->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(yaffs, dev, base_address, XX_ENDIAN_LITTLE, XX_YAFFS_FILE_TYPE,
+    "application/x-yaffs", "yaffs", xx_yaffs, yaffs->format.destroy = xx_yaffs_vtable_destroy; yaffs->archive_end = -1;)
 
 xx_yaffs *xx_yaffs_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_yaffs *yaffs = (xx_yaffs *)xx_mem_alloc(sizeof(*yaffs));
-    if (yaffs) xx_yaffs_init(yaffs, dev, base_address);
-    return yaffs;
-}
+XX_ARCHIVE_CREATE_BODY(xx_yaffs, yaffs, xx_yaffs_init, dev, base_address)
 
 void xx_yaffs_destroy(xx_yaffs *yaffs)
 {
@@ -2545,10 +2523,7 @@ bool xx_yaffs_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_yaffs_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_yaffs_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

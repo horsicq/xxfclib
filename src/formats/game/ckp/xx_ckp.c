@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -13,11 +14,7 @@ void xx_ckp_init(xx_ckp *reader, xx_io_device *device, int64_t base_address)
 }
 
 xx_ckp *xx_ckp_create(xx_io_device *device, int64_t base_address)
-{
-    xx_ckp *reader = (xx_ckp *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_ckp_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ckp, reader, xx_ckp_init, device, base_address)
 
 void xx_ckp_destroy(xx_ckp *reader)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/devkitPro/ndstool/master/source/header.h
@@ -182,11 +183,7 @@ void xx_nintendo_nds_init(xx_nintendo_nds *r, xx_io_device *d, int64_t b)
     }
 }
 xx_nintendo_nds *xx_nintendo_nds_create(xx_io_device *d, int64_t b)
-{
-    xx_nintendo_nds *r = (xx_nintendo_nds *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_nintendo_nds_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_nintendo_nds, r, xx_nintendo_nds_init, d, b)
 void xx_nintendo_nds_destroy(xx_nintendo_nds *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

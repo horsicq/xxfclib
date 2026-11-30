@@ -7,14 +7,9 @@
 #include "xxfclib/formats/image/tga/xx_tga.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_TGA};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_tga *r = xx_tga_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_tga, r, xx_tga_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_tga_free((xx_tga *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_tga, xx_tga_free, f)
 static const uint8_t bytes_0[] = {0x01};
 static const uint8_t bytes_1[] = {0x02};
 static const uint8_t bytes_2[] = {0x03};
@@ -25,10 +20,7 @@ static const xx_format_search_anchor anchors[] = {{bytes_0, sizeof(bytes_0), 2},
                                                   {bytes_3, sizeof(bytes_3), 2}, {bytes_4, sizeof(bytes_4), 2}, {bytes_5, sizeof(bytes_5), 2}};
 static const xx_format_search_desc desc = {types, 1U, anchors, sizeof(anchors) / sizeof(anchors[0]), open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_tga_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

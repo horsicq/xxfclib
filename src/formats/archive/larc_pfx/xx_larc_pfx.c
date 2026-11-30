@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> -- SPDX-License-Identifier: MIT
  * XArchive/archives/xlarcpfx.cpp: GEMDOS LArc PFX carrier. Known PFX 1.13P
  * instruction bodies use either an overstated LZ5 packed length bounded by
@@ -1152,22 +1153,13 @@ void xx_larc_pfx_init(xx_larc_pfx *r, xx_io_device *d, int64_t base)
     }
 }
 xx_larc_pfx *xx_larc_pfx_create(xx_io_device *d, int64_t base)
-{
-    xx_larc_pfx *r = (xx_larc_pfx *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_larc_pfx_init(r, d, base);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_larc_pfx, r, xx_larc_pfx_init, d, base)
 void xx_larc_pfx_destroy(xx_larc_pfx *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);
 }
 void xx_larc_pfx_free(xx_larc_pfx *r)
-{
-    if (r) {
-        xx_larc_pfx_destroy(r);
-        xx_mem_free(r);
-    }
-}
+XX_ARCHIVE_FREE_BODY(r, xx_larc_pfx_destroy)
 bool xx_larc_pfx_check_is_valid(Abstractformat *f, xx_pd_struct *pd)
 {
     return pm_valid(f, pd);

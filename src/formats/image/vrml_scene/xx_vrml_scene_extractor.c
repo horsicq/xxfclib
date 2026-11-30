@@ -16,16 +16,10 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_VRML_SCENE};
 
 static Abstractformat *xx_vrml_scene_search_open(xx_io_device *window)
-{
-    xx_vrml_scene *reader = xx_vrml_scene_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_vrml_scene, reader, xx_vrml_scene_create, window)
 
 static void xx_vrml_scene_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_vrml_scene_free((xx_vrml_scene *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_vrml_scene, xx_vrml_scene_free, format)
 
 static const uint8_t anchor_bytes[] = {0x23, 0x56, 0x52, 0x4d, 0x4c, 0x20, 0x56, 0x32, 0x2e, 0x30, 0x20, 0x75, 0x74, 0x66, 0x38};
 static const xx_format_search_anchor anchors[] = {{anchor_bytes, sizeof(anchor_bytes), 0}};
@@ -33,10 +27,7 @@ static const xx_format_search_anchor anchors[] = {{anchor_bytes, sizeof(anchor_b
 static const xx_format_search_desc k_desc = {k_types, sizeof(k_types) / sizeof(k_types[0]), anchors, 1U, xx_vrml_scene_search_open, xx_vrml_scene_search_close, false};
 
 static xx_format_search_state *xx_vrml_scene_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_vrml_scene_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_vrml_scene_create_format_search);
 

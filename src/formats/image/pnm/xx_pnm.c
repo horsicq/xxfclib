@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://netpbm.sourceforge.net/doc/pbm.html, https://netpbm.sourceforge.net/doc/pgm.html, https://netpbm.sourceforge.net/doc/ppm.html,
@@ -305,18 +306,9 @@ buffer_done:
 }
 
 void xx_pnm_init(xx_pnm *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_PNM, "pnm");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_PNM, "pnm")
 xx_pnm *xx_pnm_create(xx_io_device *d, int64_t b)
-{
-    xx_pnm *r = (xx_pnm *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_pnm_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pnm, r, xx_pnm_init, d, b)
 void xx_pnm_destroy(xx_pnm *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

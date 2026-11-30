@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -259,18 +260,9 @@ done:
 }
 
 void xx_crystallography_mtz_init(xx_crystallography_mtz *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_CRYSTALLOGRAPHY_MTZ, "mtz");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_CRYSTALLOGRAPHY_MTZ, "mtz")
 xx_crystallography_mtz *xx_crystallography_mtz_create(xx_io_device *d, int64_t at)
-{
-    xx_crystallography_mtz *r = (xx_crystallography_mtz *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_crystallography_mtz_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_crystallography_mtz, r, xx_crystallography_mtz_init, d, at)
 void xx_crystallography_mtz_destroy(xx_crystallography_mtz *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

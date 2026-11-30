@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
@@ -67,29 +68,15 @@ done:
     return ok;
 }
 void xx_fastlz_sixpack_init(xx_fastlz_sixpack *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_FASTLZ_SIXPACK, "6pk");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_FASTLZ_SIXPACK, "6pk")
 xx_fastlz_sixpack *xx_fastlz_sixpack_create(xx_io_device *d, int64_t b)
-{
-    xx_fastlz_sixpack *r = (xx_fastlz_sixpack *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_fastlz_sixpack_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_fastlz_sixpack, r, xx_fastlz_sixpack_init, d, b)
 void xx_fastlz_sixpack_destroy(xx_fastlz_sixpack *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);
 }
 void xx_fastlz_sixpack_free(xx_fastlz_sixpack *r)
-{
-    if (r) {
-        xx_fastlz_sixpack_destroy(r);
-        xx_mem_free(r);
-    }
-}
+XX_ARCHIVE_FREE_BODY(r, xx_fastlz_sixpack_destroy)
 bool xx_fastlz_sixpack_check_is_valid(Abstractformat *f, xx_pd_struct *pd)
 {
     return pm_valid(f, pd);

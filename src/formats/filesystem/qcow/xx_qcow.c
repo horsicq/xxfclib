@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -103,18 +106,7 @@ static void xx_qcow_vtable_destroy(Abstractformat *self);
  * and long is 32 bits on Win64, so xx_io_seek() would truncate the offset. */
 static bool xx_qcow_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -588,35 +580,11 @@ static bool xx_qcow_write_image(Abstractformat *self, const xx_qcow_private *par
 /* ------------------------------------------------------------ lifecycle -- */
 
 void xx_qcow_init(xx_qcow *qcow, xx_io_device *dev, int64_t base_address)
-{
-    if (!qcow) return;
-    xx_mem_zero(qcow, sizeof(*qcow));
-    xx_format_init(&qcow->format, dev, base_address);
-    qcow->format.endian = XX_ENDIAN_BIG;
-    qcow->format.file_type = XX_QCOW_FILE_TYPE;
-    qcow->format.format_type = XX_TYPE_ARCHIVE;
-    qcow->format.is_archive = true;
-    xx_format_set_mime_type(&qcow->format, "application/x-qemu-disk");
-    xx_format_set_extension(&qcow->format, "qcow2");
-    qcow->format.check_is_valid = xx_qcow_check_is_valid;
-    qcow->format.handle_base_info = xx_qcow_handle_base_info;
-    qcow->format.get_format_size = xx_qcow_get_format_size;
-    qcow->format.get_number_of_archive_records = xx_qcow_get_number_of_archive_records;
-    qcow->format.create_archive_records_reading = xx_qcow_create_archive_records_reading;
-    qcow->format.get_current_archive_record = xx_qcow_get_current_archive_record;
-    qcow->format.unpack_current_archive_record = xx_qcow_unpack_current_archive_record;
-    qcow->format.archive_record_move_to_next = xx_qcow_archive_record_move_to_next;
-    qcow->format.free_archive_records_reading = xx_qcow_free_archive_records_reading;
-    qcow->format.destroy = xx_qcow_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(qcow, dev, base_address, XX_ENDIAN_BIG, XX_QCOW_FILE_TYPE,
+    "application/x-qemu-disk", "qcow2", xx_qcow, qcow->format.destroy = xx_qcow_vtable_destroy;)
 
 xx_qcow *xx_qcow_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_qcow *qcow = (xx_qcow *)xx_mem_alloc(sizeof(*qcow));
-
-    if (qcow) xx_qcow_init(qcow, dev, base_address);
-    return qcow;
-}
+XX_ARCHIVE_CREATE_BODY(xx_qcow, qcow, xx_qcow_init, dev, base_address)
 
 void xx_qcow_destroy(xx_qcow *qcow)
 {
@@ -695,10 +663,7 @@ bool xx_qcow_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_qcow_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_qcow_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

@@ -1,3 +1,5 @@
+#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -201,17 +203,9 @@ static bool vhdx_is_zero(const uint8_t *b, size_t size)
 
 static bool vhdx_dev_read(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
     const size_t io_capacity = xx_get_file_buffer_size();
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        size_t request = size - done;
-        if (request > io_capacity) request = io_capacity;
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, request);
-        if (amount <= 0 || (size_t)amount > request) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    if (!device || (!buffer && size != 0U)) return false;
+    return xx_format_read_exact_abs(device, offset, buffer, size, io_capacity);
 }
 
 static bool vhdx_write_all(xx_io_device *device, const uint8_t *data, size_t size, xx_pd_struct *pd)
@@ -1055,11 +1049,7 @@ void xx_vhdx_init(xx_vhdx *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_vhdx *xx_vhdx_create(xx_io_device *device, int64_t base_address)
-{
-    xx_vhdx *archive = (xx_vhdx *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_vhdx_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_vhdx, archive, xx_vhdx_init, device, base_address)
 
 void xx_vhdx_destroy(xx_vhdx *archive)
 {

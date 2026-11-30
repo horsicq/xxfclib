@@ -8,15 +8,10 @@ static Abstractformat *open_reader(xx_io_device *d)
     return (Abstractformat *)xx_alchemy_mindworks_create(d, 0);
 }
 static void close_reader(Abstractformat *f)
-{
-    xx_alchemy_mindworks_free((xx_alchemy_mindworks *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_alchemy_mindworks, xx_alchemy_mindworks_free, f)
 static const xx_format_search_desc desc = {types, 1U, NULL, 0U, open_reader, close_reader, true};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_alchemy_mindworks_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 /* Keep structural measurement separate from bounded PE/resource detection. */
 static bool am_fast_probe(const xx_format_search_desc *desc_, xx_io_device *d, int64_t base, bool mapped)

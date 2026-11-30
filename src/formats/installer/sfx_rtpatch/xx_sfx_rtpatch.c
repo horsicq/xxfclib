@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: ../XArchive/sfx/xsfx.cpp
@@ -235,11 +236,7 @@ void xx_sfx_rtpatch_init(xx_sfx_rtpatch *archive, xx_io_device *device, int64_t 
     f->free_archive_records_reading = rt_free_records;
 }
 xx_sfx_rtpatch *xx_sfx_rtpatch_create(xx_io_device *device, int64_t base_address)
-{
-    xx_sfx_rtpatch *archive = (xx_sfx_rtpatch *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_sfx_rtpatch_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sfx_rtpatch, archive, xx_sfx_rtpatch_init, device, base_address)
 void xx_sfx_rtpatch_destroy(xx_sfx_rtpatch *archive)
 {
     if (!archive) return;

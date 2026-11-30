@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -612,23 +615,7 @@ static void pea_insert_suffix(char *name, size_t length, uint32_t index)
 
 static bool pea_reserved_component(const char *segment, size_t length)
 {
-    static const char *const devices[] = {"CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"};
-    char stem[8];
-    size_t stem_length = 0U, index;
-    while (stem_length < length && segment[stem_length] != '.') ++stem_length;
-    while (stem_length != 0U && segment[stem_length - 1U] == ' ') --stem_length;
-    if (stem_length < 3U || stem_length > sizeof(stem) - 1U) return false;
-    for (index = 0U; index < stem_length; ++index) {
-        char c = segment[index];
-        stem[index] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
-    }
-    stem[stem_length] = 0;
-    if (stem_length == 4U && stem[3] >= '0' && stem[3] <= '9' &&
-        ((stem[0] == 'C' && stem[1] == 'O' && stem[2] == 'M') || (stem[0] == 'L' && stem[1] == 'P' && stem[2] == 'T')))
-        return true;
-    for (index = 0U; index < sizeof(devices) / sizeof(devices[0]); ++index)
-        if (xx_str_len(devices[index]) == stem_length && xx_rt_memcmp(stem, devices[index], stem_length) == 0) return true;
-    return false;
+    return xx_archive_reserved_component_legacy(segment, length);
 }
 
 static bool pea_safe_name(const char *name)
@@ -834,11 +821,7 @@ void xx_pea_destroy(xx_pea *archive)
 }
 
 void xx_pea_free(xx_pea *archive)
-{
-    if (!archive) return;
-    xx_pea_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_pea_destroy)
 
 static void xx_pea_vtable_destroy(Abstractformat *self)
 {
@@ -883,10 +866,7 @@ bool xx_pea_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_pea_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_pea_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

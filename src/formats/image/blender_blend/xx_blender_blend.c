@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/blender/blender/blob/main/doc/blender_file_format/mystery_of_the_blend.html
@@ -185,18 +186,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_blender_blend_init(xx_blender_blend *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_BLENDER_BLEND, "blend");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_BLENDER_BLEND, "blend")
 xx_blender_blend *xx_blender_blend_create(xx_io_device *d, int64_t b)
-{
-    xx_blender_blend *r = (xx_blender_blend *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_blender_blend_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_blender_blend, r, xx_blender_blend_init, d, b)
 void xx_blender_blend_destroy(xx_blender_blend *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

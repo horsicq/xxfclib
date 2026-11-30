@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -229,11 +231,7 @@ void xx_sfpack_init(xx_sfpack *archive, xx_io_device *device, int64_t base_addre
 }
 
 xx_sfpack *xx_sfpack_create(xx_io_device *device, int64_t base_address)
-{
-    xx_sfpack *archive = (xx_sfpack *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_sfpack_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sfpack, archive, xx_sfpack_init, device, base_address)
 
 void xx_sfpack_destroy(xx_sfpack *archive)
 {
@@ -304,10 +302,7 @@ bool xx_sfpack_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_sfpack_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_sfpack_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

@@ -134,12 +134,7 @@ done:
 }
 
 void xx_westwood_pak_init(xx_westwood_pak *r, xx_io_device *d, int64_t base)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, base, XX_FILE_TYPE_WESTWOOD_PAK, "pak");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, base, XX_FILE_TYPE_WESTWOOD_PAK, "pak")
 xx_westwood_pak *xx_westwood_pak_create(xx_io_device *d, int64_t base)
 {
     xx_westwood_pak *r = (xx_westwood_pak *)xx_mem_alloc(sizeof(*r));

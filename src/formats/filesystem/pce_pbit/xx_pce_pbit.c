@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native PCE PBIT v0 reader. Original PCE is used only for independent tests.
@@ -161,11 +162,7 @@ void xx_pce_pbit_init(xx_pce_pbit *reader, xx_io_device *device, int64_t base_ad
 }
 
 xx_pce_pbit *xx_pce_pbit_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pce_pbit *reader = (xx_pce_pbit *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_pce_pbit_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pce_pbit, reader, xx_pce_pbit_init, device, base_address)
 
 void xx_pce_pbit_destroy(xx_pce_pbit *reader)
 {

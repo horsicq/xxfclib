@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -45,31 +47,11 @@ static void xx_dmapacked_vtable_destroy(Abstractformat *self);
 
 static bool xx_dmapacked_read_exact_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)data + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (data || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_dmapacked_write_all(xx_io_device *device, const void *data, size_t size, xx_pd_struct *pd)
-{
-    size_t done = 0U;
-    if (!device || (!data && size != 0U)) return false;
-    while (done < size) {
-        ssize_t amount;
-        if (pd && xx_pd_is_stopped(pd)) return false;
-        amount = xx_io_write(device, (const uint8_t *)data + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
-}
+{ return xx_format_write_all(device, data, size, pd); }
 
 static bool xx_dmapacked_parse_name(const uint8_t *input, char *name)
 {
@@ -168,35 +150,11 @@ static bool xx_dmapacked_populate_record(Abstractformat *self, xx_archive_record
 }
 
 void xx_dmapacked_init(xx_dmapacked *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_FILE_TYPE_DMA_PACKED;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-dma-packed");
-    xx_format_set_extension(&archive->format, "pk$");
-    archive->format.check_is_valid = xx_dmapacked_check_is_valid;
-    archive->format.handle_base_info = xx_dmapacked_handle_base_info;
-    archive->format.get_format_size = xx_dmapacked_get_format_size;
-    archive->format.get_number_of_archive_records = xx_dmapacked_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_dmapacked_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_dmapacked_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_dmapacked_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_dmapacked_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_dmapacked_free_archive_records_reading;
-    archive->format.destroy = xx_dmapacked_vtable_destroy;
-    archive->stream_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TYPE_DMA_PACKED,
+    "application/x-dma-packed", "pk$", xx_dmapacked, archive->format.destroy = xx_dmapacked_vtable_destroy; archive->stream_end = -1;)
 
 xx_dmapacked *xx_dmapacked_create(xx_io_device *device, int64_t base_address)
-{
-    xx_dmapacked *archive = (xx_dmapacked *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_dmapacked_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_dmapacked, archive, xx_dmapacked_init, device, base_address)
 
 void xx_dmapacked_destroy(xx_dmapacked *archive)
 {
@@ -216,11 +174,7 @@ static void xx_dmapacked_vtable_destroy(Abstractformat *self)
 }
 
 void xx_dmapacked_free(xx_dmapacked *archive)
-{
-    if (!archive) return;
-    xx_dmapacked_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_dmapacked_destroy)
 
 bool xx_dmapacked_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {

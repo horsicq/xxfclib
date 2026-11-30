@@ -8,20 +8,12 @@
 #include "xxfclib/formats/archive/cvrb/xx_cvrb.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_CVRB};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_cvrb *reader = xx_cvrb_create(d, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_cvrb, reader, xx_cvrb_create, d)
 static void close_reader(Abstractformat *format)
-{
-    xx_cvrb_free((xx_cvrb *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_cvrb, xx_cvrb_free, format)
 static const xx_format_search_desc desc = {types, 1U, NULL, 0U, open_reader, close_reader, true};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_cvrb_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

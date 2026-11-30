@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
@@ -32,18 +33,9 @@ done:
 }
 
 void xx_pkcs8_private_key_init(xx_pkcs8_private_key *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_PKCS8_PRIVATE_KEY, "bin");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_PKCS8_PRIVATE_KEY, "bin")
 xx_pkcs8_private_key *xx_pkcs8_private_key_create(xx_io_device *d, int64_t b)
-{
-    xx_pkcs8_private_key *r = (xx_pkcs8_private_key *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_pkcs8_private_key_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pkcs8_private_key, r, xx_pkcs8_private_key_init, d, b)
 void xx_pkcs8_private_key_destroy(xx_pkcs8_private_key *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

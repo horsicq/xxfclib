@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -606,35 +607,11 @@ static void xx_romfs_archive_stream_free(void *pointer)
 }
 
 void xx_romfs_init(xx_romfs *romfs, xx_io_device *dev, int64_t base_address)
-{
-    if (!romfs) return;
-    xx_mem_zero(romfs, sizeof(*romfs));
-    xx_format_init(&romfs->format, dev, base_address);
-    romfs->format.endian = XX_ENDIAN_BIG;
-    romfs->format.file_type = XX_FILE_TYPE_ROMFS;
-    romfs->format.format_type = XX_TYPE_ARCHIVE;
-    romfs->format.is_archive = true;
-    xx_format_set_mime_type(&romfs->format, "application/x-romfs");
-    xx_format_set_extension(&romfs->format, "romfs");
-    romfs->format.check_is_valid = xx_romfs_check_is_valid;
-    romfs->format.handle_base_info = xx_romfs_handle_base_info;
-    romfs->format.get_format_size = xx_romfs_get_format_size;
-    romfs->format.get_number_of_archive_records = xx_romfs_get_number_of_archive_records;
-    romfs->format.create_archive_records_reading = xx_romfs_create_archive_records_reading;
-    romfs->format.get_current_archive_record = xx_romfs_get_current_archive_record;
-    romfs->format.unpack_current_archive_record = xx_romfs_unpack_current_archive_record;
-    romfs->format.archive_record_move_to_next = xx_romfs_archive_record_move_to_next;
-    romfs->format.free_archive_records_reading = xx_romfs_free_archive_records_reading;
-    romfs->format.destroy = xx_romfs_vtable_destroy;
-    romfs->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(romfs, dev, base_address, XX_ENDIAN_BIG, XX_FILE_TYPE_ROMFS,
+    "application/x-romfs", "romfs", xx_romfs, romfs->format.destroy = xx_romfs_vtable_destroy; romfs->archive_end = -1;)
 
 xx_romfs *xx_romfs_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_romfs *romfs = (xx_romfs *)xx_mem_alloc(sizeof(*romfs));
-    if (romfs) xx_romfs_init(romfs, dev, base_address);
-    return romfs;
-}
+XX_ARCHIVE_CREATE_BODY(xx_romfs, romfs, xx_romfs_init, dev, base_address)
 
 void xx_romfs_destroy(xx_romfs *romfs)
 {

@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -27,16 +30,7 @@ static void xx_lzip_vtable_destroy(Abstractformat *self);
 
 static bool xx_lzip_read_exact_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)data + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (data || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static ssize_t xx_lzip_counter_write(xx_io_device *device, const void *data, size_t size)
@@ -138,35 +132,11 @@ static bool xx_lzip_populate_record(Abstractformat *self, xx_archive_record *rec
 }
 
 void xx_lzip_init(xx_lzip *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_FILE_TYPE_LZIP;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-lzip");
-    xx_format_set_extension(&archive->format, "lz");
-    archive->format.check_is_valid = xx_lzip_check_is_valid;
-    archive->format.handle_base_info = xx_lzip_handle_base_info;
-    archive->format.get_format_size = xx_lzip_get_format_size;
-    archive->format.get_number_of_archive_records = xx_lzip_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_lzip_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_lzip_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_lzip_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_lzip_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_lzip_free_archive_records_reading;
-    archive->format.destroy = xx_lzip_vtable_destroy;
-    archive->stream_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TYPE_LZIP,
+    "application/x-lzip", "lz", xx_lzip, archive->format.destroy = xx_lzip_vtable_destroy; archive->stream_end = -1;)
 
 xx_lzip *xx_lzip_create(xx_io_device *device, int64_t base_address)
-{
-    xx_lzip *archive = (xx_lzip *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_lzip_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_lzip, archive, xx_lzip_init, device, base_address)
 
 void xx_lzip_destroy(xx_lzip *archive)
 {
@@ -184,11 +154,7 @@ static void xx_lzip_vtable_destroy(Abstractformat *self)
 }
 
 void xx_lzip_free(xx_lzip *archive)
-{
-    if (!archive) return;
-    xx_lzip_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_lzip_destroy)
 
 bool xx_lzip_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
@@ -247,10 +213,7 @@ bool xx_lzip_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_lzip_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_lzip_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

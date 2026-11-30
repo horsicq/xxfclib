@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -1406,34 +1408,11 @@ static void xx_squashfs_archive_stream_free(void *pointer)
 /* ---------------------------------------------------------- lifecycle --- */
 
 void xx_squashfs_init(xx_squashfs *squashfs, xx_io_device *dev, int64_t base_address)
-{
-    if (!squashfs) return;
-    xx_mem_zero(squashfs, sizeof(*squashfs));
-    xx_format_init(&squashfs->format, dev, base_address);
-    squashfs->format.endian = XX_ENDIAN_LITTLE;
-    squashfs->format.file_type = XX_SQUASHFS_FILE_TYPE;
-    squashfs->format.format_type = XX_TYPE_ARCHIVE;
-    squashfs->format.is_archive = true;
-    xx_format_set_mime_type(&squashfs->format, "application/x-squashfs");
-    xx_format_set_extension(&squashfs->format, "squashfs");
-    squashfs->format.check_is_valid = xx_squashfs_check_is_valid;
-    squashfs->format.handle_base_info = xx_squashfs_handle_base_info;
-    squashfs->format.get_format_size = xx_squashfs_get_format_size;
-    squashfs->format.get_number_of_archive_records = xx_squashfs_get_number_of_archive_records;
-    squashfs->format.create_archive_records_reading = xx_squashfs_create_archive_records_reading;
-    squashfs->format.get_current_archive_record = xx_squashfs_get_current_archive_record;
-    squashfs->format.unpack_current_archive_record = xx_squashfs_unpack_current_archive_record;
-    squashfs->format.archive_record_move_to_next = xx_squashfs_archive_record_move_to_next;
-    squashfs->format.free_archive_records_reading = xx_squashfs_free_archive_records_reading;
-    squashfs->format.destroy = xx_squashfs_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(squashfs, dev, base_address, XX_ENDIAN_LITTLE, XX_SQUASHFS_FILE_TYPE,
+    "application/x-squashfs", "squashfs", xx_squashfs, squashfs->format.destroy = xx_squashfs_vtable_destroy;)
 
 xx_squashfs *xx_squashfs_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_squashfs *squashfs = (xx_squashfs *)xx_mem_alloc(sizeof(*squashfs));
-    if (squashfs) xx_squashfs_init(squashfs, dev, base_address);
-    return squashfs;
-}
+XX_ARCHIVE_CREATE_BODY(xx_squashfs, squashfs, xx_squashfs_init, dev, base_address)
 
 void xx_squashfs_destroy(xx_squashfs *squashfs)
 {
@@ -1524,10 +1503,7 @@ bool xx_squashfs_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_squashfs_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_squashfs_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

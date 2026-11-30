@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout references: https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/
@@ -191,18 +192,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_photoshop_psd_init(xx_photoshop_psd *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_PHOTOSHOP_PSD, "photoshop_psd");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_PHOTOSHOP_PSD, "photoshop_psd")
 xx_photoshop_psd *xx_photoshop_psd_create(xx_io_device *d, int64_t b)
-{
-    xx_photoshop_psd *r = (xx_photoshop_psd *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_photoshop_psd_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_photoshop_psd, r, xx_photoshop_psd_init, d, b)
 void xx_photoshop_psd_destroy(xx_photoshop_psd *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -474,27 +475,8 @@ static bool xx_winlink_decode(Abstractformat *self, const xx_winlink_member *mem
 static void xx_winlink_vtable_destroy(Abstractformat *self);
 
 void xx_winlink_init(xx_winlink *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_WINLINK_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-winlink");
-    xx_format_set_extension(&archive->format, "_xe");
-    archive->format.check_is_valid = xx_winlink_check_is_valid;
-    archive->format.handle_base_info = xx_winlink_handle_base_info;
-    archive->format.get_format_size = xx_winlink_get_format_size;
-    archive->format.get_number_of_archive_records = xx_winlink_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_winlink_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_winlink_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_winlink_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_winlink_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_winlink_free_archive_records_reading;
-    archive->format.destroy = xx_winlink_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_WINLINK_FILE_TYPE,
+    "application/x-winlink", "_xe", xx_winlink, archive->format.destroy = xx_winlink_vtable_destroy;)
 
 xx_winlink *xx_winlink_create(xx_io_device *device, int64_t base_address)
 {
@@ -506,19 +488,10 @@ xx_winlink *xx_winlink_create(xx_io_device *device, int64_t base_address)
 }
 
 void xx_winlink_destroy(xx_winlink *archive)
-{
-    if (!archive) return;
-    if (archive->format.close) archive->format.close(&archive->format);
-    xx_format_cleanup_extra_parameters(&archive->format);
-    archive->number_of_records = 0U;
-}
+XX_ARCHIVE_DESTROY_BODY(archive)
 
 void xx_winlink_free(xx_winlink *archive)
-{
-    if (!archive) return;
-    xx_winlink_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_winlink_destroy)
 
 static void xx_winlink_vtable_destroy(Abstractformat *self)
 {
@@ -529,13 +502,7 @@ static void xx_winlink_vtable_destroy(Abstractformat *self)
 
 bool xx_winlink_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_winlink_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = xx_winlink_parse(self, pd);
-    if (!stream) return false;
-    xx_winlink_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(xx_winlink_stream, xx_winlink_parse, xx_winlink_stream_free)
 }
 
 bool xx_winlink_handle_base_info(Abstractformat *self, xx_pd_struct *pd)

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://raw.githubusercontent.com/BinomialLLC/basis_universal/master/transcoder/basisu_file_headers.h
@@ -102,18 +103,9 @@ done:
 }
 
 void xx_basis_texture_init(xx_basis_texture *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_BASIS_TEXTURE, "basis");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_BASIS_TEXTURE, "basis")
 xx_basis_texture *xx_basis_texture_create(xx_io_device *d, int64_t at)
-{
-    xx_basis_texture *r = (xx_basis_texture *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_basis_texture_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_basis_texture, r, xx_basis_texture_init, d, at)
 void xx_basis_texture_destroy(xx_basis_texture *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

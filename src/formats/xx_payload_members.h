@@ -57,6 +57,44 @@ static XXFC_MAYBE_UNUSED bool pm_read(Abstractformat *f, int64_t at, void *p, si
     }
     return true;
 }
+/* Batch 16: shared exact-cluster implementation. */
+static inline bool pm_zeros(Abstractformat *f, uint64_t at, uint64_t n, xx_pd_struct *pd)
+{
+    size_t capacity = xx_get_file_buffer_size();
+    uint8_t *b = NULL;
+    bool buffer_result = false;
+    if (n) {
+        if (capacity > n) capacity = (size_t)n;
+        b = (uint8_t *)xx_mem_alloc(capacity);
+        if (!b) {
+            buffer_result = (false);
+            goto buffer_done;
+        }
+    }
+    size_t i;
+    while (n) {
+        size_t part = n > capacity ? capacity : (size_t)n;
+        if ((pd && xx_pd_is_stopped(pd)) || !pm_read(f, (int64_t)at, b, part)) {
+            buffer_result = (false);
+            goto buffer_done;
+        }
+        for (i = 0; i < part; ++i)
+            if (b[i]) {
+                buffer_result = (false);
+                goto buffer_done;
+            }
+        at += part;
+        n -= part;
+    }
+    {
+        buffer_result = (true);
+        goto buffer_done;
+    }
+buffer_done:
+    xx_mem_free(b);
+    return buffer_result;
+}
+
 static bool pm_add(Abstractformat *f, pm_stream *s, const char *label, int64_t at, int64_t size)
 {
     pm_member *m;
@@ -87,6 +125,20 @@ static bool pm_add(Abstractformat *f, pm_stream *s, const char *label, int64_t a
     ++s->count;
     return true;
 }
+/* E26: retain legacy span, unsigned overlap arithmetic and pm_add naming. */
+static inline bool pm_add_disjoint(Abstractformat *f, pm_stream *s, const char *name,
+                                   uint64_t at, uint64_t size, uint64_t total, size_t max_members)
+{
+    size_t i;
+    if (!(at <= total && size <= total - at) || total > (uint64_t)pm_available(f) || s->count >= max_members) return false;
+    for (i = 0; i < s->count; ++i)
+        if (size && (uint64_t)s->items[i].size &&
+            at < (uint64_t)(s->items[i].offset - f->base_address) + (uint64_t)s->items[i].size &&
+            (uint64_t)(s->items[i].offset - f->base_address) < at + size) return false;
+    return pm_add(f, s, name, (int64_t)at, (int64_t)size);
+}
+
+
 static void pm_free_password(void *p)
 {
     char *password = (char *)p;
@@ -479,4 +531,13 @@ static void pm_init(Abstractformat *f, xx_io_device *d, int64_t b, xx_file_type_
     f->unpack_current_archive_record = pm_unpack;
     f->free_archive_records_reading = pm_free_records;
 }
+/* Batch 12 S8: retain the typed declaration, guard and whole-object zeroing. */
+#define XX_PAYLOAD_INIT_BODY(object, device_arg, base_arg, type_arg, extension_arg) \
+    { \
+        if (object) { \
+            xx_mem_zero(object, sizeof(*object)); \
+            pm_init(&object->format, device_arg, base_arg, type_arg, extension_arg); \
+        } \
+    }
+
 #endif

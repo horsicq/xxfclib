@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -45,18 +46,9 @@ static bool palette_cad_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_jasc_palette_init(xx_jasc_palette *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_JASC_PALETTE, "pal");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_JASC_PALETTE, "pal")
 xx_jasc_palette *xx_jasc_palette_create(xx_io_device *d, int64_t at)
-{
-    xx_jasc_palette *r = (xx_jasc_palette *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_jasc_palette_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_jasc_palette, r, xx_jasc_palette_init, d, at)
 void xx_jasc_palette_destroy(xx_jasc_palette *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -86,17 +89,7 @@ static void xx_dtb_vtable_destroy(Abstractformat *self);
  * into a multi-gigabyte firmware image and long is 32-bit on Win64. */
 static bool xx_dtb_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_dtb_add(int64_t left, uint64_t right, int64_t *result)
@@ -587,35 +580,11 @@ static void xx_dtb_archive_stream_free(void *pointer)
 /* ------------------------------------------------------------------------ */
 
 void xx_dtb_init(xx_dtb *dtb, xx_io_device *dev, int64_t base_address)
-{
-    if (!dtb) return;
-    xx_mem_zero(dtb, sizeof(*dtb));
-    xx_format_init(&dtb->format, dev, base_address);
-    dtb->format.endian = XX_ENDIAN_BIG;
-    dtb->format.file_type = XX_DTB_FILE_TYPE;
-    dtb->format.format_type = XX_TYPE_ARCHIVE;
-    dtb->format.is_archive = true;
-    xx_format_set_mime_type(&dtb->format, "application/x-devicetree");
-    xx_format_set_extension(&dtb->format, "dtb");
-    dtb->format.check_is_valid = xx_dtb_check_is_valid;
-    dtb->format.handle_base_info = xx_dtb_handle_base_info;
-    dtb->format.get_format_size = xx_dtb_get_format_size;
-    dtb->format.get_number_of_archive_records = xx_dtb_get_number_of_archive_records;
-    dtb->format.create_archive_records_reading = xx_dtb_create_archive_records_reading;
-    dtb->format.get_current_archive_record = xx_dtb_get_current_archive_record;
-    dtb->format.unpack_current_archive_record = xx_dtb_unpack_current_archive_record;
-    dtb->format.archive_record_move_to_next = xx_dtb_archive_record_move_to_next;
-    dtb->format.free_archive_records_reading = xx_dtb_free_archive_records_reading;
-    dtb->format.destroy = xx_dtb_vtable_destroy;
-    dtb->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(dtb, dev, base_address, XX_ENDIAN_BIG, XX_DTB_FILE_TYPE,
+    "application/x-devicetree", "dtb", xx_dtb, dtb->format.destroy = xx_dtb_vtable_destroy; dtb->archive_end = -1;)
 
 xx_dtb *xx_dtb_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_dtb *dtb = (xx_dtb *)xx_mem_alloc(sizeof(*dtb));
-    if (dtb) xx_dtb_init(dtb, dev, base_address);
-    return dtb;
-}
+XX_ARCHIVE_CREATE_BODY(xx_dtb, dtb, xx_dtb_init, dev, base_address)
 
 void xx_dtb_destroy(xx_dtb *dtb)
 {
@@ -696,10 +665,7 @@ bool xx_dtb_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_dtb_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_dtb_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

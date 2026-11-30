@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout/validation parity: Formats/audio/xsm8.{h,cpp}.
@@ -34,11 +35,7 @@ void xx_sm8_init(xx_sm8 *r, xx_io_device *d, int64_t b)
     }
 }
 xx_sm8 *xx_sm8_create(xx_io_device *d, int64_t b)
-{
-    xx_sm8 *r = (xx_sm8 *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_sm8_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sm8, r, xx_sm8_init, d, b)
 void xx_sm8_destroy(xx_sm8 *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

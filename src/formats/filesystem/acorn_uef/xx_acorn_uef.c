@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented primary-format framing; no payload execution.
@@ -59,18 +60,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     return ok;
 }
 void xx_acorn_uef_init(xx_acorn_uef *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_ACORN_UEF, "acorn_uef");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_ACORN_UEF, "acorn_uef")
 xx_acorn_uef *xx_acorn_uef_create(xx_io_device *d, int64_t b)
-{
-    xx_acorn_uef *r = (xx_acorn_uef *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_acorn_uef_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_acorn_uef, r, xx_acorn_uef_init, d, b)
 void xx_acorn_uef_destroy(xx_acorn_uef *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

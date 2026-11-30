@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -570,11 +571,7 @@ void xx_hsf_init(xx_hsf *hsf, xx_io_device *dev, int64_t base_address)
 }
 
 xx_hsf *xx_hsf_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_hsf *hsf = (xx_hsf *)xx_mem_alloc(sizeof(*hsf));
-    if (hsf) xx_hsf_init(hsf, dev, base_address);
-    return hsf;
-}
+XX_ARCHIVE_CREATE_BODY(xx_hsf, hsf, xx_hsf_init, dev, base_address)
 
 void xx_hsf_destroy(xx_hsf *hsf)
 {

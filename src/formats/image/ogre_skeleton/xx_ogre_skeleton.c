@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -135,18 +136,9 @@ done:
 }
 
 void xx_ogre_skeleton_init(xx_ogre_skeleton *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_OGRE_SKELETON, "skeleton");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_OGRE_SKELETON, "skeleton")
 xx_ogre_skeleton *xx_ogre_skeleton_create(xx_io_device *d, int64_t at)
-{
-    xx_ogre_skeleton *r = (xx_ogre_skeleton *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_ogre_skeleton_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ogre_skeleton, r, xx_ogre_skeleton_init, d, at)
 void xx_ogre_skeleton_destroy(xx_ogre_skeleton *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

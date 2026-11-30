@@ -12,15 +12,10 @@ static Abstractformat *open_reader(xx_io_device *d)
     return (Abstractformat *)xx_csd_create(d, 0);
 }
 static void close_reader(Abstractformat *format)
-{
-    xx_csd_free((xx_csd *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_csd, xx_csd_free, format)
 static const xx_format_search_desc desc = {types, 1U, NULL, 0U, open_reader, close_reader, true};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_csd_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

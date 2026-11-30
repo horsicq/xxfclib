@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * Copyright (c) 2017-2026 Teemu Suutari
  * SPDX-License-Identifier: MIT AND BSD-2-Clause
@@ -118,22 +119,13 @@ void xx_bytekiller_init(xx_bytekiller *archive, xx_io_device *device, int64_t ba
     archive->format.destroy = bk_vtable_destroy;
 }
 xx_bytekiller *xx_bytekiller_create(xx_io_device *device, int64_t base_address)
-{
-    xx_bytekiller *archive = (xx_bytekiller *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_bytekiller_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_bytekiller, archive, xx_bytekiller_init, device, base_address)
 void xx_bytekiller_destroy(xx_bytekiller *archive)
 {
     if (archive) xx_format_cleanup_extra_parameters(&archive->format);
 }
 void xx_bytekiller_free(xx_bytekiller *archive)
-{
-    if (archive) {
-        xx_bytekiller_destroy(archive);
-        xx_mem_free(archive);
-    }
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_bytekiller_destroy)
 bool xx_bytekiller_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
     bk_context context;

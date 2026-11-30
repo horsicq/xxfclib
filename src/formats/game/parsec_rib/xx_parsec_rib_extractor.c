@@ -8,14 +8,9 @@ static const xx_file_type_t types[] = {XX_FILE_TYPE_PARSEC_RIB};
 static const uint8_t magic[] = {'R', 'I', 'B', 0};
 static const xx_format_search_anchor anchors[] = {{magic, sizeof(magic), 0U}};
 static Abstractformat *open_reader(xx_io_device *device)
-{
-    xx_parsec_rib *reader = xx_parsec_rib_create(device, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_parsec_rib, reader, xx_parsec_rib_create, device)
 static void close_reader(Abstractformat *format)
-{
-    xx_parsec_rib_free((xx_parsec_rib *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_parsec_rib, xx_parsec_rib_free, format)
 static const xx_format_search_desc desc = {types, 1U, anchors, 1U, open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
 {

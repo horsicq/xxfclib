@@ -6,14 +6,9 @@
 #include "../../xx_format_extractor_engine.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_ANDROID_VENDOR_BOOT};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_android_vendor_boot *r = xx_android_vendor_boot_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_android_vendor_boot, r, xx_android_vendor_boot_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_android_vendor_boot_free((xx_android_vendor_boot *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_android_vendor_boot, xx_android_vendor_boot_free, f)
 static const uint8_t signature_0[] = {86, 78, 68, 82, 66, 79, 79, 84};
 
 static const xx_format_search_anchor anchors[] = {{signature_0, sizeof(signature_0), 0}};

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -560,11 +561,7 @@ void xx_warc_init(xx_warc *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_warc *xx_warc_create(xx_io_device *device, int64_t base_address)
-{
-    xx_warc *archive = (xx_warc *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_warc_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_warc, archive, xx_warc_init, device, base_address)
 
 void xx_warc_destroy(xx_warc *archive)
 {
@@ -572,11 +569,7 @@ void xx_warc_destroy(xx_warc *archive)
 }
 
 void xx_warc_free(xx_warc *archive)
-{
-    if (!archive) return;
-    xx_warc_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_warc_destroy)
 
 bool xx_warc_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {

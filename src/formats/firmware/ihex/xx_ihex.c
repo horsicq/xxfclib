@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -922,37 +924,11 @@ static bool xx_ihexfmt_populate_record(Abstractformat *self, size_t index, xx_ar
 /* ------------------------------------------------------------------ */
 
 void xx_ihex_init(xx_ihex *archive, xx_io_device *dev, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, dev, base_address);
-    /* The addresses inside the text are big endian by convention; the file
-     * itself has no binary byte order. */
-    archive->format.endian = XX_ENDIAN_BIG;
-    archive->format.file_type = XX_IHEX_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-ihex");
-    xx_format_set_extension(&archive->format, "hex");
-    archive->format.check_is_valid = xx_ihex_check_is_valid;
-    archive->format.handle_base_info = xx_ihex_handle_base_info;
-    archive->format.get_format_size = xx_ihex_get_format_size;
-    archive->format.get_number_of_archive_records = xx_ihex_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_ihex_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_ihex_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_ihex_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_ihex_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_ihex_free_archive_records_reading;
-    archive->format.destroy = xx_ihexfmt_vtable_destroy;
-    archive->stream_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, dev, base_address, XX_ENDIAN_BIG, XX_IHEX_FILE_TYPE,
+    "application/x-ihex", "hex", xx_ihex, archive->format.destroy = xx_ihexfmt_vtable_destroy; archive->stream_end = -1;)
 
 xx_ihex *xx_ihex_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_ihex *archive = (xx_ihex *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_ihex_init(archive, dev, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ihex, archive, xx_ihex_init, dev, base_address)
 
 static void xx_ihexfmt_release_internal(xx_ihex *archive)
 {
@@ -1089,10 +1065,7 @@ bool xx_ihex_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_ihex_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_ihex_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

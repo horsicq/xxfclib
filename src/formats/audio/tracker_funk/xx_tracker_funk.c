@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Original validated components; no playback/emulation. */
@@ -53,18 +54,9 @@ done:
     return ok;
 }
 void xx_tracker_funk_init(xx_tracker_funk *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_TRACKER_FUNK, "tracker_funk");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_TRACKER_FUNK, "tracker_funk")
 xx_tracker_funk *xx_tracker_funk_create(xx_io_device *d, int64_t b)
-{
-    xx_tracker_funk *r = (xx_tracker_funk *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_tracker_funk_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_tracker_funk, r, xx_tracker_funk_init, d, b)
 void xx_tracker_funk_destroy(xx_tracker_funk *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

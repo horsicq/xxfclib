@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
@@ -53,18 +54,9 @@ done:
 }
 
 void xx_bgp_messages_init(xx_bgp_messages *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_BGP_MESSAGES, "bin");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_BGP_MESSAGES, "bin")
 xx_bgp_messages *xx_bgp_messages_create(xx_io_device *d, int64_t b)
-{
-    xx_bgp_messages *r = (xx_bgp_messages *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_bgp_messages_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_bgp_messages, r, xx_bgp_messages_init, d, b)
 void xx_bgp_messages_destroy(xx_bgp_messages *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

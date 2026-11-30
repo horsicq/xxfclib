@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_names.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -200,42 +202,7 @@ static bool diskdupe_read_at(Abstractformat *f, int64_t at, void *buffer, size_t
  * are safe by construction.  The helper only has to be CRT free. */
 static char *diskdupe_make_name(const char *prefix, int a, int b, const char *suffix)
 {
-    char buffer[64];
-    size_t used = 0U;
-    size_t index;
-    char *result;
-    for (index = 0U; prefix && prefix[index]; ++index) {
-        if (used >= sizeof(buffer) - 1U) return NULL;
-        buffer[used++] = prefix[index];
-    }
-    if (a >= 0) {
-        char digits[8];
-        size_t count = 0U;
-        int value = a;
-        do {
-            digits[count++] = (char)('0' + (value % 10));
-            value /= 10;
-        } while (value != 0 && count < sizeof(digits));
-        while (count < 2U) digits[count++] = '0';
-        while (count != 0U) {
-            if (used >= sizeof(buffer) - 1U) return NULL;
-            buffer[used++] = digits[--count];
-        }
-    }
-    if (b >= 0) {
-        if (used >= sizeof(buffer) - 2U) return NULL;
-        buffer[used++] = '_';
-        buffer[used++] = (char)('0' + (b % 10));
-    }
-    for (index = 0U; suffix && suffix[index]; ++index) {
-        if (used >= sizeof(buffer) - 1U) return NULL;
-        buffer[used++] = suffix[index];
-    }
-    buffer[used] = 0;
-    result = (char *)xx_mem_alloc(used + 1U);
-    if (!result) return NULL;
-    xx_mem_copy(result, buffer, used + 1U);
-    return result;
+    return xx_archive_numbered_pair_name(prefix, a, b, suffix);
 }
 
 static void diskdupe_stream_free(void *opaque)
@@ -584,34 +551,11 @@ static bool diskdupe_extract(Abstractformat *format, const diskdupe_member *memb
 }
 
 void xx_diskdupe_init(xx_diskdupe *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_DISKDUPE_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-diskdupe");
-    xx_format_set_extension(&archive->format, "ddi");
-    archive->format.check_is_valid = xx_diskdupe_check_is_valid;
-    archive->format.handle_base_info = xx_diskdupe_handle_base_info;
-    archive->format.get_format_size = xx_diskdupe_get_format_size;
-    archive->format.get_number_of_archive_records = xx_diskdupe_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_diskdupe_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_diskdupe_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_diskdupe_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_diskdupe_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_diskdupe_free_archive_records_reading;
-    archive->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_DISKDUPE_FILE_TYPE,
+    "application/x-diskdupe", "ddi", xx_diskdupe, archive->archive_end = -1;)
 
 xx_diskdupe *xx_diskdupe_create(xx_io_device *device, int64_t base_address)
-{
-    xx_diskdupe *archive = (xx_diskdupe *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_diskdupe_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_diskdupe, archive, xx_diskdupe_init, device, base_address)
 
 void xx_diskdupe_destroy(xx_diskdupe *archive)
 {

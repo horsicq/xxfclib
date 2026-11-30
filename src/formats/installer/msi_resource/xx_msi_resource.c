@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Windows Installer packages inside the resources of a setup stub. Two
@@ -73,18 +74,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_msi_resource_init(xx_msi_resource *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_MSI_RESOURCE, "exe");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_MSI_RESOURCE, "exe")
 xx_msi_resource *xx_msi_resource_create(xx_io_device *d, int64_t b)
-{
-    xx_msi_resource *r = (xx_msi_resource *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_msi_resource_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_msi_resource, r, xx_msi_resource_init, d, b)
 void xx_msi_resource_destroy(xx_msi_resource *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

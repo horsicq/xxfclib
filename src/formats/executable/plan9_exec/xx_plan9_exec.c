@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -145,11 +146,7 @@ void xx_plan9_exec_init(xx_plan9_exec *reader, xx_io_device *device, int64_t bas
     reader->format.get_memory_map = xx_plan9_exec_get_memory_map;
 }
 xx_plan9_exec *xx_plan9_exec_create(xx_io_device *device, int64_t base_address)
-{
-    xx_plan9_exec *reader = (xx_plan9_exec *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_plan9_exec_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_plan9_exec, reader, xx_plan9_exec_init, device, base_address)
 void xx_plan9_exec_destroy(xx_plan9_exec *reader)
 {
     if (reader) xx_format_cleanup_extra_parameters(&reader->format);

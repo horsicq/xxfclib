@@ -1,3 +1,8 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Half-Life WAD3 reader. Layout reference: https://github.com/ValveSoftware/halflife/blob/master/utils/common/wadlib.h
@@ -61,30 +66,7 @@ static bool xx_halflife_wad3_read_rel(Abstractformat *self, int64_t span, int64_
 }
 static bool xx_halflife_wad3_path_safe(const char *name)
 {
-    const char *at = name;
-    if (!at || !*at || *at == '/' || *at == '\\') return false;
-    while (*at) {
-        const char *end = at;
-        size_t len;
-        char stem[5] = {0};
-        size_t i;
-        while (*end && *end != '/' && *end != '\\') {
-            unsigned char c = (unsigned char)*end;
-            if (c < 32U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return false;
-            ++end;
-        }
-        len = (size_t)(end - at);
-        if (!len || (len == 1U && at[0] == '.') || (len == 2U && at[0] == '.' && at[1] == '.') || at[len - 1U] == '.' || at[len - 1U] == ' ') return false;
-        for (i = 0; i < len && i < 4U && at[i] != '.'; ++i) {
-            char c = at[i];
-            stem[i] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
-        }
-        if ((i == 3U && (!xx_rt_strcmp(stem, "CON") || !xx_rt_strcmp(stem, "PRN") || !xx_rt_strcmp(stem, "AUX") || !xx_rt_strcmp(stem, "NUL"))) ||
-            (i == 4U && (!xx_rt_strncmp(stem, "COM", 3U) || !xx_rt_strncmp(stem, "LPT", 3U)) && stem[3] >= '1' && stem[3] <= '9'))
-            return false;
-        at = *end ? end + 1 : end;
-    }
-    return true;
+    return xx_archive_name_policy_ok(name, XX_NAME_LEGACY_WINDOWS_STEM);
 }
 static void xx_halflife_wad3_stream_free(void *pointer)
 {
@@ -271,27 +253,8 @@ fail:
 /* ---------------------------------------------------------- lifecycle --- */
 
 void xx_halflife_wad3_init(xx_halflife_wad3 *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_FILE_TYPE_HALFLIFE_WAD3;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-halflife-wad3");
-    xx_format_set_extension(&archive->format, "wad");
-    archive->format.check_is_valid = xx_halflife_wad3_check_is_valid;
-    archive->format.handle_base_info = xx_halflife_wad3_handle_base_info;
-    archive->format.get_format_size = xx_halflife_wad3_get_format_size;
-    archive->format.get_number_of_archive_records = xx_halflife_wad3_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_halflife_wad3_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_halflife_wad3_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_halflife_wad3_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_halflife_wad3_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_halflife_wad3_free_archive_records_reading;
-    archive->format.destroy = xx_halflife_wad3_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TYPE_HALFLIFE_WAD3,
+    "application/x-halflife-wad3", "wad", xx_halflife_wad3, archive->format.destroy = xx_halflife_wad3_vtable_destroy;)
 
 xx_halflife_wad3 *xx_halflife_wad3_create(xx_io_device *device, int64_t base_address)
 {
@@ -303,14 +266,7 @@ xx_halflife_wad3 *xx_halflife_wad3_create(xx_io_device *device, int64_t base_add
 }
 
 void xx_halflife_wad3_destroy(xx_halflife_wad3 *archive)
-{
-    if (!archive) return;
-    /* Not xx_format_destroy: it dispatches through format.destroy, which is
-     * the wrapper below, and the two would recurse. */
-    if (archive->format.close) archive->format.close(&archive->format);
-    xx_format_cleanup_extra_parameters(&archive->format);
-    archive->number_of_records = 0U;
-}
+XX_ARCHIVE_DESTROY_BODY(archive)
 
 void xx_halflife_wad3_free(xx_halflife_wad3 *archive)
 {
@@ -328,13 +284,7 @@ static void xx_halflife_wad3_vtable_destroy(Abstractformat *self)
 
 bool xx_halflife_wad3_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_halflife_wad3_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = xx_halflife_wad3_parse(self, pd);
-    if (!stream) return false;
-    xx_halflife_wad3_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(xx_halflife_wad3_stream, xx_halflife_wad3_parse, xx_halflife_wad3_stream_free)
 }
 
 bool xx_halflife_wad3_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
@@ -363,10 +313,7 @@ bool xx_halflife_wad3_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_halflife_wad3_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_halflife_wad3_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -381,44 +328,20 @@ uint64_t xx_halflife_wad3_get_number_of_archive_records(Abstractformat *self, xx
 
 static bool xx_halflife_wad3_set_record(xx_archive_record *record, const xx_halflife_wad3_member *member)
 {
-    xx_archive_record_cleanup(record);
-    xx_archive_record_init(record);
-    record->header_offset = member->header_offset;
-    record->header_size = member->header_size;
-    record->data_offset = member->data_offset;
-    record->compressed_size = member->compressed_size;
-    return xx_archive_record_set_original_name(record, member->name) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, (uint64_t)member->compressed_size) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, (uint64_t)member->uncompressed_size) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, member->method) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_TIMESTAMP, member->timestamp) &&
-           xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, member->is_folder) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false);
+    const xx_archive_record_fields fields = {
+        member->name,
+        member->header_offset, member->header_size, member->data_offset,
+        member->compressed_size,
+        (uint64_t)member->uncompressed_size,
+        member->method,
+        member->timestamp, 0U, member->is_folder, false
+    };
+    return xx_archive_record_from_fields(record, &fields, XX_RECORD_TIMESTAMP);
 }
 
 xx_archive_record_state *xx_halflife_wad3_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    xx_halflife_wad3_stream *stream;
-    xx_archive_record_state *state;
-
-    if (!self || !self->device) return NULL;
-    stream = xx_halflife_wad3_parse(self, pd);
-    if (!stream) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        xx_halflife_wad3_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = stream;
-    state->free_internal = xx_halflife_wad3_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_halflife_wad3_set_record(&state->current_record, &stream->items[0]))) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = stream->count != 0U;
-    state->current_index = 0;
-    return state;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(xx_halflife_wad3_stream, xx_halflife_wad3_parse, xx_halflife_wad3_stream_free, xx_halflife_wad3_set_record)
 }
 
 const xx_archive_record *xx_halflife_wad3_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)
@@ -428,101 +351,13 @@ const xx_archive_record *xx_halflife_wad3_get_current_archive_record(Abstractfor
 
 bool xx_halflife_wad3_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    xx_halflife_wad3_stream *stream;
-
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    stream = (xx_halflife_wad3_stream *)state->internal_state;
-    if (!stream || stream->index + 1U >= stream->count) {
-        xx_archive_record_cleanup(&state->current_record);
-        xx_archive_record_init(&state->current_record);
-        state->has_record = false;
-        return false;
-    }
-    ++stream->index;
-    ++state->current_index;
-    state->has_record = xx_halflife_wad3_set_record(&state->current_record, &stream->items[stream->index]);
-    return state->has_record;
+    XX_ARCHIVE_RECORDS_NEXT_BODY(xx_halflife_wad3_stream, xx_halflife_wad3_set_record)
 }
 
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_halflife_wad3_unpack_current_archive_record_b14, xx_halflife_wad3_stream, xx_halflife_wad3_member, xx_halflife_wad3_decode, xx_halflife_wad3_path_safe)
 bool xx_halflife_wad3_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    xx_halflife_wad3_stream *stream;
-    const xx_halflife_wad3_member *member;
-    const xx_var *path_option;
-    const char *base_path = NULL;
-    char *converted_path = NULL;
-    char *target_path = NULL;
-    uint8_t *plain = NULL;
-    size_t plain_size = 0U;
-    bool result = false;
-    bool created = false;
-
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    stream = (xx_halflife_wad3_stream *)state->internal_state;
-    if (!stream || stream->index >= stream->count) return false;
-    member = &stream->items[stream->index];
-    if (!xx_halflife_wad3_path_safe(member->name)) return false;
-
-    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
-    if (!path_option) {
-        /* No destination: decode and discard, which verifies the member
-         * without writing anything. */
-        if (member->is_folder) return true;
-        result = xx_halflife_wad3_decode(self, member, &plain, &plain_size, pd);
-        xx_mem_free(plain);
-        return result;
-    }
-    if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
-        base_path = xx_var_get_str(path_option);
-    } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {
-        converted_path = xx_str_unicode_to_utf8(xx_var_get_wstr(path_option));
-        base_path = converted_path;
-    }
-    if (!base_path) {
-        xx_str_free(converted_path);
-        return false;
-    }
-    if (base_path[0] != '\0' && base_path[xx_str_len(base_path) - 1U] != '/' && base_path[xx_str_len(base_path) - 1U] != '\\') {
-        target_path = xx_str_concat3(base_path, "/", member->name);
-    } else {
-        target_path = xx_str_concat(base_path, member->name);
-    }
-    xx_str_free(converted_path);
-    if (!target_path) return false;
-
-    if (member->is_folder) {
-        result = xx_store_create_dirs_a(target_path, true);
-        xx_str_free(target_path);
-        return result;
-    }
-    if (!xx_store_create_dirs_a(target_path, false) || !xx_halflife_wad3_decode(self, member, &plain, &plain_size, pd)) {
-        xx_str_free(target_path);
-        return false;
-    }
-    {
-        xx_io_device *output = xx_io_file_open(target_path, "wb");
-        created = output != NULL;
-        size_t completed = 0U;
-
-        result = output != NULL;
-        while (result && completed < plain_size) {
-            ssize_t sent = xx_io_write(output, plain + completed, plain_size - completed);
-            if (sent <= 0 || (size_t)sent > plain_size - completed) {
-                result = false;
-                break;
-            }
-            completed += (size_t)sent;
-        }
-        if (output && xx_io_close(output) != 0) result = false;
-    }
-    xx_mem_free(plain);
-    if (!result && created) xx_rt_remove(target_path);
-    xx_str_free(target_path);
-    return result;
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_halflife_wad3_unpack_current_archive_record_b14_ops, pd);
 }
 
 void xx_halflife_wad3_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

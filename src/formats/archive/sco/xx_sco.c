@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -598,11 +600,7 @@ void xx_sco_init(xx_sco *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_sco *xx_sco_create(xx_io_device *device, int64_t base_address)
-{
-    xx_sco *archive = (xx_sco *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_sco_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sco, archive, xx_sco_init, device, base_address)
 
 void xx_sco_destroy(xx_sco *archive)
 {
@@ -620,11 +618,7 @@ static void xx_sco_vtable_destroy(Abstractformat *self)
 }
 
 void xx_sco_free(xx_sco *archive)
-{
-    if (!archive) return;
-    xx_sco_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_sco_destroy)
 
 bool xx_sco_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
@@ -673,10 +667,7 @@ bool xx_sco_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_sco_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_sco_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

@@ -25,15 +25,10 @@ static const xx_format_search_anchor k_anchors[] = {
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_INSTALLSHIELD_MULTIPLATFORM};
 
 static Abstractformat *xx_installshield_multiplatform_search_open(xx_io_device *window)
-{
-    xx_installshield_multiplatform *reader = xx_installshield_multiplatform_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_installshield_multiplatform, reader, xx_installshield_multiplatform_create, window)
 
 static void xx_installshield_multiplatform_search_close(Abstractformat *format)
-{
-    xx_installshield_multiplatform_free((xx_installshield_multiplatform *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_installshield_multiplatform, xx_installshield_multiplatform_free, format)
 
 static const xx_format_search_desc k_desc = {k_types,
                                              sizeof(k_types) / sizeof(k_types[0]),
@@ -45,10 +40,7 @@ static const xx_format_search_desc k_desc = {k_types,
 
 static xx_format_search_state *xx_installshield_multiplatform_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options,
                                                                                    xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_installshield_multiplatform_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_installshield_multiplatform_create_format_search);
 

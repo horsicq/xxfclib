@@ -10,23 +10,15 @@ static const uint8_t k_magic[] = {'R', 'P', 'R', 'J'};
 static const xx_format_search_anchor k_anchors[] = {{k_magic, sizeof(k_magic), 0}};
 
 static Abstractformat *open_reader(xx_io_device *device)
-{
-    xx_rprj *reader = xx_rprj_create(device, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_rprj, reader, xx_rprj_create, device)
 
 static void close_reader(Abstractformat *format)
-{
-    xx_rprj_free((xx_rprj *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_rprj, xx_rprj_free, format)
 
 static const xx_format_search_desc k_desc = {k_types, 1U, k_anchors, 1U, open_reader, close_reader, false};
 
 static xx_format_search_state *create_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_rprj_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 

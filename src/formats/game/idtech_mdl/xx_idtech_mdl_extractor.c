@@ -16,16 +16,10 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_IDTECH_MDL};
 
 static Abstractformat *xx_idtech_mdl_search_open(xx_io_device *window)
-{
-    xx_idtech_mdl *reader = xx_idtech_mdl_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_idtech_mdl, reader, xx_idtech_mdl_create, window)
 
 static void xx_idtech_mdl_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_idtech_mdl_free((xx_idtech_mdl *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_idtech_mdl, xx_idtech_mdl_free, format)
 
 static const uint8_t anchor_bytes[] = {0x49, 0x44, 0x50, 0x4f};
 static const xx_format_search_anchor anchors[] = {{anchor_bytes, sizeof(anchor_bytes), 0}};
@@ -33,10 +27,7 @@ static const xx_format_search_anchor anchors[] = {{anchor_bytes, sizeof(anchor_b
 static const xx_format_search_desc k_desc = {k_types, sizeof(k_types) / sizeof(k_types[0]), anchors, 1U, xx_idtech_mdl_search_open, xx_idtech_mdl_search_close, false};
 
 static xx_format_search_state *xx_idtech_mdl_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_idtech_mdl_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_idtech_mdl_create_format_search);
 

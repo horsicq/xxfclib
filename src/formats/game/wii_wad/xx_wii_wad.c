@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded Wii WAD reader adapted from XArchive XWiiWAD. */
@@ -231,11 +232,7 @@ void xx_wii_wad_init(xx_wii_wad *r, xx_io_device *d, int64_t base)
     xx_format_set_mime_type(&r->format, "application/octet-stream");
 }
 xx_wii_wad *xx_wii_wad_create(xx_io_device *d, int64_t base)
-{
-    xx_wii_wad *r = (xx_wii_wad *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_wii_wad_init(r, d, base);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_wii_wad, r, xx_wii_wad_init, d, base)
 void xx_wii_wad_destroy(xx_wii_wad *r)
 {
     if (r) {

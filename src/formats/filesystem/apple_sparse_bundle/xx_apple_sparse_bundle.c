@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -75,18 +78,7 @@ static void xx_asb_vtable_destroy(Abstractformat *self);
 
 static bool xx_asb_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_asb_write_all(xx_io_device *output, const uint8_t *data, size_t size)
@@ -626,12 +618,7 @@ void xx_apple_sparse_bundle_init(xx_apple_sparse_bundle *bundle, xx_io_device *d
 }
 
 xx_apple_sparse_bundle *xx_apple_sparse_bundle_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_apple_sparse_bundle *bundle = (xx_apple_sparse_bundle *)xx_mem_alloc(sizeof(*bundle));
-
-    if (bundle) xx_apple_sparse_bundle_init(bundle, dev, base_address);
-    return bundle;
-}
+XX_ARCHIVE_CREATE_BODY(xx_apple_sparse_bundle, bundle, xx_apple_sparse_bundle_init, dev, base_address)
 
 void xx_apple_sparse_bundle_destroy(xx_apple_sparse_bundle *bundle)
 {
@@ -807,10 +794,7 @@ bool xx_apple_sparse_bundle_handle_base_info(Abstractformat *self, xx_pd_struct 
 
 int64_t xx_apple_sparse_bundle_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_apple_sparse_bundle_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

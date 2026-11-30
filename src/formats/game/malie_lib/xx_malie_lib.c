@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent native C implementation of unencrypted recursive Malie LIB
@@ -546,11 +547,7 @@ void xx_malie_lib_init(xx_malie_lib *archive, xx_io_device *device, int64_t base
     archive->format.free_archive_records_reading = xx_malie_lib_free_archive_records_reading;
 }
 xx_malie_lib *xx_malie_lib_create(xx_io_device *device, int64_t base)
-{
-    xx_malie_lib *archive = (xx_malie_lib *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_malie_lib_init(archive, device, base);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_malie_lib, archive, xx_malie_lib_init, device, base)
 void xx_malie_lib_destroy(xx_malie_lib *archive)
 {
     if (archive) xx_format_cleanup_extra_parameters(&archive->format);

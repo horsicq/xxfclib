@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://fossies.org/linux/xfig/doc/FORMAT3.2
@@ -225,18 +226,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_xfig_init(xx_xfig *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_XFIG, "fig");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_XFIG, "fig")
 xx_xfig *xx_xfig_create(xx_io_device *d, int64_t b)
-{
-    xx_xfig *r = (xx_xfig *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_xfig_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_xfig, r, xx_xfig_init, d, b)
 void xx_xfig_destroy(xx_xfig *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

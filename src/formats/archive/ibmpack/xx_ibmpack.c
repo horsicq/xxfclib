@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -709,27 +710,8 @@ static bool xx_ibmpack_decode_prefix(Abstractformat *self, const xx_ibmpack_memb
 /* ---------------------------------------------------------- lifecycle --- */
 
 void xx_ibmpack_init(xx_ibmpack *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_IBMPACK_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-ibm-pack");
-    xx_format_set_extension(&archive->format, "pak");
-    archive->format.check_is_valid = xx_ibmpack_check_is_valid;
-    archive->format.handle_base_info = xx_ibmpack_handle_base_info;
-    archive->format.get_format_size = xx_ibmpack_get_format_size;
-    archive->format.get_number_of_archive_records = xx_ibmpack_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_ibmpack_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_ibmpack_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_ibmpack_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_ibmpack_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_ibmpack_free_archive_records_reading;
-    archive->format.destroy = xx_ibmpack_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_IBMPACK_FILE_TYPE,
+    "application/x-ibm-pack", "pak", xx_ibmpack, archive->format.destroy = xx_ibmpack_vtable_destroy;)
 
 xx_ibmpack *xx_ibmpack_create(xx_io_device *device, int64_t base_address)
 {
@@ -741,19 +723,10 @@ xx_ibmpack *xx_ibmpack_create(xx_io_device *device, int64_t base_address)
 }
 
 void xx_ibmpack_destroy(xx_ibmpack *archive)
-{
-    if (!archive) return;
-    if (archive->format.close) archive->format.close(&archive->format);
-    xx_format_cleanup_extra_parameters(&archive->format);
-    archive->number_of_records = 0U;
-}
+XX_ARCHIVE_DESTROY_BODY(archive)
 
 void xx_ibmpack_free(xx_ibmpack *archive)
-{
-    if (!archive) return;
-    xx_ibmpack_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_ibmpack_destroy)
 
 static void xx_ibmpack_vtable_destroy(Abstractformat *self)
 {
@@ -764,13 +737,7 @@ static void xx_ibmpack_vtable_destroy(Abstractformat *self)
 
 bool xx_ibmpack_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_ibmpack_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = xx_ibmpack_parse(self, pd);
-    if (!stream) return false;
-    xx_ibmpack_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(xx_ibmpack_stream, xx_ibmpack_parse, xx_ibmpack_stream_free)
 }
 
 bool xx_ibmpack_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
@@ -832,28 +799,7 @@ static bool xx_ibmpack_set_record(xx_archive_record *record, const xx_ibmpack_me
 
 xx_archive_record_state *xx_ibmpack_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    xx_ibmpack_stream *stream;
-    xx_archive_record_state *state;
-
-    if (!self || !self->device) return NULL;
-    stream = xx_ibmpack_parse(self, pd);
-    if (!stream) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        xx_ibmpack_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = stream;
-    state->free_internal = xx_ibmpack_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_ibmpack_set_record(&state->current_record, &stream->items[0]))) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = stream->count != 0U;
-    state->current_index = 0;
-    return state;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(xx_ibmpack_stream, xx_ibmpack_parse, xx_ibmpack_stream_free, xx_ibmpack_set_record)
 }
 
 const xx_archive_record *xx_ibmpack_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)

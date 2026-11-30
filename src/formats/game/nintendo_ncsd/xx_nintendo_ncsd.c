@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/d0k3/GodMode9/master/arm9/source/game/ncsd.h
@@ -68,18 +69,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_nintendo_ncsd_init(xx_nintendo_ncsd *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_NINTENDO_NCSD, "3ds");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_NINTENDO_NCSD, "3ds")
 xx_nintendo_ncsd *xx_nintendo_ncsd_create(xx_io_device *d, int64_t b)
-{
-    xx_nintendo_ncsd *r = (xx_nintendo_ncsd *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_nintendo_ncsd_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_nintendo_ncsd, r, xx_nintendo_ncsd_init, d, b)
 void xx_nintendo_ncsd_destroy(xx_nintendo_ncsd *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

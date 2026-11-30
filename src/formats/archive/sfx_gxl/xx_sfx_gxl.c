@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: ../XArchive/sfx/xsfx.cpp
@@ -114,11 +115,7 @@ void xx_sfx_gxl_init(xx_sfx_gxl *r, xx_io_device *d, int64_t b)
     r->format.free_archive_records_reading = sfx_free_records;
 }
 xx_sfx_gxl *xx_sfx_gxl_create(xx_io_device *d, int64_t b)
-{
-    xx_sfx_gxl *r = (xx_sfx_gxl *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_sfx_gxl_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sfx_gxl, r, xx_sfx_gxl_init, d, b)
 void xx_sfx_gxl_destroy(xx_sfx_gxl *r)
 {
     if (r) {
@@ -127,12 +124,7 @@ void xx_sfx_gxl_destroy(xx_sfx_gxl *r)
     }
 }
 void xx_sfx_gxl_free(xx_sfx_gxl *r)
-{
-    if (r) {
-        xx_sfx_gxl_destroy(r);
-        xx_mem_free(r);
-    }
-}
+XX_ARCHIVE_FREE_BODY(r, xx_sfx_gxl_destroy)
 bool xx_sfx_gxl_check_is_valid(Abstractformat *f, xx_pd_struct *pd)
 {
     return pm_valid(f, pd);

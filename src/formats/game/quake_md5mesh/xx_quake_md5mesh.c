@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/id-Software/DOOM-3/master/neo/renderer/Model_md5.cpp
@@ -254,18 +255,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_quake_md5mesh_init(xx_quake_md5mesh *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_QUAKE_MD5MESH, "md5mesh");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_QUAKE_MD5MESH, "md5mesh")
 xx_quake_md5mesh *xx_quake_md5mesh_create(xx_io_device *d, int64_t b)
-{
-    xx_quake_md5mesh *r = (xx_quake_md5mesh *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_quake_md5mesh_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_quake_md5mesh, r, xx_quake_md5mesh_init, d, b)
 void xx_quake_md5mesh_destroy(xx_quake_md5mesh *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

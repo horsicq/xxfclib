@@ -18,24 +18,15 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_BASE64};
 
 static Abstractformat *xx_base64_search_open(xx_io_device *window)
-{
-    xx_base64 *reader = xx_base64_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_base64, reader, xx_base64_create, window)
 
 static void xx_base64_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_base64_free((xx_base64 *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_base64, xx_base64_free, format)
 
 static const xx_format_search_desc k_desc = {k_types, sizeof(k_types) / sizeof(k_types[0]), NULL, 0U, xx_base64_search_open, xx_base64_search_close, false};
 
 static xx_format_search_state *xx_base64_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_base64_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_base64_create_format_search);
 

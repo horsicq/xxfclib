@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://raw.githubusercontent.com/opencv/opencv/4.x/modules/imgcodecs/src/grfmt_pfm.cpp
@@ -67,18 +68,9 @@ static bool texture_font_parse(Abstractformat *f, pm_stream *s, const uint8_t *b
 }
 
 void xx_netpbm_pfm_init(xx_netpbm_pfm *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_NETPBM_PFM, "pfm");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_NETPBM_PFM, "pfm")
 xx_netpbm_pfm *xx_netpbm_pfm_create(xx_io_device *d, int64_t at)
-{
-    xx_netpbm_pfm *r = (xx_netpbm_pfm *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_netpbm_pfm_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_netpbm_pfm, r, xx_netpbm_pfm_init, d, at)
 void xx_netpbm_pfm_destroy(xx_netpbm_pfm *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

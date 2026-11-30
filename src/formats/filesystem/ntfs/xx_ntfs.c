@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -54,35 +57,9 @@ static size_t gb_ntfs_capacity(void)
     return n > (SIZE_MAX >> 1) ? SIZE_MAX >> 1 : n;
 }
 static ssize_t gb_ntfs_read(xx_io_device *device, void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_read(device, (uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_read_chunks(device, buffer, size, capacity); }
 static ssize_t gb_ntfs_write(xx_io_device *device, const void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_write(device, (const uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_write_chunks(device, buffer, size, capacity); }
 
 /** True when [off, off + n) lies inside [0, size) without wrapping. */
 static bool xx_ntfs_span(uint64_t off, uint64_t n, uint64_t size)
@@ -1381,35 +1358,11 @@ static void xx_ntfs_archive_stream_free(void *pointer)
 /* ---------------------------------------------------------- life cycle --- */
 
 void xx_ntfs_init(xx_ntfs *ntfs, xx_io_device *dev, int64_t base_address)
-{
-    if (!ntfs) return;
-    xx_mem_zero(ntfs, sizeof(*ntfs));
-    xx_format_init(&ntfs->format, dev, base_address);
-    ntfs->format.endian = XX_ENDIAN_LITTLE;
-    ntfs->format.file_type = XX_FILE_TYPE_NTFS;
-    ntfs->format.format_type = XX_TYPE_ARCHIVE;
-    ntfs->format.is_archive = true;
-    xx_format_set_mime_type(&ntfs->format, "application/octet-stream");
-    xx_format_set_extension(&ntfs->format, "ntfs");
-    ntfs->format.check_is_valid = xx_ntfs_check_is_valid;
-    ntfs->format.handle_base_info = xx_ntfs_handle_base_info;
-    ntfs->format.get_format_size = xx_ntfs_get_format_size;
-    ntfs->format.get_number_of_archive_records = xx_ntfs_get_number_of_archive_records;
-    ntfs->format.create_archive_records_reading = xx_ntfs_create_archive_records_reading;
-    ntfs->format.get_current_archive_record = xx_ntfs_get_current_archive_record;
-    ntfs->format.unpack_current_archive_record = xx_ntfs_unpack_current_archive_record;
-    ntfs->format.archive_record_move_to_next = xx_ntfs_archive_record_move_to_next;
-    ntfs->format.free_archive_records_reading = xx_ntfs_free_archive_records_reading;
-    ntfs->format.destroy = xx_ntfs_vtable_destroy;
-    ntfs->volume_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(ntfs, dev, base_address, XX_ENDIAN_LITTLE, XX_FILE_TYPE_NTFS,
+    "application/octet-stream", "ntfs", xx_ntfs, ntfs->format.destroy = xx_ntfs_vtable_destroy; ntfs->volume_end = -1;)
 
 xx_ntfs *xx_ntfs_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_ntfs *ntfs = (xx_ntfs *)xx_mem_alloc(sizeof(*ntfs));
-    if (ntfs) xx_ntfs_init(ntfs, dev, base_address);
-    return ntfs;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ntfs, ntfs, xx_ntfs_init, dev, base_address)
 
 void xx_ntfs_destroy(xx_ntfs *ntfs)
 {
@@ -1487,10 +1440,7 @@ bool xx_ntfs_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_ntfs_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_ntfs_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

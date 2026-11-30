@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Dreamcast GDI: independent parser of the six-field track descriptor.
@@ -238,11 +239,7 @@ void xx_gdi_init(xx_gdi *g, xx_io_device *device, int64_t base)
     g->format.destroy = gdi_destroy_format;
 }
 xx_gdi *xx_gdi_create(xx_io_device *device, int64_t base)
-{
-    xx_gdi *g = (xx_gdi *)xx_mem_alloc(sizeof(*g));
-    if (g) xx_gdi_init(g, device, base);
-    return g;
-}
+XX_ARCHIVE_CREATE_BODY(xx_gdi, g, xx_gdi_init, device, base)
 void xx_gdi_destroy(xx_gdi *g)
 {
     uint32_t i;

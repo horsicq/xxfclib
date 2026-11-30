@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -518,33 +519,11 @@ static void bsc_stream_free(void *opaque)
 }
 
 void xx_binscii_init(xx_binscii *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_BINSCII_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "text/x-binscii");
-    xx_format_set_extension(&archive->format, "bsc");
-    archive->format.check_is_valid = xx_binscii_check_is_valid;
-    archive->format.handle_base_info = xx_binscii_handle_base_info;
-    archive->format.get_format_size = xx_binscii_get_format_size;
-    archive->format.get_number_of_archive_records = xx_binscii_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_binscii_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_binscii_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_binscii_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_binscii_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_binscii_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_BINSCII_FILE_TYPE,
+    "text/x-binscii", "bsc", xx_binscii, )
 
 xx_binscii *xx_binscii_create(xx_io_device *device, int64_t base_address)
-{
-    xx_binscii *archive = (xx_binscii *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_binscii_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_binscii, archive, xx_binscii_init, device, base_address)
 
 void xx_binscii_destroy(xx_binscii *archive)
 {
@@ -552,11 +531,7 @@ void xx_binscii_destroy(xx_binscii *archive)
 }
 
 void xx_binscii_free(xx_binscii *archive)
-{
-    if (!archive) return;
-    xx_binscii_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_binscii_destroy)
 
 /* A signature line, a valid alphabet and a first-segment header whose CRC
  * checks, within the first BSC_CHECK_WINDOW bytes. */

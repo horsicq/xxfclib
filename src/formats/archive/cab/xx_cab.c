@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -1484,22 +1485,13 @@ void xx_cab_init(xx_cab *a, xx_io_device *d, int64_t b)
     a->archive_end = -1;
 }
 xx_cab *xx_cab_create(xx_io_device *d, int64_t b)
-{
-    xx_cab *a = (xx_cab *)xx_mem_alloc(sizeof(*a));
-    if (a) xx_cab_init(a, d, b);
-    return a;
-}
+XX_ARCHIVE_CREATE_BODY(xx_cab, a, xx_cab_init, d, b)
 void xx_cab_destroy(xx_cab *a)
 {
     if (a) xx_format_cleanup_extra_parameters(&a->format);
 }
 void xx_cab_free(xx_cab *a)
-{
-    if (a) {
-        xx_cab_destroy(a);
-        xx_mem_free(a);
-    }
-}
+XX_ARCHIVE_FREE_BODY(a, xx_cab_destroy)
 bool xx_cab_check_is_valid(Abstractformat *f, xx_pd_struct *p)
 {
     cab_context *c;

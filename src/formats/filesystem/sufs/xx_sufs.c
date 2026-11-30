@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -117,17 +119,7 @@ static void sufs_vtable_destroy(Abstractformat *self);
 
 static bool sufs_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static uint32_t sufs_u16(bool big, const uint8_t *p)
@@ -716,34 +708,11 @@ static bool sufs_copy_file(xx_io_device *device, const sufs_geometry *geo, uint3
 }
 
 void xx_sufs_init(xx_sufs *sufs, xx_io_device *dev, int64_t base_address)
-{
-    if (!sufs) return;
-    xx_mem_zero(sufs, sizeof(*sufs));
-    xx_format_init(&sufs->format, dev, base_address);
-    sufs->format.endian = XX_ENDIAN_LITTLE;
-    sufs->format.file_type = XX_SUFS_FILE_TYPE;
-    sufs->format.format_type = XX_TYPE_ARCHIVE;
-    sufs->format.is_archive = true;
-    xx_format_set_mime_type(&sufs->format, "application/x-ufs");
-    xx_format_set_extension(&sufs->format, "img");
-    sufs->format.check_is_valid = xx_sufs_check_is_valid;
-    sufs->format.handle_base_info = xx_sufs_handle_base_info;
-    sufs->format.get_format_size = xx_sufs_get_format_size;
-    sufs->format.get_number_of_archive_records = xx_sufs_get_number_of_archive_records;
-    sufs->format.create_archive_records_reading = xx_sufs_create_archive_records_reading;
-    sufs->format.get_current_archive_record = xx_sufs_get_current_archive_record;
-    sufs->format.unpack_current_archive_record = xx_sufs_unpack_current_archive_record;
-    sufs->format.archive_record_move_to_next = xx_sufs_archive_record_move_to_next;
-    sufs->format.free_archive_records_reading = xx_sufs_free_archive_records_reading;
-    sufs->format.destroy = sufs_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(sufs, dev, base_address, XX_ENDIAN_LITTLE, XX_SUFS_FILE_TYPE,
+    "application/x-ufs", "img", xx_sufs, sufs->format.destroy = sufs_vtable_destroy;)
 
 xx_sufs *xx_sufs_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_sufs *sufs = (xx_sufs *)xx_mem_alloc(sizeof(*sufs));
-    if (sufs) xx_sufs_init(sufs, dev, base_address);
-    return sufs;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sufs, sufs, xx_sufs_init, dev, base_address)
 
 void xx_sufs_destroy(xx_sufs *sufs)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Squirrel.Windows Setup.exe (Squirrel and Clowd.Squirrel): the setup stub
@@ -294,11 +295,7 @@ void xx_squirrel_init(xx_squirrel *r, xx_io_device *d, int64_t b)
     r->format.free_archive_records_reading = sq_free_records;
 }
 xx_squirrel *xx_squirrel_create(xx_io_device *d, int64_t b)
-{
-    xx_squirrel *r = (xx_squirrel *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_squirrel_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_squirrel, r, xx_squirrel_init, d, b)
 void xx_squirrel_destroy(xx_squirrel *r)
 {
     if (!r) return;

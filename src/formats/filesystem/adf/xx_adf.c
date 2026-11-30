@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -210,35 +212,9 @@ static size_t gb_adf_capacity(void)
     return n > (SIZE_MAX >> 1) ? SIZE_MAX >> 1 : n;
 }
 static ssize_t gb_adf_read(xx_io_device *device, void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_read(device, (uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_read_chunks(device, buffer, size, capacity); }
 static ssize_t gb_adf_write(xx_io_device *device, const void *buffer, size_t size, size_t capacity)
-{
-    size_t done = 0;
-    if (size > (SIZE_MAX >> 1)) return -1;
-    while (done < size) {
-        size_t take = size - done;
-        ssize_t n;
-        if (take > capacity) take = capacity;
-        n = xx_io_write(device, (const uint8_t *)buffer + done, take);
-        if (n < 0 || (size_t)n > take) return -1;
-        if (!n) break;
-        done += (size_t)n;
-    }
-    return (ssize_t)done;
-}
+{ return xx_format_write_chunks(device, buffer, size, capacity); }
 
 static bool adf_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
@@ -2124,34 +2100,11 @@ static bool adf_set_record(xx_archive_record *record, const adf_stream *stream, 
 /* Public API                                                              */
 
 void xx_adf_init(xx_adf *image, xx_io_device *device, int64_t base_address)
-{
-    if (!image) return;
-    xx_mem_zero(image, sizeof(*image));
-    xx_format_init(&image->format, device, base_address);
-    image->format.endian = XX_ENDIAN_BIG;
-    image->format.file_type = XX_ADF_FILE_TYPE;
-    image->format.format_type = XX_TYPE_ARCHIVE;
-    image->format.is_archive = true;
-    xx_format_set_mime_type(&image->format, "application/x-amiga-disk-format");
-    xx_format_set_extension(&image->format, "adf");
-    image->format.check_is_valid = xx_adf_check_is_valid;
-    image->format.handle_base_info = xx_adf_handle_base_info;
-    image->format.get_format_size = xx_adf_get_format_size;
-    image->format.get_number_of_archive_records = xx_adf_get_number_of_archive_records;
-    image->format.create_archive_records_reading = xx_adf_create_archive_records_reading;
-    image->format.get_current_archive_record = xx_adf_get_current_archive_record;
-    image->format.unpack_current_archive_record = xx_adf_unpack_current_archive_record;
-    image->format.archive_record_move_to_next = xx_adf_archive_record_move_to_next;
-    image->format.free_archive_records_reading = xx_adf_free_archive_records_reading;
-    image->image_size = -1;
-}
+XX_ARCHIVE_INIT_BODY(image, device, base_address, XX_ENDIAN_BIG, XX_ADF_FILE_TYPE,
+    "application/x-amiga-disk-format", "adf", xx_adf, image->image_size = -1;)
 
 xx_adf *xx_adf_create(xx_io_device *device, int64_t base_address)
-{
-    xx_adf *image = (xx_adf *)xx_mem_alloc(sizeof(*image));
-    if (image) xx_adf_init(image, device, base_address);
-    return image;
-}
+XX_ARCHIVE_CREATE_BODY(xx_adf, image, xx_adf_init, device, base_address)
 
 void xx_adf_destroy(xx_adf *image)
 {

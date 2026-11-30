@@ -16,24 +16,15 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_QCHEM_INPUT};
 
 static Abstractformat *xx_qchem_input_search_open(xx_io_device *window)
-{
-    xx_qchem_input *reader = xx_qchem_input_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_qchem_input, reader, xx_qchem_input_create, window)
 
 static void xx_qchem_input_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_qchem_input_free((xx_qchem_input *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_qchem_input, xx_qchem_input_free, format)
 
 static const xx_format_search_desc k_desc = {k_types, sizeof(k_types) / sizeof(k_types[0]), NULL, 0U, xx_qchem_input_search_open, xx_qchem_input_search_close, false};
 
 static xx_format_search_state *xx_qchem_input_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_qchem_input_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_qchem_input_create_format_search);
 

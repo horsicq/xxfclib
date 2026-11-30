@@ -16,16 +16,10 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_PAINTSHOP_PSP};
 
 static Abstractformat *xx_paintshop_psp_search_open(xx_io_device *window)
-{
-    xx_paintshop_psp *reader = xx_paintshop_psp_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_paintshop_psp, reader, xx_paintshop_psp_create, window)
 
 static void xx_paintshop_psp_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_paintshop_psp_free((xx_paintshop_psp *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_paintshop_psp, xx_paintshop_psp_free, format)
 
 static const uint8_t anchor_bytes[] = {0x50, 0x61, 0x69, 0x6e, 0x74, 0x20, 0x53, 0x68, 0x6f, 0x70, 0x20, 0x50, 0x72, 0x6f,
                                        0x20, 0x49, 0x6d, 0x61, 0x67, 0x65, 0x20, 0x46, 0x69, 0x6c, 0x65, 0x0a, 0x1a};
@@ -35,10 +29,7 @@ static const xx_format_search_desc k_desc = {k_types, sizeof(k_types) / sizeof(k
                                              false};
 
 static xx_format_search_state *xx_paintshop_psp_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_paintshop_psp_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_paintshop_psp_create_format_search);
 

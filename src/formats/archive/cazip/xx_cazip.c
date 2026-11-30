@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -731,27 +732,8 @@ fail:
 /* ---------------------------------------------------------- lifecycle --- */
 
 void xx_cazip_init(xx_cazip *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_CAZIP_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-cazip");
-    xx_format_set_extension(&archive->format, "caz");
-    archive->format.check_is_valid = xx_cazip_check_is_valid;
-    archive->format.handle_base_info = xx_cazip_handle_base_info;
-    archive->format.get_format_size = xx_cazip_get_format_size;
-    archive->format.get_number_of_archive_records = xx_cazip_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_cazip_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_cazip_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_cazip_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_cazip_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_cazip_free_archive_records_reading;
-    archive->format.destroy = xx_cazip_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_CAZIP_FILE_TYPE,
+    "application/x-cazip", "caz", xx_cazip, archive->format.destroy = xx_cazip_vtable_destroy;)
 
 xx_cazip *xx_cazip_create(xx_io_device *device, int64_t base_address)
 {
@@ -763,19 +745,10 @@ xx_cazip *xx_cazip_create(xx_io_device *device, int64_t base_address)
 }
 
 void xx_cazip_destroy(xx_cazip *archive)
-{
-    if (!archive) return;
-    if (archive->format.close) archive->format.close(&archive->format);
-    xx_format_cleanup_extra_parameters(&archive->format);
-    archive->number_of_records = 0U;
-}
+XX_ARCHIVE_DESTROY_BODY(archive)
 
 void xx_cazip_free(xx_cazip *archive)
-{
-    if (!archive) return;
-    xx_cazip_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_cazip_destroy)
 
 static void xx_cazip_vtable_destroy(Abstractformat *self)
 {
@@ -786,13 +759,7 @@ static void xx_cazip_vtable_destroy(Abstractformat *self)
 
 bool xx_cazip_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_cazip_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = xx_cazip_parse(self, pd);
-    if (!stream) return false;
-    xx_cazip_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(xx_cazip_stream, xx_cazip_parse, xx_cazip_stream_free)
 }
 
 bool xx_cazip_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
@@ -851,28 +818,7 @@ static bool xx_cazip_set_record(xx_archive_record *record, const xx_cazip_member
 
 xx_archive_record_state *xx_cazip_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    xx_cazip_stream *stream;
-    xx_archive_record_state *state;
-
-    if (!self || !self->device) return NULL;
-    stream = xx_cazip_parse(self, pd);
-    if (!stream) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        xx_cazip_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = stream;
-    state->free_internal = xx_cazip_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_cazip_set_record(&state->current_record, &stream->items[0]))) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = stream->count != 0U;
-    state->current_index = 0;
-    return state;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(xx_cazip_stream, xx_cazip_parse, xx_cazip_stream_free, xx_cazip_set_record)
 }
 
 const xx_archive_record *xx_cazip_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)

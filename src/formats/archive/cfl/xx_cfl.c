@@ -1,3 +1,8 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -96,19 +101,7 @@ static void xx_cfl_vtable_destroy(Abstractformat *self);
 
 static bool xx_cfl_read_at(Abstractformat *self, int64_t offset, uint8_t *buffer, size_t size)
 {
-    size_t completed = 0U;
-
-    if (!self || !self->device || offset < 0 || xx_io_seek64(self->device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (completed < size) {
-        ssize_t received = xx_io_read(self->device, buffer + completed, size - completed);
-        if (received <= 0 || (size_t)received > size - completed) {
-            return false;
-        }
-        completed += (size_t)received;
-    }
-    return true;
+    return xx_format_read_exact_abs(self ? self->device : NULL, offset, buffer, size, SIZE_MAX);
 }
 
 static bool xx_cfl_range_within(int64_t total, int64_t offset, int64_t size)
@@ -119,31 +112,12 @@ static bool xx_cfl_range_within(int64_t total, int64_t offset, int64_t size)
 /* Refuse anything that would escape the extraction directory. */
 static bool xx_cfl_path_safe(const char *name)
 {
-    const char *cursor = name;
-
-    if (!name || !name[0] || name[0] == '/') return false;
-    while (*cursor) {
-        const char *end = cursor;
-        size_t length;
-        while (*end && *end != '/') ++end;
-        length = (size_t)(end - cursor);
-        if (length == 2U && cursor[0] == '.' && cursor[1] == '.') return false;
-        cursor = *end ? end + 1 : end;
-    }
-    return true;
+    return xx_archive_name_policy_ok(name, XX_NAME_LEGACY_SLASH_PARENT);
 }
 
 static void xx_cfl_stream_free(void *pointer)
 {
-    xx_cfl_stream *stream = (xx_cfl_stream *)pointer;
-    size_t index;
-
-    if (!stream) return;
-    for (index = 0U; index < stream->count; ++index) {
-        xx_str_free(stream->items[index].name);
-    }
-    xx_mem_free(stream->items);
-    xx_mem_free(stream);
+    XX_ARCHIVE_STREAM_FREE_BODY(xx_cfl_stream)
 }
 
 /* Append a member, taking ownership of @p name. */
@@ -615,27 +589,8 @@ static bool xx_cfl_decode(Abstractformat *self, const xx_cfl_member *member, uin
 /* ---------------------------------------------------------- lifecycle --- */
 
 void xx_cfl_init(xx_cfl *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_FILE_TYPE_CFL;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-cfl");
-    xx_format_set_extension(&archive->format, "dat");
-    archive->format.check_is_valid = xx_cfl_check_is_valid;
-    archive->format.handle_base_info = xx_cfl_handle_base_info;
-    archive->format.get_format_size = xx_cfl_get_format_size;
-    archive->format.get_number_of_archive_records = xx_cfl_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_cfl_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_cfl_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_cfl_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_cfl_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_cfl_free_archive_records_reading;
-    archive->format.destroy = xx_cfl_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TYPE_CFL,
+    "application/x-cfl", "dat", xx_cfl, archive->format.destroy = xx_cfl_vtable_destroy;)
 
 xx_cfl *xx_cfl_create(xx_io_device *device, int64_t base_address)
 {
@@ -647,21 +602,10 @@ xx_cfl *xx_cfl_create(xx_io_device *device, int64_t base_address)
 }
 
 void xx_cfl_destroy(xx_cfl *archive)
-{
-    if (!archive) return;
-    /* Not xx_format_destroy: it dispatches through format.destroy, which is
-     * the wrapper below, and the two would recurse. */
-    if (archive->format.close) archive->format.close(&archive->format);
-    xx_format_cleanup_extra_parameters(&archive->format);
-    archive->number_of_records = 0U;
-}
+XX_ARCHIVE_DESTROY_BODY(archive)
 
 void xx_cfl_free(xx_cfl *archive)
-{
-    if (!archive) return;
-    xx_cfl_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_cfl_destroy)
 
 static void xx_cfl_vtable_destroy(Abstractformat *self)
 {
@@ -672,43 +616,17 @@ static void xx_cfl_vtable_destroy(Abstractformat *self)
 
 bool xx_cfl_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_cfl_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = xx_cfl_parse(self, pd);
-    if (!stream) return false;
-    xx_cfl_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(xx_cfl_stream, xx_cfl_parse, xx_cfl_stream_free)
 }
 
 bool xx_cfl_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_cfl *archive = (xx_cfl *)self;
-    xx_cfl_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-
-    self->base_info_handled = true;
-    stream = xx_cfl_parse(self, pd);
-    if (!stream) {
-        self->is_valid = false;
-        self->format_size = 0;
-        return false;
-    }
-    self->is_valid = true;
-    self->format_size = stream->archive_size;
-    self->number_of_archive_records = stream->count;
-    archive->number_of_records = stream->count;
-    xx_cfl_stream_free(stream);
-    return true;
+    XX_ARCHIVE_HANDLE_BASE_BODY(xx_cfl, xx_cfl_stream, xx_cfl_parse, xx_cfl_stream_free)
 }
 
 int64_t xx_cfl_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_cfl_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -740,28 +658,7 @@ static bool xx_cfl_set_record(xx_archive_record *record, const xx_cfl_member *me
 
 xx_archive_record_state *xx_cfl_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    xx_cfl_stream *stream;
-    xx_archive_record_state *state;
-
-    if (!self || !self->device) return NULL;
-    stream = xx_cfl_parse(self, pd);
-    if (!stream) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        xx_cfl_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = stream;
-    state->free_internal = xx_cfl_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_cfl_set_record(&state->current_record, &stream->items[0]))) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = stream->count != 0U;
-    state->current_index = 0;
-    return state;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(xx_cfl_stream, xx_cfl_parse, xx_cfl_stream_free, xx_cfl_set_record)
 }
 
 const xx_archive_record *xx_cfl_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)
@@ -771,101 +668,13 @@ const xx_archive_record *xx_cfl_get_current_archive_record(Abstractformat *self,
 
 bool xx_cfl_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    xx_cfl_stream *stream;
-
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    stream = (xx_cfl_stream *)state->internal_state;
-    if (!stream || stream->index + 1U >= stream->count) {
-        xx_archive_record_cleanup(&state->current_record);
-        xx_archive_record_init(&state->current_record);
-        state->has_record = false;
-        return false;
-    }
-    ++stream->index;
-    ++state->current_index;
-    state->has_record = xx_cfl_set_record(&state->current_record, &stream->items[stream->index]);
-    return state->has_record;
+    XX_ARCHIVE_RECORDS_NEXT_BODY(xx_cfl_stream, xx_cfl_set_record)
 }
 
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_cfl_unpack_current_archive_record_b14, xx_cfl_stream, xx_cfl_member, xx_cfl_decode, xx_cfl_path_safe)
 bool xx_cfl_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    xx_cfl_stream *stream;
-    const xx_cfl_member *member;
-    const xx_var *path_option;
-    const char *base_path = NULL;
-    char *converted_path = NULL;
-    char *target_path = NULL;
-    uint8_t *plain = NULL;
-    size_t plain_size = 0U;
-    bool result = false;
-    bool created = false;
-
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    stream = (xx_cfl_stream *)state->internal_state;
-    if (!stream || stream->index >= stream->count) return false;
-    member = &stream->items[stream->index];
-    if (!xx_cfl_path_safe(member->name)) return false;
-
-    path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
-    if (!path_option) {
-        /* No destination: decode and discard, which verifies the member
-         * without writing anything. */
-        if (member->is_folder) return true;
-        result = xx_cfl_decode(self, member, &plain, &plain_size, pd);
-        xx_mem_free(plain);
-        return result;
-    }
-    if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
-        base_path = xx_var_get_str(path_option);
-    } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {
-        converted_path = xx_str_unicode_to_utf8(xx_var_get_wstr(path_option));
-        base_path = converted_path;
-    }
-    if (!base_path) {
-        xx_str_free(converted_path);
-        return false;
-    }
-    if (base_path[0] != '\0' && base_path[xx_str_len(base_path) - 1U] != '/' && base_path[xx_str_len(base_path) - 1U] != '\\') {
-        target_path = xx_str_concat3(base_path, "/", member->name);
-    } else {
-        target_path = xx_str_concat(base_path, member->name);
-    }
-    xx_str_free(converted_path);
-    if (!target_path) return false;
-
-    if (member->is_folder) {
-        result = xx_store_create_dirs_a(target_path, true);
-        xx_str_free(target_path);
-        return result;
-    }
-    if (!xx_store_create_dirs_a(target_path, false) || !xx_cfl_decode(self, member, &plain, &plain_size, pd)) {
-        xx_str_free(target_path);
-        return false;
-    }
-    {
-        xx_io_device *output = xx_io_file_open(target_path, "wb");
-        created = output != NULL;
-        size_t completed = 0U;
-
-        result = output != NULL;
-        while (result && completed < plain_size) {
-            ssize_t sent = xx_io_write(output, plain + completed, plain_size - completed);
-            if (sent <= 0 || (size_t)sent > plain_size - completed) {
-                result = false;
-                break;
-            }
-            completed += (size_t)sent;
-        }
-        if (output && xx_io_close(output) != 0) result = false;
-    }
-    xx_mem_free(plain);
-    if (!result && created) xx_rt_remove(target_path);
-    xx_str_free(target_path);
-    return result;
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_cfl_unpack_current_archive_record_b14_ops, pd);
 }
 
 void xx_cfl_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

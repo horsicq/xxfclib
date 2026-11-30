@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -51,11 +52,7 @@ void xx_bios_firmware_init(xx_bios_firmware *reader, xx_io_device *device, int64
 }
 
 xx_bios_firmware *xx_bios_firmware_create(xx_io_device *device, int64_t base_address)
-{
-    xx_bios_firmware *reader = (xx_bios_firmware *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_bios_firmware_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_bios_firmware, reader, xx_bios_firmware_init, device, base_address)
 
 void xx_bios_firmware_destroy(xx_bios_firmware *reader)
 {

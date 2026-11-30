@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT */
 #include "xxfclib/formats/executable/coff_object/xx_coff_object.h"
@@ -7,11 +8,7 @@ void xx_coff_object_init(xx_coff_object *r, xx_io_device *d, int64_t base)
     xx_volume_init(r, d, base, XX_FILE_TYPE_COFF_OBJECT, "obj");
 }
 xx_coff_object *xx_coff_object_create(xx_io_device *d, int64_t base)
-{
-    xx_coff_object *r = (xx_coff_object *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_coff_object_init(r, d, base);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_coff_object, r, xx_coff_object_init, d, base)
 void xx_coff_object_destroy(xx_coff_object *r)
 {
     xx_volume_destroy(r);

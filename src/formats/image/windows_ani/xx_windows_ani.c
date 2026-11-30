@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -147,11 +148,7 @@ void xx_windows_ani_init(xx_windows_ani *reader, xx_io_device *device, int64_t b
 }
 
 xx_windows_ani *xx_windows_ani_create(xx_io_device *device, int64_t base_address)
-{
-    xx_windows_ani *reader = (xx_windows_ani *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_windows_ani_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_windows_ani, reader, xx_windows_ani_init, device, base_address)
 
 void xx_windows_ani_destroy(xx_windows_ani *reader)
 {

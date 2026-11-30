@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://psx-spx.consoledev.net/cdromfileformats/#filenameexe-general-purpose-executable
@@ -22,11 +23,7 @@ static bool stop(xx_pd_struct *pd)
 }
 static bool emit(Abstractformat *f, pm_stream *s, const char *name, uint64_t at, uint64_t n, uint64_t total)
 {
-    size_t i;
-    if (!span(at, n, total) || total > (uint64_t)pm_available(f) || s->count >= 4096) return false;
-    for (i = 0; i < s->count; ++i)
-        if (overlap(at, n, (uint64_t)(s->items[i].offset - f->base_address), (uint64_t)s->items[i].size)) return false;
-    return pm_add(f, s, name, (int64_t)at, (int64_t)n);
+    return pm_add_disjoint(f, s, name, at, n, total, 4096);
 }
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
@@ -73,11 +70,7 @@ void xx_sony_psx_exe_init(xx_sony_psx_exe *r, xx_io_device *d, int64_t b)
     }
 }
 xx_sony_psx_exe *xx_sony_psx_exe_create(xx_io_device *d, int64_t b)
-{
-    xx_sony_psx_exe *r = (xx_sony_psx_exe *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_sony_psx_exe_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sony_psx_exe, r, xx_sony_psx_exe_init, d, b)
 void xx_sony_psx_exe_destroy(xx_sony_psx_exe *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

@@ -16,16 +16,10 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_SEGA_GVR};
 
 static Abstractformat *xx_sega_gvr_search_open(xx_io_device *window)
-{
-    xx_sega_gvr *reader = xx_sega_gvr_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_sega_gvr, reader, xx_sega_gvr_create, window)
 
 static void xx_sega_gvr_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_sega_gvr_free((xx_sega_gvr *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_sega_gvr, xx_sega_gvr_free, format)
 
 static const uint8_t anchor_bytes[] = {0x47, 0x56, 0x52, 0x54};
 static const xx_format_search_anchor anchors[] = {{anchor_bytes, sizeof(anchor_bytes), 0}};
@@ -33,10 +27,7 @@ static const xx_format_search_anchor anchors[] = {{anchor_bytes, sizeof(anchor_b
 static const xx_format_search_desc k_desc = {k_types, sizeof(k_types) / sizeof(k_types[0]), anchors, 1U, xx_sega_gvr_search_open, xx_sega_gvr_search_close, false};
 
 static xx_format_search_state *xx_sega_gvr_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_sega_gvr_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_sega_gvr_create_format_search);
 

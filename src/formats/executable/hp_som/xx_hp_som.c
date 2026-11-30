@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -492,11 +493,7 @@ void xx_hp_som_init(xx_hp_som *reader, xx_io_device *device, int64_t base_addres
 }
 
 xx_hp_som *xx_hp_som_create(xx_io_device *device, int64_t base_address)
-{
-    xx_hp_som *reader = (xx_hp_som *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_hp_som_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_hp_som, reader, xx_hp_som_init, device, base_address)
 
 void xx_hp_som_destroy(xx_hp_som *reader)
 {

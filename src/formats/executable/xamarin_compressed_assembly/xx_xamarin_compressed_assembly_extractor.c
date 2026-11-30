@@ -22,16 +22,10 @@ static const xx_format_search_anchor k_anchors[] = {
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_XAMARIN_COMPRESSED_ASSEMBLY};
 
 static Abstractformat *xx_xamarin_compressed_assembly_search_open(xx_io_device *window)
-{
-    xx_xamarin_compressed_assembly *reader = xx_xamarin_compressed_assembly_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_xamarin_compressed_assembly, reader, xx_xamarin_compressed_assembly_create, window)
 
 static void xx_xamarin_compressed_assembly_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_xamarin_compressed_assembly_free((xx_xamarin_compressed_assembly *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_xamarin_compressed_assembly, xx_xamarin_compressed_assembly_free, format)
 
 static const xx_format_search_desc k_desc = {k_types,
                                              sizeof(k_types) / sizeof(k_types[0]),
@@ -43,10 +37,7 @@ static const xx_format_search_desc k_desc = {k_types,
 
 static xx_format_search_state *xx_xamarin_compressed_assembly_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options,
                                                                                    xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_xamarin_compressed_assembly_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_xamarin_compressed_assembly_create_format_search);
 

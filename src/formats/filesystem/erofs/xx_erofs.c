@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_option_limits.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * EROFS core, simple chunk-map, and bounded compressed-file reader.
@@ -752,11 +754,7 @@ void xx_erofs_init(xx_erofs *disk, xx_io_device *device, int64_t base)
     disk->format.destroy = er_vtable_destroy;
 }
 xx_erofs *xx_erofs_create(xx_io_device *device, int64_t base)
-{
-    xx_erofs *disk = (xx_erofs *)xx_mem_alloc(sizeof(*disk));
-    if (disk) xx_erofs_init(disk, device, base);
-    return disk;
-}
+XX_ARCHIVE_CREATE_BODY(xx_erofs, disk, xx_erofs_init, device, base)
 void xx_erofs_destroy(xx_erofs *disk)
 {
     if (disk) xx_format_cleanup_extra_parameters(&disk->format);
@@ -869,24 +867,7 @@ bool xx_erofs_archive_record_move_to_next(Abstractformat *self, xx_archive_recor
     return true;
 }
 static uint64_t er_limit(Abstractformat *self, const xx_list_s *options, uint32_t id, uint64_t fallback)
-{
-    const xx_var *value = xx_format_resolve_extra_parameter(self, options, id);
-    if (!value) return fallback;
-    switch (value->type) {
-        case XX_VAR_TYPE_UINT8:
-        case XX_VAR_TYPE_UINT16:
-        case XX_VAR_TYPE_UINT32:
-        case XX_VAR_TYPE_UINT64: return xx_var_get_u64(value);
-        case XX_VAR_TYPE_INT8:
-        case XX_VAR_TYPE_INT16:
-        case XX_VAR_TYPE_INT32:
-        case XX_VAR_TYPE_INT64: {
-            int64_t n = xx_var_get_i64(value);
-            return n < 0 ? fallback : (uint64_t)n;
-        }
-        default: return fallback;
-    }
-}
+{ return xx_archive_option_limit(self, options, id, fallback); }
 static bool er_limits(Abstractformat *self, xx_archive_record_state *state, const er_view *v, const er_member *m)
 {
     uint64_t copy = m->inode.directory || !m->inode.size ? 0U : (m->inode.size < v->block_size ? m->inode.size : v->block_size);

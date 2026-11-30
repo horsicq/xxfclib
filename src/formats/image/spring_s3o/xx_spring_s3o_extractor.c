@@ -16,16 +16,10 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_SPRING_S3O};
 
 static Abstractformat *xx_spring_s3o_search_open(xx_io_device *window)
-{
-    xx_spring_s3o *reader = xx_spring_s3o_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_spring_s3o, reader, xx_spring_s3o_create, window)
 
 static void xx_spring_s3o_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_spring_s3o_free((xx_spring_s3o *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_spring_s3o, xx_spring_s3o_free, format)
 
 static const uint8_t anchor_bytes[] = {0x53, 0x70, 0x72, 0x69, 0x6e, 0x67, 0x20, 0x75, 0x6e, 0x69, 0x74, 0x00};
 static const xx_format_search_anchor anchors[] = {{anchor_bytes, sizeof(anchor_bytes), 0}};
@@ -33,10 +27,7 @@ static const xx_format_search_anchor anchors[] = {{anchor_bytes, sizeof(anchor_b
 static const xx_format_search_desc k_desc = {k_types, sizeof(k_types) / sizeof(k_types[0]), anchors, 1U, xx_spring_s3o_search_open, xx_spring_s3o_search_close, false};
 
 static xx_format_search_state *xx_spring_s3o_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_spring_s3o_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_spring_s3o_create_format_search);
 

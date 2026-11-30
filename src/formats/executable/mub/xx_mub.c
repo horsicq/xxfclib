@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -72,17 +74,7 @@ static void xx_mub_vtable_destroy(Abstractformat *self);
 
 static bool xx_mub_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 /* Name the slice after its CPU, matching the extension 7-Zip derives. */
@@ -248,35 +240,11 @@ static void xx_mub_archive_stream_free(void *pointer)
 }
 
 void xx_mub_init(xx_mub *mub, xx_io_device *dev, int64_t base_address)
-{
-    if (!mub) return;
-    xx_mem_zero(mub, sizeof(*mub));
-    xx_format_init(&mub->format, dev, base_address);
-    mub->format.endian = XX_ENDIAN_BIG;
-    mub->format.file_type = XX_MUB_FILE_TYPE;
-    mub->format.format_type = XX_TYPE_ARCHIVE;
-    mub->format.is_archive = true;
-    xx_format_set_mime_type(&mub->format, "application/x-mach-binary");
-    xx_format_set_extension(&mub->format, "macho");
-    mub->format.check_is_valid = xx_mub_check_is_valid;
-    mub->format.handle_base_info = xx_mub_handle_base_info;
-    mub->format.get_format_size = xx_mub_get_format_size;
-    mub->format.get_number_of_archive_records = xx_mub_get_number_of_archive_records;
-    mub->format.create_archive_records_reading = xx_mub_create_archive_records_reading;
-    mub->format.get_current_archive_record = xx_mub_get_current_archive_record;
-    mub->format.unpack_current_archive_record = xx_mub_unpack_current_archive_record;
-    mub->format.archive_record_move_to_next = xx_mub_archive_record_move_to_next;
-    mub->format.free_archive_records_reading = xx_mub_free_archive_records_reading;
-    mub->format.destroy = xx_mub_vtable_destroy;
-    mub->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(mub, dev, base_address, XX_ENDIAN_BIG, XX_MUB_FILE_TYPE,
+    "application/x-mach-binary", "macho", xx_mub, mub->format.destroy = xx_mub_vtable_destroy; mub->archive_end = -1;)
 
 xx_mub *xx_mub_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_mub *mub = (xx_mub *)xx_mem_alloc(sizeof(*mub));
-    if (mub) xx_mub_init(mub, dev, base_address);
-    return mub;
-}
+XX_ARCHIVE_CREATE_BODY(xx_mub, mub, xx_mub_init, dev, base_address)
 
 void xx_mub_destroy(xx_mub *mub)
 {

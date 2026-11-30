@@ -12,10 +12,7 @@ static Abstractformat *open_reader(xx_io_device *d)
 static const xx_file_type_t types[] = {XX_FILE_TYPE_DIRECTOR_PROJECTOR};
 static const xx_format_search_desc desc = {types, 1, NULL, 0, open_reader, xx_director_projector_free, true};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_director_projector_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 xx_file_type_t xx_director_projector_file_type(xx_io_device *d, int64_t base, bool mapped)
@@ -35,10 +32,7 @@ static char *get_version(xx_io_device *d, int64_t base, bool mapped)
     return mapped ? NULL : xx_format_search_get_version(&desc, d, base, false);
 }
 static xx_format_search_state *abstract_search(Abstractextractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 static size_t anchors(const xx_format_anchor **p)
 {
     if (p) *p = NULL;

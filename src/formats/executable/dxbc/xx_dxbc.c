@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -328,12 +330,7 @@ void xx_dxbc_init(xx_dxbc *dxbc, xx_io_device *dev, int64_t base_address)
 }
 
 xx_dxbc *xx_dxbc_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_dxbc *dxbc = (xx_dxbc *)xx_mem_alloc(sizeof(*dxbc));
-
-    if (dxbc) xx_dxbc_init(dxbc, dev, base_address);
-    return dxbc;
-}
+XX_ARCHIVE_CREATE_BODY(xx_dxbc, dxbc, xx_dxbc_init, dev, base_address)
 
 void xx_dxbc_destroy(xx_dxbc *dxbc)
 {
@@ -418,10 +415,7 @@ bool xx_dxbc_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_dxbc_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 /* ------------------------------------------------------------ accessors -- */

@@ -6,14 +6,9 @@
 #include "../../xx_format_extractor_engine.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_WASM};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_wasm *r = xx_wasm_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_wasm, r, xx_wasm_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_wasm_free((xx_wasm *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_wasm, xx_wasm_free, f)
 static const uint8_t signature_0[] = {0, 97, 115, 109, 1, 0, 0, 0};
 
 static const xx_format_search_anchor anchors[] = {{signature_0, sizeof(signature_0), 0}};

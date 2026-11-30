@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * install4j Windows installers (ej-technologies install4j; measured on the
@@ -339,11 +340,7 @@ void xx_install4j_init(xx_install4j *r, xx_io_device *d, int64_t b)
     r->format.free_archive_records_reading = i4_free_records;
 }
 xx_install4j *xx_install4j_create(xx_io_device *d, int64_t b)
-{
-    xx_install4j *r = (xx_install4j *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_install4j_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_install4j, r, xx_install4j_init, d, b)
 void xx_install4j_destroy(xx_install4j *r)
 {
     if (!r) return;

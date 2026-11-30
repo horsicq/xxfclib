@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -646,35 +647,11 @@ static void xx_iso9660_archive_stream_free(void *pointer)
 }
 
 void xx_iso9660_init(xx_iso9660 *iso, xx_io_device *dev, int64_t base_address)
-{
-    if (!iso) return;
-    xx_mem_zero(iso, sizeof(*iso));
-    xx_format_init(&iso->format, dev, base_address);
-    iso->format.endian = XX_ENDIAN_LITTLE;
-    iso->format.file_type = XX_FILE_TYPE_ISO9660;
-    iso->format.format_type = XX_TYPE_ARCHIVE;
-    iso->format.is_archive = true;
-    xx_format_set_mime_type(&iso->format, "application/x-iso9660-image");
-    xx_format_set_extension(&iso->format, "iso");
-    iso->format.check_is_valid = xx_iso9660_check_is_valid;
-    iso->format.handle_base_info = xx_iso9660_handle_base_info;
-    iso->format.get_format_size = xx_iso9660_get_format_size;
-    iso->format.get_number_of_archive_records = xx_iso9660_get_number_of_archive_records;
-    iso->format.create_archive_records_reading = xx_iso9660_create_archive_records_reading;
-    iso->format.get_current_archive_record = xx_iso9660_get_current_archive_record;
-    iso->format.unpack_current_archive_record = xx_iso9660_unpack_current_archive_record;
-    iso->format.archive_record_move_to_next = xx_iso9660_archive_record_move_to_next;
-    iso->format.free_archive_records_reading = xx_iso9660_free_archive_records_reading;
-    iso->format.destroy = xx_iso9660_vtable_destroy;
-    iso->volume_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(iso, dev, base_address, XX_ENDIAN_LITTLE, XX_FILE_TYPE_ISO9660,
+    "application/x-iso9660-image", "iso", xx_iso9660, iso->format.destroy = xx_iso9660_vtable_destroy; iso->volume_end = -1;)
 
 xx_iso9660 *xx_iso9660_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_iso9660 *iso = (xx_iso9660 *)xx_mem_alloc(sizeof(*iso));
-    if (iso) xx_iso9660_init(iso, dev, base_address);
-    return iso;
-}
+XX_ARCHIVE_CREATE_BODY(xx_iso9660, iso, xx_iso9660_init, dev, base_address)
 
 void xx_iso9660_destroy(xx_iso9660 *iso)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -323,11 +324,7 @@ void xx_executable_overlay_init(xx_executable_overlay *r, xx_io_device *d, int64
     xx_format_set_mime_type(&r->format, "application/x-executable-overlay");
 }
 xx_executable_overlay *xx_executable_overlay_create(xx_io_device *d, int64_t base)
-{
-    xx_executable_overlay *r = (xx_executable_overlay *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_executable_overlay_init(r, d, base);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_executable_overlay, r, xx_executable_overlay_init, d, base)
 xx_executable_overlay *xx_executable_overlay_new(xx_io_device *d)
 {
     return xx_executable_overlay_create(d, 0);

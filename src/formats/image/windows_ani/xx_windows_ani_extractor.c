@@ -9,15 +9,10 @@ static const uint8_t ani_magic[] = {'R', 'I', 'F', 'F'};
 static const xx_format_search_anchor ani_anchors[] = {{ani_magic, sizeof(ani_magic), 0U}};
 
 static Abstractformat *ani_search_open(xx_io_device *window)
-{
-    xx_windows_ani *reader = xx_windows_ani_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_windows_ani, reader, xx_windows_ani_create, window)
 
 static void ani_search_close(Abstractformat *format)
-{
-    xx_windows_ani_free((xx_windows_ani *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_windows_ani, xx_windows_ani_free, format)
 
 static const xx_format_search_desc ani_desc = {
     ani_types, sizeof(ani_types) / sizeof(ani_types[0]), ani_anchors, sizeof(ani_anchors) / sizeof(ani_anchors[0]), ani_search_open, ani_search_close, false};

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -1401,11 +1402,7 @@ void xx_pdf_init(xx_pdf *pdf, xx_io_device *device, int64_t base_address)
     pdf->format.free_archive_records_reading = pdf_records_free;
 }
 xx_pdf *xx_pdf_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pdf *pdf = (xx_pdf *)xx_mem_alloc(sizeof(*pdf));
-    if (pdf) xx_pdf_init(pdf, device, base_address);
-    return pdf;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pdf, pdf, xx_pdf_init, device, base_address)
 void xx_pdf_destroy(xx_pdf *pdf)
 {
     if (!pdf) return;

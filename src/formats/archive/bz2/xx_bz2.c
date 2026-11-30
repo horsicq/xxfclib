@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -260,12 +262,7 @@ static void xx_bz2_vtable_destroy(Abstractformat *self)
 }
 
 void xx_bz2_free(xx_bz2 *bz2)
-{
-    if (bz2) {
-        xx_bz2_destroy(bz2);
-        xx_mem_free(bz2);
-    }
-}
+XX_ARCHIVE_FREE_BODY(bz2, xx_bz2_destroy)
 
 bool xx_bz2_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
@@ -332,10 +329,7 @@ bool xx_bz2_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_bz2_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_bz2_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

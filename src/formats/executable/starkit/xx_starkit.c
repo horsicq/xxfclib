@@ -1,3 +1,9 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_names.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Tcl Starkits: a Metakit column store carrying the mk4vfs schema.
@@ -130,86 +136,25 @@ static void xx_starkit_vtable_destroy(Abstractformat *self);
 
 static bool xx_starkit_read_at(Abstractformat *self, int64_t offset, uint8_t *buffer, size_t size)
 {
-    size_t completed = 0U;
-
-    if (!self || !self->device || offset < 0 || xx_io_seek64(self->device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (completed < size) {
-        ssize_t received = xx_io_read(self->device, buffer + completed, size - completed);
-        if (received <= 0 || (size_t)received > size - completed) return false;
-        completed += (size_t)received;
-    }
-    return true;
+    return self && xx_format_read_exact_abs(self->device, offset, buffer, size, SIZE_MAX);
 }
 
 /* Refuse anything that would escape the extraction directory. */
 static bool xx_starkit_path_safe(const char *path)
 {
-    const char *cursor = path;
-
-    if (!path || !path[0] || path[0] == '/') return false;
-    if (path[1] == ':') return false;
-    while (*cursor) {
-        const char *end = cursor;
-        size_t length;
-        while (*end && *end != '/') ++end;
-        length = (size_t)(end - cursor);
-        if (length == 0U) return false;
-        if (length == 2U && cursor[0] == '.' && cursor[1] == '.') return false;
-        cursor = *end ? end + 1 : end;
-    }
-    return true;
+    return xx_archive_name_policy_ok(path, XX_NAME_LEGACY_SLASH_COMPONENTS);
 }
 
 /* Build a filesystem-safe name from raw 8-bit bytes.  Backslashes become
  * path separators, everything a filesystem would object to becomes '_'. */
 static char *xx_starkit_make_name(const uint8_t *raw, size_t size, bool keep_path)
 {
-    char *text;
-    size_t length = 0U;
-    size_t index;
-
-    if (!raw && size != 0U) return NULL;
-    text = (char *)xx_mem_alloc(size + 2U);
-    if (!text) return NULL;
-    for (index = 0U; index < size; ++index) {
-        uint8_t c = raw[index];
-        if (c == 0x00U) break;
-        if ((c == '/' || c == '\\') && keep_path) {
-            if (length != 0U && text[length - 1U] == '/') continue;
-            text[length++] = '/';
-            continue;
-        }
-        if (c < 0x20U || c > 0x7eU || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
-            text[length++] = '_';
-        } else {
-            text[length++] = (char)c;
-        }
-    }
-    while (length != 0U && (text[length - 1U] == ' ' || text[length - 1U] == '.' || text[length - 1U] == '/')) {
-        --length;
-    }
-    while (length != 0U && text[0] == '/') {
-        xx_rt_memmove(text, text + 1, length - 1U);
-        --length;
-    }
-    if (length == 0U) text[length++] = '_';
-    text[length] = 0;
-    return text;
+    return xx_archive_ascii_member_name(raw, size, keep_path);
 }
 
 static void xx_starkit_stream_free(void *pointer)
 {
-    xx_starkit_stream *stream = (xx_starkit_stream *)pointer;
-    size_t index;
-
-    if (!stream) return;
-    for (index = 0U; index < stream->count; ++index) {
-        xx_str_free(stream->items[index].name);
-    }
-    xx_mem_free(stream->items);
-    xx_mem_free(stream);
+    XX_ARCHIVE_STREAM_FREE_BODY(xx_starkit_stream)
 }
 
 /* Grow the member vector one entry at a time.  The caller has already bounded
@@ -763,27 +708,8 @@ static bool xx_starkit_decode(Abstractformat *self, const xx_starkit_member *mem
 /* ---------------------------------------------------------- lifecycle --- */
 
 void xx_starkit_init(xx_starkit *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_STARKIT_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-tcl-starkit");
-    xx_format_set_extension(&archive->format, "kit");
-    archive->format.check_is_valid = xx_starkit_check_is_valid;
-    archive->format.handle_base_info = xx_starkit_handle_base_info;
-    archive->format.get_format_size = xx_starkit_get_format_size;
-    archive->format.get_number_of_archive_records = xx_starkit_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_starkit_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_starkit_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_starkit_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_starkit_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_starkit_free_archive_records_reading;
-    archive->format.destroy = xx_starkit_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_STARKIT_FILE_TYPE,
+    "application/x-tcl-starkit", "kit", xx_starkit, archive->format.destroy = xx_starkit_vtable_destroy;)
 
 xx_starkit *xx_starkit_create(xx_io_device *device, int64_t base_address)
 {
@@ -795,14 +721,7 @@ xx_starkit *xx_starkit_create(xx_io_device *device, int64_t base_address)
 }
 
 void xx_starkit_destroy(xx_starkit *archive)
-{
-    if (!archive) return;
-    /* Not xx_format_destroy: it dispatches through format.destroy, which is
-     * the wrapper below, and the two would recurse. */
-    if (archive->format.close) archive->format.close(&archive->format);
-    xx_format_cleanup_extra_parameters(&archive->format);
-    archive->number_of_records = 0U;
-}
+XX_ARCHIVE_DESTROY_BODY(archive)
 
 void xx_starkit_free(xx_starkit *archive)
 {
@@ -820,43 +739,17 @@ static void xx_starkit_vtable_destroy(Abstractformat *self)
 
 bool xx_starkit_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_starkit_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = xx_starkit_parse(self, pd);
-    if (!stream) return false;
-    xx_starkit_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(xx_starkit_stream, xx_starkit_parse, xx_starkit_stream_free)
 }
 
 bool xx_starkit_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_starkit *archive = (xx_starkit *)self;
-    xx_starkit_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-
-    self->base_info_handled = true;
-    stream = xx_starkit_parse(self, pd);
-    if (!stream) {
-        self->is_valid = false;
-        self->format_size = 0;
-        return false;
-    }
-    self->is_valid = true;
-    self->format_size = stream->archive_size;
-    self->number_of_archive_records = stream->count;
-    archive->number_of_records = stream->count;
-    xx_starkit_stream_free(stream);
-    return true;
+    XX_ARCHIVE_HANDLE_BASE_BODY(xx_starkit, xx_starkit_stream, xx_starkit_parse, xx_starkit_stream_free)
 }
 
 int64_t xx_starkit_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_starkit_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -871,46 +764,20 @@ uint64_t xx_starkit_get_number_of_archive_records(Abstractformat *self, xx_pd_st
 
 static bool xx_starkit_set_record(xx_archive_record *record, const xx_starkit_member *member)
 {
-    xx_archive_record_cleanup(record);
-    xx_archive_record_init(record);
-    record->header_offset = member->header_offset;
-    record->header_size = member->header_size;
-    record->data_offset = member->data_offset;
-    record->compressed_size = member->packed_size;
-    if (member->has_crc && !xx_archive_record_set_meta_u64(record, XX_META_ID_CRC32, member->crc32)) {
-        return false;
-    }
-    return xx_archive_record_set_original_name(record, member->name) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, (uint64_t)member->packed_size) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, member->unpacked_size) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, member->method) &&
-           xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, member->is_folder) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false);
+    const xx_archive_record_fields fields = {
+        member->name,
+        member->header_offset, member->header_size, member->data_offset,
+        member->packed_size,
+        member->unpacked_size,
+        member->method,
+        0U, member->crc32, member->is_folder, member->has_crc
+    };
+    return xx_archive_record_from_fields(record, &fields, XX_RECORD_CRC);
 }
 
 xx_archive_record_state *xx_starkit_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    xx_starkit_stream *stream;
-    xx_archive_record_state *state;
-
-    if (!self || !self->device) return NULL;
-    stream = xx_starkit_parse(self, pd);
-    if (!stream) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        xx_starkit_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = stream;
-    state->free_internal = xx_starkit_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_starkit_set_record(&state->current_record, &stream->items[0]))) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = stream->count != 0U;
-    state->current_index = 0;
-    return state;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(xx_starkit_stream, xx_starkit_parse, xx_starkit_stream_free, xx_starkit_set_record)
 }
 
 const xx_archive_record *xx_starkit_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)
@@ -920,22 +787,7 @@ const xx_archive_record *xx_starkit_get_current_archive_record(Abstractformat *s
 
 bool xx_starkit_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    xx_starkit_stream *stream;
-
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    stream = (xx_starkit_stream *)state->internal_state;
-    if (!stream || stream->index + 1U >= stream->count) {
-        xx_archive_record_cleanup(&state->current_record);
-        xx_archive_record_init(&state->current_record);
-        state->has_record = false;
-        return false;
-    }
-    ++stream->index;
-    ++state->current_index;
-    state->has_record = xx_starkit_set_record(&state->current_record, &stream->items[stream->index]);
-    return state->has_record;
+    XX_ARCHIVE_RECORDS_NEXT_BODY(xx_starkit_stream, xx_starkit_set_record)
 }
 
 bool xx_starkit_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

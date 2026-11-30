@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -252,35 +254,11 @@ static void xx_dmsfw_archive_stream_free(void *pointer)
 /* ------------------------------------------------------------------------ */
 
 void xx_dmsfw_init(xx_dmsfw *dmsfw, xx_io_device *dev, int64_t base_address)
-{
-    if (!dmsfw) return;
-    xx_mem_zero(dmsfw, sizeof(*dmsfw));
-    xx_format_init(&dmsfw->format, dev, base_address);
-    dmsfw->format.endian = XX_ENDIAN_BIG;
-    dmsfw->format.file_type = XX_DMSFW_FILE_TYPE;
-    dmsfw->format.format_type = XX_TYPE_ARCHIVE;
-    dmsfw->format.is_archive = true;
-    xx_format_set_mime_type(&dmsfw->format, "application/x-dms-firmware");
-    xx_format_set_extension(&dmsfw->format, "bin");
-    dmsfw->format.check_is_valid = xx_dmsfw_check_is_valid;
-    dmsfw->format.handle_base_info = xx_dmsfw_handle_base_info;
-    dmsfw->format.get_format_size = xx_dmsfw_get_format_size;
-    dmsfw->format.get_number_of_archive_records = xx_dmsfw_get_number_of_archive_records;
-    dmsfw->format.create_archive_records_reading = xx_dmsfw_create_archive_records_reading;
-    dmsfw->format.get_current_archive_record = xx_dmsfw_get_current_archive_record;
-    dmsfw->format.unpack_current_archive_record = xx_dmsfw_unpack_current_archive_record;
-    dmsfw->format.archive_record_move_to_next = xx_dmsfw_archive_record_move_to_next;
-    dmsfw->format.free_archive_records_reading = xx_dmsfw_free_archive_records_reading;
-    dmsfw->format.destroy = xx_dmsfw_vtable_destroy;
-    dmsfw->image_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(dmsfw, dev, base_address, XX_ENDIAN_BIG, XX_DMSFW_FILE_TYPE,
+    "application/x-dms-firmware", "bin", xx_dmsfw, dmsfw->format.destroy = xx_dmsfw_vtable_destroy; dmsfw->image_end = -1;)
 
 xx_dmsfw *xx_dmsfw_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_dmsfw *dmsfw = (xx_dmsfw *)xx_mem_alloc(sizeof(*dmsfw));
-    if (dmsfw) xx_dmsfw_init(dmsfw, dev, base_address);
-    return dmsfw;
-}
+XX_ARCHIVE_CREATE_BODY(xx_dmsfw, dmsfw, xx_dmsfw_init, dev, base_address)
 
 void xx_dmsfw_destroy(xx_dmsfw *dmsfw)
 {
@@ -355,10 +333,7 @@ bool xx_dmsfw_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_dmsfw_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_dmsfw_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

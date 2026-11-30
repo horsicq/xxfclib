@@ -9,20 +9,12 @@ static const xx_file_type_t types[] = {XX_FILE_TYPE_IDTECH_QVM};
 static const uint8_t a0[] = {0x44, 0x14, 0x72, 0x12};
 static const xx_format_search_anchor anchors[] = {{a0, sizeof(a0), 0}};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_idtech_qvm *r = xx_idtech_qvm_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_idtech_qvm, r, xx_idtech_qvm_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_idtech_qvm_free((xx_idtech_qvm *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_idtech_qvm, xx_idtech_qvm_free, f)
 static const xx_format_search_desc desc = {types, 1U, anchors, sizeof(anchors) / sizeof(anchors[0]), open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *self, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, self, d, o, pd)
 xx_format_extractor xx_idtech_qvm_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

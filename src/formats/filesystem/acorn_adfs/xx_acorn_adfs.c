@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_staging.h"
+#include "../../xx_archive_option_limits.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native implementation from Acorn's published FileCore old-map layout.
@@ -406,11 +409,7 @@ void xx_acorn_adfs_init(xx_acorn_adfs *v, xx_io_device *device, int64_t base)
     xx_acorn_adfs_init_ex(v, device, base, XX_ACORN_ADFS_AUTO, XX_ACORN_ADFS_ORDER_L_TRACK_INTERLEAVED);
 }
 xx_acorn_adfs *xx_acorn_adfs_create(xx_io_device *device, int64_t base)
-{
-    xx_acorn_adfs *v = (xx_acorn_adfs *)xx_mem_alloc(sizeof(*v));
-    if (v) xx_acorn_adfs_init(v, device, base);
-    return v;
-}
+XX_ARCHIVE_CREATE_BODY(xx_acorn_adfs, v, xx_acorn_adfs_init, device, base)
 void xx_acorn_adfs_destroy(xx_acorn_adfs *v)
 {
     if (v) xx_format_cleanup_extra_parameters(&v->format);
@@ -526,24 +525,7 @@ bool xx_acorn_adfs_archive_record_move_to_next(Abstractformat *self, xx_archive_
     return true;
 }
 static uint64_t ad_limit(Abstractformat *self, const xx_list_s *options, uint32_t id, uint64_t fallback)
-{
-    const xx_var *value = xx_format_resolve_extra_parameter(self, options, id);
-    if (!value) return fallback;
-    switch (value->type) {
-        case XX_VAR_TYPE_UINT8:
-        case XX_VAR_TYPE_UINT16:
-        case XX_VAR_TYPE_UINT32:
-        case XX_VAR_TYPE_UINT64: return xx_var_get_u64(value);
-        case XX_VAR_TYPE_INT8:
-        case XX_VAR_TYPE_INT16:
-        case XX_VAR_TYPE_INT32:
-        case XX_VAR_TYPE_INT64: {
-            int64_t n = xx_var_get_i64(value);
-            return n < 0 ? fallback : (uint64_t)n;
-        }
-        default: return fallback;
-    }
-}
+{ return xx_archive_option_limit(self, options, id, fallback); }
 static bool ad_limits(Abstractformat *self, xx_archive_record_state *state, const ad_view *v, const ad_member *member, size_t *buffer_size)
 {
     *buffer_size = member->directory ? 0U : member->size < AD_COPY ? member->size : AD_COPY;
@@ -594,34 +576,7 @@ bool xx_acorn_adfs_extract_record_to_device(Abstractformat *self, xx_archive_rec
 }
 static xx_io_device *ad_stage(const char *destination, char **stage_path)
 {
-    unsigned attempt;
-    size_t i, parent = 0U;
-    char *directory = xx_str_dup(destination);
-    *stage_path = NULL;
-    if (!directory) return NULL;
-    for (i = 0U; directory[i]; ++i)
-        if (directory[i] == '/' || directory[i] == '\\') parent = i + 1U;
-    directory[parent] = 0;
-    for (attempt = 0U; attempt < 128U; ++attempt) {
-        char suffix[48], *candidate;
-        xx_io_device *output;
-        xx_rt_snprintf(suffix, sizeof(suffix), ".xx_adfs.tmp.%u", attempt);
-        candidate = xx_str_concat(directory, suffix);
-        if (!candidate) break;
-        if (ad_equal(candidate, destination)) {
-            xx_str_free(candidate);
-            continue;
-        }
-        output = xx_io_file_open(candidate, "wbx");
-        if (output) {
-            *stage_path = candidate;
-            xx_str_free(directory);
-            return output;
-        }
-        xx_str_free(candidate);
-    }
-    xx_str_free(directory);
-    return NULL;
+    return xx_archive_stage_file(destination, stage_path, ".xx_adfs.tmp.%u", ad_equal);
 }
 bool xx_acorn_adfs_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {

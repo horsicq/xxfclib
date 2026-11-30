@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -244,11 +245,7 @@ void xx_sfx_rsfx_init(xx_sfx_rsfx *archive, xx_io_device *device, int64_t base_a
 }
 
 xx_sfx_rsfx *xx_sfx_rsfx_create(xx_io_device *device, int64_t base_address)
-{
-    xx_sfx_rsfx *archive = (xx_sfx_rsfx *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_sfx_rsfx_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sfx_rsfx, archive, xx_sfx_rsfx_init, device, base_address)
 
 void xx_sfx_rsfx_destroy(xx_sfx_rsfx *archive)
 {
@@ -260,11 +257,7 @@ void xx_sfx_rsfx_destroy(xx_sfx_rsfx *archive)
 }
 
 void xx_sfx_rsfx_free(xx_sfx_rsfx *archive)
-{
-    if (!archive) return;
-    xx_sfx_rsfx_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_sfx_rsfx_destroy)
 
 bool xx_sfx_rsfx_check_is_valid(Abstractformat *f, xx_pd_struct *pd)
 {

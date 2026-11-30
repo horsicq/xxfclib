@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://www.inivis.com/ac3d/man/ac3dfileformat.html
@@ -202,18 +203,9 @@ static bool model_image_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_ac3d_model_init(xx_ac3d_model *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_AC3D_MODEL, "ac");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_AC3D_MODEL, "ac")
 xx_ac3d_model *xx_ac3d_model_create(xx_io_device *d, int64_t at)
-{
-    xx_ac3d_model *r = (xx_ac3d_model *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_ac3d_model_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ac3d_model, r, xx_ac3d_model_init, d, at)
 void xx_ac3d_model_destroy(xx_ac3d_model *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -95,18 +96,9 @@ static bool mesh_font_parse(Abstractformat *f, pm_stream *s, const uint8_t *b, u
 }
 
 void xx_grub_pff2_init(xx_grub_pff2 *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_GRUB_PFF2, "pf2");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_GRUB_PFF2, "pf2")
 xx_grub_pff2 *xx_grub_pff2_create(xx_io_device *d, int64_t at)
-{
-    xx_grub_pff2 *r = (xx_grub_pff2 *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_grub_pff2_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_grub_pff2, r, xx_grub_pff2_init, d, at)
 void xx_grub_pff2_destroy(xx_grub_pff2 *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

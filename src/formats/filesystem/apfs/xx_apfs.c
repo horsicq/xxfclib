@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -202,17 +204,7 @@ static void xx_apfs_private_free(xx_apfs_private *parsed);
 
 static bool xx_apfs_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_apfs_range_within(int64_t total_size, int64_t offset, int64_t size)
@@ -1327,11 +1319,7 @@ void xx_apfs_init(xx_apfs *apfs, xx_io_device *dev, int64_t base_address)
 }
 
 xx_apfs *xx_apfs_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_apfs *apfs = (xx_apfs *)xx_mem_alloc(sizeof(*apfs));
-    if (apfs) xx_apfs_init(apfs, dev, base_address);
-    return apfs;
-}
+XX_ARCHIVE_CREATE_BODY(xx_apfs, apfs, xx_apfs_init, dev, base_address)
 
 void xx_apfs_destroy(xx_apfs *apfs)
 {

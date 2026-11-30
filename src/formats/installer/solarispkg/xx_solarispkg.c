@@ -1,3 +1,6 @@
+#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -103,17 +106,9 @@ typedef struct solpkg_raw_s {
 
 static bool solpkg_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
     const size_t io_capacity = xx_get_file_buffer_size();
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        size_t request = size - done;
-        if (request > io_capacity) request = io_capacity;
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, request);
-        if (amount <= 0 || (size_t)amount > request) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    if (!device || (!buffer && size != 0U)) return false;
+    return xx_format_read_exact_abs(device, offset, buffer, size, io_capacity);
 }
 
 static bool solpkg_range_within(int64_t total, int64_t offset, int64_t size)
@@ -412,20 +407,7 @@ fail:
 
 static bool solpkg_safe_output_name(const char *name)
 {
-    const char *segment;
-    const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
-    segment = name;
-    for (at = name;; ++at) {
-        unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U)) return false;
-        if (c == '/' || c == '\\' || c == 0U) {
-            size_t length = (size_t)(at - segment);
-            if (length == 0U || (length == 1U && segment[0] == '.') || (length == 2U && segment[0] == '.' && segment[1] == '.')) return false;
-            if (c == 0U) return true;
-            segment = at + 1;
-        }
-    }
+    return xx_archive_name_policy_ok(name, XX_NAME_LEGACY_COMPONENTS);
 }
 
 static bool solpkg_set_record(xx_archive_record *record, const solpkg_member *member)
@@ -445,34 +427,11 @@ static bool solpkg_set_record(xx_archive_record *record, const solpkg_member *me
 }
 
 void xx_solarispkg_init(xx_solarispkg *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_SOLARISPKG_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-svr4-package");
-    xx_format_set_extension(&archive->format, "pkg");
-    archive->format.check_is_valid = xx_solarispkg_check_is_valid;
-    archive->format.handle_base_info = xx_solarispkg_handle_base_info;
-    archive->format.get_format_size = xx_solarispkg_get_format_size;
-    archive->format.get_number_of_archive_records = xx_solarispkg_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_solarispkg_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_solarispkg_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_solarispkg_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_solarispkg_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_solarispkg_free_archive_records_reading;
-    archive->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_SOLARISPKG_FILE_TYPE,
+    "application/x-svr4-package", "pkg", xx_solarispkg, archive->archive_end = -1;)
 
 xx_solarispkg *xx_solarispkg_create(xx_io_device *device, int64_t base_address)
-{
-    xx_solarispkg *archive = (xx_solarispkg *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_solarispkg_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_solarispkg, archive, xx_solarispkg_init, device, base_address)
 
 void xx_solarispkg_destroy(xx_solarispkg *archive)
 {

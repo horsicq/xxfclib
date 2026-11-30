@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -36,18 +37,9 @@ done:
 }
 
 void xx_gaussian_cube_init(xx_gaussian_cube *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_GAUSSIAN_CUBE, "gaussian_cube");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_GAUSSIAN_CUBE, "gaussian_cube")
 xx_gaussian_cube *xx_gaussian_cube_create(xx_io_device *d, int64_t b)
-{
-    xx_gaussian_cube *r = (xx_gaussian_cube *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_gaussian_cube_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_gaussian_cube, r, xx_gaussian_cube_init, d, b)
 void xx_gaussian_cube_destroy(xx_gaussian_cube *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

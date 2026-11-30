@@ -1,3 +1,8 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -78,19 +83,7 @@ static void xx_lofi_vtable_destroy(Abstractformat *self);
 
 static bool xx_lofi_read_at(Abstractformat *self, int64_t offset, uint8_t *buffer, size_t size)
 {
-    size_t completed = 0U;
-
-    if (!self || !self->device || offset < 0 || xx_io_seek64(self->device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (completed < size) {
-        ssize_t received = xx_io_read(self->device, buffer + completed, size - completed);
-        if (received <= 0 || (size_t)received > size - completed) {
-            return false;
-        }
-        completed += (size_t)received;
-    }
-    return true;
+    return xx_format_read_exact_abs(self ? self->device : NULL, offset, buffer, size, SIZE_MAX);
 }
 
 static bool xx_lofi_range_within(int64_t total, int64_t offset, int64_t size)
@@ -101,31 +94,12 @@ static bool xx_lofi_range_within(int64_t total, int64_t offset, int64_t size)
 /* Refuse anything that would escape the extraction directory. */
 static bool xx_lofi_path_safe(const char *name)
 {
-    const char *cursor = name;
-
-    if (!name || !name[0] || name[0] == '/') return false;
-    while (*cursor) {
-        const char *end = cursor;
-        size_t length;
-        while (*end && *end != '/') ++end;
-        length = (size_t)(end - cursor);
-        if (length == 2U && cursor[0] == '.' && cursor[1] == '.') return false;
-        cursor = *end ? end + 1 : end;
-    }
-    return true;
+    return xx_archive_name_policy_ok(name, XX_NAME_LEGACY_SLASH_PARENT);
 }
 
 static void xx_lofi_stream_free(void *pointer)
 {
-    xx_lofi_stream *stream = (xx_lofi_stream *)pointer;
-    size_t index;
-
-    if (!stream) return;
-    for (index = 0U; index < stream->count; ++index) {
-        xx_str_free(stream->items[index].name);
-    }
-    xx_mem_free(stream->items);
-    xx_mem_free(stream);
+    XX_ARCHIVE_STREAM_FREE_BODY(xx_lofi_stream)
 }
 
 /* Append a member, taking ownership of @p name. */
@@ -400,27 +374,8 @@ static bool xx_lofi_prefix_iso_record(xx_archive_record_state *state)
 /* ---------------------------------------------------------- lifecycle --- */
 
 void xx_lofi_init(xx_lofi *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_BIG;
-    archive->format.file_type = XX_FILE_TYPE_LOFI;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-solaris-lofi");
-    xx_format_set_extension(&archive->format, "lofi");
-    archive->format.check_is_valid = xx_lofi_check_is_valid;
-    archive->format.handle_base_info = xx_lofi_handle_base_info;
-    archive->format.get_format_size = xx_lofi_get_format_size;
-    archive->format.get_number_of_archive_records = xx_lofi_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_lofi_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_lofi_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_lofi_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_lofi_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_lofi_free_archive_records_reading;
-    archive->format.destroy = xx_lofi_vtable_destroy;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_BIG, XX_FILE_TYPE_LOFI,
+    "application/x-solaris-lofi", "lofi", xx_lofi, archive->format.destroy = xx_lofi_vtable_destroy;)
 
 xx_lofi *xx_lofi_create(xx_io_device *device, int64_t base_address)
 {
@@ -459,13 +414,7 @@ static void xx_lofi_vtable_destroy(Abstractformat *self)
 
 bool xx_lofi_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_lofi_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = xx_lofi_parse(self, pd);
-    if (!stream) return false;
-    xx_lofi_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(xx_lofi_stream, xx_lofi_parse, xx_lofi_stream_free)
 }
 
 bool xx_lofi_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
@@ -519,10 +468,7 @@ bool xx_lofi_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_lofi_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_lofi_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -537,18 +483,15 @@ uint64_t xx_lofi_get_number_of_archive_records(Abstractformat *self, xx_pd_struc
 
 static bool xx_lofi_set_record(xx_archive_record *record, const xx_lofi_member *member)
 {
-    xx_archive_record_cleanup(record);
-    xx_archive_record_init(record);
-    record->header_offset = member->header_offset;
-    record->header_size = member->header_size;
-    record->data_offset = member->data_offset;
-    record->compressed_size = member->compressed_size;
-    return xx_archive_record_set_original_name(record, member->name) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, (uint64_t)member->compressed_size) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, (uint64_t)member->uncompressed_size) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, member->method) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_TIMESTAMP, member->timestamp) &&
-           xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, member->is_folder) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false);
+    const xx_archive_record_fields fields = {
+        member->name,
+        member->header_offset, member->header_size, member->data_offset,
+        member->compressed_size,
+        (uint64_t)member->uncompressed_size,
+        member->method,
+        member->timestamp, 0U, member->is_folder, false
+    };
+    return xx_archive_record_from_fields(record, &fields, XX_RECORD_TIMESTAMP);
 }
 
 xx_archive_record_state *xx_lofi_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -776,33 +777,11 @@ static bool pd_safe_output_name(const char *name)
 }
 
 void xx_prodos_init(xx_prodos *volume, xx_io_device *device, int64_t base_address)
-{
-    if (!volume) return;
-    xx_mem_zero(volume, sizeof(*volume));
-    xx_format_init(&volume->format, device, base_address);
-    volume->format.endian = XX_ENDIAN_LITTLE;
-    volume->format.file_type = XX_PRODOS_FILE_TYPE;
-    volume->format.format_type = XX_TYPE_ARCHIVE;
-    volume->format.is_archive = true;
-    xx_format_set_mime_type(&volume->format, "application/x-prodos-image");
-    xx_format_set_extension(&volume->format, "po");
-    volume->format.check_is_valid = xx_prodos_check_is_valid;
-    volume->format.handle_base_info = xx_prodos_handle_base_info;
-    volume->format.get_format_size = xx_prodos_get_format_size;
-    volume->format.get_number_of_archive_records = xx_prodos_get_number_of_archive_records;
-    volume->format.create_archive_records_reading = xx_prodos_create_archive_records_reading;
-    volume->format.get_current_archive_record = xx_prodos_get_current_archive_record;
-    volume->format.unpack_current_archive_record = xx_prodos_unpack_current_archive_record;
-    volume->format.archive_record_move_to_next = xx_prodos_archive_record_move_to_next;
-    volume->format.free_archive_records_reading = xx_prodos_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(volume, device, base_address, XX_ENDIAN_LITTLE, XX_PRODOS_FILE_TYPE,
+    "application/x-prodos-image", "po", xx_prodos, )
 
 xx_prodos *xx_prodos_create(xx_io_device *device, int64_t base_address)
-{
-    xx_prodos *volume = (xx_prodos *)xx_mem_alloc(sizeof(*volume));
-    if (volume) xx_prodos_init(volume, device, base_address);
-    return volume;
-}
+XX_ARCHIVE_CREATE_BODY(xx_prodos, volume, xx_prodos_init, device, base_address)
 
 void xx_prodos_destroy(xx_prodos *volume)
 {

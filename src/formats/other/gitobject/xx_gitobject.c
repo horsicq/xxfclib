@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -72,18 +74,7 @@ static ssize_t xx_gitobject_buffer_write(xx_io_device *device, const void *data,
 }
 
 static bool xx_gitobject_write_all(xx_io_device *device, const void *data, size_t size, xx_pd_struct *pd)
-{
-    size_t done = 0U;
-    if (!device || (!data && size != 0U)) return false;
-    while (done < size) {
-        ssize_t amount;
-        if (pd && xx_pd_is_stopped(pd)) return false;
-        amount = xx_io_write(device, (const uint8_t *)data + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
-}
+{ return xx_format_write_all(device, data, size, pd); }
 
 static bool xx_gitobject_type_from_header(const uint8_t *data, size_t size, char type[7], uint64_t *body_size, size_t *body_offset)
 {
@@ -233,35 +224,11 @@ static bool xx_gitobject_populate_record(Abstractformat *self, xx_archive_record
 }
 
 void xx_gitobject_init(xx_gitobject *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_BIG;
-    archive->format.file_type = XX_FILE_TYPE_GIT_OBJECT;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-git-loose-object");
-    xx_format_set_extension(&archive->format, "gitobject");
-    archive->format.check_is_valid = xx_gitobject_check_is_valid;
-    archive->format.handle_base_info = xx_gitobject_handle_base_info;
-    archive->format.get_format_size = xx_gitobject_get_format_size;
-    archive->format.get_number_of_archive_records = xx_gitobject_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_gitobject_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_gitobject_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_gitobject_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_gitobject_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_gitobject_free_archive_records_reading;
-    archive->format.destroy = xx_gitobject_vtable_destroy;
-    archive->stream_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_BIG, XX_FILE_TYPE_GIT_OBJECT,
+    "application/x-git-loose-object", "gitobject", xx_gitobject, archive->format.destroy = xx_gitobject_vtable_destroy; archive->stream_end = -1;)
 
 xx_gitobject *xx_gitobject_create(xx_io_device *device, int64_t base_address)
-{
-    xx_gitobject *archive = (xx_gitobject *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_gitobject_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_gitobject, archive, xx_gitobject_init, device, base_address)
 
 void xx_gitobject_destroy(xx_gitobject *archive)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -77,21 +78,13 @@ void xx_ka_init(xx_ka *archive, xx_io_device *device, int64_t base_address)
     xx_format_set_mime_type(&archive->format, "application/x-ka-archive");
 }
 xx_ka *xx_ka_create(xx_io_device *device, int64_t base_address)
-{
-    xx_ka *archive = (xx_ka *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_ka_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ka, archive, xx_ka_init, device, base_address)
 void xx_ka_destroy(xx_ka *archive)
 {
     if (archive) xx_format_cleanup_extra_parameters(&archive->format);
 }
 void xx_ka_free(xx_ka *archive)
-{
-    if (!archive) return;
-    xx_ka_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_ka_destroy)
 bool xx_ka_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {
     return pm_valid(format, pd);

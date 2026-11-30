@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -128,14 +130,7 @@ static uint32_t jg_le16(const uint8_t *p)
 
 static bool jg_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 /* RFC 1950 header: method 8, a window of at most 32 KiB, the check bits,
@@ -691,11 +686,7 @@ void xx_sfx_flashjester_jugglor_init(xx_sfx_flashjester_jugglor *archive, xx_io_
 }
 
 xx_sfx_flashjester_jugglor *xx_sfx_flashjester_jugglor_create(xx_io_device *device, int64_t base_address)
-{
-    xx_sfx_flashjester_jugglor *archive = (xx_sfx_flashjester_jugglor *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_sfx_flashjester_jugglor_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_sfx_flashjester_jugglor, archive, xx_sfx_flashjester_jugglor_init, device, base_address)
 
 void xx_sfx_flashjester_jugglor_destroy(xx_sfx_flashjester_jugglor *archive)
 {

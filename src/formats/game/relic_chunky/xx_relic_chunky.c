@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/ModernMAK/Relic-Game-Tool/main/src/relic/chunky/chunky/header.py
@@ -28,11 +29,7 @@ static bool take(Abstractformat *f, uint64_t *at, uint64_t end, void *p, size_t 
 }
 static bool emit(Abstractformat *f, pm_stream *s, const char *name, uint64_t at, uint64_t n, uint64_t total)
 {
-    size_t i;
-    if (!span(at, n, total) || total > (uint64_t)pm_available(f) || s->count >= 4096) return false;
-    for (i = 0; i < s->count; ++i)
-        if (overlap(at, n, (uint64_t)(s->items[i].offset - f->base_address), (uint64_t)s->items[i].size)) return false;
-    return pm_add(f, s, name, (int64_t)at, (int64_t)n);
+    return pm_add_disjoint(f, s, name, at, n, total, 4096);
 }
 static bool chunky_nodes(Abstractformat *f, pm_stream *s, uint64_t at, uint64_t end, uint64_t total, unsigned depth, unsigned *count, xx_pd_struct *pd)
 {
@@ -83,18 +80,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_relic_chunky_init(xx_relic_chunky *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_RELIC_CHUNKY, "chunky");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_RELIC_CHUNKY, "chunky")
 xx_relic_chunky *xx_relic_chunky_create(xx_io_device *d, int64_t b)
-{
-    xx_relic_chunky *r = (xx_relic_chunky *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_relic_chunky_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_relic_chunky, r, xx_relic_chunky_init, d, b)
 void xx_relic_chunky_destroy(xx_relic_chunky *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

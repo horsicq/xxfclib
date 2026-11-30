@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -246,18 +247,9 @@ static bool scene_bitmap_parse(Abstractformat *f, pm_stream *s, const uint8_t *b
 }
 
 void xx_lightwave_scene_init(xx_lightwave_scene *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_LIGHTWAVE_SCENE, "lws");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_LIGHTWAVE_SCENE, "lws")
 xx_lightwave_scene *xx_lightwave_scene_create(xx_io_device *d, int64_t at)
-{
-    xx_lightwave_scene *r = (xx_lightwave_scene *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_lightwave_scene_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_lightwave_scene, r, xx_lightwave_scene_init, d, at)
 void xx_lightwave_scene_destroy(xx_lightwave_scene *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

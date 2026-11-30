@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -46,18 +47,9 @@ done:
 }
 
 void xx_mountainsort_mda_init(xx_mountainsort_mda *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_MOUNTAINSORT_MDA, "mountainsort_mda");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_MOUNTAINSORT_MDA, "mountainsort_mda")
 xx_mountainsort_mda *xx_mountainsort_mda_create(xx_io_device *d, int64_t b)
-{
-    xx_mountainsort_mda *r = (xx_mountainsort_mda *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_mountainsort_mda_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_mountainsort_mda, r, xx_mountainsort_mda_init, d, b)
 void xx_mountainsort_mda_destroy(xx_mountainsort_mda *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

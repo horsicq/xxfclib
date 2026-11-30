@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -76,14 +78,7 @@
 
 static bool moof_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 /* ------------------------------------------------------------------------ */
@@ -896,34 +891,11 @@ static bool moof_member_bytes(Abstractformat *format, moof_stream *stream, const
 /* Public API                                                               */
 
 void xx_moof_init(xx_moof *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_MOOF_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-moof");
-    xx_format_set_extension(&archive->format, "moof");
-    archive->format.check_is_valid = xx_moof_check_is_valid;
-    archive->format.handle_base_info = xx_moof_handle_base_info;
-    archive->format.get_format_size = xx_moof_get_format_size;
-    archive->format.get_number_of_archive_records = xx_moof_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_moof_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_moof_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_moof_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_moof_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_moof_free_archive_records_reading;
-    archive->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_MOOF_FILE_TYPE,
+    "application/x-moof", "moof", xx_moof, archive->archive_end = -1;)
 
 xx_moof *xx_moof_create(xx_io_device *device, int64_t base_address)
-{
-    xx_moof *archive = (xx_moof *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_moof_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_moof, archive, xx_moof_init, device, base_address)
 
 void xx_moof_destroy(xx_moof *archive)
 {

@@ -6,20 +6,12 @@
 #include "xxfclib/formats/science/protein_pdb/xx_protein_pdb.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_PROTEIN_PDB};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_protein_pdb *r = xx_protein_pdb_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_protein_pdb, r, xx_protein_pdb_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_protein_pdb_free((xx_protein_pdb *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_protein_pdb, xx_protein_pdb_free, f)
 static const xx_format_search_desc desc = {types, 1U, NULL, 0U, open_reader, close_reader, false};
 static xx_format_search_state *create_search(xx_format_extractor *x, xx_io_device *d, const xx_list_s *o, xx_pd_struct *pd)
-{
-    (void)x;
-    return xx_format_search_create(&desc, d, o, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(desc, x, d, o, pd)
 xx_format_extractor xx_protein_pdb_extractor = XX_FORMAT_SEARCH_CALLBACKS(create_search);
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */

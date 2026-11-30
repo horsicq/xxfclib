@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -319,11 +320,7 @@ void xx_macho_init(xx_macho *macho, xx_io_device *device, int64_t base_address)
 }
 
 xx_macho *xx_macho_create(xx_io_device *device, int64_t base_address)
-{
-    xx_macho *macho = (xx_macho *)xx_mem_alloc(sizeof(*macho));
-    if (macho) xx_macho_init(macho, device, base_address);
-    return macho;
-}
+XX_ARCHIVE_CREATE_BODY(xx_macho, macho, xx_macho_init, device, base_address)
 
 void xx_macho_destroy(xx_macho *macho)
 {

@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -1426,35 +1428,11 @@ static void xx_ext_archive_stream_free(void *pointer)
 /* ------------------------------------------------------------ lifecycle -- */
 
 void xx_ext_init(xx_ext *ext, xx_io_device *dev, int64_t base_address)
-{
-    if (!ext) return;
-    xx_mem_zero(ext, sizeof(*ext));
-    xx_format_init(&ext->format, dev, base_address);
-    ext->format.endian = XX_ENDIAN_LITTLE;
-    ext->format.file_type = XX_EXT_FILE_TYPE;
-    ext->format.format_type = XX_TYPE_ARCHIVE;
-    ext->format.is_archive = true;
-    xx_format_set_mime_type(&ext->format, "application/x-ext");
-    xx_format_set_extension(&ext->format, "ext");
-    ext->format.check_is_valid = xx_ext_check_is_valid;
-    ext->format.handle_base_info = xx_ext_handle_base_info;
-    ext->format.get_format_size = xx_ext_get_format_size;
-    ext->format.get_number_of_archive_records = xx_ext_get_number_of_archive_records;
-    ext->format.create_archive_records_reading = xx_ext_create_archive_records_reading;
-    ext->format.get_current_archive_record = xx_ext_get_current_archive_record;
-    ext->format.unpack_current_archive_record = xx_ext_unpack_current_archive_record;
-    ext->format.archive_record_move_to_next = xx_ext_archive_record_move_to_next;
-    ext->format.free_archive_records_reading = xx_ext_free_archive_records_reading;
-    ext->format.destroy = xx_ext_vtable_destroy;
-    ext->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(ext, dev, base_address, XX_ENDIAN_LITTLE, XX_EXT_FILE_TYPE,
+    "application/x-ext", "ext", xx_ext, ext->format.destroy = xx_ext_vtable_destroy; ext->archive_end = -1;)
 
 xx_ext *xx_ext_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_ext *ext = (xx_ext *)xx_mem_alloc(sizeof(*ext));
-    if (ext) xx_ext_init(ext, dev, base_address);
-    return ext;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ext, ext, xx_ext_init, dev, base_address)
 
 void xx_ext_destroy(xx_ext *ext)
 {
@@ -1538,10 +1516,7 @@ bool xx_ext_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_ext_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_ext_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

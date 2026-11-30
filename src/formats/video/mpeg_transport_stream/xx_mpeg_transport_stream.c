@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/mpegts.c
@@ -184,18 +185,9 @@ static bool audiovisual_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_mpeg_transport_stream_init(xx_mpeg_transport_stream *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_MPEG_TRANSPORT_STREAM, "ts");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_MPEG_TRANSPORT_STREAM, "ts")
 xx_mpeg_transport_stream *xx_mpeg_transport_stream_create(xx_io_device *d, int64_t at)
-{
-    xx_mpeg_transport_stream *r = (xx_mpeg_transport_stream *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_mpeg_transport_stream_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_mpeg_transport_stream, r, xx_mpeg_transport_stream_init, d, at)
 void xx_mpeg_transport_stream_destroy(xx_mpeg_transport_stream *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

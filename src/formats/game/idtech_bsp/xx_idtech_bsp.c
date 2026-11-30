@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/id-Software/Quake-2/master/qcommon/qfiles.h
@@ -33,18 +34,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     return s->count != 0;
 }
 void xx_idtech_bsp_init(xx_idtech_bsp *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_IDTECH_BSP, "bin");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_IDTECH_BSP, "bin")
 xx_idtech_bsp *xx_idtech_bsp_create(xx_io_device *d, int64_t b)
-{
-    xx_idtech_bsp *r = (xx_idtech_bsp *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_idtech_bsp_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_idtech_bsp, r, xx_idtech_bsp_init, d, b)
 void xx_idtech_bsp_destroy(xx_idtech_bsp *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

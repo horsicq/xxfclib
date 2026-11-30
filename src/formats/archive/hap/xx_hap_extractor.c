@@ -24,25 +24,16 @@ static const xx_format_search_anchor k_anchors[] = {
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_HAP};
 
 static Abstractformat *xx_hap_search_open(xx_io_device *window)
-{
-    xx_hap *reader = xx_hap_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_hap, reader, xx_hap_create, window)
 
 static void xx_hap_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_hap_free((xx_hap *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_hap, xx_hap_free, format)
 
 static const xx_format_search_desc k_desc = {
     k_types, sizeof(k_types) / sizeof(k_types[0]), k_anchors, sizeof(k_anchors) / sizeof(k_anchors[0]), xx_hap_search_open, xx_hap_search_close, false};
 
 static xx_format_search_state *xx_hap_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_hap_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_hap_create_format_search);
 

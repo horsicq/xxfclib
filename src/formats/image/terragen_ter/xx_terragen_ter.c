@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://planetside.co.uk/wiki/index.php?title=Terragen_.TER_Format
@@ -97,18 +98,9 @@ static bool model_image_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_terragen_ter_init(xx_terragen_ter *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_TERRAGEN_TER, "ter");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_TERRAGEN_TER, "ter")
 xx_terragen_ter *xx_terragen_ter_create(xx_io_device *d, int64_t at)
-{
-    xx_terragen_ter *r = (xx_terragen_ter *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_terragen_ter_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_terragen_ter, r, xx_terragen_ter_init, d, at)
 void xx_terragen_ter_destroy(xx_terragen_ter *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

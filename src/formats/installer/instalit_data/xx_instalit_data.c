@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> -- SPDX-License-Identifier: MIT
  * Layout: XArchive/core/xlegacystorearchive.cpp FT_INSTALIT_DATA branch.
  * Volumes with a trailer and a "[PVM]" directory are read through the directory
@@ -461,11 +462,7 @@ void xx_instalit_data_init(xx_instalit_data *r, xx_io_device *d, int64_t base)
     }
 }
 xx_instalit_data *xx_instalit_data_create(xx_io_device *d, int64_t base)
-{
-    xx_instalit_data *r = (xx_instalit_data *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_instalit_data_init(r, d, base);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_instalit_data, r, xx_instalit_data_init, d, base)
 void xx_instalit_data_destroy(xx_instalit_data *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

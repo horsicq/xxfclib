@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://webassembly.github.io/spec/core/binary/modules.html
@@ -64,11 +65,7 @@ void xx_wasm_init(xx_wasm *r, xx_io_device *d, int64_t b)
     }
 }
 xx_wasm *xx_wasm_create(xx_io_device *d, int64_t b)
-{
-    xx_wasm *r = (xx_wasm *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_wasm_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_wasm, r, xx_wasm_init, d, b)
 void xx_wasm_destroy(xx_wasm *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

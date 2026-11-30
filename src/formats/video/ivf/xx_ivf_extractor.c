@@ -9,15 +9,10 @@ static const uint8_t signature[] = {'D', 'K', 'I', 'F', 0, 0, 32, 0};
 static const xx_format_search_anchor anchors[] = {{signature, sizeof(signature), 0}};
 
 static Abstractformat *open_reader(xx_io_device *device)
-{
-    xx_ivf *reader = xx_ivf_create(device, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_ivf, reader, xx_ivf_create, device)
 
 static void close_reader(Abstractformat *format)
-{
-    xx_ivf_free((xx_ivf *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_ivf, xx_ivf_free, format)
 
 static const xx_format_search_desc desc = {types, 1U, anchors, 1U, open_reader, close_reader, false};
 

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://raw.githubusercontent.com/ARM-software/astc-encoder/main/Docs/FileFormat.md
@@ -33,18 +34,9 @@ static bool texture_font_parse(Abstractformat *f, pm_stream *s, const uint8_t *b
 }
 
 void xx_astc_texture_init(xx_astc_texture *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_ASTC_TEXTURE, "astc");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_ASTC_TEXTURE, "astc")
 xx_astc_texture *xx_astc_texture_create(xx_io_device *d, int64_t at)
-{
-    xx_astc_texture *r = (xx_astc_texture *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_astc_texture_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_astc_texture, r, xx_astc_texture_init, d, at)
 void xx_astc_texture_destroy(xx_astc_texture *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

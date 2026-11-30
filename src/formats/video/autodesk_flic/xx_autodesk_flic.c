@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/flic.c
@@ -161,18 +162,9 @@ static bool audiovisual_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_autodesk_flic_init(xx_autodesk_flic *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_AUTODESK_FLIC, "flc");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_AUTODESK_FLIC, "flc")
 xx_autodesk_flic *xx_autodesk_flic_create(xx_io_device *d, int64_t at)
-{
-    xx_autodesk_flic *r = (xx_autodesk_flic *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_autodesk_flic_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_autodesk_flic, r, xx_autodesk_flic_init, d, at)
 void xx_autodesk_flic_destroy(xx_autodesk_flic *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

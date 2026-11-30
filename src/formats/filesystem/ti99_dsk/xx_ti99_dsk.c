@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_staging.h"
+#include "../../xx_archive_option_limits.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native TI-99/4A sector-based DSK filesystem reader from published TI structures.
@@ -336,11 +339,7 @@ void xx_ti99_dsk_init(xx_ti99_dsk *v, xx_io_device *device, int64_t base)
     xx_ti99_dsk_init_ex(v, device, base, XX_TI99_DSK_AUTO);
 }
 xx_ti99_dsk *xx_ti99_dsk_create(xx_io_device *device, int64_t base)
-{
-    xx_ti99_dsk *v = (xx_ti99_dsk *)xx_mem_alloc(sizeof(*v));
-    if (v) xx_ti99_dsk_init(v, device, base);
-    return v;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ti99_dsk, v, xx_ti99_dsk_init, device, base)
 void xx_ti99_dsk_destroy(xx_ti99_dsk *v)
 {
     if (v) xx_format_cleanup_extra_parameters(&v->format);
@@ -451,24 +450,7 @@ bool xx_ti99_dsk_archive_record_move_to_next(Abstractformat *self, xx_archive_re
     return true;
 }
 static uint64_t cb_limit(Abstractformat *self, const xx_list_s *options, uint32_t id, uint64_t fallback)
-{
-    const xx_var *value = xx_format_resolve_extra_parameter(self, options, id);
-    if (!value) return fallback;
-    switch (value->type) {
-        case XX_VAR_TYPE_UINT8:
-        case XX_VAR_TYPE_UINT16:
-        case XX_VAR_TYPE_UINT32:
-        case XX_VAR_TYPE_UINT64: return xx_var_get_u64(value);
-        case XX_VAR_TYPE_INT8:
-        case XX_VAR_TYPE_INT16:
-        case XX_VAR_TYPE_INT32:
-        case XX_VAR_TYPE_INT64: {
-            int64_t n = xx_var_get_i64(value);
-            return n < 0 ? fallback : (uint64_t)n;
-        }
-        default: return fallback;
-    }
-}
+{ return xx_archive_option_limit(self, options, id, fallback); }
 static bool cb_limits(Abstractformat *self, xx_archive_record_state *state, const cb_view *v, const cb_member *m, size_t *buffer_size)
 {
     *buffer_size = m->sectors ? CB_COPY : 0U;
@@ -566,34 +548,7 @@ bool xx_ti99_dsk_extract_record_to_device(Abstractformat *self, xx_archive_recor
 }
 static xx_io_device *cb_stage(const char *destination, char **stage_path)
 {
-    unsigned attempt;
-    size_t i, parent = 0U;
-    char *directory = xx_str_dup(destination);
-    *stage_path = NULL;
-    if (!directory) return NULL;
-    for (i = 0U; directory[i]; ++i)
-        if (directory[i] == '/' || directory[i] == '\\') parent = i + 1U;
-    directory[parent] = 0;
-    for (attempt = 0U; attempt < 128U; ++attempt) {
-        char suffix[48], *candidate;
-        xx_io_device *output;
-        xx_rt_snprintf(suffix, sizeof(suffix), ".xx_ti99_dsk.tmp.%u", attempt);
-        candidate = xx_str_concat(directory, suffix);
-        if (!candidate) break;
-        if (cb_equal(candidate, destination)) {
-            xx_str_free(candidate);
-            continue;
-        }
-        output = xx_io_file_open(candidate, "wbx");
-        if (output) {
-            *stage_path = candidate;
-            xx_str_free(directory);
-            return output;
-        }
-        xx_str_free(candidate);
-    }
-    xx_str_free(directory);
-    return NULL;
+    return xx_archive_stage_file(destination, stage_path, ".xx_ti99_dsk.tmp.%u", cb_equal);
 }
 bool xx_ti99_dsk_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {

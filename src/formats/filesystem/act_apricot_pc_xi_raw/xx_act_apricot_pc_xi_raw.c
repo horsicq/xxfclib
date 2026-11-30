@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -788,33 +789,11 @@ static bool aprc_set_record(xx_archive_record *record, const aprc_member *member
 /* Public API                                                              */
 
 void xx_act_apricot_pc_xi_raw_init(xx_act_apricot_pc_xi_raw *image, xx_io_device *device, int64_t base_address)
-{
-    if (!image) return;
-    xx_mem_zero(image, sizeof(*image));
-    xx_format_init(&image->format, device, base_address);
-    image->format.endian = XX_ENDIAN_LITTLE;
-    image->format.file_type = XX_ACT_APRICOT_PC_XI_RAW_FILE_TYPE;
-    image->format.format_type = XX_TYPE_ARCHIVE;
-    image->format.is_archive = true;
-    xx_format_set_mime_type(&image->format, "application/x-apricot-disk-image");
-    xx_format_set_extension(&image->format, "img");
-    image->format.check_is_valid = xx_act_apricot_pc_xi_raw_check_is_valid;
-    image->format.handle_base_info = xx_act_apricot_pc_xi_raw_handle_base_info;
-    image->format.get_format_size = xx_act_apricot_pc_xi_raw_get_format_size;
-    image->format.get_number_of_archive_records = xx_act_apricot_pc_xi_raw_get_number_of_archive_records;
-    image->format.create_archive_records_reading = xx_act_apricot_pc_xi_raw_create_archive_records_reading;
-    image->format.get_current_archive_record = xx_act_apricot_pc_xi_raw_get_current_archive_record;
-    image->format.unpack_current_archive_record = xx_act_apricot_pc_xi_raw_unpack_current_archive_record;
-    image->format.archive_record_move_to_next = xx_act_apricot_pc_xi_raw_archive_record_move_to_next;
-    image->format.free_archive_records_reading = xx_act_apricot_pc_xi_raw_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(image, device, base_address, XX_ENDIAN_LITTLE, XX_ACT_APRICOT_PC_XI_RAW_FILE_TYPE,
+    "application/x-apricot-disk-image", "img", xx_act_apricot_pc_xi_raw, )
 
 xx_act_apricot_pc_xi_raw *xx_act_apricot_pc_xi_raw_create(xx_io_device *device, int64_t base_address)
-{
-    xx_act_apricot_pc_xi_raw *image = (xx_act_apricot_pc_xi_raw *)xx_mem_alloc(sizeof(*image));
-    if (image) xx_act_apricot_pc_xi_raw_init(image, device, base_address);
-    return image;
-}
+XX_ARCHIVE_CREATE_BODY(xx_act_apricot_pc_xi_raw, image, xx_act_apricot_pc_xi_raw_init, device, base_address)
 
 void xx_act_apricot_pc_xi_raw_destroy(xx_act_apricot_pc_xi_raw *image)
 {

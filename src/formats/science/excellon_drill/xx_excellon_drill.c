@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -115,18 +116,9 @@ static bool palette_cad_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_excellon_drill_init(xx_excellon_drill *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_EXCELLON_DRILL, "drl");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_EXCELLON_DRILL, "drl")
 xx_excellon_drill *xx_excellon_drill_create(xx_io_device *d, int64_t at)
-{
-    xx_excellon_drill *r = (xx_excellon_drill *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_excellon_drill_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_excellon_drill, r, xx_excellon_drill_init, d, at)
 void xx_excellon_drill_destroy(xx_excellon_drill *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

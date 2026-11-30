@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -145,18 +146,9 @@ done:
 }
 
 void xx_gocad_model_init(xx_gocad_model *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_GOCAD_MODEL, "ts");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_GOCAD_MODEL, "ts")
 xx_gocad_model *xx_gocad_model_create(xx_io_device *d, int64_t at)
-{
-    xx_gocad_model *r = (xx_gocad_model *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_gocad_model_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_gocad_model, r, xx_gocad_model_init, d, at)
 void xx_gocad_model_destroy(xx_gocad_model *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

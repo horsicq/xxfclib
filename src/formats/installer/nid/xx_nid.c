@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -107,17 +110,7 @@ static void xx_nid_vtable_destroy(Abstractformat *self);
 
 static bool xx_nid_read_at(Abstractformat *self, int64_t offset, uint8_t *buffer, size_t size)
 {
-    size_t completed = 0U;
-
-    if (!self || !self->device || offset < 0 || xx_io_seek64(self->device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (completed < size) {
-        ssize_t received = xx_io_read(self->device, buffer + completed, size - completed);
-        if (received <= 0 || (size_t)received > size - completed) return false;
-        completed += (size_t)received;
-    }
-    return true;
+    return self && xx_format_read_exact_abs(self->device, offset, buffer, size, SIZE_MAX);
 }
 
 static bool xx_nid_range_within(int64_t total, int64_t offset, int64_t size)
@@ -565,12 +558,7 @@ void xx_nid_init(xx_nid *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_nid *xx_nid_create(xx_io_device *device, int64_t base_address)
-{
-    xx_nid *archive = (xx_nid *)xx_mem_alloc(sizeof(*archive));
-
-    if (archive) xx_nid_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_nid, archive, xx_nid_init, device, base_address)
 
 void xx_nid_destroy(xx_nid *archive)
 {
@@ -602,13 +590,7 @@ void xx_nid_free(xx_nid *archive)
 
 bool xx_nid_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
-    xx_nid_stream *stream;
-
-    if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-    stream = xx_nid_parse(self, pd);
-    if (!stream) return false;
-    xx_nid_stream_free(stream);
-    return true;
+    XX_ARCHIVE_VALID_BODY(xx_nid_stream, xx_nid_parse, xx_nid_stream_free)
 }
 
 bool xx_nid_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
@@ -661,10 +643,7 @@ bool xx_nid_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_nid_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0;
-    }
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_nid_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -679,28 +658,7 @@ uint64_t xx_nid_get_number_of_archive_records(Abstractformat *self, xx_pd_struct
 
 xx_archive_record_state *xx_nid_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    xx_nid_stream *stream;
-    xx_archive_record_state *state;
-
-    if (!self || !self->device) return NULL;
-    stream = xx_nid_parse(self, pd);
-    if (!stream) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        xx_nid_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = stream;
-    state->free_internal = xx_nid_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_nid_set_record(&state->current_record, &stream->items[0]))) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = stream->count != 0U;
-    state->current_index = 0;
-    return state;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(xx_nid_stream, xx_nid_parse, xx_nid_stream_free, xx_nid_set_record)
 }
 
 const xx_archive_record *xx_nid_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)
@@ -710,22 +668,7 @@ const xx_archive_record *xx_nid_get_current_archive_record(Abstractformat *self,
 
 bool xx_nid_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    xx_nid_stream *stream;
-
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    stream = (xx_nid_stream *)state->internal_state;
-    if (!stream || stream->index + 1U >= stream->count) {
-        xx_archive_record_cleanup(&state->current_record);
-        xx_archive_record_init(&state->current_record);
-        state->has_record = false;
-        return false;
-    }
-    ++stream->index;
-    ++state->current_index;
-    state->has_record = xx_nid_set_record(&state->current_record, &stream->items[stream->index]);
-    return state->has_record;
+    XX_ARCHIVE_RECORDS_NEXT_BODY(xx_nid_stream, xx_nid_set_record)
 }
 
 bool xx_nid_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

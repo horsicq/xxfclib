@@ -21,24 +21,16 @@ static const xx_format_search_anchor k_anchors[] = {
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_RPM};
 
 static Abstractformat *xx_rpm_search_open(xx_io_device *window)
-{
-    xx_rpm *reader = xx_rpm_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_rpm, reader, xx_rpm_create, window)
 
 static void xx_rpm_search_close(Abstractformat *format)
-{
-    xx_rpm_free((xx_rpm *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_rpm, xx_rpm_free, format)
 
 static const xx_format_search_desc k_desc = {
     k_types, sizeof(k_types) / sizeof(k_types[0]), k_anchors, sizeof(k_anchors) / sizeof(k_anchors[0]), xx_rpm_search_open, xx_rpm_search_close, false};
 
 static xx_format_search_state *xx_rpm_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_rpm_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_rpm_create_format_search);
 

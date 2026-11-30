@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://raw.githubusercontent.com/AcademySoftwareFoundation/OpenImageIO/main/src/softimage.imageio/softimageinput.cpp
@@ -96,18 +97,9 @@ static bool model_image_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_softimage_pic_init(xx_softimage_pic *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_SOFTIMAGE_PIC, "pic");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_SOFTIMAGE_PIC, "pic")
 xx_softimage_pic *xx_softimage_pic_create(xx_io_device *d, int64_t at)
-{
-    xx_softimage_pic *r = (xx_softimage_pic *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_softimage_pic_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_softimage_pic, r, xx_softimage_pic_init, d, at)
 void xx_softimage_pic_destroy(xx_softimage_pic *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

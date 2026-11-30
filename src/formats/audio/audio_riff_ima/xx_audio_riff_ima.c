@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent stored-packet reader. Layout and 0x80 channel interleave:
@@ -48,18 +49,9 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 }
 
 void xx_audio_riff_ima_init(xx_audio_riff_ima *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_AUDIO_RIFF_IMA, "strm");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_AUDIO_RIFF_IMA, "strm")
 xx_audio_riff_ima *xx_audio_riff_ima_create(xx_io_device *d, int64_t b)
-{
-    xx_audio_riff_ima *r = (xx_audio_riff_ima *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_audio_riff_ima_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_audio_riff_ima, r, xx_audio_riff_ima_init, d, b)
 void xx_audio_riff_ima_destroy(xx_audio_riff_ima *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

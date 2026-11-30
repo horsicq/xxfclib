@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * On-disk layout: John Elliott, LDBS disc image format v0.6.
@@ -554,11 +555,7 @@ void xx_ldbs_init(xx_ldbs *r, xx_io_device *d, int64_t b)
     r->format.destroy = ldbs_destroy_vtable;
 }
 xx_ldbs *xx_ldbs_create(xx_io_device *d, int64_t b)
-{
-    xx_ldbs *r = (xx_ldbs *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_ldbs_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ldbs, r, xx_ldbs_init, d, b)
 void xx_ldbs_destroy(xx_ldbs *r)
 {
     if (r) ldbs_destroy_vtable(&r->format);

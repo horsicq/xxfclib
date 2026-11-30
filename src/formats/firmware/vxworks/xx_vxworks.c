@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -45,17 +47,7 @@ static void xx_vxworks_vtable_destroy(Abstractformat *self);
  * and `long` is 32-bit on Win64, which would clamp the offset at 2 GiB. */
 static bool xx_vxworks_read_at(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
-    uint8_t *out = (uint8_t *)data;
-    size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
-        return false;
-    }
-    while (done < size) {
-        ssize_t got = xx_io_read(device, out + done, size - done);
-        if (got <= 0 || (size_t)got > size - done) return false;
-        done += (size_t)got;
-    }
-    return true;
+    return (data != NULL || size == 0U) && xx_format_read_exact_abs(device, offset, data, size, SIZE_MAX);
 }
 
 static bool xx_vxworks_range_within(int64_t total_size, int64_t offset, int64_t size)
@@ -204,11 +196,7 @@ void xx_vxworks_init(xx_vxworks *vxworks, xx_io_device *dev, int64_t base_addres
 }
 
 xx_vxworks *xx_vxworks_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_vxworks *vxworks = (xx_vxworks *)xx_mem_alloc(sizeof(*vxworks));
-    if (vxworks) xx_vxworks_init(vxworks, dev, base_address);
-    return vxworks;
-}
+XX_ARCHIVE_CREATE_BODY(xx_vxworks, vxworks, xx_vxworks_init, dev, base_address)
 
 void xx_vxworks_destroy(xx_vxworks *vxworks)
 {

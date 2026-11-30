@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -8,18 +9,9 @@
 #include "../../common/xx_ucsc_bbi.h"
 
 void xx_ucsc_bigwig_init(xx_ucsc_bigwig *r, xx_io_device *d, int64_t b)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, b, XX_FILE_TYPE_UCSC_BIGWIG, "ucsc_bigwig");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, b, XX_FILE_TYPE_UCSC_BIGWIG, "ucsc_bigwig")
 xx_ucsc_bigwig *xx_ucsc_bigwig_create(xx_io_device *d, int64_t b)
-{
-    xx_ucsc_bigwig *r = (xx_ucsc_bigwig *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_ucsc_bigwig_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ucsc_bigwig, r, xx_ucsc_bigwig_init, d, b)
 void xx_ucsc_bigwig_destroy(xx_ucsc_bigwig *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

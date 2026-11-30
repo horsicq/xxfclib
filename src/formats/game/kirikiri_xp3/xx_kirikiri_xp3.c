@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * Bounded XP3 index and segment parser; native zlib, complete member Adler32.
  * Wire grammar: krkrz/krkrz base/XP3Archive.cpp. No title-specific filters. */
@@ -341,11 +342,7 @@ void xx_kirikiri_xp3_init(xx_kirikiri_xp3 *r, xx_io_device *d, int64_t b)
     }
 }
 xx_kirikiri_xp3 *xx_kirikiri_xp3_create(xx_io_device *d, int64_t b)
-{
-    xx_kirikiri_xp3 *r = (xx_kirikiri_xp3 *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_kirikiri_xp3_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_kirikiri_xp3, r, xx_kirikiri_xp3_init, d, b)
 void xx_kirikiri_xp3_destroy(xx_kirikiri_xp3 *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

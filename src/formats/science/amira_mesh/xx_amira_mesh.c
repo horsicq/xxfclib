@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -90,18 +91,9 @@ static bool scene_bitmap_parse(Abstractformat *f, pm_stream *s, const uint8_t *b
 }
 
 void xx_amira_mesh_init(xx_amira_mesh *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_AMIRA_MESH, "am");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_AMIRA_MESH, "am")
 xx_amira_mesh *xx_amira_mesh_create(xx_io_device *d, int64_t at)
-{
-    xx_amira_mesh *r = (xx_amira_mesh *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_amira_mesh_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_amira_mesh, r, xx_amira_mesh_init, d, at)
 void xx_amira_mesh_destroy(xx_amira_mesh *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

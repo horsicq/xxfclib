@@ -16,16 +16,10 @@
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_GIMP_XCF};
 
 static Abstractformat *xx_gimp_xcf_search_open(xx_io_device *window)
-{
-    xx_gimp_xcf *reader = xx_gimp_xcf_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_gimp_xcf, reader, xx_gimp_xcf_create, window)
 
 static void xx_gimp_xcf_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_gimp_xcf_free((xx_gimp_xcf *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_gimp_xcf, xx_gimp_xcf_free, format)
 
 static const uint8_t anchor_0[] = {0x67, 0x69, 0x6d, 0x70, 0x20, 0x78, 0x63, 0x66, 0x20};
 static const xx_format_search_anchor anchors[] = {{anchor_0, sizeof(anchor_0), 0}};
@@ -33,10 +27,7 @@ static const xx_format_search_anchor anchors[] = {{anchor_0, sizeof(anchor_0), 0
 static const xx_format_search_desc k_desc = {k_types, sizeof(k_types) / sizeof(k_types[0]), anchors, 1U, xx_gimp_xcf_search_open, xx_gimp_xcf_search_close, false};
 
 static xx_format_search_state *xx_gimp_xcf_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_gimp_xcf_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_gimp_xcf_create_format_search);
 

@@ -24,25 +24,16 @@ static const xx_format_search_anchor k_anchors[] = {
 static const xx_file_type_t k_types[] = {XX_FILE_TYPE_UBIFS};
 
 static Abstractformat *xx_ubifs_search_open(xx_io_device *window)
-{
-    xx_ubifs *reader = xx_ubifs_create(window, 0);
-    return reader ? &reader->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_ubifs, reader, xx_ubifs_create, window)
 
 static void xx_ubifs_search_close(Abstractformat *format)
-{
-    /* The format is the first member, so this is the reader itself. */
-    xx_ubifs_free((xx_ubifs *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_ubifs, xx_ubifs_free, format)
 
 static const xx_format_search_desc k_desc = {
     k_types, sizeof(k_types) / sizeof(k_types[0]), k_anchors, sizeof(k_anchors) / sizeof(k_anchors[0]), xx_ubifs_search_open, xx_ubifs_search_close, false};
 
 static xx_format_search_state *xx_ubifs_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
-{
-    (void)self;
-    return xx_format_search_create(&k_desc, device, options, pd);
-}
+XX_FORMAT_SEARCH_CREATE_BODY(k_desc)
 
 xx_format_extractor xx_ubifs_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_ubifs_create_format_search);
 

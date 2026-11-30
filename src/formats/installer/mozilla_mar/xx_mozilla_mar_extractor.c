@@ -9,15 +9,10 @@ static const uint8_t mar_magic[] = {'M', 'A', 'R', '1'};
 static const xx_format_search_anchor mar_anchors[] = {{mar_magic, sizeof(mar_magic), 0U}};
 
 static Abstractformat *mar_search_open(xx_io_device *window)
-{
-    xx_mozilla_mar *archive = xx_mozilla_mar_create(window, 0);
-    return archive ? &archive->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_mozilla_mar, archive, xx_mozilla_mar_create, window)
 
 static void mar_search_close(Abstractformat *format)
-{
-    xx_mozilla_mar_free((xx_mozilla_mar *)format);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_mozilla_mar, xx_mozilla_mar_free, format)
 
 static const xx_format_search_desc mar_desc = {
     mar_types, sizeof(mar_types) / sizeof(mar_types[0]), mar_anchors, sizeof(mar_anchors) / sizeof(mar_anchors[0]), mar_search_open, mar_search_close, false};

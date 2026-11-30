@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -102,14 +104,7 @@ typedef struct twrx_sink_s {
 
 static bool twrx_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 /* Reflected CRC-32 with a zero seed and no final complement.  xx_crc32_calc
@@ -422,33 +417,11 @@ static bool twrx_explode(const uint8_t *packed, size_t packed_size, uint8_t *pla
 }
 
 void xx_twrx_init(xx_twrx *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_TWRX_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/x-twrx");
-    xx_format_set_extension(&archive->format, "tzf");
-    archive->format.check_is_valid = xx_twrx_check_is_valid;
-    archive->format.handle_base_info = xx_twrx_handle_base_info;
-    archive->format.get_format_size = xx_twrx_get_format_size;
-    archive->format.get_number_of_archive_records = xx_twrx_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_twrx_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_twrx_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_twrx_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_twrx_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_twrx_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_TWRX_FILE_TYPE,
+    "application/x-twrx", "tzf", xx_twrx, )
 
 xx_twrx *xx_twrx_create(xx_io_device *device, int64_t base_address)
-{
-    xx_twrx *archive = (xx_twrx *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_twrx_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_twrx, archive, xx_twrx_init, device, base_address)
 
 void xx_twrx_destroy(xx_twrx *archive)
 {

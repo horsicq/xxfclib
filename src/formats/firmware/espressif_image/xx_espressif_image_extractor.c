@@ -6,14 +6,9 @@
 #include "../../xx_format_extractor_engine.h"
 static const xx_file_type_t types[] = {XX_FILE_TYPE_ESPRESSIF_IMAGE};
 static Abstractformat *open_reader(xx_io_device *d)
-{
-    xx_espressif_image *r = xx_espressif_image_create(d, 0);
-    return r ? &r->format : NULL;
-}
+XX_FORMAT_READER_OPEN_BODY(xx_espressif_image, r, xx_espressif_image_create, d)
 static void close_reader(Abstractformat *f)
-{
-    xx_espressif_image_free((xx_espressif_image *)f);
-}
+XX_FORMAT_READER_CLOSE_BODY(xx_espressif_image, xx_espressif_image_free, f)
 static const uint8_t signature_0[] = {233};
 
 static const xx_format_search_anchor anchors[] = {{signature_0, sizeof(signature_0), 0}};

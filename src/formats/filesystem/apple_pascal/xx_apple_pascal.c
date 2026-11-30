@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native implementation from the published Apple Pascal layout.
@@ -249,11 +250,7 @@ void xx_apple_pascal_init(xx_apple_pascal *volume, xx_io_device *device, int64_t
     xx_apple_pascal_init_order(volume, device, base_address, XX_APPLE_PASCAL_ORDER_AUTO);
 }
 xx_apple_pascal *xx_apple_pascal_create(xx_io_device *device, int64_t base_address)
-{
-    xx_apple_pascal *volume = (xx_apple_pascal *)xx_mem_alloc(sizeof(*volume));
-    if (volume) xx_apple_pascal_init(volume, device, base_address);
-    return volume;
-}
+XX_ARCHIVE_CREATE_BODY(xx_apple_pascal, volume, xx_apple_pascal_init, device, base_address)
 void xx_apple_pascal_destroy(xx_apple_pascal *volume)
 {
     if (volume) xx_format_cleanup_extra_parameters(&volume->format);

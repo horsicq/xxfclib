@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -104,18 +105,9 @@ static bool graphics_text_parse(Abstractformat *f, pm_stream *s, const uint8_t *
 }
 
 void xx_freesurfer_surface_init(xx_freesurfer_surface *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_FREESURFER_SURFACE, "surf");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_FREESURFER_SURFACE, "surf")
 xx_freesurfer_surface *xx_freesurfer_surface_create(xx_io_device *d, int64_t at)
-{
-    xx_freesurfer_surface *r = (xx_freesurfer_surface *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_freesurfer_surface_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_freesurfer_surface, r, xx_freesurfer_surface_init, d, at)
 void xx_freesurfer_surface_destroy(xx_freesurfer_surface *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

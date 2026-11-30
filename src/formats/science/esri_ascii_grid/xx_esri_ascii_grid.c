@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -49,18 +50,9 @@ static bool palette_cad_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
 }
 
 void xx_esri_ascii_grid_init(xx_esri_ascii_grid *r, xx_io_device *d, int64_t at)
-{
-    if (r) {
-        xx_mem_zero(r, sizeof(*r));
-        pm_init(&r->format, d, at, XX_FILE_TYPE_ESRI_ASCII_GRID, "asc");
-    }
-}
+XX_PAYLOAD_INIT_BODY(r, d, at, XX_FILE_TYPE_ESRI_ASCII_GRID, "asc")
 xx_esri_ascii_grid *xx_esri_ascii_grid_create(xx_io_device *d, int64_t at)
-{
-    xx_esri_ascii_grid *r = (xx_esri_ascii_grid *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_esri_ascii_grid_init(r, d, at);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_esri_ascii_grid, r, xx_esri_ascii_grid_init, d, at)
 void xx_esri_ascii_grid_destroy(xx_esri_ascii_grid *r)
 {
     if (r) xx_format_cleanup_extra_parameters(&r->format);

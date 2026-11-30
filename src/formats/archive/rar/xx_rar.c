@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -1037,12 +1038,7 @@ static void xx_rar_vtable_destroy(Abstractformat *self)
 }
 
 void xx_rar_free(xx_rar *rar)
-{
-    if (rar) {
-        xx_rar_destroy(rar);
-        xx_mem_free(rar);
-    }
-}
+XX_ARCHIVE_FREE_BODY(rar, xx_rar_destroy)
 
 bool xx_rar_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {

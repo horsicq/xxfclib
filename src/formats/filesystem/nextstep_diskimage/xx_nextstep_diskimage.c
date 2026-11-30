@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -206,11 +207,7 @@ void xx_nextstep_diskimage_init(xx_nextstep_diskimage *image, xx_io_device *devi
     image->partition_offset = -1;
 }
 xx_nextstep_diskimage *xx_nextstep_diskimage_create(xx_io_device *device, int64_t base)
-{
-    xx_nextstep_diskimage *image = (xx_nextstep_diskimage *)xx_mem_alloc(sizeof(*image));
-    if (image) xx_nextstep_diskimage_init(image, device, base);
-    return image;
-}
+XX_ARCHIVE_CREATE_BODY(xx_nextstep_diskimage, image, xx_nextstep_diskimage_init, device, base)
 void xx_nextstep_diskimage_destroy(xx_nextstep_diskimage *image)
 {
     if (image) xx_format_cleanup_extra_parameters(&image->format);

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -119,11 +120,7 @@ void xx_pebble_init(xx_pebble *reader, xx_io_device *device, int64_t base_addres
 }
 
 xx_pebble *xx_pebble_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pebble *reader = (xx_pebble *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_pebble_init(reader, device, base_address);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_pebble, reader, xx_pebble_init, device, base_address)
 
 void xx_pebble_destroy(xx_pebble *reader)
 {

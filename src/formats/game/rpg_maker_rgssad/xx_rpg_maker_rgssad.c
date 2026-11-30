@@ -1,3 +1,6 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -88,14 +91,7 @@ static size_t rgss_capacity(void)
 
 static bool rgss_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
-    size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) return false;
-    while (done < size) {
-        ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
-        if (amount <= 0 || (size_t)amount > size - done) return false;
-        done += (size_t)amount;
-    }
-    return true;
+    return (buffer || size == 0U) && xx_format_read_exact_abs(device, offset, buffer, size, SIZE_MAX);
 }
 
 static bool rgss_write_all(xx_io_device *destination, const uint8_t *data, size_t size)
@@ -212,23 +208,7 @@ static void rgss_insert_suffix(char *name, size_t length, uint32_t index)
 
 static bool rgss_reserved_component(const char *segment, size_t length)
 {
-    static const char *const devices[] = {"CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"};
-    char stem[8];
-    size_t stem_length = 0U, index;
-    while (stem_length < length && segment[stem_length] != '.') ++stem_length;
-    while (stem_length != 0U && segment[stem_length - 1U] == ' ') --stem_length;
-    if (stem_length < 3U || stem_length > sizeof(stem) - 1U) return false;
-    for (index = 0U; index < stem_length; ++index) {
-        char c = segment[index];
-        stem[index] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
-    }
-    stem[stem_length] = 0;
-    if (stem_length == 4U && stem[3] >= '0' && stem[3] <= '9' &&
-        ((stem[0] == 'C' && stem[1] == 'O' && stem[2] == 'M') || (stem[0] == 'L' && stem[1] == 'P' && stem[2] == 'T')))
-        return true;
-    for (index = 0U; index < sizeof(devices) / sizeof(devices[0]); ++index)
-        if (xx_str_len(devices[index]) == stem_length && xx_rt_memcmp(stem, devices[index], stem_length) == 0) return true;
-    return false;
+    return xx_archive_reserved_component_legacy(segment, length);
 }
 
 static bool rgss_safe_name(const char *name)
@@ -528,33 +508,11 @@ static bool rgss_set_record(Abstractformat *format, xx_archive_record *record, r
 /* ---- public API -------------------------------------------------------- */
 
 void xx_rpg_maker_rgssad_init(xx_rpg_maker_rgssad *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_RPG_MAKER_RGSSAD_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/octet-stream");
-    xx_format_set_extension(&archive->format, "rgssad");
-    archive->format.check_is_valid = xx_rpg_maker_rgssad_check_is_valid;
-    archive->format.handle_base_info = xx_rpg_maker_rgssad_handle_base_info;
-    archive->format.get_format_size = xx_rpg_maker_rgssad_get_format_size;
-    archive->format.get_number_of_archive_records = xx_rpg_maker_rgssad_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_rpg_maker_rgssad_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_rpg_maker_rgssad_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_rpg_maker_rgssad_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_rpg_maker_rgssad_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_rpg_maker_rgssad_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_RPG_MAKER_RGSSAD_FILE_TYPE,
+    "application/octet-stream", "rgssad", xx_rpg_maker_rgssad, )
 
 xx_rpg_maker_rgssad *xx_rpg_maker_rgssad_create(xx_io_device *device, int64_t base_address)
-{
-    xx_rpg_maker_rgssad *archive = (xx_rpg_maker_rgssad *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_rpg_maker_rgssad_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_rpg_maker_rgssad, archive, xx_rpg_maker_rgssad_init, device, base_address)
 
 void xx_rpg_maker_rgssad_destroy(xx_rpg_maker_rgssad *archive)
 {

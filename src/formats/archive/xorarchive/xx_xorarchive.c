@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -465,11 +466,7 @@ void xx_xorarchive_init(xx_xorarchive *archive, xx_io_device *device, int64_t ba
 }
 
 xx_xorarchive *xx_xorarchive_create(xx_io_device *device, int64_t base_address)
-{
-    xx_xorarchive *archive = (xx_xorarchive *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_xorarchive_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_xorarchive, archive, xx_xorarchive_init, device, base_address)
 
 void xx_xorarchive_destroy(xx_xorarchive *archive)
 {
@@ -479,11 +476,7 @@ void xx_xorarchive_destroy(xx_xorarchive *archive)
 }
 
 void xx_xorarchive_free(xx_xorarchive *archive)
-{
-    if (!archive) return;
-    xx_xorarchive_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_xorarchive_destroy)
 
 /* ------------------------------------------------------------------ */
 /* Format callbacks                                                    */

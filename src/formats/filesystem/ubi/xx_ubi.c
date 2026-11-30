@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -727,35 +729,11 @@ static void xx_ubi_archive_stream_free(void *pointer)
 /* ----------------------------------------------------------- lifecycle --- */
 
 void xx_ubi_init(xx_ubi *ubi, xx_io_device *dev, int64_t base_address)
-{
-    if (!ubi) return;
-    xx_mem_zero(ubi, sizeof(*ubi));
-    xx_format_init(&ubi->format, dev, base_address);
-    ubi->format.endian = XX_ENDIAN_BIG;
-    ubi->format.file_type = XX_UBI_FILE_TYPE;
-    ubi->format.format_type = XX_TYPE_ARCHIVE;
-    ubi->format.is_archive = true;
-    xx_format_set_mime_type(&ubi->format, "application/x-ubi");
-    xx_format_set_extension(&ubi->format, "ubi");
-    ubi->format.check_is_valid = xx_ubi_check_is_valid;
-    ubi->format.handle_base_info = xx_ubi_handle_base_info;
-    ubi->format.get_format_size = xx_ubi_get_format_size;
-    ubi->format.get_number_of_archive_records = xx_ubi_get_number_of_archive_records;
-    ubi->format.create_archive_records_reading = xx_ubi_create_archive_records_reading;
-    ubi->format.get_current_archive_record = xx_ubi_get_current_archive_record;
-    ubi->format.unpack_current_archive_record = xx_ubi_unpack_current_archive_record;
-    ubi->format.archive_record_move_to_next = xx_ubi_archive_record_move_to_next;
-    ubi->format.free_archive_records_reading = xx_ubi_free_archive_records_reading;
-    ubi->format.destroy = xx_ubi_vtable_destroy;
-    ubi->archive_end = -1;
-}
+XX_ARCHIVE_INIT_BODY(ubi, dev, base_address, XX_ENDIAN_BIG, XX_UBI_FILE_TYPE,
+    "application/x-ubi", "ubi", xx_ubi, ubi->format.destroy = xx_ubi_vtable_destroy; ubi->archive_end = -1;)
 
 xx_ubi *xx_ubi_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_ubi *ubi = (xx_ubi *)xx_mem_alloc(sizeof(*ubi));
-    if (ubi) xx_ubi_init(ubi, dev, base_address);
-    return ubi;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ubi, ubi, xx_ubi_init, dev, base_address)
 
 void xx_ubi_destroy(xx_ubi *ubi)
 {
@@ -836,10 +814,7 @@ bool xx_ubi_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_ubi_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_ubi_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

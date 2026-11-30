@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -138,11 +139,7 @@ void xx_tar_bz2_init(xx_tar_bz2 *tar_bz2, xx_io_device *dev, int64_t base_addres
 }
 
 xx_tar_bz2 *xx_tar_bz2_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_tar_bz2 *tar_bz2 = (xx_tar_bz2 *)xx_mem_alloc(sizeof(*tar_bz2));
-    if (tar_bz2) xx_tar_bz2_init(tar_bz2, dev, base_address);
-    return tar_bz2;
-}
+XX_ARCHIVE_CREATE_BODY(xx_tar_bz2, tar_bz2, xx_tar_bz2_init, dev, base_address)
 
 void xx_tar_bz2_destroy(xx_tar_bz2 *tar_bz2)
 {
@@ -164,11 +161,7 @@ static void xx_tar_bz2_vtable_destroy(Abstractformat *self)
 }
 
 void xx_tar_bz2_free(xx_tar_bz2 *tar_bz2)
-{
-    if (!tar_bz2) return;
-    xx_tar_bz2_destroy(tar_bz2);
-    xx_mem_free(tar_bz2);
-}
+XX_ARCHIVE_FREE_BODY(tar_bz2, xx_tar_bz2_destroy)
 
 bool xx_tar_bz2_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {

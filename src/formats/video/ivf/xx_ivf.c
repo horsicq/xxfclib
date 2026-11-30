@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent IVF reader, based on the on-disk layout in
@@ -64,11 +65,7 @@ void xx_ivf_init(xx_ivf *reader, xx_io_device *device, int64_t base)
 }
 
 xx_ivf *xx_ivf_create(xx_io_device *device, int64_t base)
-{
-    xx_ivf *reader = (xx_ivf *)xx_mem_alloc(sizeof(*reader));
-    if (reader) xx_ivf_init(reader, device, base);
-    return reader;
-}
+XX_ARCHIVE_CREATE_BODY(xx_ivf, reader, xx_ivf_init, device, base)
 
 void xx_ivf_destroy(xx_ivf *reader)
 {

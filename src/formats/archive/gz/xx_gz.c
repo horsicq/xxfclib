@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  *
  * Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -557,11 +559,7 @@ void xx_gz_init(xx_gz *gz, xx_io_device *dev, int64_t base_address)
 }
 
 xx_gz *xx_gz_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_gz *gz = (xx_gz *)xx_mem_alloc(sizeof(*gz));
-    if (gz) xx_gz_init(gz, dev, base_address);
-    return gz;
-}
+XX_ARCHIVE_CREATE_BODY(xx_gz, gz, xx_gz_init, dev, base_address)
 
 void xx_gz_destroy(xx_gz *gz)
 {
@@ -580,11 +578,7 @@ static void xx_gz_vtable_destroy(Abstractformat *self)
 }
 
 void xx_gz_free(xx_gz *gz)
-{
-    if (!gz) return;
-    xx_gz_destroy(gz);
-    xx_mem_free(gz);
-}
+XX_ARCHIVE_FREE_BODY(gz, xx_gz_destroy)
 
 bool xx_gz_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
@@ -648,10 +642,7 @@ bool xx_gz_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_gz_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return -1;
-    }
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_gz_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

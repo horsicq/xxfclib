@@ -99,6 +99,32 @@ const xx_format_search_info *xx_format_extractor_current(xx_format_extractor *se
 bool xx_format_extractor_next(xx_format_extractor *self, xx_format_search_state *state, xx_pd_struct *pd);
 void xx_format_extractor_free_search(xx_format_extractor *self, xx_format_search_state *state);
 
+/* Descriptor-binding body for legacy search constructors. Keep the original
+ * declaration, linkage and callback type at the use site. The exact E1
+ * parameter names (self, device, options, pd) are intentional. */
+#define XX_FORMAT_SEARCH_CREATE_BODY(descriptor) \
+    { \
+        (void)self; \
+        return xx_format_search_create(&(descriptor), device, options, pd); \
+    }
+
+/* Parameter-spelling variant for E4/E17 legacy search constructors.
+ * Keep declarations and descriptors at the use site; leave E1 unchanged. */
+#define XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(descriptor, extractor, device, options, progress) \
+    { \
+        (void)extractor; \
+        return xx_format_search_create(&(descriptor), device, options, progress); \
+    }
+
+/* Reader adapter: preserve base zero, allocation failure, and the format member. */
+#define XX_FORMAT_READER_OPEN_BODY(Type, reader, create_fn, device) \
+    { Type *reader = create_fn(device, 0); \
+      return reader ? &reader->format : NULL; }
+
+/* The format is the first member; retain the concrete typed free callback. */
+#define XX_FORMAT_READER_CLOSE_BODY(Type, free_fn, format) \
+    { free_fn((Type *)format); }
+
 #define XX_FORMAT_SEARCH_CALLBACKS(create_search)               \
     {                                                           \
         .create_format_search = (create_search),                \

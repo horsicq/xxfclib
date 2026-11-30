@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -1285,11 +1286,7 @@ void xx_xz_init(xx_xz *xz, xx_io_device *dev, int64_t base_address)
 }
 
 xx_xz *xx_xz_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_xz *xz = (xx_xz *)xx_mem_alloc(sizeof(*xz));
-    if (xz) xx_xz_init(xz, dev, base_address);
-    return xz;
-}
+XX_ARCHIVE_CREATE_BODY(xx_xz, xz, xx_xz_init, dev, base_address)
 
 void xx_xz_destroy(xx_xz *xz)
 {
@@ -1308,11 +1305,7 @@ static void xx_xz_vtable_destroy(Abstractformat *self)
 }
 
 void xx_xz_free(xx_xz *xz)
-{
-    if (!xz) return;
-    xx_xz_destroy(xz);
-    xx_mem_free(xz);
-}
+XX_ARCHIVE_FREE_BODY(xz, xx_xz_destroy)
 
 bool xx_xz_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {

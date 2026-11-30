@@ -1,3 +1,5 @@
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -271,23 +273,7 @@ static void bga_insert_suffix(char *name, size_t length, uint32_t index)
 
 static bool bga_reserved_component(const char *segment, size_t length)
 {
-    static const char *const devices[] = {"CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"};
-    char stem[8];
-    size_t stem_length = 0U, index;
-    while (stem_length < length && segment[stem_length] != '.') ++stem_length;
-    while (stem_length != 0U && segment[stem_length - 1U] == ' ') --stem_length;
-    if (stem_length < 3U || stem_length > sizeof(stem) - 1U) return false;
-    for (index = 0U; index < stem_length; ++index) {
-        char c = segment[index];
-        stem[index] = (c >= 'a' && c <= 'z') ? (char)(c - 'a' + 'A') : c;
-    }
-    stem[stem_length] = 0;
-    if (stem_length == 4U && stem[3] >= '0' && stem[3] <= '9' &&
-        ((stem[0] == 'C' && stem[1] == 'O' && stem[2] == 'M') || (stem[0] == 'L' && stem[1] == 'P' && stem[2] == 'T')))
-        return true;
-    for (index = 0U; index < sizeof(devices) / sizeof(devices[0]); ++index)
-        if (xx_str_len(devices[index]) == stem_length && xx_rt_memcmp(stem, devices[index], stem_length) == 0) return true;
-    return false;
+    return xx_archive_reserved_component_legacy(segment, length);
 }
 
 static bool bga_safe_name(const char *name)
@@ -657,33 +643,11 @@ static bool bga_set_record(xx_archive_record *record, bga_stream *stream, size_t
 /* ---- public API -------------------------------------------------------- */
 
 void xx_bga_init(xx_bga *archive, xx_io_device *device, int64_t base_address)
-{
-    if (!archive) return;
-    xx_mem_zero(archive, sizeof(*archive));
-    xx_format_init(&archive->format, device, base_address);
-    archive->format.endian = XX_ENDIAN_LITTLE;
-    archive->format.file_type = XX_BGA_FILE_TYPE;
-    archive->format.format_type = XX_TYPE_ARCHIVE;
-    archive->format.is_archive = true;
-    xx_format_set_mime_type(&archive->format, "application/octet-stream");
-    xx_format_set_extension(&archive->format, "gza");
-    archive->format.check_is_valid = xx_bga_check_is_valid;
-    archive->format.handle_base_info = xx_bga_handle_base_info;
-    archive->format.get_format_size = xx_bga_get_format_size;
-    archive->format.get_number_of_archive_records = xx_bga_get_number_of_archive_records;
-    archive->format.create_archive_records_reading = xx_bga_create_archive_records_reading;
-    archive->format.get_current_archive_record = xx_bga_get_current_archive_record;
-    archive->format.unpack_current_archive_record = xx_bga_unpack_current_archive_record;
-    archive->format.archive_record_move_to_next = xx_bga_archive_record_move_to_next;
-    archive->format.free_archive_records_reading = xx_bga_free_archive_records_reading;
-}
+XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_BGA_FILE_TYPE,
+    "application/octet-stream", "gza", xx_bga, )
 
 xx_bga *xx_bga_create(xx_io_device *device, int64_t base_address)
-{
-    xx_bga *archive = (xx_bga *)xx_mem_alloc(sizeof(*archive));
-    if (archive) xx_bga_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_BODY(xx_bga, archive, xx_bga_init, device, base_address)
 
 void xx_bga_destroy(xx_bga *archive)
 {
@@ -691,11 +655,7 @@ void xx_bga_destroy(xx_bga *archive)
 }
 
 void xx_bga_free(xx_bga *archive)
-{
-    if (!archive) return;
-    xx_bga_destroy(archive);
-    xx_mem_free(archive);
-}
+XX_ARCHIVE_FREE_BODY(archive, xx_bga_destroy)
 
 bool xx_bga_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {

@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native fixed-record SIMH CP/M image extraction. LibDsk is only the
@@ -328,11 +329,7 @@ void xx_simh_disk_init(xx_simh_disk *r, xx_io_device *d, int64_t b)
     r->format.destroy = simh_destroy_vtable;
 }
 xx_simh_disk *xx_simh_disk_create(xx_io_device *d, int64_t b)
-{
-    xx_simh_disk *r = (xx_simh_disk *)xx_mem_alloc(sizeof(*r));
-    if (r) xx_simh_disk_init(r, d, b);
-    return r;
-}
+XX_ARCHIVE_CREATE_BODY(xx_simh_disk, r, xx_simh_disk_init, d, b)
 void xx_simh_disk_destroy(xx_simh_disk *r)
 {
     if (r) simh_destroy_vtable(&r->format);
