@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "formats": [{
+    "enum": "IMG3",
+    "sources": ["src/formats/firmware/img3/xx_img3.c"],
+    "note": "Little-endian Img3 magic; the reader validates the bounded tag chain.",
+    "rules": [{"tests": [{"origin": "base", "offset": 0, "hex": "33 67 6D 49"}]}]
+  }]
+}
