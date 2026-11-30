@@ -64,6 +64,7 @@ xxfclib_add_family_console(install4j
         src/algo/wavpack/xx_wavpack_dec.c
         src/algo/winzipjpeg/xx_winzipjpeg.c
         src/algo/zipcrypto/xx_zipcrypto.c
+        src/algo/zipcrypto/xx_zipcrypto_keystates.c
         src/algo/zstd/xx_zstd.c
         src/algo/zstd/xx_zstd_dec.c
         src/formats/archive/7zip/xx_7zip_branch.c

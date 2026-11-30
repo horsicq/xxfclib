@@ -248,6 +248,7 @@ set(XXFC_DIE_ENGINE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/algo/shrink/xx_shrink.c
     ${CMAKE_CURRENT_LIST_DIR}/src/algo/store/xx_store.c
     ${CMAKE_CURRENT_LIST_DIR}/src/algo/zipcrypto/xx_zipcrypto.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/algo/zipcrypto/xx_zipcrypto_keystates.c
     ${CMAKE_CURRENT_LIST_DIR}/src/algo/zstd/xx_zstd.c
     ${CMAKE_CURRENT_LIST_DIR}/src/algo/zstd/xx_zstd_dec.c
 

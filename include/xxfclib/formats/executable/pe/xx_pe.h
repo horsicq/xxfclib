@@ -188,7 +188,10 @@ typedef enum xx_pe_data_struct_id_e {
     XX_PE_DATA_STRUCT_RESOURCE_TEXT,
     /* 168: the whole Rich header as one special (XX_DATA_STRUCT_TYPE_SPEC) structure */
     XX_PE_DATA_STRUCT_RICH_SIGNATURE,
-    XX_PE_DATA_STRUCT_LAST = XX_PE_DATA_STRUCT_RICH_SIGNATURE
+    /* 169..170: the encrypted payload of a PE stub (header without magic) */
+    XX_PE_DATA_STRUCT_PE_STUB_HEADER,
+    XX_PE_DATA_STRUCT_PE_STUB_CIPHERTEXT,
+    XX_PE_DATA_STRUCT_LAST = XX_PE_DATA_STRUCT_PE_STUB_CIPHERTEXT
 } xx_pe_data_struct_id_t;
 
 /* Source compatibility with the original PE32-only identifier. */

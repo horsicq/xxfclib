@@ -507,7 +507,15 @@ static xx_archive_record_state *sfx_carrier_records(Abstractformat *f, const xx_
         demo->zip_state = state->internal_state;
         demo->zip_free = state->free_internal;
         demolition_attach(state, demo);
-    } else demolition_free(demo);
+    } else {
+        /* No PE/demolition or autoplay credential was located for this carrier.
+         * Fall back to the key-state dictionary so a legacy self-extractor whose
+         * password survives only in the precomputed table still decrypts. The
+         * dictionary stays off whenever a credential was found, so a demolition
+         * self-extractor keeps reporting its own recovered string. */
+        r->inner.zc_dictionary_enabled = true;
+        demolition_free(demo);
+    }
     return state;
 }
 static const xx_archive_record *sfx_carrier_current(Abstractformat *f, xx_archive_record_state *state)

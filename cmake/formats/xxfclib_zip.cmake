@@ -70,6 +70,7 @@ set(_xxfc_zip_sources
     src/algo/wavpack/xx_wavpack_dec.c
     src/algo/winzipjpeg/xx_winzipjpeg.c
     src/algo/zipcrypto/xx_zipcrypto.c
+    src/algo/zipcrypto/xx_zipcrypto_keystates.c
     src/algo/zstd/xx_zstd.c
     src/algo/zstd/xx_zstd_dec.c
     src/buf/xx_buf.c

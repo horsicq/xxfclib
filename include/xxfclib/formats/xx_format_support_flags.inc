@@ -12,6 +12,7 @@
     defined(XFU_SUPPORT_FORMAT_AIAFF) || \
     defined(XFU_SUPPORT_FORMAT_AIN) || \
     defined(XFU_SUPPORT_FORMAT_AIXBFF) || \
+    defined(XFU_SUPPORT_FORMAT_ALCHEMY_MINDWORKS) || \
     defined(XFU_SUPPORT_FORMAT_ALDUS) || \
     defined(XFU_SUPPORT_FORMAT_ALZ) || \
     defined(XFU_SUPPORT_FORMAT_AMIGALZX) || \
@@ -244,6 +245,7 @@
     defined(XFU_SUPPORT_FORMAT_IGF1) || \
     defined(XFU_SUPPORT_FORMAT_IGF2) || \
     defined(XFU_SUPPORT_FORMAT_IMD) || \
+    defined(XFU_SUPPORT_FORMAT_IMG3) || \
     defined(XFU_SUPPORT_FORMAT_IMP) || \
     defined(XFU_SUPPORT_FORMAT_IMPRESSIONS_RES) || \
     defined(XFU_SUPPORT_FORMAT_INFOGRAMESFT) || \

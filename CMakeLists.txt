@@ -2295,6 +2295,7 @@ set(XXFCLIB_SOURCES
     src/algo/zstd/xx_zstd.c
     src/algo/zstd/xx_zstd_dec.c
     src/algo/zipcrypto/xx_zipcrypto.c
+    src/algo/zipcrypto/xx_zipcrypto_keystates.c
     src/algo/aes/xx_aes.c
     src/algo/eid/xx_eid_crypto.c
     src/algo/ripemd256/xx_ripemd256.c

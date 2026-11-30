@@ -28,5 +28,6 @@ xxfclib_add_family_console(sfx_ad01
         src/algo/deflate/xx_deflate_dec.c
         src/algo/deflate/xx_deflate_enc.c
         src/algo/zipcrypto/xx_zipcrypto.c
+        src/algo/zipcrypto/xx_zipcrypto_keystates.c
         src/formats/installer/sfx_ad01/xx_sfx_ad01.c
         src/formats/installer/sfx_ad01/xx_sfx_ad01_extractor.c)

@@ -1143,6 +1143,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/filesystem/zoom
     src/formats/firmware/androidboot
     src/formats/firmware/htc_nbh_rom_image
+    src/formats/firmware/img3
     src/formats/firmware/mwave
     src/formats/firmware/qnxbase
     src/formats/firmware/rompaq
@@ -1237,6 +1238,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/image/windows_thumbnail_cache
     src/formats/installer/advanced_installer_bootstrapper
     src/formats/installer/aixbff
+    src/formats/installer/alchemy_mindworks
     src/formats/installer/arcv
     src/formats/installer/arcv2
     src/formats/installer/arcv4
@@ -1897,6 +1899,7 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_zie
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_zipcrypto
     src/algo/zipcrypto/xx_zipcrypto.c
+    src/algo/zipcrypto/xx_zipcrypto_keystates.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_zoo
     src/algo/zoo/xx_zoo.c
@@ -3831,6 +3834,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_firmware_htc_nbh_rom_image
     src/formats/firmware/htc_nbh_rom_image/xx_htc_nbh_rom_image.c
     src/formats/firmware/htc_nbh_rom_image/xx_htc_nbh_rom_image_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_firmware_img3
+    src/formats/firmware/img3/xx_img3.c
+    src/formats/firmware/img3/xx_img3_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_firmware_mwave
     src/formats/firmware/mwave/xx_mwave.c
     src/formats/firmware/mwave/xx_mwave_extractor.c
@@ -4197,6 +4204,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_advanced_installer_bootstrapp
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_aixbff
     src/formats/installer/aixbff/xx_aixbff.c
     src/formats/installer/aixbff/xx_aixbff_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_alchemy_mindworks
+    src/formats/installer/alchemy_mindworks/xx_alchemy_mindworks.c
+    src/formats/installer/alchemy_mindworks/xx_alchemy_mindworks_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_arcv
     src/formats/installer/arcv/xx_arcv.c

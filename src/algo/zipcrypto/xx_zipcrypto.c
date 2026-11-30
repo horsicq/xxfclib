@@ -29,8 +29,9 @@ typedef struct xx_zipcrypto_state {
 } xx_zipcrypto_state;
 
 /* Dictionary of known traditional ZipCrypto key-states (provenance-free generated
- * data). Defines xx_zipcrypto_keystate_table and XX_ZIPCRYPTO_KEYSTATE_COUNT. */
-#include "xx_zipcrypto_keystates.inc"
+ * data). Declares xx_zipcrypto_keystate_table (defined in its own translation
+ * unit xx_zipcrypto_keystates.c) and XX_ZIPCRYPTO_KEYSTATE_COUNT. */
+#include "xx_zipcrypto_keystates.h"
 
 static void xx_zipcrypto_secure_clear(void *data, size_t size)
 {
