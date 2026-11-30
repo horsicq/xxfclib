@@ -182,6 +182,7 @@ typedef struct inno_ctx_s {
     inno_member *members;
     uint32_t member_count;
     int64_t data_base; /* absolute device offset of the data area, -1 external */
+    xx_io_device *data_device; /* spanning view over external "setup-N.bin" slices (owned); NULL when data is embedded */
     int64_t format_size;
     size_t index;
     int64_t cache_chunk;
@@ -2614,6 +2615,7 @@ static void inno_ctx_free(void *opaque)
     if (ctx->out) xx_mem_free(ctx->out);
     if (ctx->lz_piece) xx_mem_free(ctx->lz_piece);
     ilz_free(ctx->lz);
+    if (ctx->data_device) xx_io_close(ctx->data_device);
     xx_mem_free(ctx);
 }
 
@@ -3047,6 +3049,109 @@ static bool inno_candidates_equal(const inno_loc *a, uint32_t an, const inno_raw
     return true;
 }
 
+/* Disk-spanning setups keep their file data in external "setup-N.bin" slices,
+ * not in the .exe: data_base is -1 and every location names a first/last slice.
+ * Each slice begins with a 12-byte "idskb16/32\x1a" + total-size header, then
+ * its data. Open the slices named after the carrier ("<base>.exe" ->
+ * "<base>-<n>.bin"), span their data regions into one logical device, and
+ * rebase every location onto it (chunk_offset becomes the absolute offset in
+ * the spanned data, slices collapse to 0). The normal chunk decoder then reads
+ * the data from ctx->data_device. Returns true once the spanning device is
+ * ready; on any failure it leaves data_base at -1 (members list but cannot be
+ * extracted), which also covers a set whose .bin volumes are missing. */
+static bool inno_open_external_slices(Abstractformat *f, inno_ctx *ctx, xx_pd_struct *pd)
+{
+    const char *source;
+    size_t source_len = 0U, base_len;
+    uint32_t nslices = 0U, s;
+    xx_io_volume *vols = NULL;
+    int64_t *starts = NULL, cum = 0;
+    const bool wide = ctx->ver.win16;
+    bool ok = false;
+    if (!f || !ctx || ctx->data_base >= 0 || ctx->loc_count == 0U || inno_stopped(pd)) return false;
+    source = xx_io_source_path(f->device);
+    if (xx_rt_getenv("INNO_MV_DEBUG")) fprintf(stderr, "[mv] enter loc_count=%u data_base=%lld source=%s\n", ctx->loc_count, (long long)ctx->data_base, source ? source : "(null)");
+    if (!source) return false;
+    while (source[source_len]) ++source_len;
+    /* The carrier is "<base>.exe"; its slices are "<base>-<n>.bin". */
+    if (source_len < 5U || source[source_len - 4U] != '.' || (source[source_len - 3U] | 0x20) != 'e' || (source[source_len - 2U] | 0x20) != 'x' ||
+        (source[source_len - 1U] | 0x20) != 'e')
+        return false;
+    base_len = source_len - 4U;
+    for (s = 0U; s < ctx->loc_count; ++s)
+        if (ctx->locs[s].last_slice + 1U > nslices) nslices = ctx->locs[s].last_slice + 1U;
+    if (nslices == 0U || nslices > 4096U) return false;
+    vols = (xx_io_volume *)xx_mem_calloc(nslices, sizeof(*vols));
+    starts = (int64_t *)xx_mem_calloc(nslices, sizeof(*starts));
+    if (!vols || !starts) goto done;
+    for (s = 0U; s < nslices; ++s) {
+        char *path = (char *)xx_mem_alloc(base_len + 24U);
+        xx_io_device *dev;
+        uint8_t hdr[12];
+        int64_t fsize;
+        size_t o = base_len;
+        uint32_t v = s + 1U;
+        char tmp[12];
+        size_t tn = 0U;
+        if (!path) goto done;
+        xx_rt_memcpy(path, source, base_len);
+        path[o++] = '-';
+        do {
+            tmp[tn++] = (char)('0' + v % 10U);
+            v /= 10U;
+        } while (v && tn < sizeof(tmp));
+        while (tn) path[o++] = tmp[--tn];
+        path[o++] = '.';
+        path[o++] = 'b';
+        path[o++] = 'i';
+        path[o++] = 'n';
+        path[o] = 0;
+        dev = xx_io_file_open(path, "rb");
+        xx_mem_free(path);
+        if (!dev) goto done;
+        vols[s].device = dev;
+        fsize = xx_io_total_size(dev);
+        if (fsize < 12 || !inno_read_at(dev, 0, hdr, 12U) || xx_rt_memcmp(hdr, wide ? "idskb16\x1a" : "idskb32\x1a", 8U) != 0 ||
+            (int64_t)xx_data_get_u32(hdr + 8, 4, 0, false) != fsize)
+            goto done;
+        vols[s].offset = 12;
+        vols[s].size = fsize - 12;
+        if (vols[s].size > INT64_MAX - cum) goto done;
+        starts[s] = cum;
+        cum += vols[s].size;
+    }
+    ctx->data_device = xx_io_multivolume_open(vols, nslices, true);
+    if (!ctx->data_device) goto done;
+    for (s = 0U; s < nslices; ++s) vols[s].device = NULL; /* ownership moved to the multivolume device */
+    for (s = 0U; s < ctx->loc_count; ++s) {
+        inno_loc *l = &ctx->locs[s];
+        if (xx_rt_getenv("INNO_MV_DEBUG"))
+            fprintf(stderr, "[mv] loc %u: first=%u last=%u chunk_off=%lld sub_off=%lld size=%lld csize=%lld comp=%u start[first]=%lld\n", s, l->first_slice, l->last_slice,
+                    (long long)l->chunk_offset, (long long)l->sub_offset, (long long)l->size, (long long)l->chunk_size, l->compression, (long long)starts[l->first_slice]);
+        if (l->first_slice >= nslices || l->last_slice >= nslices || l->chunk_offset > INT64_MAX - starts[l->first_slice]) {
+            ctx->data_base = -1; /* malformed slice reference: fall back to list-only */
+            goto done;
+        }
+        l->chunk_offset += starts[l->first_slice];
+        l->first_slice = 0U;
+        l->last_slice = 0U;
+    }
+    ctx->data_base = 0;
+    ok = true;
+done:
+    if (xx_rt_getenv("INNO_MV_DEBUG")) fprintf(stderr, "[mv] done: ok=%d nslices=%u cum=%lld\n", (int)ok, nslices, (long long)cum);
+    if (!ok && vols)
+        for (s = 0U; s < nslices; ++s)
+            if (vols[s].device) xx_io_close(vols[s].device);
+    if (!ok && ctx->data_device) {
+        xx_io_close(ctx->data_device);
+        ctx->data_device = NULL;
+    }
+    if (vols) xx_mem_free(vols);
+    if (starts) xx_mem_free(starts);
+    return ok;
+}
+
 static bool inno_parse(Abstractformat *f, inno_ctx *ctx, xx_pd_struct *pd)
 {
     int64_t size = 0, cur, consumed = 0;
@@ -3186,9 +3291,11 @@ static bool inno_parse(Abstractformat *f, inno_ctx *ctx, xx_pd_struct *pd)
     ctx->loc_count = best_loc_count;
     best_locs = NULL;
     ctx->data_base = ctx->table.data_offset > 0 ? f->base_address + ctx->table.data_offset : -1;
+    if (xx_rt_getenv("INNO_MV_DEBUG")) fprintf(stderr, "[mv] parse: data_offset=%lld data_base=%lld loc_count=%u\n", (long long)ctx->table.data_offset, (long long)ctx->data_base, best_loc_count);
+    if (ctx->data_base < 0) (void)inno_open_external_slices(f, ctx, pd); /* disk-spanning: data lives in external setup-N.bin slices */
     inno_group_locs(ctx);
     ok = inno_build_members(ctx, chosen >= 0 && best_names.count ? &best_names : NULL) && inno_sort_members(ctx);
-    if (ok) inno_set_budget(ctx, xx_io_total_size(f->device));
+    if (ok) inno_set_budget(ctx, ctx->data_device ? xx_io_total_size(ctx->data_device) : xx_io_total_size(f->device));
 done:
     ibuf_free(&b1);
     ibuf_free(&b2);
@@ -3698,7 +3805,7 @@ static bool inno_extract_solid_lzma(Abstractformat *f, inno_ctx *ctx, const inno
     if (ctx->bad_chunk == l->chunk_offset && (uint64_t)l->sub_offset + (uint64_t)l->size > ctx->bad_at) return false;
     if (!ctx->lz || ctx->lz_chunk != l->chunk_offset || ctx->lz->error || ctx->lz->total > (uint64_t)l->sub_offset) {
         ilz_free(ctx->lz);
-        ctx->lz = ilz_open(f->device, ctx->data_base, l);
+        ctx->lz = ilz_open(ctx->data_device ? ctx->data_device : f->device, ctx->data_base, l);
         ctx->lz_chunk = l->chunk_offset;
         if (!ctx->lz) {
             ctx->bad_chunk = l->chunk_offset;
@@ -3747,7 +3854,7 @@ static bool inno_extract_solid_lzma(Abstractformat *f, inno_ctx *ctx, const inno
  * sink->kept. */
 static bool inno_decode_chunk(Abstractformat *f, inno_ctx *ctx, const inno_loc *l, inno_sink *sink, xx_pd_struct *pd)
 {
-    xx_io_device *d = f->device;
+    xx_io_device *d = (ctx && ctx->data_device) ? ctx->data_device : f->device;
     const size_t io_capacity = sink->out ? sink->out->io_capacity : xx_get_file_buffer_size();
     int64_t total = xx_io_total_size(d), at, payload = l->chunk_size;
     int64_t data_base = ctx ? ctx->data_base : -1;
