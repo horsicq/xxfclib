@@ -50,7 +50,7 @@ extern "C" {
 #define XX_LZMA_LEVEL_BEST 9
 
 /* Maximum dictionary size accepted (prevents OOM from crafted streams) */
-#define XX_LZMA_MAX_DICT_SIZE (512u * 1024u * 1024u)
+#define XX_LZMA_MAX_DICT_SIZE (1024u * 1024u * 1024u)
 
 /* ========================================================================= */
 /* --- LZMA Decompression                                                 --- */

@@ -36,6 +36,8 @@
 #include "xxfclib/formats/installer/metaproducts/xx_metaproducts.h"
 #include "xxfclib/formats/installer/visualware/xx_visualware.h"
 #include "xxfclib/formats/installer/lyme_sfx/xx_lyme_sfx.h"
+#include "xxfclib/formats/installer/alchemy_mindworks/xx_alchemy_mindworks.h"
+#include "xxfclib/formats/firmware/img3/xx_img3.h"
 #include "xxfclib/formats/installer/fasoft_auto_extractor/xx_fasoft_auto_extractor.h"
 #include "xxfclib/formats/installer/director_projector/xx_director_projector.h"
 #include "xxfclib/formats/installer/paquet_sfx/xx_paquet_sfx.h"
@@ -116,6 +118,8 @@ static xx_file_type_t (*const signature_readers[])(xx_io_device *, int64_t) = {
     xx_binsh_starkit_detect,
     xx_evd_detect,
     xx_lyme_sfx_detect,
+    xx_alchemy_mindworks_detect,
+    xx_img3_detect,
     xx_fasoft_auto_extractor_detect,
     xx_director_projector_detect,
     xx_paquet_sfx_detect,

@@ -570,7 +570,33 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
                 !ns_emit_view(f, s, b, name, store, (uint64_t)at + 4U, n, 0U, (uint16_t)method)) goto fail;
         }
     }
-    ((xx_nsis *)f)->note = "NSIS1/2/3 extract-file commands; validated framing/codecs; safe unresolved names; no installer execution";
+    /* The 236-byte legacy header can reserve a bitmap before any script file
+     * frames. A script consisting only of setup/logging commands still owns
+     * that payload. Expose it when there are no extract-file members; keep
+     * the established member set for scripts that already extract files. */
+    if (!s->count && !non_solid && !layout.modern && layout.width == 24U && layout.opcode == 20U &&
+        header_size >= 236U && layout.entries == 236U + ns_u32(header + 224U) * 20U &&
+        ns_u32(header + 212U) && ns_u32(header + 216U)) {
+        uint8_t declared[4], dib[40];
+        uint32_t n;
+        char name[96];
+        failure = "NSIS reserved bitmap framing invalid";
+        if (solid_total < pos || solid_total - pos < 4U ||
+            !xx_io_read_at(store->device, pos, declared, 4U)) goto fail;
+        n = ns_u32(declared);
+        if (n != ns_u32(header + 216U) || n < sizeof(dib) || n > solid_total - pos - 4U ||
+            !xx_io_read_at(store->device, (uint64_t)pos + 4U, dib, sizeof(dib)) ||
+            ns_u32(dib) != 40U || !ns_u32(dib + 4U) || !ns_u32(dib + 8U) ||
+            xx_data_get_u16(dib + 12U, 2, 0, false) != 1U ||
+            (xx_data_get_u16(dib + 14U, 2, 0, false) != 1U &&
+             xx_data_get_u16(dib + 14U, 2, 0, false) != 4U &&
+             xx_data_get_u16(dib + 14U, 2, 0, false) != 8U &&
+             xx_data_get_u16(dib + 14U, 2, 0, false) != 24U &&
+             xx_data_get_u16(dib + 14U, 2, 0, false) != 32U) ||
+            !ns_name(name, header, layout.strings, layout.lang, 0U, false) ||
+            !ns_emit_view(f, s, b, name, store, (uint64_t)pos + 4U, n, 0U, (uint16_t)method)) goto fail;
+    }
+    ((xx_nsis *)f)->note = "NSIS1/2/3 files and legacy reserved bitmap; validated framing/codecs; safe unresolved names; no installer execution";
     ns_store_release(store);
     ac_release(b, header, header_size);
     /* A fully validated uninstall script may contain no extract-file commands. */

@@ -16,8 +16,8 @@
 #include <windows.h>
 #endif
 #define SIM_TYPE ((xx_file_type_t)2764)
-#define SIM_CAP (UINT64_C(64) * 1024 * 1024)
-#define SIM_BUDGET (UINT64_C(256) * 1024 * 1024)
+#define SIM_CAP (UINT64_C(256) * 1024 * 1024)
+#define SIM_BUDGET (UINT64_C(1024) * 1024 * 1024)
 #define SIM_FIXED (UINT64_C(128) * 1024)
 typedef struct sim_budget {
     uint64_t used, limit, max;
@@ -86,6 +86,34 @@ static bool sim_input(Abstractformat *f, uint8_t *image, size_t n, xx_pd_struct 
 static bool sim_range(size_t n, size_t p, size_t z)
 {
     return p <= n && z <= n - p;
+}
+/* Version 5.00 has a 34-byte footer: four 64-bit fields and the string
+ * count/marker. Later versions add compression and runtime-count bytes. */
+static bool sim_footer(const uint8_t *tail, size_t available, uint64_t length,
+                       uint64_t *so, uint64_t *rl, uint64_t *ro, uint64_t *co,
+                       size_t *width, unsigned *compressed, unsigned *runtime_count, unsigned *strings)
+{
+    size_t w;
+    for (w = 36U; w >= 34U; w -= 2U) {
+        const uint8_t *p;
+        uint64_t end;
+        if (available < w || length < 4096U + w) continue;
+        p = tail + available - w;
+        end = length - w;
+        *so = xx_data_get_u64(p, 8, 0, false);
+        *rl = xx_data_get_u64(p + 8, 8, 0, false);
+        *ro = xx_data_get_u64(p + 16, 8, 0, false);
+        *co = xx_data_get_u64(p + 24, 8, 0, false);
+        if (p[w - 1U] != 0xf1U || p[w - 2U] < 119U ||
+            (w == 36U && p[32] > 1U) || *so < 4096U || *so >= *ro ||
+            *ro > *co || *co > end || *rl != *co - *ro) continue;
+        *width = w;
+        *compressed = w == 34U ? 1U : p[32];
+        *runtime_count = w == 34U ? 0U : p[33];
+        *strings = p[w - 2U];
+        return true;
+    }
+    return false;
 }
 static bool sim_string_read(sim_reader *r, sim_string *s)
 {
@@ -805,11 +833,11 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     uint8_t *image = NULL;
     sim_string header[255], *names = NULL, t;
     uint64_t so, ro, co, rl;
-    size_t end, i, j, k, at, name_count = 0;
+    size_t end, i, j, k, at, name_count = 0, footer_size;
     uint32_t counts[13], chunks, chunk_size, rest, lcid = 1033, messages;
     sim_reader reader;
-    unsigned cp = 1252;
-    bool ok = false;
+    unsigned cp = 1252, compressed, runtime_count, string_count;
+    bool ok = false, cabinet_members;
     v = xx_format_resolve_extra_parameter(f, format->parse_options, XX_META_ID_OPT_MEMORY_LIMIT);
     if (v && xx_var_get_u64(v) < b.limit) b.limit = xx_var_get_u64(v);
     v = xx_format_resolve_extra_parameter(f, format->parse_options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
@@ -822,12 +850,13 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     if (length < 4096 + 36 || (uint64_t)length > SIM_CAP || !sim_take(&b, (uint64_t)length)) return false;
     image = (uint8_t *)xx_mem_alloc((size_t)length);
     if (!image || !sim_input(f, image, (size_t)length, pd)) goto done;
-    end = (size_t)length - 36;
-    so = xx_data_get_u64(image + end, 8, 0, false);
-    rl = xx_data_get_u64(image + end + 8, 8, 0, false);
-    ro = xx_data_get_u64(image + end + 16, 8, 0, false);
-    co = xx_data_get_u64(image + end + 24, 8, 0, false);
-    if (image[end + 35] != 0xf1 || image[end + 32] > 1 || image[end + 34] < 119 || so < 4096 || so >= ro || ro > co || co > end || rl > co - ro) goto done;
+    if (!sim_footer(image + (size_t)length - 36U, 36U, (uint64_t)length,
+                    &so, &rl, &ro, &co, &footer_size, &compressed, &runtime_count, &string_count)) goto done;
+    end = (size_t)length - footer_size;
+    /* Newly supported old-footer and large cabinet packages publish the
+     * bundled runtime cabinet itself. Preserve the existing presentation for
+     * packages within the former 64-MiB reader limit. */
+    cabinet_members = footer_size == 34U || (uint64_t)length > UINT64_C(64) * 1024U * 1024U;
     if (!sim_range(end, (size_t)so, 21) || xx_rt_memcmp(image + so, "Smart Install Maker v.", 21)) {
         size_t found = 0;
         for (i = 4096; i + 21 <= end; ++i) {
@@ -855,7 +884,7 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     reader.p = image + (size_t)so;
     reader.n = (size_t)(ro - so);
     reader.at = 0;
-    for (i = 0; i < image[end + 34]; ++i)
+    for (i = 0; i < string_count; ++i)
         if (!sim_string_read(&reader, header + i)) goto done;
     for (i = 0; i < 13; ++i)
         if (!sim_number(header[indices[i]], counts + i) || counts[i] > 65536) goto done;
@@ -877,16 +906,35 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         goto done;
     }
     cp = sim_codepage(lcid);
-    {
+    if (!cabinet_members) {
         sim_string descriptor = {image + (size_t)so, (size_t)(ro - so)};
         char *name = xx_str_dup("setup/strings.bin");
         if (!sim_take(&b, 18) || !sim_add(f, s, name, f->base_address + (int64_t)so, NULL, descriptor.n, 0, &b)) goto done;
     }
-    if (image[end + 32]) {
-        if (!sim_cab(f, s, image + (size_t)ro, (size_t)rl, "runtime", NULL, 0, cp, &b)) goto done;
+    if (compressed) {
+        if (cabinet_members) {
+            uint8_t *cab;
+            char *name;
+            bool added;
+            if (rl < 32U || rl > SIM_CAP - 4U || !sim_take(&b, rl + 4U)) goto done;
+            if (xx_data_get_u32(image + (size_t)ro, 4, 0, false) ||
+                xx_data_get_u32(image + (size_t)ro + 4U, 4, 0, false) != rl + 4U ||
+                xx_data_get_u32(image + (size_t)ro + 8U, 4, 0, false) ||
+                xx_data_get_u32(image + (size_t)ro + 16U, 4, 0, false) ||
+                image[(size_t)ro + 20U] != 3U || image[(size_t)ro + 21U] != 1U) goto done;
+            cab = (uint8_t *)xx_mem_alloc((size_t)rl + 4U);
+            if (!cab) goto done;
+            xx_rt_memcpy(cab, "MSCF", 4U);
+            xx_rt_memcpy(cab + 4U, image + (size_t)ro, (size_t)rl);
+            name = xx_str_dup("Install.cab");
+            added = sim_add(f, s, name, -1, cab, (size_t)rl + 4U, 0U, &b);
+            xx_mem_free(cab);
+            b.used -= rl + 4U;
+            if (!added) goto done;
+        } else if (!sim_cab(f, s, image + (size_t)ro, (size_t)rl, "runtime", NULL, 0, cp, &b)) goto done;
     } else {
         sim_reader runtime = {image + (size_t)ro, (size_t)rl, 0};
-        for (i = 0; i < image[end + 33]; ++i) {
+        for (i = 0; i < runtime_count; ++i) {
             sim_string name, z;
             uint32_t size;
             char *path;
@@ -1011,7 +1059,9 @@ bool xx_smart_install_maker_has_candidate_device(xx_io_device *device, int64_t b
     uint8_t footer[36];
     int64_t cursor, size;
     size_t got = 0;
-    uint64_t so, ro, co, rl, end;
+    uint64_t so, ro, co, rl;
+    size_t width;
+    unsigned compressed, runtime_count, strings;
     bool candidate = false;
     if (!device || base < 0 || (cursor = xx_io_tell(device)) < 0) return false;
     size = xx_io_size(device);
@@ -1024,13 +1074,9 @@ bool xx_smart_install_maker_has_candidate_device(xx_io_device *device, int64_t b
         if (n <= 0 || (size_t)n > sizeof(footer) - got) goto done;
         got += (size_t)n;
     }
-    end = (uint64_t)size - 36;
-    so = xx_data_get_u64(footer, 8, 0, false);
-    rl = xx_data_get_u64(footer + 8, 8, 0, false);
-    ro = xx_data_get_u64(footer + 16, 8, 0, false);
-    co = xx_data_get_u64(footer + 24, 8, 0, false);
     /* The full parser verifies the string signature and handles rebased stubs. */
-    candidate = footer[35] == 0xf1 && footer[32] <= 1 && footer[34] >= 119 && so >= 4096 && so < ro && ro <= co && co <= end && rl == co - ro;
+    candidate = sim_footer(footer, sizeof(footer), (uint64_t)size, &so, &rl, &ro, &co,
+                           &width, &compressed, &runtime_count, &strings);
 done:
     if (xx_io_seek64(device, cursor, SEEK_SET) != 0) return false;
     return candidate;

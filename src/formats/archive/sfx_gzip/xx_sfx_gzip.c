@@ -5,6 +5,7 @@
  */
 #include "xxfclib/formats/archive/sfx_gzip/xx_sfx_gzip.h"
 #include "../../common/xx_executable_carrier.h"
+#include "../../common/xx_pe_embedded.h"
 
 static bool executable_carrier_gz_at(Abstractformat *f, pm_stream *s, int64_t at, xx_pd_struct *pd)
 {
@@ -82,7 +83,11 @@ static bool sfx_carrier_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
-    return sfx_carrier_parse(f, s, pd) && carrier_members(s, pd);
+    if (ep_resources(f, s, EP_GZIP | EP_ZIP | EP_NEW_ONLY, EP_GZIP, pd)) return true;
+    if (sfx_carrier_parse(f, s, pd)) return carrier_members(s, pd);
+    if (s->count || carrier_stop(pd)) return false;
+    if (ep_resources(f, s, EP_GZIP | EP_ZIP, EP_GZIP, pd)) return true;
+    return ep_section_gzip(f, s, pd);
 }
 void xx_sfx_gzip_init(xx_sfx_gzip *r, xx_io_device *d, int64_t b)
 {

@@ -13,7 +13,7 @@
  * end of its block.
  *
  * The loader is only read, never run: the table is located from fixed
- * places (0x30, the last 40 bytes, RCDATA 11111, the 1.09 loader's DATA
+ * places (0x30, the last 40 bytes, RCDATA 11111 or PACKAGEINFO, the 1.09 loader's DATA
  * section), every offset in it is checked against the file, and all blocks
  * are CRC or Adler-32 framed.  Decompressed setup data is capped at
  * INNO_BLOCK_CAP.  Solid LZMA / LZMA2 chunks are read by a resumable decoder
@@ -25,6 +25,8 @@
  * bytes can expand to, so the decode work and the output stay within a
  * constant times what an honest file of the same size can produce.  Only
  * one chunk's decoder state (solid LZMA window or chunk cache) is kept.
+ * Shared installation entries may additionally retain at most 64 MiB of
+ * verified, pre-filter member bytes, avoiding repeated solid-prefix work.
  *
  * The 6.4 .. 7.x layouts were checked against the record declarations in
  * Inno Setup's Projects/Src/Shared.Struct.pas and Compression.Base.pas
@@ -127,6 +129,7 @@ typedef struct inno_ver_s {
     bool isx;
     bool win16;
     bool skype;                /* exact5.0.4skp header extension */
+    bool skype_short;          /* six-string 5.0.4skp extension */
     bool ansi512_extra_string; /* measured alternate28-string5.1.2 root */
     uint8_t short_id;          /* 109 or 111 for the 8-byte legacy IDs, else 0 */
     uint32_t id_size;
@@ -159,6 +162,9 @@ typedef struct inno_loc_s {
     uint8_t compression;
     uint8_t filter;
     bool encrypted;
+    uint32_t references;
+    uint8_t *replay; /* bounded raw bytes for shared installation entries */
+    bool replay_valid;
 } inno_loc;
 
 typedef struct inno_member_s {
@@ -196,6 +202,7 @@ typedef struct inno_ctx_s {
     size_t out_capacity;
     uint8_t *lz_piece;
     size_t lz_piece_capacity;
+    uint64_t replay_size;
 } inno_ctx;
 
 static void ilz_free(struct ilz_s *z);
@@ -255,6 +262,9 @@ typedef struct inno_out_s {
     bool failed;
     uint8_t *work;
     size_t io_capacity;
+    uint8_t *replay;
+    uint64_t replay_pos;
+    uint64_t replay_limit;
 } inno_out;
 
 typedef struct inno_sink_s {
@@ -347,6 +357,14 @@ static size_t inno_filter_5200(inno_filter *f, uint8_t *data, size_t size)
 
 static void inno_out_feed(inno_out *out, const uint8_t *data, size_t size)
 {
+    if (out->replay) {
+        if ((uint64_t)size > out->replay_limit - out->replay_pos) {
+            out->failed = true;
+            return;
+        }
+        xx_rt_memcpy(out->replay + (size_t)out->replay_pos, data, size);
+        out->replay_pos += size;
+    }
     if (out->filter.kind == INNO_F_NONE) {
         inno_emit(out, data, size);
         return;
@@ -1068,10 +1086,38 @@ static bool inno_res_find(xx_io_device *d, int64_t base, int64_t res_off, uint32
     return false;
 }
 
+/* Some Unicode loaders put the offset table at the start of the named
+ * PACKAGEINFO resource. Only this exact name is considered as a fallback. */
+static bool inno_res_packageinfo(xx_io_device *d, int64_t base, int64_t res_off, uint32_t cap, uint32_t dir, uint32_t *value)
+{
+    static const char name[] = "PACKAGEINFO";
+    uint8_t h[16], e[8], s[24];
+    uint32_t count, ids, i, j, at;
+    if (dir > cap || cap - dir < 16U || !inno_read_at(d, base + res_off + dir, h, sizeof(h))) return false;
+    count = xx_data_get_u16(h + 12, 2, 0, false);
+    ids = xx_data_get_u16(h + 14, 2, 0, false);
+    if (count + ids > INNO_MAX_RES_ENTRIES || (uint64_t)dir + 16U + (uint64_t)(count + ids) * 8U > cap) return false;
+    for (i = 0U; i < count; ++i) {
+        if (!inno_read_at(d, base + res_off + dir + 16 + (int64_t)i * 8, e, sizeof(e))) return false;
+        at = xx_data_get_u32(e, 4, 0, false);
+        if (!(at & 0x80000000U)) continue;
+        at &= 0x7FFFFFFFU;
+        if (at > cap || cap - at < sizeof(s) || !inno_read_at(d, base + res_off + at, s, sizeof(s))) return false;
+        if (xx_data_get_u16(s, 2, 0, false) != sizeof(name) - 1U) continue;
+        for (j = 0U; j < sizeof(name) - 1U; ++j)
+            if (s[2U + j * 2U] != (uint8_t)name[j] || s[3U + j * 2U] != 0U) break;
+        if (j == sizeof(name) - 1U) {
+            *value = xx_data_get_u32(e + 4, 4, 0, false);
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool inno_table_resource(xx_io_device *d, int64_t base, int64_t size, const inno_pe *pe, inno_table *out)
 {
     int64_t res_off;
-    uint32_t v, entry;
+    uint32_t v, entry, type_dir;
     uint8_t de[16];
     int64_t data;
     if (!pe->res_rva || pe->res_size < 16U) return false;
@@ -1080,8 +1126,10 @@ static bool inno_table_resource(xx_io_device *d, int64_t base, int64_t size, con
     {
         uint32_t cap = pe->res_size;
         if ((uint64_t)res_off + cap > (uint64_t)size) cap = (uint32_t)(size - res_off);
-        /* RT_RCDATA -> 11111 -> first language */
-        if (!inno_res_find(d, base, res_off, cap, 0U, 10U, &v) || !(v & 0x80000000U) || !inno_res_find(d, base, res_off, cap, v & 0x7FFFFFFFU, 11111U, &v) ||
+        /* RT_RCDATA -> 11111 (or PACKAGEINFO) -> first language */
+        if (!inno_res_find(d, base, res_off, cap, 0U, 10U, &v) || !(v & 0x80000000U)) return false;
+        type_dir = v & 0x7FFFFFFFU;
+        if ((!inno_res_find(d, base, res_off, cap, type_dir, 11111U, &v) && !inno_res_packageinfo(d, base, res_off, cap, type_dir, &v)) ||
             !(v & 0x80000000U) || !inno_res_find(d, base, res_off, cap, v & 0x7FFFFFFFU, 0xFFFFFFFFU, &entry) || (entry & 0x80000000U) || entry > cap ||
             cap - entry < 16U || !inno_read_at(d, base + res_off + entry, de, 16U))
             return false;
@@ -1866,9 +1914,10 @@ static bool inno_hdr_5(icur *c, const inno_ver *ver, inno_hdr *h)
         (v >= IV(5, 2, 1, 0) && v < IV(5, 3, 10, 0) && !ic_strs(c, 1)) || (v >= IV(5, 2, 5, 0) && !ic_strs(c, 1)))
         return false;
     if (ver->ansi512_extra_string && !ic_strs(c, 1)) return false;
-    /* Skype adds fifteen bounded strings and two producer bytes before the
-     * normal ANSI lead table. Its final header flags have three more bytes. */
-    if (ver->skype && (!ic_strs(c, 15) || !ic_skip(c, 2U))) return false;
+    /* Skype extensions have either fifteen bounded strings and two producer
+     * bytes, or six strings before the normal ANSI lead table. Both append
+     * three final header flag bytes. */
+    if (ver->skype && (!ic_strs(c, ver->skype_short ? 6 : 15) || (!ver->skype_short && !ic_skip(c, 2U)))) return false;
     if (!ver->unicode && !ic_skip(c, 32U)) return false;
     if (!inno_counts(c, h, v >= IV(6, 5, 0, 0) ? 17 : 16)) return false;
     h->file_count = h->counts[h->ncounts == 17 ? 8 : 7];
@@ -2556,6 +2605,8 @@ static void inno_ctx_free(void *opaque)
     if (!ctx) return;
     for (i = 0U; i < ctx->member_count; ++i)
         if (ctx->members[i].name) xx_mem_free(ctx->members[i].name);
+    for (i = 0U; i < ctx->loc_count; ++i)
+        if (ctx->locs[i].replay) xx_mem_free(ctx->locs[i].replay);
     if (ctx->members) xx_mem_free(ctx->members);
     if (ctx->locs) xx_mem_free(ctx->locs);
     if (ctx->cache) xx_mem_free(ctx->cache);
@@ -2616,6 +2667,7 @@ static bool inno_build_members(inno_ctx *ctx, const inno_rawlist *names)
         }
         m->name = name;
         m->safe = safe;
+        if (m->loc < ctx->loc_count) ++ctx->locs[m->loc].references;
         inno_names_put(&set, name);
         ++ctx->member_count;
     }
@@ -3064,6 +3116,12 @@ static bool inno_parse(Abstractformat *f, inno_ctx *ctx, xx_pd_struct *pd)
         case IV(5, 1, 2, 0):
             if (!ctx->ver.unicode) {
                 cands[1].ansi512_extra_string = true;
+                ncand = 2;
+            }
+            break;
+        case IV(5, 0, 4, 0):
+            if (ctx->ver.skype) {
+                cands[1].skype_short = true;
                 ncand = 2;
             }
             break;
@@ -3780,7 +3838,7 @@ static bool inno_decode_chunk(Abstractformat *f, inno_ctx *ctx, const inno_loc *
 /* Produce one location's bytes into dest (NULL: verify only). */
 static bool inno_extract_loc(Abstractformat *f, inno_ctx *ctx, uint32_t index, xx_io_device *dest, xx_pd_struct *pd)
 {
-    const inno_loc *l;
+    inno_loc *l;
     inno_out *out;
     bool ok = false;
     uint64_t extent;
@@ -3799,6 +3857,22 @@ static bool inno_extract_loc(Abstractformat *f, inno_ctx *ctx, uint32_t index, x
     }
     out = ctx->out;
     if (!inno_out_init(out, l, dest, io_capacity)) goto done;
+    /* Replays preserve all installation names without repeatedly decoding
+     * a large solid prefix. Raw (pre-filter) bytes are retained only after
+     * the complete member passes its stored digest. Total retention is
+     * bounded independently of member counts and declared sizes. */
+    if (l->replay_valid) {
+        if (!inno_charge(ctx, (uint64_t)l->size)) goto done;
+        inno_out_feed(out, l->replay, (size_t)l->size);
+        ok = inno_out_finish(out, l);
+        goto done;
+    }
+    if (!l->replay && l->references > 1U && l->size > 0 && (uint64_t)l->size <= INNO_CACHE_MAX - ctx->replay_size) {
+        l->replay = (uint8_t *)xx_mem_alloc((size_t)l->size);
+        if (l->replay) ctx->replay_size += (uint64_t)l->size;
+    }
+    out->replay = l->replay;
+    out->replay_limit = (uint64_t)l->size;
     if (l->size == 0) {
         ok = inno_out_finish(out, l);
         goto done;
@@ -3860,6 +3934,14 @@ static bool inno_extract_loc(Abstractformat *f, inno_ctx *ctx, uint32_t index, x
         ok = inno_decode_chunk(f, ctx, l, &sink, pd) && !sink.failed && sink.kept == sink.want && inno_out_finish(out, l);
     }
 done:
+    if (l->replay && !l->replay_valid) {
+        if (ok && !inno_stopped(pd) && out->replay_pos == (uint64_t)l->size) l->replay_valid = true;
+        else {
+            xx_mem_free(l->replay);
+            l->replay = NULL;
+            ctx->replay_size -= (uint64_t)l->size;
+        }
+    }
     return ok && !inno_stopped(pd);
 }
 

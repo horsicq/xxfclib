@@ -216,8 +216,8 @@ static bool xx_lha_checksum_ok(const uint8_t *header, int32_t base_size);
 static bool xx_lha_tag_ok(const uint8_t *prefix);
 static bool xx_lha_name_byte_ok(uint8_t byte);
 /* Only the exact bounded GEMDOS inline-SFX wrapper sets this private tag.
- * That Atari writer omits the optional common-header CRC at level 2.
- * Ordinary LHA and every other SFX producer keep the stricter probe rule. */
+ * Its Atari OS-id 'a' writer may omit the common-header CRC at level 2.
+ * Unix OS-id 'U' also permits omission with an exact extension boundary. */
 static const uint8_t atari_inline_context = 0;
 void xx_lha_set_atari_inline_context(xx_lha *archive)
 {
@@ -307,6 +307,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
     int64_t span;
     int64_t offset = 0;
     bool terminated = false;
+    bool amiga_level0_chain = true;
 
     if (!self || !self->device || self->base_address < 0) return NULL;
     total = xx_io_total_size(self->device);
@@ -434,6 +435,15 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
             goto fail;
         }
         if (avail < XX_LHA_MIN_PREFIX) {
+            /* Some Amiga level-0 writers flush a residual high nibble,
+             * then two zero bytes, after the final complete member. Accept
+             * only that three-byte physical-EOF trailer and only after an
+             * entirely checksummed Amiga-attribute member chain. */
+            if (stream->count && amiga_level0_chain && remaining == 3 && prefix[0] != 0U &&
+                (prefix[0] & 0x0fU) == 0U && prefix[1] == 0U && prefix[2] == 0U) {
+                offset += 3;
+                break;
+            }
             /* Too little left for any header. Only the end-of-archive marker
              * may live here; trailing junk is a malformed archive, not an
              * archive with an overlay, because a member chain that stops
@@ -456,6 +466,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
 
         method = ((xx_lha *)self)->sar_tags ? XX_LHA_TAG3('l', 'h', prefix[5]) : XX_LHA_TAG3(prefix[3], prefix[4], prefix[5]);
         level = prefix[20];
+        if (level != 0U || (prefix[19] != 0x80U && !(method == XX_LHA_M_LHD && prefix[19] == 0x10U))) amiga_level0_chain = false;
         compressed_size = (int64_t)xx_data_get_u32(prefix + 7, 4, 0, false);
         uncompressed_size = (int64_t)xx_data_get_u32(prefix + 11, 4, 0, false);
 
@@ -609,13 +620,13 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
                 goto fail;
             }
         } else if (level >= 2U) {
-            /* The exact inline GEMDOS carrier bounds the whole stream and
-             * identifies its writer independently. Its level-2 headers may
-             * omit the common CRC (Atari writers, OS id 'a'; archives made on
-             * Unix for an Atari stub, OS id 'U'); require the extension
-             * terminator to consume the declared header exactly. Other
-             * probes still require CRC. */
-            if (level != 2U || (os_id != (uint8_t)'a' && os_id != (uint8_t)'U') || self->priv != &atari_inline_context || ext_pos + word_size != header_total) goto fail;
+            /* Unix-compatible level-2 writers may omit the optional common
+             * header CRC. Require the extension chain to end at the exact
+             * declared boundary; a present CRC is still checked above. */
+            bool unix_level2 = level == 2U && os_id == (uint8_t)'U' && ext_pos + word_size == header_total;
+            /* The exact inline GEMDOS carrier independently identifies its
+             * Atari writer, whose OS-id 'a' headers can also omit this CRC. */
+            if (!unix_level2 && (level != 2U || (os_id != (uint8_t)'a' && os_id != (uint8_t)'U') || self->priv != &atari_inline_context || ext_pos + word_size != header_total)) goto fail;
         }
 
         /* Level 1's subtraction can underflow a lying size field. */

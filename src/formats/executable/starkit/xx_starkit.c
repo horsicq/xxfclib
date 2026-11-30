@@ -1,19 +1,16 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
+ * Tcl Starkits: a Metakit column store carrying the mk4vfs schema.
+ * The eight-byte header declares the database length, independently of any
+ * executable prefix or installer/signature suffix. The final commit and all
+ * column positions are relative to the database origin. File bodies are raw
+ * when packed size equals plain size, otherwise zlib streams.
  *
- * Tcl Starkits -- a Metakit v4 datafile holding the mk4vfs filesystem.
- * XArchive has no module for this one.  The container was recovered from the reference reader's
- * Starkit handler (class fmb, VMT 006cf978; recognition predicate
- * decompiled/functions/006c/006cfd80.c -> 006cfc80 -> 006cfa10) plus a
- * byte-level reconstruction against the corpus, and the result is checked
- * against reference listings: file count and total uncompressed size agree
- * exactly on all three samples.
- *
- *   file header, 8 bytes at offset 0:
+ *   database header, 8 bytes at its origin:
  *     0x00   4  bytes    "JL" 0x1a 0x00
- *     0x04   4  u32 BE   the file's own length
+ *     0x04   4  u32 BE   the database's own length
  *
- *   commit footer, 16 bytes at end of file, two (tag, position) pairs:
+ *   commit footer, 16 bytes at end of database, two (tag, position) pairs:
  *     -16    4  u32 BE   0x80000000
  *     -12    4  u32 BE   position of the footer itself
  *     -8     4  u32 BE   0x80000000 | size of the root block
@@ -67,9 +64,6 @@
  * the requirement that every descriptor consumes its extent to the byte.  A
  * file that survives all of that is a Starkit.
  *
- * All 3 corpus samples in F:\ARC\ARC\STARKIT parse: 841, 841 and 497
- * members, and every member decodes to exactly its declared size -- the same
- * counts and the same byte totals the reference reader reports.
  */
 
 #include "xxfclib/rt/xx_rt.h"
@@ -426,6 +420,8 @@ static xx_starkit_memo *xx_starkit_memos(const uint8_t *buffer, size_t size, uin
 
 /* --------------------------------------------------------------- parse -- */
 
+#include "xx_starkit_carrier.h"
+
 static xx_starkit_stream *xx_starkit_parse(Abstractformat *self, xx_pd_struct *pd)
 {
     xx_starkit_stream *stream = NULL;
@@ -464,29 +460,21 @@ static xx_starkit_stream *xx_starkit_parse(Abstractformat *self, xx_pd_struct *p
     if (!xx_starkit_read_at(self, self->base_address, head, sizeof(head))) {
         return NULL;
     }
-    /* The magic plus the file's own declared length. */
-    if (xx_rt_memcmp(head, "JL\x1a\x00", 4U) != 0 || (int64_t)xx_data_get_u32(head + 4, 4, 0, true) != span) {
-        /* Starpacks append an unchanged Metakit filesystem to an executable.
-         * Its self-pointing final commit gives the exact container origin. */
-        int64_t container_size, container_base;
+    if (xx_rt_memcmp(head, "JL\x1a\x00", 4U) != 0) {
+        int64_t container_base = xx_starkit_carrier_base(self, total, head, pd);
         Abstractformat nested;
-        if (head[0] != 'M' || head[1] != 'Z' || !xx_starkit_read_at(self, total - XX_STARKIT_FOOTER_SIZE, footer, sizeof(footer)) ||
-            xx_data_get_u32(footer, 4, 0, true) != 0x80000000U)
-            return NULL;
-        container_size = (int64_t)xx_data_get_u32(footer + 4, 4, 0, true) + XX_STARKIT_FOOTER_SIZE;
-        if (container_size < XX_STARKIT_HEADER_SIZE + XX_STARKIT_FOOTER_SIZE || container_size >= span) return NULL;
-        container_base = total - container_size;
-        if (!xx_starkit_read_at(self, container_base, head, sizeof(head)) || xx_rt_memcmp(head, "JL\x1a\x00", 4U) != 0 ||
-            (int64_t)xx_data_get_u32(head + 4, 4, 0, true) != container_size)
-            return NULL;
-        /* Borrow the device and metadata without mutating the caller's base.
-         * The normal parser validates both commit pairs, schema, and columns. */
+        if (container_base <= self->base_address || container_base >= total) return NULL;
         nested = *self;
         nested.base_address = container_base;
         stream = xx_starkit_parse(&nested, pd);
         if (stream) stream->archive_size = span;
         return stream;
     }
+    /* Installer metadata and Authenticode data may follow the committed
+     * database. They are outside every member/column extent. */
+    total = (int64_t)xx_data_get_u32(head + 4, 4, 0, true);
+    if (total < XX_STARKIT_HEADER_SIZE + XX_STARKIT_FOOTER_SIZE || total > span) return NULL;
+    span = total;
     if (!xx_starkit_read_at(self, self->base_address + span - XX_STARKIT_FOOTER_SIZE, footer, sizeof(footer))) {
         return NULL;
     }
@@ -515,7 +503,7 @@ static xx_starkit_stream *xx_starkit_parse(Abstractformat *self, xx_pd_struct *p
     cursor.size = (size_t)root_size;
     cursor.at = (size_t)(2U + schema_size);
     /* Row count of the root view, then the "dirs" subview column. */
-    if (!xx_starkit_varint(&cursor, &value) || value != 1U || !xx_starkit_column(&cursor, &dir_files) || dir_files.size == 0U) {
+    if (!xx_starkit_varint(&cursor, &value) || value != 1U || !xx_starkit_column(&cursor, &dir_files) || dir_files.size == 0U || cursor.at != cursor.size) {
         goto fail;
     }
     descriptor = xx_starkit_region(self, span, dir_files.position, dir_files.size, XX_STARKIT_MAX_DESCRIPTOR);

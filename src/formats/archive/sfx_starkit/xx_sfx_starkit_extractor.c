@@ -9,7 +9,10 @@ static const xx_file_type_t types[] = {XX_FILE_TYPE_SFX_STARKIT};
 static const uint8_t a0[] = {0x4d, 0x5a};
 static const uint8_t a1[] = {0x5a, 0x4d};
 static const uint8_t a2[] = {0x60, 0x1a};
-static const xx_format_search_anchor anchors[] = {{a0, sizeof(a0), 0}, {a1, sizeof(a1), 0}, {a2, sizeof(a2), 0}};
+static const uint8_t a3[] = {0xfe, 0xed, 0xfa, 0xce};
+static const uint8_t a4[] = {0xce, 0xfa, 0xed, 0xfe};
+static const xx_format_search_anchor anchors[] = {
+    {a0, sizeof(a0), 0}, {a1, sizeof(a1), 0}, {a2, sizeof(a2), 0}, {a3, sizeof(a3), 0}, {a4, sizeof(a4), 0}};
 static Abstractformat *open_reader(xx_io_device *d)
 {
     xx_sfx_starkit *r = xx_sfx_starkit_create(d, 0);

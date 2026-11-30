@@ -870,6 +870,35 @@ uint64_t xx_zip_get_number_of_archive_records(Abstractformat *self, xx_pd_struct
     return zip->number_of_records;
 }
 
+/* Some installer writers include a single C terminator in a lowercase central
+ * name. Accept only that precise spelling, authenticated against a bounded
+ * local header with identical codec, sizes and checksum. Keep the local case.
+ * Interior NULs and UTF-8/encrypted variants retain their previous rejection. */
+static bool xx_zip_c_terminated_name(xx_io_device *device, int64_t local, int64_t directory, char *name, size_t length,
+                                     uint16_t flags, uint16_t method, uint32_t crc, uint64_t packed, uint64_t raw)
+{
+    uint8_t h[30], spelling[4096];
+    size_t i;
+    uint16_t n, extra;
+    if (flags || method != 8 || length < 2 || length > sizeof(spelling) || name[length - 1] || xx_rt_memchr(name, 0, length - 1) ||
+        local < 0 || directory < 30 || local > directory - 30 || !xx_zip_read_exact_at(device, local, h, 30) ||
+        xx_rt_memcmp(h, "PK\3\4", 4) || (xx_data_get_u16(h + 6, 2, 0, false) & ~2U) || xx_data_get_u16(h + 8, 2, 0, false) != method ||
+        xx_data_get_u32(h + 14, 4, 0, false) != crc || xx_data_get_u32(h + 18, 4, 0, false) != packed || xx_data_get_u32(h + 22, 4, 0, false) != raw)
+        return false;
+    n = xx_data_get_u16(h + 26, 2, 0, false); extra = xx_data_get_u16(h + 28, 2, 0, false);
+    if ((size_t)n + 1 != length || (uint64_t)30 + n + extra + packed > (uint64_t)(directory - local) ||
+        !xx_zip_read_exact_at(device, local + 30, spelling, n)) return false;
+    for (i = 0; i < n; ++i) {
+        unsigned a = (unsigned char)name[i], b = spelling[i];
+        if (b < 32 || b >= 127 || a < 32 || a >= 127) return false;
+        if (a >= 'A' && a <= 'Z') a += 32;
+        if (b >= 'A' && b <= 'Z') b += 32;
+        if (a != b) return false;
+    }
+    xx_rt_memcpy(name, spelling, n);
+    return true;
+}
+
 bool xx_zip_parse_cd_entry(xx_zip *zip, xx_io_device *device, int64_t dev_size, int64_t curr_offset, xx_archive_record *rec, int64_t *entry_size_out)
 {
     uint8_t fixed[46];
@@ -966,6 +995,7 @@ bool xx_zip_parse_cd_entry(xx_zip *zip, xx_io_device *device, int64_t dev_size, 
 
     /* Read filename */
     if (fn_len > 0) {
+        size_t display_length = fn_len;
         if (fn_len < sizeof(stack_fn)) {
             fn_buf = stack_fn;
         } else {
@@ -982,14 +1012,15 @@ bool xx_zip_parse_cd_entry(xx_zip *zip, xx_io_device *device, int64_t dev_size, 
         }
         fn_buf[fn_len] = '\0';
         if (xx_rt_memchr(fn_buf, '\0', fn_len) != NULL) {
-            goto parse_failed;
+            if (!xx_zip_c_terminated_name(device, local_offset, zip->cd_offset, fn_buf, fn_len, flags, method, crc32, comp_size, uncomp_size)) goto parse_failed;
+            --display_length;
         }
 
         wchar_t *wfn = NULL;
         if ((flags & 0x0800) != 0) {
             wfn = xx_str_utf8_to_unicode(fn_buf);
         } else {
-            wfn = xx_zip_cp437_to_unicode(fn_buf, fn_len);
+            wfn = xx_zip_cp437_to_unicode(fn_buf, display_length);
         }
 
         bool name_set = xx_archive_record_set_original_name(rec, fn_buf);
@@ -997,7 +1028,7 @@ bool xx_zip_parse_cd_entry(xx_zip *zip, xx_io_device *device, int64_t dev_size, 
             (void)xx_archive_record_set_original_name_w(rec, wfn);
             xx_str_wfree(wfn);
         }
-        bool is_dir = fn_buf[fn_len - 1] == '/' || fn_buf[fn_len - 1] == '\\' || (external_attrs & 0x10) != 0;
+        bool is_dir = fn_buf[display_length - 1] == '/' || fn_buf[display_length - 1] == '\\' || (external_attrs & 0x10) != 0;
         if (fn_buf_is_alloc) {
             xx_mem_free(fn_buf);
             fn_buf_is_alloc = false;

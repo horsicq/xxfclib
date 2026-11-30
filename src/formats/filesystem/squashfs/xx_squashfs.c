@@ -66,7 +66,9 @@
 #define XX_SQUASHFS_MAX_BLOCK_SIZE (8 * 1024 * 1024)
 #define XX_SQUASHFS_MAX_NAME 256U
 #define XX_SQUASHFS_MAX_PATH 4096U
-#define XX_SQUASHFS_MAX_UNCOMPRESSED INT64_C(0x40000000)
+/* Streamed members need no allocation proportional to their logical size.
+ * Keep a finite budget while allowing filesystem images of exactly 2 GiB. */
+#define XX_SQUASHFS_MAX_UNCOMPRESSED INT64_C(0x80000000)
 #define XX_SQUASHFS_MAX_INPUT INT64_C(0x20000000)
 #define XX_SQUASHFS_CACHE_BUDGET (16U * 1024U * 1024U)
 #define XX_SQUASHFS_META_GUARD 0x10000U

@@ -3040,7 +3040,10 @@ bool xx_7zip_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
                 }
                 const xx_var *overwrite = xx_format_resolve_extra_parameter(self, &state->options, XX_META_ID_OPT_OVERWRITE);
                 bool allow_ow = overwrite ? xx_var_get_bool(overwrite) : true;
-                if (xx_7zip_extract_folder_on_the_fly(self, priv, cache, (uint64_t)file->folder_index, base_copy, allow_ow, pd)) {
+                bool folder_ok = xx_7zip_extract_folder_on_the_fly(self, priv, cache, (uint64_t)file->folder_index, base_copy, allow_ow, pd);
+                /* A completed folder attempt records both success and failure.
+                 * Do not decode a failed solid block again for this member. */
+                if (folder_ok || cache->extracted_folder == (uint64_t)file->folder_index) {
                     result = (cache->extracted_verdicts && cache->extracted_verdicts[state->current_index] == 1U) && !(pd && xx_pd_is_stopped(pd));
                     goto cleanup;
                 }

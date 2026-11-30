@@ -2864,11 +2864,10 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
             if (valid) return XX_FILE_TYPE_BITROCK;
         }
         if (xx_smart_install_maker_has_candidate_device(dev, 0)) {
-            xx_smart_install_maker *r = xx_smart_install_maker_create(dev, 0);
-            bool valid = r && ((Abstractformat *)r)->check_is_valid((Abstractformat *)r, NULL);
-            xx_smart_install_maker_free(r);
             (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
-            if (valid) return XX_FILE_TYPE_SMART_INSTALL_MAKER;
+            /* The bounded footer probe selects the reader. Full directory,
+             * cabinet and codec validation belongs to opening/extraction. */
+            return XX_FILE_TYPE_SMART_INSTALL_MAKER;
         }
         if (xx_superdat_has_candidate_device(dev, 0)) {
             xx_superdat *r = xx_superdat_create(dev, 0);

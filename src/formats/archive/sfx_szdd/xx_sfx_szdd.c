@@ -5,6 +5,7 @@
  */
 #include "xxfclib/formats/archive/sfx_szdd/xx_sfx_szdd.h"
 #include "../../common/xx_executable_carrier.h"
+#include "../../common/xx_pe_embedded.h"
 
 static bool executable_carrier_sz_at(Abstractformat *f, pm_stream *s, int64_t at, xx_pd_struct *pd)
 {
@@ -77,7 +78,9 @@ static bool sfx_carrier_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
-    return sfx_carrier_parse(f, s, pd) && carrier_members(s, pd);
+    if (ep_resources(f, s, EP_SZDD | EP_NEW_ONLY, EP_SZDD, pd)) return true;
+    if (sfx_carrier_parse(f, s, pd)) return carrier_members(s, pd);
+    return !s->count && !carrier_stop(pd) && ep_resources(f, s, EP_SZDD, EP_SZDD, pd);
 }
 void xx_sfx_szdd_init(xx_sfx_szdd *r, xx_io_device *d, int64_t b)
 {

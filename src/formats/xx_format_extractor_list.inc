@@ -1385,6 +1385,8 @@ extern xx_format_extractor xx_desksoft_extractor;
 extern xx_format_extractor xx_metaproducts_extractor;
 extern xx_format_extractor xx_visualware_extractor;
 extern xx_format_extractor xx_lyme_sfx_extractor;
+extern xx_format_extractor xx_alchemy_mindworks_extractor;
+extern xx_format_extractor xx_img3_extractor;
 extern xx_format_extractor xx_fasoft_auto_extractor_extractor;
 extern xx_format_extractor xx_director_projector_extractor;
 extern xx_format_extractor xx_paquet_sfx_extractor;
@@ -2881,6 +2883,8 @@ static const struct {
     { XX_FILE_TYPE_METAPRODUCTS, &xx_metaproducts_extractor },
     { XX_FILE_TYPE_VISUALWARE, &xx_visualware_extractor },
     { XX_FILE_TYPE_LYME_SFX, &xx_lyme_sfx_extractor },
+    { XX_FILE_TYPE_ALCHEMY_MINDWORKS, &xx_alchemy_mindworks_extractor },
+    { XX_FILE_TYPE_IMG3, &xx_img3_extractor },
     { XX_FILE_TYPE_FASOFT_AUTO_EXTRACTOR, &xx_fasoft_auto_extractor_extractor },
     { XX_FILE_TYPE_DIRECTOR_PROJECTOR, &xx_director_projector_extractor },
     { XX_FILE_TYPE_PAQUET_SFX, &xx_paquet_sfx_extractor },

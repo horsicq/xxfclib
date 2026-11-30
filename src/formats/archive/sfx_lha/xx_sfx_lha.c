@@ -122,6 +122,49 @@ static bool sfx_lha_try_at(xx_sfx_lha *r, int64_t at, int64_t limit, xx_pd_struc
     return true;
 }
 
+/* PE installers append an ordinary LHA chain after the last raw section.
+ * The DOS page count describes only the small DOS stub. Derive the overlay
+ * from bounded PE headers instead of enlarging the executable magic scan. */
+static int64_t sfx_lha_pe_overlay(xx_sfx_lha *r, int64_t limit, xx_pd_struct *pd)
+{
+    uint8_t dos[64], coff[24], optional[64], section[40];
+    uint32_t pe, headers;
+    uint16_t count, opt, magic;
+    uint64_t table, end;
+    unsigned i;
+    if (limit < 128 || !sfx_lha_read(&r->format, 0, dos, sizeof(dos))) return -1;
+    pe = xx_data_get_u32(dos + 60, 4, 0, false);
+    if (pe < 64U || pe > (uint64_t)limit - sizeof(coff) ||
+        !sfx_lha_read(&r->format, pe, coff, sizeof(coff)) || xx_rt_memcmp(coff, "PE\0\0", 4)) return -1;
+    count = xx_data_get_u16(coff + 6, 2, 0, false);
+    opt = xx_data_get_u16(coff + 20, 2, 0, false);
+    table = (uint64_t)pe + 24U + opt;
+    if (!count || count > 96U || opt < sizeof(optional) || table > (uint64_t)limit ||
+        (uint64_t)count * sizeof(section) > (uint64_t)limit - table ||
+        !sfx_lha_read(&r->format, (int64_t)pe + 24, optional, sizeof(optional))) return -1;
+    magic = xx_data_get_u16(optional, 2, 0, false);
+    headers = xx_data_get_u32(optional + 60, 4, 0, false);
+    if ((magic != 0x10bU && magic != 0x20bU) || headers < table || headers > (uint64_t)limit) return -1;
+    /* Older linkers can understate SizeOfHeaders by the section-table tail.
+     * Both the actual table and every raw section must still fit the file. */
+    end = table + (uint64_t)count * sizeof(section);
+    if (headers > end) end = headers;
+    for (i = 0; i < count; ++i) {
+        uint32_t size, at;
+        if (sfx_lha_stop(pd) || !sfx_lha_read(&r->format, (int64_t)(table + (uint64_t)i * sizeof(section)), section, sizeof(section))) return -1;
+        size = xx_data_get_u32(section + 16, 4, 0, false);
+        at = xx_data_get_u32(section + 20, 4, 0, false);
+        if (!size) continue;
+        if (at < headers || at < table + (uint64_t)count * sizeof(section) || at > (uint64_t)limit || size > (uint64_t)limit - at) return -1;
+        if ((uint64_t)at + size > end) end = (uint64_t)at + size;
+    }
+    if (end > (uint64_t)limit - 24U) return -1;
+    /* Reject unrelated overlays before invoking the full header-chain walk. */
+    if (!sfx_lha_read(&r->format, (int64_t)end, section, 24U) || section[2] != '-' ||
+        section[3] != 'l' || (section[4] != 'h' && section[4] != 'z') || section[6] != '-' || section[20] > 3U) return -1;
+    return (int64_t)end;
+}
+
 /* Atari LArc self-extractors append a GEMDOS trailer after their sole -lz5-
  * member: either four zero bytes or one relocation byte followed by four
  * zeros, sometimes padded with DOS EOF (0x1a) bytes. The ordinary LHA reader
@@ -317,7 +360,14 @@ static bool sfx_lha_ensure(xx_sfx_lha *r, xx_pd_struct *pd)
     /* Some DOS self-extractors place the LHA stream inside their declared
      * image, not at or after the conventional overlay offset.  Probe only
      * the first 64 KiB and require the full inner parser to validate it. */
-    return mz_carrier && start != 0 && sfx_lha_scan_range(r, 0, limit, pd);
+    if (mz_carrier && start != 0 && sfx_lha_scan_range(r, 0, limit, pd)) return true;
+    /* Preserve the precedence of existing resource, DOS and embedded streams.
+     * Only their rejection enables the section-derived PE overlay fallback. */
+    if (mz_carrier) {
+        int64_t overlay = sfx_lha_pe_overlay(r, limit, pd);
+        if (overlay >= 0 && sfx_lha_try_at(r, overlay, limit, pd)) return true;
+    }
+    return false;
 }
 
 static int64_t sfx_lha_size(Abstractformat *f, xx_pd_struct *pd)

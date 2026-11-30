@@ -1776,16 +1776,34 @@ static const cic_entry *cic1_patch_base(const cic_list *list, const cic_entry *e
 {
     uint32_t pass, i;
     for (pass = 0U; pass < 2U; ++pass) {
-        const cic_entry *found = NULL;
-        uint32_t wanted = pass == 0U ? e->group : 0U, hits = 0U;
+        const cic_entry *found = NULL, *named = NULL;
+        uint32_t wanted = pass == 0U ? e->group : 0U, hits = 0U, name_hits = 0U;
         if (pass == 1U && e->group == 0U) break;
         for (i = 0U; i < list->count; ++i) {
             const cic_entry *x = &list->entries[i];
             if (x->is_chunk || x->patch || x->id != e->id || x->list != wanted) continue;
             found = x;
             ++hits;
+            /* Layout 8 has no file-id field. Match its full installation path
+             * within the selected component instead of treating every zero id
+             * as a candidate. The component prefix is presentation only. */
+            if (list->version == 8U) {
+                const char *a = x->name, *b = e->name;
+                if (list->list_count > 1U) {
+                    a = xx_rt_strchr(a, '/');
+                    b = xx_rt_strchr(b, '/');
+                    if (!a || !b) continue;
+                    ++a;
+                    ++b;
+                }
+                if (!xx_rt_strcmp(a, b)) {
+                    named = x;
+                    ++name_hits;
+                }
+            }
         }
         if (hits == 1U) return found;
+        if (list->version == 8U && name_hits == 1U) return named;
     }
     return NULL;
 }

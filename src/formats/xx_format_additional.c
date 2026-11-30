@@ -742,6 +742,17 @@ xx_file_type_t xx_format_detect_additional(xx_io_device *device)
             }
         }
     }
+    /* A native Mach-O launcher can carry the same committed filesystem as
+     * a PE starpack. The reader bounds all executable tables and columns. */
+    if (prefix_size >= 4 && (!xx_rt_memcmp(prefix, "\xfe\xed\xfa\xce", 4) || !xx_rt_memcmp(prefix, "\xce\xfa\xed\xfe", 4))) {
+        xx_starkit *kit = xx_starkit_create(device, 0);
+        bool valid = kit && xx_starkit_check_is_valid(&kit->format, NULL);
+        xx_starkit_free(kit);
+        if (valid) {
+            result = XX_FILE_TYPE_STARKIT;
+            goto done;
+        }
+    }
     if (prefix_size >= 4 && !xx_rt_memcmp(prefix, "LPAK", 4)) {
         xx_lpak *reader = xx_lpak_create(device, 0);
         bool valid = reader && xx_lpak_check_is_valid(&reader->format, NULL);

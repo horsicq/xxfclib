@@ -23,6 +23,15 @@ static int sfx_zip_resource_ensure(xx_sfx_zipcentral*r,xx_pd_struct*pd)
    if(row->size<4)goto next;
    if(!xx_io_read_at(f->device,row->offset,magic,4))goto done;
    if(xx_rt_memcmp(magic,"PK\3\4",4)&&xx_rt_memcmp(magic,"PK\5\6",4))goto next;
+   /* Keep genuinely empty archives, but do not let a placeholder shadow
+    * authenticated nonempty ZIP resources elsewhere in the same image. */
+   if(!xx_rt_memcmp(magic,"PK\5\6",4)&&row->size==22){
+    pm_stream*probe=(pm_stream*)xx_mem_calloc(1,sizeof(*probe));bool nonempty;
+    if(!probe)goto done;
+    nonempty=ep_resources(f,probe,EP_ZIP,EP_ZIP,pd);
+    pm_free_stream(probe);
+    if(nonempty)goto next;
+   }
    recognized=true;if(row->size<22||initialized||row->size>256*1024*1024)goto done;
    view=(sfx_carrier_view*)xx_mem_alloc(sizeof(*view));if(!view)goto done;sfx_carrier_view_init(view,f->device,row->offset,row->size);xx_zip_init(&r->inner,&view->device,0);initialized=true;
    if(!xx_zip_handle_base_info(&r->inner.format,pd)||r->inner.format.format_size!=row->size||r->inner.format.number_of_archive_records>4096U)goto done;

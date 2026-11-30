@@ -814,6 +814,8 @@
     { "lvm2", XX_FILE_TYPE_LVM2 },
     { "lx", XX_FILE_TYPE_LX },
     { "lyme_sfx", XX_FILE_TYPE_LYME_SFX },
+    { "alchemy_mindworks", XX_FILE_TYPE_ALCHEMY_MINDWORKS },
+    { "img3", XX_FILE_TYPE_IMG3 },
     { "fasoft_auto_extractor", XX_FILE_TYPE_FASOFT_AUTO_EXTRACTOR },
     { "director_projector", XX_FILE_TYPE_DIRECTOR_PROJECTOR },
     { "paquet_sfx", XX_FILE_TYPE_PAQUET_SFX },

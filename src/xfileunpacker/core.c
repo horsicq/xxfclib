@@ -2173,6 +2173,33 @@ reader_opened:
         uint32_t ratio = 0;
 #endif
         bool encrypted_format = opened.format && opened.format->is_crypted;
+#if XFU_FORMAT_SUPPORT_FULL
+        /* A marker identifies a packed-code candidate, not its independent
+         * resources. If reconstruction fails, let authenticated embedded
+         * archives supply their own reader before reporting the packed error.
+         * Explicit selections retain their requested interpretation. */
+        if (opened.type == XX_FILE_TYPE_UPX && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN &&
+            request->handle.type == XX_FILE_TYPE_UNKNOWN && !xx_pd_is_stopped(pd)) {
+            static const char *const carriers[] = {"tarma_installer", "sfx_szdd", "sfx_gzip", "sfx_zipcentral"};
+            size_t ci;
+            for (ci = 0; ci < sizeof(carriers) / sizeof(carriers[0]); ++ci) {
+                xxfc_opened candidate = {0};
+                if (xxfc_open_named(&candidate, device, 0, carriers[ci]) && xx_format_is_valid(candidate.format, pd) &&
+                    xx_format_handle_base_info(candidate.format, pd) && candidate.format->number_of_archive_records > 0) {
+                    xxfc_close(&opened);
+                    opened = candidate;
+                    selected = opened.type;
+                    extension_opened = true;
+                    if (pd) { pd->last_error = 0; pd->error_string[0] = 0; }
+                    type_count = xx_format_get_file_type_chain(selected, types, XX_FILE_TYPE_CHAIN_MAX);
+                    report_types(request, outer, types, type_count, selected, device);
+                    goto reader_opened;
+                }
+                xxfc_close(&candidate);
+                if (xx_pd_is_stopped(pd)) break;
+            }
+        }
+#endif
         if (!engine_attempted && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && !xxfc_reader_uses_helper(&opened) && !xx_pd_is_stopped(pd)) {
             engine_attempted = true;
             if (xxfc_open_fallback(&opened, device, 0, archive_path, request->password, selected, pd)) {

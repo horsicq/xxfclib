@@ -1388,6 +1388,8 @@ extern Abstractextractor *xx_desksoft_get_abstract_extractor(void);
 extern Abstractextractor *xx_metaproducts_get_abstract_extractor(void);
 extern Abstractextractor *xx_visualware_get_abstract_extractor(void);
 extern Abstractextractor *xx_lyme_sfx_get_abstract_extractor(void);
+extern Abstractextractor *xx_alchemy_mindworks_get_abstract_extractor(void);
+extern Abstractextractor *xx_img3_get_abstract_extractor(void);
 extern Abstractextractor *xx_fasoft_auto_extractor_get_abstract_extractor(void);
 extern Abstractextractor *xx_director_projector_get_abstract_extractor(void);
 extern Abstractextractor *xx_paquet_sfx_get_abstract_extractor(void);
@@ -2873,6 +2875,8 @@ extern Abstractdetector *xx_desksoft_get_abstract_detector(void);
 extern Abstractdetector *xx_metaproducts_get_abstract_detector(void);
 extern Abstractdetector *xx_visualware_get_abstract_detector(void);
 extern Abstractdetector *xx_lyme_sfx_get_abstract_detector(void);
+extern Abstractdetector *xx_alchemy_mindworks_get_abstract_detector(void);
+extern Abstractdetector *xx_img3_get_abstract_detector(void);
 extern Abstractdetector *xx_fasoft_auto_extractor_get_abstract_detector(void);
 extern Abstractdetector *xx_director_projector_get_abstract_detector(void);
 extern Abstractdetector *xx_paquet_sfx_get_abstract_detector(void);
@@ -5182,6 +5186,8 @@ static const struct {
     { &xx_metaproducts_extractor, xx_metaproducts_get_abstract_extractor, xx_metaproducts_get_abstract_detector },
     { &xx_visualware_extractor, xx_visualware_get_abstract_extractor, xx_visualware_get_abstract_detector },
     { &xx_lyme_sfx_extractor, xx_lyme_sfx_get_abstract_extractor, xx_lyme_sfx_get_abstract_detector },
+    { &xx_alchemy_mindworks_extractor, xx_alchemy_mindworks_get_abstract_extractor, xx_alchemy_mindworks_get_abstract_detector },
+    { &xx_img3_extractor, xx_img3_get_abstract_extractor, xx_img3_get_abstract_detector },
     { &xx_fasoft_auto_extractor_extractor, xx_fasoft_auto_extractor_get_abstract_extractor, xx_fasoft_auto_extractor_get_abstract_detector },
     { &xx_director_projector_extractor, xx_director_projector_get_abstract_extractor, xx_director_projector_get_abstract_detector },
     { &xx_paquet_sfx_extractor, xx_paquet_sfx_get_abstract_extractor, xx_paquet_sfx_get_abstract_detector },

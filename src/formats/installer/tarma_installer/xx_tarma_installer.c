@@ -7,9 +7,9 @@
  * Only the PE headers are parsed, to find the overlay; nothing in the
  * executable is run or emulated.  The section test ("tiz3" at +0x10 and the
  * two dwords at +0x40 whose XOR is 0x35BC6F82), the optional 16-byte
- * separator and the "tzf3" block walk follow what the reference reader's "SFX Tarma 3" handler
- * reads and what the loader itself checks; both corpus installers were
- * compared member by member with the reference reader's output.
+ * separator and the "tzf3" block walk identify the solid section layout.
+ * Embedded loader images and certificate records are followed only at
+ * structural PE boundaries; executable code is never run.
  *
  * The LZMA decoder below is a pull decoder: it keeps the range coder, the
  * model and a pending match between calls, so members are delivered one
@@ -571,13 +571,70 @@ static bool tz_pe_overlay(Abstractformat *format, int64_t size, int64_t *overlay
     return true;
 }
 
-#include "xx_tarma_legacy.h"
-
 static bool tz_section_header_ok(const uint8_t *h)
 {
     return xx_rt_memcmp(h + 0x10U, "tiz3", 4U) == 0 && (xx_data_get_u32(h + 0x40U, 4, 0, false) ^ xx_data_get_u32(h + 0x44U, 4, 0, false)) == TZ_XOR_KEY &&
            h[0x48] < 9U * 5U * 5U && xx_data_get_u32(h + 0x49U, 4, 0, false) <= TZ_MAX_DICT && h[TZ_STREAM] == 0U;
 }
+
+/* Locate only at structural boundaries: raw/aligned PE ends, certificate
+ * records and up to four embedded loader images. No payload scan or decode. */
+static bool tz_payload_start(Abstractformat *format, int64_t size, int64_t *position)
+{
+    Abstractformat view;
+    uint8_t h[TZ_STREAM + 1], cert[8];
+    int64_t host = 0, at, candidate;
+    uint32_t depth, alignment, attempt;
+    if (!format || !format->device || size < 14) return false;
+    view = *format;
+    for (depth = 0U; depth < 4U; ++depth) {
+        if (depth == 0U && tz_read_at(format->device, format->base_address, h, 8U) &&
+            ((!xx_rt_memcmp(h, "tiz1", 4U) || !xx_rt_memcmp(h, "tiz2", 4U)) &&
+             xx_data_get_u32(h + 4U, 4, 0, false) == 1U)) {
+            *position = 0;
+            return true;
+        }
+        if (depth == 0U && size >= TZ_MIN_SECTION &&
+            tz_read_at(format->device, format->base_address, h, sizeof(h)) && tz_section_header_ok(h)) {
+            *position = 0;
+            return true;
+        }
+        view.base_address = format->base_address + host;
+        if (!tz_pe_overlay(&view, size - host, &at, &alignment)) return false;
+        at += host;
+        for (attempt = 0U; attempt < 10U; ++attempt) {
+            uint32_t length;
+            candidate = at;
+            if (attempt == 1U && alignment >= 0x200U && alignment <= 0x10000U &&
+                (alignment & (alignment - 1U)) == 0U)
+                candidate = host + ((at - host + alignment - 1) & ~((int64_t)alignment - 1));
+            if (candidate <= size - 14 && tz_read_at(format->device, format->base_address + candidate, h, 8U) &&
+                ((!xx_rt_memcmp(h, "tiz1", 4U) || !xx_rt_memcmp(h, "tiz2", 4U)) &&
+                 xx_data_get_u32(h + 4U, 4, 0, false) == 1U)) {
+                *position = candidate;
+                return true;
+            }
+            if (candidate <= size - TZ_MIN_SECTION && tz_read_at(format->device, format->base_address + candidate, h, sizeof(h)) &&
+                tz_section_header_ok(h)) {
+                *position = candidate;
+                return true;
+            }
+            if (attempt == 0U) continue;
+            /* A retained certificate may precede the payload even when the
+             * security directory describes a newer signature at EOF. */
+            if (at > size - 8 || !tz_read_at(format->device, format->base_address + at, cert, sizeof(cert))) break;
+            length = xx_data_get_u32(cert, 4, 0, false);
+            if (length < 8U || length > 16U * 1024U * 1024U || tz_le16(cert + 4U) != 0x200U ||
+                tz_le16(cert + 6U) != 2U || (int64_t)((length + 7U) & ~7U) > size - at) break;
+            at += (int64_t)((length + 7U) & ~7U);
+        }
+        if (at > size - 2 || !tz_read_at(format->device, format->base_address + at, h, 2U) || h[0] != 'M' || h[1] != 'Z') return false;
+        host = at;
+    }
+    return false;
+}
+
+#include "xx_tarma_legacy.h"
 
 /* Walk the section chain.  @p out (may be NULL) receives up to
  * TZ_MAX_SECTIONS entries. */
@@ -585,27 +642,15 @@ static bool tz_locate(Abstractformat *format, tz_layout *layout, tz_section *out
 {
     uint8_t h[TZ_STREAM + 1];
     uint8_t separator[TZ_SEPARATOR];
-    int64_t total, size, position = -1, candidates[2];
-    uint32_t alignment = 0U, index;
+    int64_t total, size, position = -1;
     if (!format || !format->device || !layout || format->base_address < 0) return false;
     total = xx_io_total_size(format->device);
     if (total < format->base_address) return false;
     size = total - format->base_address;
     xx_mem_zero(layout, sizeof(*layout));
     layout->size = size;
-    if (!tz_pe_overlay(format, size, &candidates[0], &alignment)) return false;
-    /* The payload normally starts right at the raw end; a file-aligned
-     * start is accepted as well. */
-    candidates[1] = candidates[0];
-    if (alignment >= 0x200U && alignment <= 0x10000U && (alignment & (alignment - 1U)) == 0U)
-        candidates[1] = (candidates[0] + (int64_t)alignment - 1) & ~((int64_t)alignment - 1);
-    for (index = 0U; index < 2U && position < 0; ++index) {
-        int64_t at = candidates[index];
-        if (index == 1U && at == candidates[0]) break;
-        if (at > size - (int64_t)sizeof(h) - 5) continue;
-        if (tz_read_at(format->device, format->base_address + at, h, sizeof(h)) && tz_section_header_ok(h)) position = at;
-    }
-    if (position < 0) return false;
+    if (!tz_payload_start(format, size, &position) || position > size - TZ_MIN_SECTION ||
+        !tz_read_at(format->device, format->base_address + position, h, sizeof(h)) || !tz_section_header_ok(h)) return false;
     layout->overlay = position;
     layout->minor = tz_le16(h + 0x14U);
     layout->major = tz_le16(h + 0x16U);
@@ -615,8 +660,10 @@ static bool tz_locate(Abstractformat *format, tz_layout *layout, tz_section *out
             !tz_section_header_ok(h))
             break;
         declared = (int64_t)xx_data_get_u64(h + 0x20U, 8, 0, false);
-        if (declared < TZ_MIN_SECTION) break;
-        present = declared > size - position ? size - position : declared;
+        /* Early 5.1 bootstrap sections omit the length. The decoder's end
+         * marker establishes their boundary during the record walk. */
+        if (declared != 0 && declared < TZ_MIN_SECTION) break;
+        present = declared == 0 || declared > size - position ? size - position : declared;
         if (out) {
             tz_section *section = &out[layout->count];
             section->offset = position;
@@ -625,6 +672,10 @@ static bool tz_locate(Abstractformat *format, tz_layout *layout, tz_section *out
             xx_rt_memcpy(section->props, h + TZ_HEADER, TZ_PROPS);
         }
         ++layout->count;
+        if (declared == 0) {
+            position = size;
+            break;
+        }
         if (present < declared) {
             layout->truncated = true;
             position = size;
@@ -715,6 +766,43 @@ static bool tz_cursor_skip_to(tz_cursor *c, uint64_t target, xx_pd_struct *pd)
     return c->z != NULL;
 }
 
+static bool tz_cursor_finish_section(tz_cursor *c)
+{
+    tz_section *section = &c->sections[c->section];
+    int64_t position;
+    uint8_t h[TZ_STREAM + 1], separator[TZ_SEPARATOR];
+    if (section->declared != 0) return true;
+    position = c->z->in_pos - (int64_t)(c->z->in_len - c->z->in_idx) - c->format->base_address;
+    if (position < section->offset + TZ_MIN_SECTION || position > c->layout.size) return false;
+    section->size = position - section->offset;
+    for (;;) {
+        int64_t declared, present;
+        if (position <= c->layout.size - TZ_SEPARATOR &&
+            tz_read_at(c->format->device, c->format->base_address + position, separator, sizeof(separator)) &&
+            (xx_data_get_u32(separator, 4, 0, false) ^ xx_data_get_u32(separator + 4U, 4, 0, false)) == UINT32_MAX &&
+            xx_data_get_u64(separator + 8U, 8, 0, false) == 0U) position += TZ_SEPARATOR;
+        c->layout.end = position;
+        if (position > c->layout.size - TZ_MIN_SECTION ||
+            !tz_read_at(c->format->device, c->format->base_address + position, h, sizeof(h)) || !tz_section_header_ok(h)) return true;
+        if (c->layout.count >= TZ_MAX_SECTIONS) return false;
+        declared = (int64_t)xx_data_get_u64(h + 0x20U, 8, 0, false);
+        if (declared != 0 && declared < TZ_MIN_SECTION) return false;
+        present = declared == 0 || declared > c->layout.size - position ? c->layout.size - position : declared;
+        section = &c->sections[c->layout.count++];
+        section->offset = position;
+        section->size = present;
+        section->declared = declared;
+        xx_rt_memcpy(section->props, h + TZ_HEADER, TZ_PROPS);
+        position += present;
+        c->layout.end = position;
+        if (declared == 0) return true;
+        if (present < declared) {
+            c->layout.truncated = true;
+            return true;
+        }
+    }
+}
+
 /* Advance to the next block header, finishing the current block's data
  * first.  Returns false at the clean end and on damage (c->error). */
 static bool tz_cursor_next(tz_cursor *c, xx_pd_struct *pd)
@@ -747,6 +835,10 @@ static bool tz_cursor_next(tz_cursor *c, xx_pd_struct *pd)
             return false;
         }
         if (got == 0U && c->z->finished) {
+            if (!tz_cursor_finish_section(c)) {
+                c->error = true;
+                return false;
+            }
             tz_lzma_free(c->z);
             c->z = NULL;
             ++c->section;
@@ -774,6 +866,9 @@ static bool tz_cursor_unpack(tz_cursor *c, xx_io_device *destination, xx_pd_stru
     size_t cached = 0U;
     bool keep;
     if (!c->have_block || c->error) return false;
+    /* Validate the declared member length before exposing any of its bytes.
+     * Small members are served from the repeat cache after this pass. */
+    if (destination && !tz_cursor_unpack(c, NULL, pd)) return false;
     if (c->cached_block == c->listed) {
         return !destination || c->data_size == 0U || tz_write_all(destination, c->cache, (size_t)c->data_size);
     }
@@ -817,7 +912,7 @@ static void tz_stream_free(void *opaque)
     xx_mem_free(stream);
 }
 
-/* Members are numbered in stream order, as the reference reader names them. */
+/* Blocks carry no names; number members in physical stream order. */
 static void tz_member_name(uint64_t number, char *name)
 {
     char digits[TZ_NAME_MAX];
@@ -862,6 +957,7 @@ void xx_tarma_installer_init(xx_tarma_installer *archive, xx_io_device *device, 
         int64_t legacy_offset;
         if (tl_locate(&archive->format, &legacy_offset)) {
             pm_init(&archive->format, device, base_address, XX_TARMA_INSTALLER_FILE_TYPE, "tiz");
+            archive->format.check_is_valid = xx_tarma_installer_check_is_valid;
             archive->format.handle_base_info = xx_tarma_installer_handle_base_info;
             archive->payload_offset = legacy_offset;
             archive->payload_end = xx_io_total_size(device) - base_address;
@@ -910,7 +1006,10 @@ void xx_tarma_installer_free(xx_tarma_installer *archive)
 bool xx_tarma_installer_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {
     tz_layout layout;
-    if (tl_selected(format)) return pm_valid(format, pd);
+    if (tl_selected(format)) {
+        int64_t offset;
+        return !(pd && xx_pd_is_stopped(pd)) && tl_locate(format, &offset);
+    }
     (void)pd;
     return tz_locate(format, &layout, NULL);
 }

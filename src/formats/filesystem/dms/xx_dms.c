@@ -144,6 +144,7 @@ typedef struct xx_dms_private_s {
     uint32_t missing_tracks; /**< Tracks of [first, last] with no chunk. */
     bool is_hd;
     bool is_obfuscated;
+    bool stream_order; /**< Verified archive-order fallback for repeated tracks. */
 } xx_dms_private;
 
 /* --- bit level plumbing -------------------------------------------------- */
@@ -1391,6 +1392,94 @@ done:
     return ok;
 }
 
+/* Repeated disk chunks can carry the state needed by later tracks even when
+ * they are not the selected copy of that track. If the assembled image fails,
+ * try a strictly verified archive-order stream. Working images retain the
+ * existing geometry, records and decoder chains. */
+static bool xx_dms_repeated_disk_chunk(const xx_dms_private *parsed)
+{
+    uint8_t seen[XX_DMS_TRACKS_PER_DISK] = {0};
+    size_t i;
+    for (i = 0U; i < parsed->count; ++i) {
+        const xx_dms_track *t = &parsed->tracks[i];
+        if (xx_dms_is_disk_chunk(t, parsed->track_size)) {
+            if (seen[t->number]) return true;
+            seen[t->number] = 1U;
+        }
+    }
+    return false;
+}
+
+static bool xx_dms_prepare_sequence(xx_dms_private *parsed)
+{
+    size_t i;
+    uint32_t size = 0U;
+    for (i = 0U; i < parsed->count; ++i) {
+        xx_dms_track *t = &parsed->tracks[i];
+        t->is_real = t->number != 128U && t->number != 65535U;
+        t->is_stored = true;
+        t->image_offset = t->is_real ? size : 0U;
+        if (t->is_real) {
+            if (t->raw_size > XX_DMS_MAX_IMAGE_SIZE + XX_DMS_MAX_EXTRA_SIZE - size) return false;
+            size += t->raw_size;
+        }
+    }
+    parsed->raw_size = size;
+    parsed->raw_offset = 0U;
+    parsed->stream_order = true;
+    return size != 0U;
+}
+
+static bool xx_dms_decode_sequence(Abstractformat *self, const xx_dms_private *parsed, xx_dms_result *result, xx_pd_struct *pd)
+{
+    xx_dms_chain chain;
+    uint8_t *packed = NULL, *discard = NULL;
+    size_t i;
+    bool ok = false;
+    xx_mem_zero(result, sizeof(*result));
+    xx_mem_zero(&chain, sizeof(chain));
+    if (parsed->is_obfuscated || parsed->raw_size == 0U || parsed->raw_size > XX_DMS_MAX_IMAGE_SIZE + XX_DMS_MAX_EXTRA_SIZE) return false;
+    result->image = (uint8_t *)xx_mem_calloc(parsed->raw_size, 1U);
+    packed = (uint8_t *)xx_mem_alloc(parsed->packed_size);
+    discard = (uint8_t *)xx_mem_alloc(XX_DMS_MAX_TMP_SIZE);
+    if (!result->image || !packed || !discard || !xx_dms_read_at(self->device, self->base_address, packed, parsed->packed_size)) goto done;
+    chain.decoder = xx_dms_decoder_create(parsed, result->image, parsed->raw_size);
+    if (!chain.decoder) goto done;
+    for (i = 0U; i < parsed->count; ++i) {
+        const xx_dms_track *t = &parsed->tracks[i];
+        uint8_t *target = t->is_real ? result->image : discard;
+        size_t capacity = t->is_real ? parsed->raw_size : XX_DMS_MAX_TMP_SIZE;
+        if ((pd && xx_pd_is_stopped(pd)) || !xx_dms_run_chunk(&chain, t, packed, parsed->packed_size, (size_t)(t->data_offset - self->base_address), target, capacity)) goto done;
+    }
+    result->image_ok = true;
+    ok = true;
+done:
+    xx_mem_free(packed);
+    xx_mem_free(discard);
+    xx_dms_decoder_free(chain.decoder);
+    if (!ok) xx_dms_result_cleanup(result);
+    return ok;
+}
+
+static bool xx_dms_verified_image_prefix(const xx_dms_private *, const xx_dms_result *);
+static void xx_dms_try_sequence(Abstractformat *self, xx_dms_private *parsed, xx_pd_struct *pd)
+{
+    xx_dms_result probe;
+    xx_dms_private candidate;
+    bool failed_image;
+    if (parsed->is_obfuscated || !xx_dms_repeated_disk_chunk(parsed) || !xx_dms_decode_all(self, parsed, &probe, pd)) return;
+    failed_image = !probe.image_ok && !xx_dms_verified_image_prefix(parsed, &probe);
+    xx_dms_result_cleanup(&probe);
+    if (!failed_image || !xx_dms_parse(self, &candidate, pd)) return;
+    if (xx_dms_prepare_sequence(&candidate) && xx_dms_decode_sequence(self, &candidate, &probe, pd)) {
+        xx_dms_result_cleanup(&probe);
+        xx_dms_private_cleanup(parsed);
+        *parsed = candidate;
+    } else {
+        xx_dms_private_cleanup(&candidate);
+    }
+}
+
 /* --- record plumbing ----------------------------------------------------- */
 
 typedef struct xx_dms_archive_stream_s {
@@ -1464,7 +1553,7 @@ static bool xx_dms_populate_record(xx_archive_record *record, const xx_dms_priva
         /* The image is the product of every track, so no single mode names
          * it; the per-track records carry the real modes. */
         mode = 0U;
-        method = "DMS";
+        method = parsed->stream_order ? "DMS (archive order)" : "DMS";
     } else {
         const xx_dms_track *track = &parsed->tracks[index - 1U];
         if (!track->is_real) {
@@ -1648,9 +1737,10 @@ bool xx_dms_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
         xx_dms_private_cleanup((xx_dms_private *)dms->internal);
         xx_mem_free(dms->internal);
     }
+    xx_dms_try_sequence(self, parsed, pd);
     dms->internal = parsed;
     /* Record zero is the image itself, then one per chunk. */
-    dms->number_of_records = (uint64_t)parsed->count + 1U;
+    dms->number_of_records = parsed->stream_order ? 1U : (uint64_t)parsed->count + 1U;
     dms->number_of_members = dms->number_of_records;
     dms->number_of_tracks = parsed->data_count;
     dms->image_size = parsed->image_size;
@@ -1712,10 +1802,15 @@ xx_archive_record_state *xx_dms_create_archive_records_reading(Abstractformat *s
         xx_archive_record_state_free(state);
         return NULL;
     }
+    if (((const xx_dms_private *)((xx_dms *)self)->internal)->stream_order && !xx_dms_prepare_sequence(&stream->parsed)) {
+        xx_dms_archive_stream_free(stream);
+        xx_archive_record_state_free(state);
+        return NULL;
+    }
     stream->index = 0U;
     state->internal_state = stream;
     state->free_internal = xx_dms_archive_stream_free;
-    state->total_records = (int64_t)stream->parsed.count + 1;
+    state->total_records = stream->parsed.stream_order ? 1 : (int64_t)stream->parsed.count + 1;
     if (xx_dms_populate_record(&state->current_record, &stream->parsed, 0U)) {
         state->has_record = true;
         state->current_index = 0;
@@ -1736,7 +1831,7 @@ bool xx_dms_archive_record_move_to_next(Abstractformat *self, xx_archive_record_
     }
     stream = (xx_dms_archive_stream *)state->internal_state;
     ++stream->index;
-    if (stream->index > stream->parsed.count) {
+    if (stream->parsed.stream_order || stream->index > stream->parsed.count) {
         xx_archive_record_cleanup(&state->current_record);
         xx_archive_record_init(&state->current_record);
         state->has_record = false;
@@ -1771,7 +1866,9 @@ bool xx_dms_unpack_current_archive_record(Abstractformat *self, xx_archive_recor
     if (stream->parsed.is_obfuscated) return false;
     if (!stream->decoded) {
         if (stream->decode_failed) return false;
-        if (!xx_dms_decode_all(self, &stream->parsed, &stream->result, pd)) {
+        bool ok = stream->parsed.stream_order ? xx_dms_decode_sequence(self, &stream->parsed, &stream->result, pd)
+                                             : xx_dms_decode_all(self, &stream->parsed, &stream->result, pd);
+        if (!ok) {
             stream->decode_failed = true;
             return false;
         }

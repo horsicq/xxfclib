@@ -1,42 +1,45 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
- * Private tiz1/tiz2 solid zlib reader. Included after tz_pe_overlay. */
+ * Private tiz1/tiz2 solid zlib reader. Included after PE boundary helpers. */
 #include "../../xx_payload_members.h"
 #include "../../xx_archive_output_name.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
+#include "xxfclib/algo/adler32/xx_adler32.h"
 #define TL_CAP UINT64_C(268435456)
-#define TL_DATA UINT64_C(67108864)
 #define TL_WORK UINT64_C(1048576)
+
 typedef struct tl_member {
     uint64_t resident;
 } tl_member;
+
 static uint32_t tl_u32(const uint8_t *p)
 {
     return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
+
 static uint64_t tl_budget(Abstractformat *f)
 {
     const xx_var *v = xx_format_resolve_extra_parameter(f, NULL, XX_META_ID_OPT_MEMORY_LIMIT);
     uint64_t n = v ? xx_var_get_u64(v) : TL_CAP;
     return n < TL_CAP ? n : TL_CAP;
 }
-/* Signature only, used to select callbacks. Full parsing verifies zlib and records. */
+
+/* This is also the detector: only headers are read, never the solid stream. */
 static bool tl_locate(Abstractformat *f, int64_t *offset)
 {
-    uint8_t h[8];
-    int64_t n = pm_available(f), at = 0;
-    uint32_t alignment;
+    uint8_t h[10];
+    int64_t n = pm_available(f), at, saved;
     bool ok = false;
-    int64_t saved;
     if (!f || !f->device || (saved = xx_io_tell(f->device)) < 0) return false;
-    if (n < 14 || !pm_read(f, 0, h, 8)) goto done;
-    if (h[0] == 'M' && h[1] == 'Z' && !tz_pe_overlay(f, n, &at, &alignment)) goto done;
-    if (n - at < 14 || !pm_read(f, at, h, 8) || (xx_rt_memcmp(h, "tiz1", 4) && xx_rt_memcmp(h, "tiz2", 4)) || tl_u32(h + 4) != 1U) goto done;
+    if (n < 14 || !tz_payload_start(f, n, &at) || !pm_read(f, at, h, sizeof(h)) ||
+        (xx_rt_memcmp(h, "tiz1", 4U) && xx_rt_memcmp(h, "tiz2", 4U)) || tl_u32(h + 4U) != 1U ||
+        !xx_zlib_stream_header_is_valid(h + 8U, 2U)) goto done;
     *offset = at;
     ok = true;
 done:
     if (xx_io_seek64(f->device, saved, SEEK_SET) != 0) ok = false;
     return ok;
 }
+
 static bool tl_read_all(Abstractformat *f, pm_member *m, xx_io_device *out, xx_pd_struct *pd)
 {
     tl_member *c = (tl_member *)m->context;
@@ -55,107 +58,151 @@ static bool tl_read_all(Abstractformat *f, pm_member *m, xx_io_device *out, xx_p
     }
     return !(pd && xx_pd_is_stopped(pd));
 }
+
+/* Parse deflate output as it arrives. Retain member buffers, without packed
+ * or duplicate decoded images. Publish only after the Adler-32 matches. */
+typedef struct tl_sink {
+    Abstractformat *format;
+    pm_stream *stream;
+    xx_pd_struct *pd;
+    int64_t offset, packed;
+    uint64_t budget, retained, maximum;
+    uint32_t adler;
+    size_t used, name_size, data_used;
+    uint8_t header[40U + 1024U];
+    pm_member *current;
+    bool bad;
+} tl_sink;
+
+static bool tl_sink_member(tl_sink *s)
+{
+    pm_stream *stream = s->stream;
+    uint32_t size = tl_u32(s->header + 8U);
+    size_t i, capacity, allocation;
+    uint64_t need;
+    char raw[1025], *safe = NULL, *name = NULL;
+    tl_member *ctx = NULL;
+    pm_member *m;
+    if (stream->count >= 100000U || size > INT32_MAX || size > s->maximum) return false;
+    for (i = 0U; i < s->name_size; ++i) if (s->header[40U + i] == 0U) return false;
+    xx_rt_memcpy(raw, s->header + 40U, s->name_size);
+    raw[s->name_size] = 0;
+    safe = xx_archive_output_name(raw, 1252, 0);
+    if (!safe) return false;
+    allocation = xx_rt_strlen(safe) + 16U;
+    capacity = stream->count == stream->capacity ? (stream->capacity ? stream->capacity * 2U : 8U) : stream->capacity;
+    need = s->retained + (uint64_t)(capacity - stream->capacity) * sizeof(pm_member) + sizeof(tl_member) + allocation + (size ? size : 1U);
+    if (need > s->budget - TL_WORK) goto fail;
+    name = (char *)xx_mem_alloc(allocation);
+    ctx = (tl_member *)xx_mem_alloc(sizeof(*ctx));
+    if (!name || !ctx) goto fail;
+    (void)xx_rt_snprintf(name, allocation, "%04u-%s", (unsigned)stream->count, safe);
+    if (!pm_add(s->format, stream, raw, s->offset, s->packed)) goto fail;
+    m = &stream->items[stream->count - 1U];
+    m->display_name = name;
+    m->context = ctx;
+    m->free_context = xx_mem_free;
+    m->read_all = tl_read_all;
+    m->size = size;
+    m->compression_method = 8;
+    ctx->resident = 0U;
+    m->memory = (uint8_t *)xx_mem_alloc(size ? size : 1U);
+    xx_mem_free(safe);
+    if (!m->memory) return false;
+    s->retained = need;
+    s->current = size ? m : NULL;
+    s->data_used = 0U;
+    s->used = s->name_size = 0U;
+    return true;
+fail:
+    xx_mem_free(safe);
+    xx_mem_free(name);
+    xx_mem_free(ctx);
+    return false;
+}
+
+static ssize_t tl_sink_write(xx_io_device *device, const void *buffer, size_t count)
+{
+    tl_sink *s = (tl_sink *)device->priv;
+    const uint8_t *p = (const uint8_t *)buffer;
+    size_t done = 0U;
+    if (!s || s->bad || (!buffer && count)) return -1;
+    s->adler = xx_adler32_update(s->adler, buffer, count);
+    while (done < count) {
+        size_t want;
+        if (s->pd && xx_pd_is_stopped(s->pd)) goto fail;
+        if (s->current) {
+            want = (size_t)s->current->size - s->data_used;
+            if (want > count - done) want = count - done;
+            xx_rt_memcpy(s->current->memory + s->data_used, p + done, want);
+            s->data_used += want;
+            done += want;
+            if (s->data_used == (uint64_t)s->current->size) s->current = NULL;
+            continue;
+        }
+        want = (s->used < 40U ? 40U : 40U + s->name_size) - s->used;
+        if (want > count - done) want = count - done;
+        xx_rt_memcpy(s->header + s->used, p + done, want);
+        s->used += want;
+        done += want;
+        if (s->used == 40U && s->name_size == 0U) {
+            if (xx_rt_memcmp(s->header, "tzff", 4U)) goto fail;
+            s->name_size = tz_le16(s->header + 38U);
+            if (s->name_size == 0U || s->name_size > 1024U) goto fail;
+        }
+        if (s->name_size && s->used == 40U + s->name_size && !tl_sink_member(s)) goto fail;
+    }
+    return (ssize_t)count;
+fail:
+    s->bad = true;
+    return -1;
+}
+
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
-    int64_t at, total = pm_available(f), consumed, decoded_size;
-    uint8_t *input = NULL, *decoded = NULL;
-    xx_io_device *out = NULL;
-    uint64_t budget = tl_budget(f), cap, retained = sizeof(pm_stream), maximum = TL_DATA;
-    size_t packed, pos = 0, i;
-    bool ok = false;
+    int64_t at, total = pm_available(f), consumed;
+    uint8_t header[2], trailer[4];
+    size_t i;
+    tl_sink sink;
+    xx_io_device output;
     const xx_var *v = xx_format_resolve_extra_parameter(f, NULL, XX_META_ID_OPT_MAX_MEMBER_SIZE);
-    if (v && xx_var_get_u64(v) < maximum) maximum = xx_var_get_u64(v);
-    if (budget <= TL_WORK || (pd && xx_pd_is_stopped(pd)) || !tl_locate(f, &at) || (uint64_t)(total - at - 8) > TL_DATA) return false;
-    packed = (size_t)(total - at - 8);
-    if (packed < 6U || packed + TL_WORK + 1024U >= budget) return false;
-    cap = (budget - packed - TL_WORK) / 2U;
-    if (cap > TL_DATA) cap = TL_DATA;
-    input = (uint8_t *)xx_mem_alloc(packed);
-    decoded = (uint8_t *)xx_mem_alloc((size_t)cap);
-    if (!input || !decoded || !pm_read(f, at + 8, input, packed) || !xx_zlib_stream_header_is_valid(input, packed) || (input[1] & 32U)) goto done;
-    out = xx_io_mem_open(decoded, (size_t)cap);
-    if (!out) goto done;
-    {
-        size_t used = 0;
-        if (!xx_deflate_unpack_memory_to_device_ex(input + 2, packed - 6U, out, &used, false, pd)) goto done;
-        consumed = (int64_t)used;
+    uint64_t budget = tl_budget(f);
+    if (budget <= TL_WORK || (pd && xx_pd_is_stopped(pd)) || !tl_locate(f, &at) || total - at < 14 ||
+        !pm_read(f, at + 8, header, sizeof(header)) || !xx_zlib_stream_header_is_valid(header, sizeof(header)) || (header[1] & 32U)) return false;
+    xx_mem_zero(&sink, sizeof(sink));
+    xx_mem_zero(&output, sizeof(output));
+    sink.format = f;
+    sink.stream = s;
+    sink.pd = pd;
+    sink.offset = at + 8;
+    sink.packed = total - at - 8;
+    sink.budget = budget;
+    sink.retained = sizeof(pm_stream);
+    sink.maximum = v ? xx_var_get_u64(v) : TL_CAP;
+    sink.adler = 1U;
+    output.write = tl_sink_write;
+    output.priv = &sink;
+    if (!xx_deflate_unpack_device_ex(f->device, f->base_address + at + 10, total - at - 10, &output, false,
+                                     (size_t)1U << ((header[0] >> 4U) + 8U), NULL, 0U, &consumed, pd) ||
+        sink.bad || sink.current || sink.used || !s->count || consumed < 1 || consumed > total - at - 14 ||
+        !pm_read(f, at + 10 + consumed, trailer, sizeof(trailer)) ||
+        sink.adler != (((uint32_t)trailer[0] << 24U) | ((uint32_t)trailer[1] << 16U) | ((uint32_t)trailer[2] << 8U) | trailer[3])) return false;
+    for (i = 0U; i < s->count; ++i) {
+        ((tl_member *)s->items[i].context)->resident = sink.retained;
+        s->items[i].packed_size = consumed + 6;
     }
-    decoded_size = xx_io_tell(out);
-    xx_io_close(out);
-    out = NULL;
-    if (consumed != (int64_t)packed - 6 || decoded_size < 40 || !xx_zlib_stream_trailer_matches(input, packed, decoded, (size_t)decoded_size)) goto done;
-    while (pos < (uint64_t)decoded_size) {
-        size_t n, capacity, allocation;
-        uint32_t size;
-        char raw[1025], *safe, *name;
-        uint64_t need;
-        pm_member *m;
-        tl_member *ctx;
-        if ((pd && xx_pd_is_stopped(pd)) || s->count >= 100000U || (uint64_t)decoded_size - pos < 40U || xx_rt_memcmp(decoded + pos, "tzff", 4)) goto done;
-        size = tl_u32(decoded + pos + 8);
-        n = tz_le16(decoded + pos + 38);
-        pos += 40;
-        if (!n || n > 1024U || n > (uint64_t)decoded_size - pos || size > maximum || size > (uint64_t)decoded_size - pos - n) goto done;
-        for (i = 0; i < n; ++i)
-            if (!decoded[pos + i]) goto done;
-        xx_rt_memcpy(raw, decoded + pos, n);
-        raw[n] = 0;
-        pos += n;
-        safe = xx_archive_output_name(raw, 1252, 0);
-        if (!safe) goto done;
-        allocation = xx_rt_strlen(safe) + 16U;
-        capacity = s->count == s->capacity ? (s->capacity ? s->capacity * 2U : 8U) : s->capacity;
-        need = retained + (uint64_t)(capacity - s->capacity) * sizeof(pm_member) + sizeof(tl_member) + allocation + (size ? size : 1U);
-        if (need + cap + packed + TL_WORK > budget) {
-            xx_mem_free(safe);
-            goto done;
-        }
-        name = (char *)xx_mem_alloc(allocation);
-        ctx = (tl_member *)xx_mem_alloc(sizeof(*ctx));
-        if (!name || !ctx) {
-            xx_mem_free(safe);
-            xx_mem_free(name);
-            xx_mem_free(ctx);
-            goto done;
-        }
-        (void)xx_rt_snprintf(name, allocation, "%04u-%s", (unsigned)s->count, safe);
-        xx_mem_free(safe);
-        if (!pm_add(f, s, raw, at + 8, (int64_t)packed)) {
-            xx_mem_free(name);
-            xx_mem_free(ctx);
-            goto done;
-        }
-        m = &s->items[s->count - 1];
-        m->display_name = name;
-        m->context = ctx;
-        m->free_context = xx_mem_free;
-        m->read_all = tl_read_all;
-        m->size = size;
-        m->compression_method = 8;
-        ctx->resident = 0;
-        m->memory = (uint8_t *)xx_mem_alloc(size ? size : 1U);
-        if (!m->memory) goto done;
-        xx_rt_memcpy(m->memory, decoded + pos, size);
-        pos += size;
-        retained = need;
-    }
-    if (!s->count) goto done;
-    for (i = 0; i < s->count; ++i) ((tl_member *)s->items[i].context)->resident = retained;
-    s->size = total;
-    ok = !(pd && xx_pd_is_stopped(pd));
-done:
-    if (out) xx_io_close(out);
-    xx_mem_free(input);
-    xx_mem_free(decoded);
-    return ok;
+    s->size = at + 14 + consumed;
+    return !(pd && xx_pd_is_stopped(pd));
 }
+
 static bool tl_selected(Abstractformat *f)
 {
-    return f && f->check_is_valid == pm_valid;
+    return f && f->create_archive_records_reading == pm_create_records;
 }
+
 static bool tl_to_device(Abstractformat *f, xx_archive_record_state *state, xx_io_device *destination, xx_pd_struct *pd)
 {
     pm_stream *s;
-    if (!f || !state || state->format != f || !state->has_record || !(s = (pm_stream *)state->internal_state)) return false;
+    if (!f || !state || state->format != f || !state->has_record || !(s = (pm_stream *)state->internal_state) || s->index >= s->count) return false;
     return tl_read_all(f, &s->items[s->index], destination, pd);
 }
