@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://www.cisco.com/c/en/us/td/docs/net_mgmt/netflow_collection_engine/3-6/user/guide/format.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/netflow_datagram/xx_netflow_datagram.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_network_fields.h"

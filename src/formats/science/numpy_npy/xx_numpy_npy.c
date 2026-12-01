@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Wire specification: https://numpy.org/doc/stable/reference/generated/numpy.lib.format.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/numpy_npy/xx_numpy_npy.h"
 #include "../../common/xx_binary_cursor.h"
 

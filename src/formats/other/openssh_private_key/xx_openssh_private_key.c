@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/openssh/openssh-portable/blob/master/PROTOCOL.key */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/openssh_private_key/xx_openssh_private_key.h"
 #include "../../common/xx_container_wire_helpers.h"
 

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/mne-tools/mne-python/blob/main/mne/io/cnt/cnt.py */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/neuroscan_cnt/xx_neuroscan_cnt.h"
 #include "../../common/xx_phylogenetic_text.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

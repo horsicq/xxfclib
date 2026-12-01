@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_names.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -8,6 +5,9 @@
  * end of the file; its track blocks give the stored extents, which are the
  * members - raw sectors at the track's own sector size.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_names.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/diskjuggler/xx_diskjuggler.h"
 #include "../../common/xx_format_options.h"

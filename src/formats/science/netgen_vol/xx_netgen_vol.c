@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * Netgen VOL ASCII complete bounded dimension/point/surface/volume/edge mesh sections with finite coordinates and valid local indexes. Original mesh sections exported;
  * unsupported extensions/higher-order layouts declined. Bounded32MiB input storage and4096 exported components.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/netgen_vol/xx_netgen_vol.h"
 #include "../../common/xx_component_text.h"
 

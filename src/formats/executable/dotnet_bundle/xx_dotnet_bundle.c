@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * .NET single-file bundle (.NET Core 3 to .NET 9+). Layout facts from the
@@ -15,6 +14,7 @@
  * compressed size means the entry is a raw Deflate stream of that many bytes.
  * Entries are listed as members (one output leaf each); nothing runs.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/dotnet_bundle/xx_dotnet_bundle.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/RoadrunnerWMC/ndspy/master/ndspy/narc.py
  * Nintendo DS NARC v1 stored files. Uses stable numeric names; original filename directories are not reconstructed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_narc/xx_nintendo_narc.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

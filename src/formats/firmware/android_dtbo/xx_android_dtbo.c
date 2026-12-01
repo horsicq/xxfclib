@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://source.android.com/docs/core/architecture/dto/partitions
  * Version 0, stored DTB/DTBO entries; no overlay application or newer compressed entries.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/firmware/android_dtbo/xx_android_dtbo.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

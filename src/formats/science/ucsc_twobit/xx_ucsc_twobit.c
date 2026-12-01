@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://genome.ucsc.edu/FAQ/FAQformat.html#format7 */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/ucsc_twobit/xx_ucsc_twobit.h"
 #include "../../common/xx_memory_blob.h"
 

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://manual.gromacs.org/current/reference-manual/file-formats.html#gro */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/gromacs_gro/xx_gromacs_gro.h"
 #include "../../common/xx_scientific_text.h"
 static bool gro_fixed(memory_blob *b, scientific_text_token v, unsigned decimals)

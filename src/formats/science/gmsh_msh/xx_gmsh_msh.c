@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * Gmsh MSH2.2 ASCII: exact section/count framing, unique node/element IDs, finite coordinates, complete supported element topology/tags and bounded physical names/data.
  * Original mesh sections exported; binary/newer versions and unknown sections unsupported. Bounded32MiB input storage and4096 exported components.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/gmsh_msh/xx_gmsh_msh.h"
 #include "../../common/xx_component_text.h"
 

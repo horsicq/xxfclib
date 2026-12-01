@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/TorqueGameEngines/Torque3D/development/Engine/source/ts/tsShape.cpp
@@ -6,6 +5,7 @@
  * buffers and17 synchronized guards, hierarchy and bounded name records. Exports nodes/default transforms/names; geometry, animation, newer encrypted versions and
  * rendering unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/torque_dts/xx_torque_dts.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

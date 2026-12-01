@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -16,6 +14,8 @@
  * bounds checks and the BMP writer are this file's own.
  */
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/image/risc_os_sprite/xx_risc_os_sprite.h"

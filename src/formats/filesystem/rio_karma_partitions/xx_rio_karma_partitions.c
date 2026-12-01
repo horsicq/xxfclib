@@ -1,6 +1,6 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/rio_karma_partitions/xx_rio_karma_partitions.h"
 #include "xxfclib/memory/xx_memory.h"
 void xx_rio_karma_partitions_init(xx_rio_karma_partitions *r, xx_io_device *d, int64_t base)

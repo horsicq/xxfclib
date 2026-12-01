@@ -1,8 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/iso9660/xx_iso9660.h"
 #include "../../common/xx_format_options.h"
@@ -28,6 +29,7 @@
 #define XX_ISO9660_MAX_NAME_SIZE 4096U
 /* ':' names a drive or a file's stream on Windows; elsewhere it is an
  * ordinary character of a member name ("9:00-notes.txt", "a:b"). */
+#include "../../xx_format_arithmetic.h"
 #ifdef _WIN32
 #define XX_ISO9660_COLON_RESERVED true
 #else
@@ -140,11 +142,7 @@ static bool xx_iso9660_read_at(xx_io_device *device, int64_t offset, void *data,
 
 static bool xx_iso9660_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 static bool xx_iso9660_extent_offset(Abstractformat *self, uint32_t extent, uint32_t block_size, int64_t *offset)
@@ -724,14 +722,12 @@ bool xx_iso9660_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_iso9660_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return -1;
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_iso9660_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return 0U;
-    return ((xx_iso9660 *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_iso9660 *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_iso9660_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

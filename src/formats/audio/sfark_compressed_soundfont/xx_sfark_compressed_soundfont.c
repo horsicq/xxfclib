@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -35,6 +34,7 @@
  * supported for methods 6 and 7.)
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/audio/sfark_compressed_soundfont/xx_sfark_compressed_soundfont.h"
 #include "../../common/xx_format_options.h"

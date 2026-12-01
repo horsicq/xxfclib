@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://www.modbus.org/docs/Modbus_Application_Protocol_V1_1b3.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/modbus_tcp/xx_modbus_tcp.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_network_fields.h"

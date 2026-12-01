@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout references: https://www.rfc-editor.org/rfc/rfc9559.html, https://www.rfc-editor.org/rfc/rfc8794.html
  * Independently implemented; extracts stored encoded components without media decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/matroska/xx_matroska.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../xx_payload_members.h"

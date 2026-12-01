@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/0x0L/rs-utils/blob/master/bin/psarc.py
@@ -6,6 +5,7 @@
  * TOCs remain unsupported. TEST decodes in bounded memory and checks zlib
  * trailers; manifest paths are checked against the TOC's MD5 path digests.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/sony_psarc/xx_sony_psarc.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

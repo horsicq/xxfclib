@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_staging.h"
-#include "../../xx_archive_option_limits.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native implementation from Acorn's published FileCore old-map layout.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_staging.h"
+#include "../../xx_archive_option_limits.h"
 #include "xxfclib/formats/filesystem/acorn_adfs/xx_acorn_adfs.h"
 #include "../../common/xx_format_options.h"
 #include "xxfclib/rt/xx_rt.h"

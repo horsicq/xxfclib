@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Apple Img3 tagged firmware container. DATA is an opaque stored payload;
  * key material and signature tags are metadata, not additional members. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/firmware/img3/xx_img3.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

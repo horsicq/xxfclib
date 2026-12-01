@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * elevation extrema. Optional LF/CRLF physical record separators accepted. Original descriptor/profile elevation records exported; C accuracy records, rotated grids and
  * unsupported datums/projection/profile layouts declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/usgs_dem/xx_usgs_dem.h"
 #include "../../common/xx_component_text.h"
 

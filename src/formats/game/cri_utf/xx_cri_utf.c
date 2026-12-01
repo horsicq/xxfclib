@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/Youjose/PyCriCodecs/main/CriCodecs/src/utf/utf_reader.cpp
@@ -6,6 +5,7 @@
  * widths, string termination and data extents with a64-entry validation cache,256-byte string reads and an8MiB cumulative uncached string-scan budget per table. Exports
  * schema, row/string pools and stored binary values; encrypted UTF, scan-budget excess, overlapping/shared binary references and application interpretation unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/cri_utf/xx_cri_utf.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

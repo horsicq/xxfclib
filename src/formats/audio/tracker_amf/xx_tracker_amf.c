@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent primary-layout implementation; stored encoded components only.
@@ -8,6 +7,7 @@
  * zero-event physical tracks and original sequential8-bit samples. Checks row/instrument references, sample loops and all physical lengths. Exports
  * descriptor/orders/instruments/map/tracks and PCM. Earlier AMF revisions and Asylum AMF are rejected; no playback.256MiB cap.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/tracker_amf/xx_tracker_amf.h"
 #include "../../common/xx_tracker_components.h"
 

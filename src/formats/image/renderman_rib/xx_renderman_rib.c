@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * local indexes and balanced scopes; geometry P precedes optional N/Cs/Os/st arrays. Original encoded commands exported; shaders retained only as typed metadata, never
  * loaded. Binary RIB, motion, archives/procedurals, custom parameters and rendering declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/renderman_rib/xx_renderman_rib.h"
 #include "../../common/xx_component_lexer.h"
 

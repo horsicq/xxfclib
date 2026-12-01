@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * Khoros VIFFv1 images: complete1024-byte typed descriptor, implicit finite geometry, counted8-bit/16-bit/32-bit/finite-float planes and bounded byte maps with exact
  * EOF. Original descriptor/maps/planes exported; explicit locations, encoding/unknown image extensions declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/khoros_viff/xx_khoros_viff.h"
 #include "../../common/xx_component_binary.h"
 

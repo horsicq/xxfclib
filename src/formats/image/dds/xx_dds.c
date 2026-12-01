@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dx-graphics-dds-pguide
  * DDS encoded mip surfaces: tightly packed RGB/luminance, DXT1/3/5, BC4/5 and selected DX10 BC/RGBA formats. No pixel decoding; unsupported formats or incomplete cube
  * faces are rejected.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/dds/xx_dds.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -6,6 +5,7 @@
  * contains an authenticated nonempty toc.pb and a complete authenticated APK.
  * No archive member is published or executed by this probe.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/apks/xx_apks.h"
 #include "xxfclib/formats/installer/apk/xx_apk.h"
 #include "xxfclib/memory/xx_memory.h"

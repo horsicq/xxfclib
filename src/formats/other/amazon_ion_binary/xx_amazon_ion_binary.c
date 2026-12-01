@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://amazon-ion.github.io/ion-docs/docs/binary.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/amazon_ion_binary/xx_amazon_ion_binary.h"
 #include "../../common/xx_container_wire_helpers.h"
 

@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -36,6 +34,8 @@
  * The two forks are surfaced as two stored archive records, the resource
  * fork named "<name>.rsrc" as in the MacBinary and AppleSingle readers.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/binhex/xx_binhex.h"
 #include "../../common/xx_format_options.h"

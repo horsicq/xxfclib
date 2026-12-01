@@ -1,7 +1,7 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * Stored named RAWFILE and FILE payload resources only. Generic PE sections/UI resources
  * remain outside this reader. Numeric IDs/languages determine output names. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/pe_rawfile/xx_pe_rawfile.h"
 #include "xxfclib/formats/executable/pe/xx_pe.h"
 #include "../../xx_payload_members.h"

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/obspy/obspy/tree/master/obspy/io/sac */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/seismic_sac/xx_seismic_sac.h"
 #include "../../common/xx_memory_blob.h"
 

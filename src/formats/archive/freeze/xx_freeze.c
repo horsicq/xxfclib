@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Freeze/Melt 1.x and 2.x adaptive Huffman streams.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/freeze/xx_freeze.h"
 #include "../../xx_payload_members.h"
 bool xx_freeze_decode(const uint8_t *, size_t, uint8_t **, size_t *, xx_pd_struct *);

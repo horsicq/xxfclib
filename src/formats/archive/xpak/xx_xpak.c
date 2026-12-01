@@ -1,5 +1,3 @@
-#include "../../xx_format_io_helpers.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -19,6 +17,8 @@
  * a hostile stream can corrupt nothing and cannot spin.
  */
 
+#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/xpak/xx_xpak.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -34,6 +33,7 @@
  * (tags is-6_4_2 .. is-7_1_0; read for the layout only, no code taken).
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/inno_setup/xx_inno_setup.h"

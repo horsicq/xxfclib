@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/DarklightGames/psk_psa_py/master/src/psk_psa_py/psk/writer.py
@@ -6,6 +5,7 @@
  * geometry, material/weight/index references and bone hierarchy counts. Exports encoded tables; extended PSK chunks,32-bit face variants, external textures and rendering
  * unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/unreal_psk/xx_unreal_psk.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

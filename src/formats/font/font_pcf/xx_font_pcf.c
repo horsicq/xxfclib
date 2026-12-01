@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://fontforge.org/docs/techref/pcf-format.html
@@ -6,6 +5,7 @@
  * accelerator100/72-byte convention. Counts, names, bitmap sizes and character references are bounded. Original typed tables remain encoded; unknown table types/format
  * flags and font rendering are unsupported. Limit64MiB,4096 components. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/font_pcf/xx_font_pcf.h"
 #include "../../common/xx_texture_font_components.h"
 static bool texture_font_quick(Abstractformat *f, uint64_t n)

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -6,6 +5,7 @@
  * Relocation bytecode is range checked but never interpreted or executed.
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/pef/xx_pef.h"
 #include "../../common/xx_memory_blob.h"
 #include "xx_pef_stream_internal.h"

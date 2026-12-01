@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/idroqdec.c
@@ -6,6 +5,7 @@
  * coded chunks are exported; packet nesting, unknown chunks and video/audio rendering are unsupported. File limit64MiB, member limit4096. No payload or external resource
  * is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/idtech_roq/xx_idtech_roq.h"
 #include "../../common/xx_audiovisual_components.h"
 typedef struct roq_scan {

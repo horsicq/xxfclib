@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://raw.githubusercontent.com/TeX-Live/texlive-source/trunk/texk/web2c/gftype.web
  * TeX GF131 complete paint/skip/new-row glyph programs, glyph and postamble bounds, character backpointers, specials, postamble/locators and aligned postpost padding.
  * Original encoded font glyphs/metadata exported; no specials execution or raster rendering. Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/tex_gf/xx_tex_gf.h"
 #include "../../common/xx_component_binary.h"
 

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://www.kodak.com/content/products-brochures/Film/Cineon-File-Format-Description.pdf
  * Stored encoded component extraction; no image rendering or execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/cineon/xx_cineon.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

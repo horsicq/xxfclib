@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://raw.githubusercontent.com/The-Sequence-Ontology/Specifications/master/gff3.md */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/genomics_gff3/xx_genomics_gff3.h"
 #include "../../common/xx_scientific_text.h"
 static bool gff_escape(memory_blob *b, scientific_text_token v, bool commas)

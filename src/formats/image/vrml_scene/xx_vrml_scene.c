@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * finite vectors, bounded indexes, legal node contexts, normalized rotation axes and balanced structure. Original encoded root nodes exported. DEF/USE, scripting,
  * PROTO/ROUTE, textures and other nodes/fields declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/vrml_scene/xx_vrml_scene.h"
 #include "../../common/xx_component_lexer.h"
 

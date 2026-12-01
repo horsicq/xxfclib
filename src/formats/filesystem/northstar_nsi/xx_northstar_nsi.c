@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native North Star NSI sector-image reader. Greaseweazle is used only as
  * an independent fixture producer; no code is imported from it.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/northstar_nsi/xx_northstar_nsi.h"
 #include "../../xx_payload_members.h"
 

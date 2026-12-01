@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -7,6 +6,7 @@
  * SCP floppy mode, including FPCS footer, EXTS/WRSP write splices, and
  * legacy single-sided track numbering. Original flux records are exported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/supercard_scp/xx_supercard_scp.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

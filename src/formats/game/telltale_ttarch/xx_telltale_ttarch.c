@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -13,6 +12,7 @@
  * per listing, so a listing inflates each directory chunk only once.
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/telltale_ttarch/xx_telltale_ttarch.h"

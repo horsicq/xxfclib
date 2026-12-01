@@ -1,7 +1,7 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/ckp/xx_ckp.h"
 #include "../../archive/ckpedp/xx_ckpedp_internal.h"
 #include "xxfclib/memory/xx_memory.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -39,6 +38,7 @@
  * file is never replaced.
  */
 
+#include "../../xx_archive_reader_common.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/advanced_installer_bootstrapper/xx_advanced_installer_bootstrapper.h"
 #include "../../common/xx_format_options.h"
@@ -830,10 +830,7 @@ int64_t xx_advanced_installer_bootstrapper_get_format_size(Abstractformat *self,
 
 uint64_t xx_advanced_installer_bootstrapper_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_advanced_installer_bootstrapper *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_advanced_installer_bootstrapper *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */

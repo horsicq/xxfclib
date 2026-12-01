@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://raw.githubusercontent.com/freesurfer/freesurfer/dev/matlab/load_mgh.m */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/freesurfer_mgh/xx_freesurfer_mgh.h"
 #include "../../common/xx_scientific_numbers.h"
 

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -7,6 +6,7 @@
  * VGM 1.00-1.60, documented register writes and bounded YM2612 DAC stream controls, waits and raw PCM blocks; validates END, loop boundaries/nonzero declared sample
  * counts and GD3 UTF-16 framing. A zero-duration loop is inactive as in VGMPlay. Unsupported command families rejected.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/vgm_log/xx_vgm_log.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

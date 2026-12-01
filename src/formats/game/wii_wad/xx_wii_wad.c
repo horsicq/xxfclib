@@ -1,7 +1,7 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded Wii WAD reader adapted from XArchive XWiiWAD. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/wii_wad/xx_wii_wad.h"
 #include "xxfclib/algo/aes/xx_aes.h"
 #include "xxfclib/algo/sha/xx_sha.h"

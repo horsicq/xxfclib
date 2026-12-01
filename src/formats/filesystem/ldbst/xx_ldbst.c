@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent native subset of John Elliott's LDBS text specification.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/ldbst/xx_ldbst.h"
 #include "xxfclib/algo/store/xx_store.h"

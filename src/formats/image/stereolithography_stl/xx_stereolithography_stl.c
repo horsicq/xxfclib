@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/mikedh/trimesh/main/trimesh/exchange/stl.py
@@ -6,6 +5,7 @@
  * exported; ASCII STL, color/attribute dialects and rendering unsupported. Signatureless detection/search is offset-zero only. File limit64MiB, member limit4096. No
  * payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/stereolithography_stl/xx_stereolithography_stl.h"
 #include "../../common/xx_audiovisual_components.h"
 static bool audiovisual_quick(Abstractformat *f, uint64_t n)

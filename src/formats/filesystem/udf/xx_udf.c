@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -15,6 +13,8 @@
  * reference terminates.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/udf/xx_udf.h"
 #include "../../common/xx_format_options.h"
@@ -61,6 +61,7 @@
 #define XX_UDF_ICB_FILE_TYPE_FILE 5U
 
 /* ECMA-167 4/14.4.3 file characteristics. */
+#include "../../xx_format_arithmetic.h"
 #define XX_UDF_FID_DIRECTORY 0x02U
 #define XX_UDF_FID_DELETED 0x04U
 #define XX_UDF_FID_PARENT 0x08U
@@ -145,11 +146,7 @@ static bool xx_udf_read_at(xx_io_device *device, int64_t offset, void *data, siz
 /* left + right with an overflow guard; both sides stay non negative. */
 static bool xx_udf_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 /* ECMA-167 4/7.2.3: sum of bytes 0-3 and 5-15 of the tag, modulo 256. */
@@ -1285,10 +1282,7 @@ int64_t xx_udf_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_udf_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_udf *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_udf *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_udf_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

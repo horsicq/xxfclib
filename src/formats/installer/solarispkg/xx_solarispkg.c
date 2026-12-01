@@ -1,6 +1,3 @@
-#include "../../xx_format_io_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -26,6 +23,9 @@
  *
  * Layout ported from XArchive packages/xsolarispackage.cpp.
  */
+#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/solarispkg/xx_solarispkg.h"

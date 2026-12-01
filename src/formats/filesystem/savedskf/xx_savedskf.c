@@ -1,7 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -60,6 +56,10 @@
  * signature. Both are checked before extraction reports success.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/savedskf/xx_savedskf.h"
 #include "../../common/xx_format_options.h"
@@ -515,13 +515,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_SAVEDSK
     "application/x-ibm-savedskf", "dsk", xx_savedskf, archive->format.destroy = xx_savedskf_vtable_destroy;)
 
 xx_savedskf *xx_savedskf_create(xx_io_device *device, int64_t base_address)
-{
-    xx_savedskf *archive = (xx_savedskf *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_savedskf_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_savedskf, archive, xx_savedskf_init, device, base_address)
 
 void xx_savedskf_destroy(xx_savedskf *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -557,10 +551,7 @@ int64_t xx_savedskf_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_savedskf_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_savedskf *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_savedskf *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */

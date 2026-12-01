@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Splashtop "unpackC" setup wrapper (the Splashtop Personal / Streamer
@@ -24,6 +23,7 @@
  * Members are the files as stored; the .msi opens with the cfbf reader.
  * Nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/splashtop_unpackc/xx_splashtop_unpackc.h"
 #include "../../common/xx_executable_carrier.h"
 

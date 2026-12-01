@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -52,6 +50,8 @@
  * implemented: such blocks are listed but their members do not unpack.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/freearc/xx_freearc.h"
@@ -1866,13 +1866,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FREEARC
     "application/x-freearc", "arc", xx_freearc, archive->format.destroy = xx_freearc_vtable_destroy; archive->archive_size = -1;)
 
 xx_freearc *xx_freearc_create(xx_io_device *device, int64_t base_address)
-{
-    xx_freearc *archive = (xx_freearc *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_freearc_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_freearc, archive, xx_freearc_init, device, base_address)
 
 void xx_freearc_destroy(xx_freearc *archive)
 {

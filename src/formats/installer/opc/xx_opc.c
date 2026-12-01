@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -16,6 +14,8 @@
  * signature and every local header signature must also be there after the
  * de-obfuscation.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/opc/xx_opc.h"
 #include "../../common/xx_format_options.h"

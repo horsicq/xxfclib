@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -6,6 +5,7 @@
 /* Layout: https://github.com/libgme/game-music-emu/blob/master/gme/Nsf_Emu.h
  * NSF version 1; bounded 128-byte descriptor and nonempty banked/unbanked program image; original inert program bytes only, no emulation.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/nintendo_nsf/xx_nintendo_nsf.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -6,6 +5,7 @@
 /* Layout: https://vice-emu.sourceforge.io/vice_17.html
  * C64 TAP versions 0/1; validates full pulse framing and exports descriptor and original pulse train. No cassette demodulation.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/commodore_tap/xx_commodore_tap.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

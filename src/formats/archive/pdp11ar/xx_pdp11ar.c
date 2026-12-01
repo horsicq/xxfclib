@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -6,6 +5,7 @@
  * packed binary member records.  The 32-bit fields use PDP middle-endian
  * order, which is neither ordinary little-endian nor big-endian.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/archive/pdp11ar/xx_pdp11ar.h"

@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT.
  * Director RIFX/XFIR chunk framing: https://github.com/scummvm/scummvm/blob/master/engines/director/archive.cpp
  * Exposes stored cast and sound chunks without deprotecting them.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/adobe_director_cxt/xx_adobe_director_cxt.h"
 #include "../../common/xx_binary_cursor.h"
 #ifndef ADOBE_DIRECTOR_CXT

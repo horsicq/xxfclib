@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
- * Internal value view for exact E9/E13/E25 legacy record setters.
+ * Internal value view for legacy record setters.
  */
 #ifndef XX_ARCHIVE_RECORD_HELPERS_H
 #define XX_ARCHIVE_RECORD_HELPERS_H

@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://psx-spx.consoledev.net/cdromfileformats/#filenameexe-general-purpose-executable
  * PS-X EXE with cached 2MiB RAM load addresses and sector-aligned code/data. Exports the 2048-byte header and stored load image; no relocation, loading, self-unpacking,
  * BIOS calls or execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/sony_psx_exe/xx_sony_psx_exe.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

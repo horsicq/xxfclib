@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html
  * GLB2 chunks; JSON syntax/asset version verified, no rendering or URI access.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/glb/xx_glb.h"
 #include "xxfclib/json/xx_json.h"
 #include "../../xx_payload_members.h"

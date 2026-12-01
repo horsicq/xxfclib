@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://spider-em.github.io/SPIDER/docs/image_doc.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/microscopy_spider/xx_microscopy_spider.h"
 #include "../../common/xx_memory_blob.h"
 

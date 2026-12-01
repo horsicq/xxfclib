@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -7,6 +6,7 @@
  * TZX 1.00-1.20 straight-line data, tone, pulse, pause and descriptive/group blocks only. Standard data may intentionally contain non-ROM or bad-checksum tape bytes.
  * Control-flow, CSW/generalized blocks rejected. Original block export, no tape playback.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/zx_spectrum_tzx/xx_zx_spectrum_tzx.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_names.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -9,6 +6,9 @@
  * version 19 and Okumura's LZHUF at versions 20 and 21.  The single member
  * is the flat sector image the track records rebuild.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_names.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/teledisk/xx_teledisk.h"
 #include "../../common/xx_format_options.h"

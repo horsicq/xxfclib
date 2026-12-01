@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * Bounded DJcomp 32-byte framing and strict GIF-family LSB LZW. Header bytes
  * 21..31 remain opaque. No producer raw-size or checksum interpretation.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/djcomp/xx_djcomp.h"
 #include "../../common/xx_bounded_archive_reader.h"
 #include "../../common/xx_format_options.h"

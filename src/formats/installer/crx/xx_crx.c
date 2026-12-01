@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * References: Chromium components/crx_file/crx3.proto and crx_verifier.cc
  * CRX3 framing: exports protobuf header and validated nested ZIP archive.
  * Signature fields are structurally checked; trust/signatures are not verified.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/crx/xx_crx.h"
 #include "xxfclib/formats/archive/zip/xx_zip.h"
 #include "../../common/xx_carrier_helpers.h"

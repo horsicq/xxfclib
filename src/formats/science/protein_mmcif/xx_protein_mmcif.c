@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://mmcif.wwpdb.org/docs/tutorials/mechanics/pdbx-mmcif-syntax.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/protein_mmcif/xx_protein_mmcif.h"
 #include "../../common/xx_scientific_text.h"
 typedef struct cf_lex {

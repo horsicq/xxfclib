@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * operand counts and finite bounded geometry. Requires at least one drawing with selected pen. Original vector commands exported; replay/rendering, PCL carriers and all
  * other commands declined. Primary original unavailable; independent wire controls only. Bounded32MiB input storage and4096 exported components.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/hpgl_plot/xx_hpgl_plot.h"
 #include "../../common/xx_component_text.h"
 

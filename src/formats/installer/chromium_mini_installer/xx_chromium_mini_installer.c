@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Chromium mini_installer. The setup archive travels as one large resource
@@ -13,6 +12,7 @@
  * device, and the archive inside is read by the 7-Zip or tar reader; its
  * records are this reader's records. Nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/chromium_mini_installer/xx_chromium_mini_installer.h"
 #include "../../common/xx_executable_carrier.h"
 #include "../../common/xx_pe_resource_locator.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://raw.githubusercontent.com/emutos/emutos/master/include/fonthdr.h
@@ -6,6 +5,7 @@
  * scanline bitmap. Original font tables and raster exported; chained/extended/compressed fonts and rendering unsupported. Signatureless offset-zero detection only.
  * Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/font_gem_fnt/xx_font_gem_fnt.h"
 #include "../../common/xx_component_binary.h"
 

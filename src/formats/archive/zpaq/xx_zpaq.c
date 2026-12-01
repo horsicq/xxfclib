@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -49,6 +47,8 @@
  * is listed).
  */
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/zpaq/xx_zpaq.h"
@@ -2235,13 +2235,7 @@ void xx_zpaq_init(xx_zpaq *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_zpaq *xx_zpaq_create(xx_io_device *device, int64_t base_address)
-{
-    xx_zpaq *archive = (xx_zpaq *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_zpaq_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_zpaq, archive, xx_zpaq_init, device, base_address)
 
 void xx_zpaq_destroy(xx_zpaq *archive)
 {

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * (INCH2:4/METRIC3:3, leading or trailing suppression) terminated by M30. Original encoded tools/positions exported; routing/repeat/machine-control extensions declined.
  * Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/excellon_drill/xx_excellon_drill.h"
 #include "../../common/xx_component_lexer.h"
 

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded, lazy MSF stream extractor over the Microsoft PDB reader: the MSF
@@ -10,6 +9,7 @@
  * Payloads are never executed.
  */
 /* Primary layout: https://llvm.org/docs/PDB/MsfFile.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/microsoft_msf/xx_microsoft_msf.h"
 #include "xxfclib/formats/executable/microsoft_pdb/xx_microsoft_pdb.h"
 #include "../../common/xx_container_codec_helpers.h"

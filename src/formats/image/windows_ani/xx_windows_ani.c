@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -8,6 +7,7 @@
  * The stored icon chunks are complete .cur/.ico files, so no image pixels
  * need to be rewritten to extract animation frames exactly.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/windows_ani/xx_windows_ani.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

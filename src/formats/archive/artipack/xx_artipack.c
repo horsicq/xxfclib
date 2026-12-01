@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -7,6 +5,8 @@
  * central directory at EOF.  Each payload begins with its own LE size dword;
  * that prefix is deliberately kept out of the LZH1 bitstream.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/artipack/xx_artipack.h"
 #include "../../common/xx_format_options.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent native C implementation of unencrypted recursive Malie LIB
@@ -8,6 +7,7 @@
  * No upstream code is incorporated. Encrypted LIBP/LIBU directories require
  * separate title-specific decryptors and are never parsed as stored LIB.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/malie_lib/xx_malie_lib.h"
 #include "xxfclib/algo/store/xx_store.h"

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://genome.ucsc.edu/goldenPath/help/wiggle.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/genomics_wiggle/xx_genomics_wiggle.h"
 #include "../../common/xx_scientific_tables_traces.h"
 

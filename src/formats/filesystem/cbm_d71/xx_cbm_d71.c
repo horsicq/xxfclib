@@ -1,10 +1,12 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_staging.h"
-#include "../../xx_archive_option_limits.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native Commodore 1571 DOS reader from published sector structures.
  */
+#include "../../xx_format_small_templates.h"
+#include "../../xx_cbm_record_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_staging.h"
+#include "../../xx_archive_option_limits.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/formats/filesystem/cbm_d71/xx_cbm_d71.h"
 #include "../../common/xx_format_options.h"
@@ -418,25 +420,7 @@ static bool cb_record(xx_archive_record *record, const cb_view *v, const cb_memb
 }
 xx_archive_record_state *xx_cbm_d71_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    cb_view *v = cb_parse(self, pd);
-    xx_archive_record_state *state;
-    if (!v) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        cb_view_free(v);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = v;
-    state->free_internal = cb_view_free;
-    state->total_records = (int64_t)v->count;
-    if (!xx_format_append_options(&state->options, options) || (v->count && !cb_record(&state->current_record, v, v->members))) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = v->count != 0U;
-    state->current_index = v->count ? 0 : -1;
-    return state;
+    XX_CBM_RECORDS_CREATE_BODY(self, options, pd)
 }
 const xx_archive_record *xx_cbm_d71_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)
 {
@@ -444,23 +428,7 @@ const xx_archive_record *xx_cbm_d71_get_current_archive_record(Abstractformat *s
 }
 bool xx_cbm_d71_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    cb_view *v;
-    if (!self || !state || state->format != self || !state->has_record || !(v = (cb_view *)state->internal_state) || cb_stopped(pd)) return false;
-    if (v->index + 1U >= v->count) {
-        v->index = v->count;
-        state->has_record = false;
-        state->current_index = -1;
-        xx_archive_record_cleanup(&state->current_record);
-        xx_archive_record_init(&state->current_record);
-        return false;
-    }
-    if (!cb_record(&state->current_record, v, v->members + v->index + 1U)) {
-        state->has_record = false;
-        return false;
-    }
-    ++v->index;
-    ++state->current_index;
-    return true;
+    XX_CBM_RECORDS_NEXT_BODY(self, state, pd)
 }
 static uint64_t cb_limit(Abstractformat *self, const xx_list_s *options, uint32_t id, uint64_t fallback)
 { return xx_archive_option_limit(self, options, id, fallback); }
@@ -472,46 +440,7 @@ static bool cb_limits(Abstractformat *self, xx_archive_record_state *state, cons
 }
 bool xx_cbm_d71_extract_record_to_device(Abstractformat *self, xx_archive_record_state *state, xx_io_device *destination, xx_pd_struct *pd)
 {
-    cb_view *v;
-    const cb_member *m;
-    uint8_t *buffer;
-    uint32_t done = 0U;
-    size_t buffer_size;
-    bool ok = true;
-    unsigned block;
-    if (!self || !self->device || destination == self->device || !state || state->format != self || !state->has_record || !(v = (cb_view *)state->internal_state) ||
-        v->index >= v->count || cb_stopped(pd))
-        return false;
-    m = v->members + v->index;
-    if (!cb_limits(self, state, v, m, &buffer_size)) return false;
-    if (!buffer_size) return true;
-    buffer = (uint8_t *)xx_mem_alloc(buffer_size);
-    if (!buffer) return false;
-    for (block = 0U; block < m->blocks && done < m->size; ++block) {
-        size_t part = m->size - done, written = 0U;
-        uint16_t sector = v->chain[(size_t)m->first_chain + block];
-        if (part > 254U) part = 254U;
-        if (part > buffer_size) part = buffer_size;
-        if (!cb_work(v, pd) || !cb_read_abs(v, (uint64_t)sector * CB_SECTOR + 2U, buffer, part, pd)) {
-            ok = false;
-            break;
-        }
-        while (destination && written < part && !cb_stopped(pd)) {
-            ssize_t got = xx_io_write(destination, buffer + written, part - written);
-            if (got <= 0 || (size_t)got > part - written) {
-                ok = false;
-                break;
-            }
-            written += (size_t)got;
-        }
-        if (!ok || cb_stopped(pd)) {
-            ok = false;
-            break;
-        }
-        done += (uint32_t)part;
-    }
-    xx_mem_free(buffer);
-    return ok && done == m->size && !cb_stopped(pd);
+    XX_CBM_EXTRACT_RECORD_BODY(self, state, destination, pd)
 }
 static xx_io_device *cb_stage(const char *destination, char **stage_path)
 {

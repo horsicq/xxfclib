@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent SoundFont 2 RIFF/sfbk reader. Layout reference:
@@ -10,6 +9,7 @@
  * compressed samples, ROM samples, and preset/instrument rendering are outside
  * this stored-stream reader's scope.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/soundfont2/xx_soundfont2.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

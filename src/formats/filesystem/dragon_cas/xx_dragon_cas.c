@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Independently implemented primary framing.
  * Reference: https://github.com/stahta01/xroar/blob/master/src/tape_cas.c
  * No payload execution, machine restoration or synthesized audio.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/dragon_cas/xx_dragon_cas.h"
 #include "../../common/xx_retro_tape_components.h"
 #include "xxfclib/data/xx_data.h"

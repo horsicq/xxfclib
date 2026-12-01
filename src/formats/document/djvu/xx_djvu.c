@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://raw.githubusercontent.com/DjVuLibre/djvulibre/master/libdjvu/IFFByteStream.cpp,
  * https://raw.githubusercontent.com/DjVuLibre/djvulibre/master/libdjvu/DjVuInfo.cpp Stored encoded components only; no rendering or external-resource access.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/document/djvu/xx_djvu.h"
 #include "../../common/xx_binary_cursor.h"
 

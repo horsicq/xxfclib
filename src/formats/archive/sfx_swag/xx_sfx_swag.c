@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: src/formats/archive/swag/xx_swag.c
  * Bounded independent carrier/container parser. No payload execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/sfx_swag/xx_sfx_swag.h"
 #include "../../common/xx_executable_carrier.h"
 #include "xxfclib/formats/archive/swag/xx_swag.h"

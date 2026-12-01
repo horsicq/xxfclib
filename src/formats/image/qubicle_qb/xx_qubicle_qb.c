@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://docs.safe.com/fme/2025.1/html/FME-Form-Documentation/FME-ReadersWriters/qubiclebinary/quick_facts_qubiclebinary.htm
  * QB1.1 complete positive-sized voxel matrices with UTF8 names, signed positions, RGBA/BGRA and right/left-handed Z flags, exact stored voxel arrays or fully framed
  * slice RLE. Original matrix descriptors and encoded voxel arrays exported; no rendering. Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/qubicle_qb/xx_qubicle_qb.h"
 #include "../../common/xx_component_binary.h"
 

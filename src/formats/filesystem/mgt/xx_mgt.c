@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -55,6 +52,9 @@
  * paths (case-insensitive) get the 1-based slot number appended.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/mgt/xx_mgt.h"
 #include "../../common/xx_format_options.h"
@@ -704,12 +704,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_MGT_FIL
     "application/x-mgt-disk-image", "mgt", xx_mgt, archive->format.destroy = xx_mgt_vtable_destroy;)
 
 xx_mgt *xx_mgt_create(xx_io_device *device, int64_t base_address)
-{
-    xx_mgt *archive = (xx_mgt *)xx_mem_alloc(sizeof(*archive));
-    if (!archive) return NULL;
-    xx_mgt_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_mgt, archive, xx_mgt_init, device, base_address)
 
 void xx_mgt_destroy(xx_mgt *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -769,10 +764,7 @@ int64_t xx_mgt_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_mgt_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_mgt *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_mgt *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */

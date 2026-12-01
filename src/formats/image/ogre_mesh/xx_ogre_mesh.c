@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/OGRECave/ogre/master/OgreMain/src/OgreMeshSerializerImpl.cpp
@@ -6,6 +5,7 @@
  * submesh/geometry metadata, indices, vertex buffers and bounds; shared/multiattribute buffers, skeletons, LOD/edges, older serializer revisions and rendering
  * unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/ogre_mesh/xx_ogre_mesh.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

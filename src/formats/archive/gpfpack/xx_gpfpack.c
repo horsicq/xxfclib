@@ -1,4 +1,4 @@
-#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -55,6 +55,7 @@
  * Verified byte for byte against reference output for all 51 samples.
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/gpfpack/xx_gpfpack.h"
 #include "../../common/xx_format_options.h"
@@ -97,6 +98,7 @@
 #define XX_GPFPACK_LZW_MAX_BITS 13U
 
 /* Bound the payload before anything is read or allocated for it. */
+#include "../../xx_format_small_templates.h"
 #define XX_GPFPACK_MAX_PACKED ((int64_t)128 * 1024 * 1024)
 #define XX_GPFPACK_MAX_OUTPUT ((size_t)256U * 1024U * 1024U)
 
@@ -535,13 +537,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_GPFPACK
     "application/x-gpfpack", "gpf", xx_gpfpack, archive->format.destroy = xx_gpfpack_vtable_destroy;)
 
 xx_gpfpack *xx_gpfpack_create(xx_io_device *device, int64_t base_address)
-{
-    xx_gpfpack *archive = (xx_gpfpack *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_gpfpack_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_gpfpack, archive, xx_gpfpack_init, device, base_address)
 
 void xx_gpfpack_destroy(xx_gpfpack *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -586,14 +582,12 @@ bool xx_gpfpack_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_gpfpack_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return 0;
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_gpfpack_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return 0U;
-    return self->is_valid ? ((xx_gpfpack *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_gpfpack *)self)->number_of_records, true)
 }
 
 /* ----------------------------------------------------------- records --- */
@@ -650,13 +644,7 @@ const xx_archive_record *xx_gpfpack_get_current_archive_record(Abstractformat *s
 
 bool xx_gpfpack_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    (void)pd;
-    if (!self || !state || state->format != self) return false;
-    /* A GPFPACK container holds exactly one member. */
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_IGNORE_PD_BODY(self, state, pd)
 }
 
 bool xx_gpfpack_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

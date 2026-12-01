@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://raw.githubusercontent.com/BinomialLLC/basis_universal/master/transcoder/basisu_file_headers.h
@@ -6,6 +5,7 @@
  * codebook/table/descriptor/slice spans and header/data CRC16 (plus UASTC slice CRC16). ETC1S decoded-slice CRCs remain encoded. Compression remains encoded; external
  * codebooks, extended data, HDR/XUASTC, other texture types and transcoding are unsupported. Limit64MiB,4096 components. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/basis_texture/xx_basis_texture.h"
 #include "../../common/xx_texture_font_components.h"
 static bool texture_font_quick(Abstractformat *f, uint64_t n)

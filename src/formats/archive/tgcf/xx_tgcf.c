@@ -1,9 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -51,6 +45,12 @@
  * u16 fields at 0x0c and 0x0e of a record, which are little-endian.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/tgcf/xx_tgcf.h"
 #include "../../common/xx_format_options.h"
@@ -462,13 +462,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_BIG, XX_FILE_TYPE_
     "application/x-tgcf", "tgcf", xx_tgcf, archive->format.destroy = xx_tgcf_vtable_destroy;)
 
 xx_tgcf *xx_tgcf_create(xx_io_device *device, int64_t base_address)
-{
-    xx_tgcf *archive = (xx_tgcf *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_tgcf_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_tgcf, archive, xx_tgcf_init, device, base_address)
 
 void xx_tgcf_destroy(xx_tgcf *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -500,10 +494,7 @@ int64_t xx_tgcf_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_tgcf_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_tgcf *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_tgcf *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -536,10 +527,10 @@ bool xx_tgcf_archive_record_move_to_next(Abstractformat *self, xx_archive_record
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_tgcf_stream, xx_tgcf_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_tgcf_unpack_current_archive_record_b14, xx_tgcf_stream, xx_tgcf_member, xx_tgcf_decode, xx_tgcf_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_tgcf_unpack, xx_tgcf_stream, xx_tgcf_member, xx_tgcf_decode, xx_tgcf_path_safe)
 bool xx_tgcf_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_tgcf_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_tgcf_unpack_ops, pd);
 }
 
 void xx_tgcf_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

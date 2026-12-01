@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * RequiredVertices records. Original typed sections exported; binary/solution/high-order and other auxiliary extensions declined. Bounded32MiB input,4096 components and
  * bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/medit_mesh/xx_medit_mesh.h"
 #include "../../common/xx_component_lexer.h"
 

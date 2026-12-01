@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent primary-layout implementation; stored encoded components only.
@@ -9,6 +8,7 @@
  * references. Exports original chunks; sample bytes remain delta-coded, no decoding/playback. PSM16/Sinaria, unknown opcodes/chunks and extension modes rejected.256MiB
  * cap.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/tracker_psm/xx_tracker_psm.h"
 #include "../../common/xx_tracker_components.h"
 

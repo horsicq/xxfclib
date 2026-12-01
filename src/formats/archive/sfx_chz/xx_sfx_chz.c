@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: ../XArchive/archives/xchz.cpp
  * Bounded independent carrier/container parser. No payload execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/sfx_chz/xx_sfx_chz.h"
 #include "../../common/xx_executable_carrier.h"
 

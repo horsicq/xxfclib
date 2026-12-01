@@ -1,6 +1,6 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/dragonfly_disklabel/xx_dragonfly_disklabel.h"
 #include "xxfclib/memory/xx_memory.h"
 void xx_dragonfly_disklabel_init(xx_dragonfly_disklabel *r, xx_io_device *d, int64_t base)

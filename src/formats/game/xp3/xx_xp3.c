@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -15,6 +13,8 @@
  * reader (src/formats/game/nsa/xx_nsa.c, MIT).
  */
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/xp3/xx_xp3.h"
 #include "../../common/xx_format_options.h"
@@ -44,6 +44,7 @@
 /* Largest (unpacked) index accepted; real ones run to a few MiB. */
 #define XP3_MAX_INDEX (64LL * 1024 * 1024)
 /* Deflate cannot expand beyond about 1032:1; allow some slack. */
+#include "../../xx_format_name_hash.h"
 #define XP3_RATIO 1032U
 #define XP3_RATIO_SLACK 1024U
 #define XP3_SEGMENT_SIZE 28U
@@ -321,15 +322,7 @@ static bool xp3_safe_name(const char *name)
 
 static uint64_t xp3_name_hash(const char *name, size_t length)
 {
-    uint64_t hash = UINT64_C(0xcbf29ce484222325);
-    size_t index;
-    for (index = 0U; index < length; ++index) {
-        uint8_t c = (uint8_t)name[index];
-        if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') c = (uint8_t)(c - (uint8_t)'A' + (uint8_t)'a');
-        hash ^= (uint64_t)c;
-        hash *= UINT64_C(0x100000001b3);
-    }
-    return hash;
+    return xx_format_name_hash_ascii(name, length);
 }
 
 static bool xp3_name_equal(const char *a, const char *b, size_t length)

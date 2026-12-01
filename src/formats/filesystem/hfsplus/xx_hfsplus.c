@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_staging.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native implementation of Apple's published TN1150 disk layout.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_staging.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/hfsplus/xx_hfsplus.h"
 #include "../../common/xx_format_options.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent implementation of the DEXA container and its simple zlib/XOR
@@ -8,6 +7,7 @@
  * No GPL decoder code is incorporated. The library's native RFC1950 decoder
  * supplies decompression; BMP serialization and stream traversal are original.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/scummvm_dxa/xx_scummvm_dxa.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/store/xx_store.h"

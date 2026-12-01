@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://samtools.github.io/hts-specs/VCFv4.3.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/genomics_vcf/xx_genomics_vcf.h"
 #include "../../common/xx_scientific_text.h"
 static bool vcf_key(memory_blob *b, scientific_text_token v)

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * Adobe AFM3/4.1 complete bounded font/global metrics, character metric and optional kerning/track/composite sections. Finite metrics and local glyph references
  * validated; original metrics exported; AMFM/MM and font execution unsupported. Bounded32MiB input storage and4096 exported components.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/font_afm/xx_font_afm.h"
 #include "../../common/xx_component_text.h"
 

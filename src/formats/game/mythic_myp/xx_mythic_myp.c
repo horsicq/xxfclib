@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/ClassicUO/ClassicUO/blob/master/src/ClassicUO.IO/UOFileUop.cs
  * Independent bounded parser; borrowed source device; safe numbered outputs.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/mythic_myp/xx_mythic_myp.h"
 #include "../../common/xx_carrier_helpers.h"
 

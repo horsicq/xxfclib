@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://raw.githubusercontent.com/qt/qtbase/5.15/src/gui/image/qpicture.cpp
@@ -6,6 +5,7 @@
  * bounded geometry. Only explicitly validated drawing opcodes; fonts, images, paths and replay unsupported. Limits64MiB input,4096 components; encoded assets are never
  * executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/qt_qpicture/xx_qt_qpicture.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../common/xx_component_binary.h"

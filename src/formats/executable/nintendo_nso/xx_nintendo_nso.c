@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/nintendo_nso/xx_nintendo_nso.h"
 
 #include "xxfclib/algo/lz4/xx_lz4.h"

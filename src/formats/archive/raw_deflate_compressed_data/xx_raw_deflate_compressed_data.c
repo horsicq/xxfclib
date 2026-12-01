@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -55,6 +54,7 @@
  * Written from RFC 1951; no third-party code.
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/raw_deflate_compressed_data/xx_raw_deflate_compressed_data.h"

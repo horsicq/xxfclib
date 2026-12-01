@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Raw ChArc chain; framing follows XArchive/archives/xchz.cpp (MIT).
  * Directory components are preserved as escaped bytes in unique flat leaves.
  * Split volumes publish complete prefix members only, never a partial member.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/chz/xx_chz.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

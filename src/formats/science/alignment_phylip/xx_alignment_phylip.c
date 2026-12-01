@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://biopython.org/docs/latest/api/Bio.AlignIO.PhylipIO.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/alignment_phylip/xx_alignment_phylip.h"
 #include "../../common/xx_sequence_alignment.h"
 static bool phylip_fragment(memory_blob *b, sequence_sequence *q, scientific_text_token line, uint64_t *width)

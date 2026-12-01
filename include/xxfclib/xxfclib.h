@@ -1563,6 +1563,7 @@
 #include "xxfclib/formats/executable/dotnet/xx_dotnet.h"
 #include "xxfclib/formats/executable/elf/xx_elf.h"
 #include "xxfclib/formats/executable/elf/xx_elf_dwarf_analysis.h"
+#include "xxfclib/formats/executable/dwarf/xx_dwarf.h"
 #include "xxfclib/formats/executable/dwarf/xx_dwarf_loclists.h"
 #include "xxfclib/formats/executable/macho/xx_macho.h"
 #include "xxfclib/formats/executable/ne/xx_ne.h"

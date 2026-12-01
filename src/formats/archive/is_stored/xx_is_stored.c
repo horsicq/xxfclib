@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Atari XOR-A9 wrapper. Grammar: XArchive/core/xlegacystorearchive.cpp:2382.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/is_stored/xx_is_stored.h"
 #include "../../xx_payload_members.h"
 #include "xx_is_stored_positional.h"

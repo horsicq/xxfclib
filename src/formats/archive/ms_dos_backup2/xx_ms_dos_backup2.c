@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -19,6 +18,7 @@
  * short keeps the complete items in front of the cut.
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://gfa-spec.github.io/GFA-spec/GFA1.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/assembly_gfa/xx_assembly_gfa.h"
 #include "../../common/xx_sequence_alignment.h"
 typedef struct gfa_edge {

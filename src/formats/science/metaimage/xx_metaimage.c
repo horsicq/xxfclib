@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://docs.itk.org/en/latest/learn/metaio.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/metaimage/xx_metaimage.h"
 #include "../../common/xx_scientific_numbers.h"
 

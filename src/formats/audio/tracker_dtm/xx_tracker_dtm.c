@@ -1,7 +1,7 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Original validated components; no playback/emulation. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/tracker_dtm/xx_tracker_dtm.h"
 #include "../../common/xx_disk_music_components.h"
 #include "xxfclib/data/xx_data.h"

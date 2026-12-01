@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.openfoam.com/documentation/user-guide/4-mesh-generation-and-conversion/4.1-mesh-description */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/openfoam_points/xx_openfoam_points.h"
 #include "../../common/xx_scientific_structure.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

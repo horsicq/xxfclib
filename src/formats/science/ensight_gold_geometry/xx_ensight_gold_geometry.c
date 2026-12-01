@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * coordinate tables and typed fixed-arity connectivity with bounded 1-based local indexes. Original descriptor/part coordinate and connectivity tables exported; Fortran
  * binary/ASCII/structured/polygon/time blocks declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/ensight_gold_geometry/xx_ensight_gold_geometry.h"
 #include "../../common/xx_component_binary.h"
 

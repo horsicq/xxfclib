@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -7,6 +6,7 @@
  * The layout follows unblob's hdr2 handler (unblob/handlers/archive/xiaomi/
  * hdr.py, MIT); the code below is written from that structure description. */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/xiaomi_hdr2/xx_xiaomi_hdr2.h"
 #include "../../common/xx_format_options.h"

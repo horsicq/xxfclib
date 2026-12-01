@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -34,6 +32,8 @@
  * the 8 KiB window.  Every decode is checked against the stored CRC-16, so a
  * wrong decode cannot be reported as a right one.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/jasc/xx_jasc.h"
 #include "../../common/xx_format_options.h"

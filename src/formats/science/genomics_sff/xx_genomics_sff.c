@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://biopython.org/docs/latest/api/Bio.SeqIO.SffIO.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/genomics_sff/xx_genomics_sff.h"
 #include "../../common/xx_scientific_tables_traces.h"
 

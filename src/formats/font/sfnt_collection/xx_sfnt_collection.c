@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://learn.microsoft.com/en-us/typography/opentype/spec/otff
  * TTC/OTC 1.0/2.0: per-font tables, checksums and safe names; no glyph rendering.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/sfnt_collection/xx_sfnt_collection.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

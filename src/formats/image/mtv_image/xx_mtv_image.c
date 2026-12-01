@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * MTV raytracing image: complete ASCII dimensions and exact RGB24 rows; original descriptor and raster rows exported; image sequences declined. Signatureless fallback
  * after structured readers. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/mtv_image/xx_mtv_image.h"
 #include "../../common/xx_component_text.h"
 

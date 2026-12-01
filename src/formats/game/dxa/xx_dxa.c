@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -18,6 +15,9 @@
  * rpg_maker_rgssad reader (src/formats/game/rpg_maker_rgssad, MIT).
  */
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/dxa/xx_dxa.h"
 #include "../../common/xx_format_options.h"
@@ -52,6 +52,7 @@
 #define DXA_POLL_MASK 0x3ffU
 /* LZ output ring used when a member is larger than it; twice the longest
  * match distance, so flushed history is still there for the next match. */
+#include "../../xx_format_name_hash.h"
 #define DXA_RING UINT32_C(0x2000000)
 #define DXA_MAX_DISTANCE UINT32_C(0x1000000)
 #define DXA_LZ_HEADER 9U
@@ -528,15 +529,7 @@ static size_t dxa_build_path(const dxa_stream *s, size_t index)
 
 static uint64_t dxa_name_hash(const char *name, size_t length)
 {
-    uint64_t hash = UINT64_C(0xcbf29ce484222325);
-    size_t index;
-    for (index = 0U; index < length; ++index) {
-        uint8_t c = (uint8_t)name[index];
-        if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') c = (uint8_t)(c - (uint8_t)'A' + (uint8_t)'a');
-        hash ^= (uint64_t)c;
-        hash *= UINT64_C(0x100000001b3);
-    }
-    return hash;
+    return xx_format_name_hash_ascii(name, length);
 }
 
 static void dxa_insert_suffix(char *name, size_t length, uint32_t index)

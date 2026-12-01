@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/ntfs/xx_ntfs.h"
 #include "../../common/xx_format_options.h"
@@ -40,6 +40,7 @@
 
 /* Reasons a record is listed but not extractable. Static strings: they are
  * borrowed by entries and never freed. */
+#include "../../xx_filesystem_safe_name.h"
 static const char *const xx_ntfs_unsupported_attribute_list = "NTFS attribute-list extensions are not supported";
 static const char *const xx_ntfs_unsupported_reparse = "NTFS reparse/compressed-provider files are not supported";
 static const char *const xx_ntfs_unsupported_multiple_data = "NTFS multiple unnamed data attributes are not supported";
@@ -623,25 +624,7 @@ static char *xx_ntfs_decode_name(const uint8_t *data, size_t available, size_t o
  */
 static bool xx_ntfs_safe_name(const char *name)
 {
-    const char *component;
-    const char *cursor;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
-    component = name;
-    for (cursor = name;; ++cursor) {
-        unsigned char ch = (unsigned char)*cursor;
-        if (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)) {
-            return false;
-        }
-        if (ch == '/' || ch == '\\' || ch == 0U) {
-            size_t length = (size_t)(cursor - component);
-            if (length == 0U || (length == 1U && component[0] == '.') || (length == 2U && component[0] == '.' && component[1] == '.') || component[length - 1U] == ' ' ||
-                component[length - 1U] == '.') {
-                return false;
-            }
-            if (ch == 0U) return true;
-            component = cursor + 1;
-        }
-    }
+    return xx_filesystem_safe_component_path(name);
 }
 
 /* ---------------------------------------------------------- MFT record --- */
@@ -1445,10 +1428,7 @@ int64_t xx_ntfs_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_ntfs_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_ntfs *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_ntfs *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_ntfs_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

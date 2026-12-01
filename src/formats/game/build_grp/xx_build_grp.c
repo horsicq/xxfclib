@@ -1,14 +1,14 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Build GRP reader. Layout reference: https://github.com/jonof/jfbuild/blob/master/src/cache1d.c
  * Parsing and extraction are independently implemented with bounded I/O.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/build_grp/xx_build_grp.h"
 #include "../../common/xx_format_options.h"
@@ -255,13 +255,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-build-grp", "grp", xx_build_grp, archive->format.destroy = xx_build_grp_vtable_destroy;)
 
 xx_build_grp *xx_build_grp_create(xx_io_device *device, int64_t base_address)
-{
-    xx_build_grp *archive = (xx_build_grp *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_build_grp_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_build_grp, archive, xx_build_grp_init, device, base_address)
 
 void xx_build_grp_destroy(xx_build_grp *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -316,10 +310,7 @@ int64_t xx_build_grp_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_build_grp_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_build_grp *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_build_grp *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -352,10 +343,10 @@ bool xx_build_grp_archive_record_move_to_next(Abstractformat *self, xx_archive_r
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_build_grp_stream, xx_build_grp_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_build_grp_unpack_current_archive_record_b14, xx_build_grp_stream, xx_build_grp_member, xx_build_grp_decode, xx_build_grp_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_build_grp_unpack, xx_build_grp_stream, xx_build_grp_member, xx_build_grp_decode, xx_build_grp_path_safe)
 bool xx_build_grp_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_build_grp_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_build_grp_unpack_ops, pd);
 }
 
 void xx_build_grp_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * PalmOS indexed bitmap v0/v1/v2: checked dimensions/stride/flags, bounded palette and complete uncompressed or byte-RLE raster extents. Original descriptor, palette and
  * encoded raster exported; direct-color, indirect storage, v3 and image chains declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/palm_bitmap/xx_palm_bitmap.h"
 #include "../../common/xx_component_binary.h"
 

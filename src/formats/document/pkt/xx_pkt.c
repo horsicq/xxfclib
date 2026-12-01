@@ -1,9 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -59,6 +53,12 @@
  * uses, so the two can never disagree.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/document/pkt/xx_pkt.h"
 #include "../../common/xx_format_options.h"
@@ -375,13 +375,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-fidonet-packet", "pkt", xx_pkt, archive->format.destroy = xx_pkt_vtable_destroy;)
 
 xx_pkt *xx_pkt_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pkt *archive = (xx_pkt *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_pkt_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_pkt, archive, xx_pkt_init, device, base_address)
 
 void xx_pkt_destroy(xx_pkt *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -417,10 +411,7 @@ int64_t xx_pkt_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_pkt_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_pkt *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_pkt *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -453,10 +444,10 @@ bool xx_pkt_archive_record_move_to_next(Abstractformat *self, xx_archive_record_
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_pkt_stream, xx_pkt_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_pkt_unpack_current_archive_record_b14, xx_pkt_stream, xx_pkt_member, xx_pkt_decode, xx_pkt_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_pkt_unpack, xx_pkt_stream, xx_pkt_member, xx_pkt_decode, xx_pkt_path_safe)
 bool xx_pkt_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_pkt_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_pkt_unpack_ops, pd);
 }
 
 void xx_pkt_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

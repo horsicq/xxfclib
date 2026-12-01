@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent PVF1 binary/PVF2 ASCII stored-sample reader. References:
  * https://github.com/libsndfile/libsndfile/blob/master/src/pvf.c
  * https://sources.debian.org/src/mgetty/1.1.33-2/voice/doc/Readme.pvftools/
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/audio_pvf/xx_audio_pvf.h"
 #include "../../xx_payload_members.h"
 

@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from:
  * https://github.com/phracker/MacOSX-SDKs/blob/master/MacOSX10.6.sdk/System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/LaunchServices.framework/Versions/A/Headers/IconsCore.h
  * Stored encoded component extraction; no media decoding claims.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/icns/xx_icns.h"
 #include "xxfclib/formats/image/png/xx_png.h"
 #include "../../xx_payload_members.h"

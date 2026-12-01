@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout references: https://www.rfc-editor.org/rfc/rfc9639.html
  * Independently implemented; extracts stored encoded components without media decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/flac/xx_flac.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../xx_payload_members.h"

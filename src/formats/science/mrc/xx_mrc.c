@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.ccpem.ac.uk/mrc-format/mrc2014/ */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/mrc/xx_mrc.h"
 #include "../../common/xx_scientific_numbers.h"
 

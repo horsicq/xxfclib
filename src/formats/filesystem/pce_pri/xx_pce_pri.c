@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native reader for Hampa Hug's PCE PRI version-0 chunk grammar.
  * PCE is the independent test producer; no PCE code is imported here.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/pce_pri/xx_pce_pri.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../xx_payload_members.h"

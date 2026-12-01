@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://bellard.org/bpg/bpg_spec.txt
@@ -6,6 +5,7 @@
  * identifiers. Entropy-coded HEVC slices remain opaque; declared zero picture length consumes physical EOF and cannot prove slice completeness. Original encoded
  * headers/picture data exported; animation and HEVC pixel decoding unsupported. Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/bpg_image/xx_bpg_image.h"
 #include "../../common/xx_component_binary.h"
 

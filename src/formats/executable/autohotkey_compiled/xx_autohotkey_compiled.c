@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * AutoHotkey compiled scripts (Ahk2Exe, AutoHotkey 1.1 and 2). The
@@ -21,6 +20,7 @@
  * compiler line. The name alone is not taken as proof: a tagged resource
  * must hold text. Nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/autohotkey_compiled/xx_autohotkey_compiled.h"
 #include "../../common/xx_executable_carrier.h"
 #include "../../common/xx_pe_resource_walk.h"

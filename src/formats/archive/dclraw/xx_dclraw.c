@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -49,6 +46,9 @@
  * buffer of exactly the measured size and requires it to be filled, so the
  * library decoder has the last word on every byte written.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/dclraw/xx_dclraw.h"
 #include "../../common/xx_format_options.h"

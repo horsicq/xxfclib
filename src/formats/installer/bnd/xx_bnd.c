@@ -1,7 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_names.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -21,6 +17,10 @@
  * member blob under the volume's 8.3 link name, as PC-Install does; complete
  * members are decoded.  Ported from XArchive's installers/xpcinstall.cpp.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_names.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/bnd/xx_bnd.h"
 #include "../../common/xx_format_options.h"

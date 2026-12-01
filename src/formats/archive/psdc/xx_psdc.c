@@ -1,4 +1,4 @@
-#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -46,6 +46,7 @@
  * 0x50, beyond the 64-byte magic window, so this reader needs late dispatch.
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/psdc/xx_psdc.h"
 #include "../../common/xx_format_options.h"
@@ -74,6 +75,7 @@
 /* Bound the payload before anything is read or allocated for it.  A PSDC
  * member is a single install-media file; these are the widest limits that
  * still refuse a container claiming an absurd extent. */
+#include "../../xx_format_small_templates.h"
 #define XX_PSDC_MAX_PACKED ((int64_t)128 * 1024 * 1024)
 #define XX_PSDC_MAX_OUTPUT ((size_t)256U * 1024U * 1024U)
 
@@ -293,13 +295,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_PSDC_FI
     "application/x-psdc", "ps$", xx_psdc, archive->format.destroy = xx_psdc_vtable_destroy;)
 
 xx_psdc *xx_psdc_create(xx_io_device *device, int64_t base_address)
-{
-    xx_psdc *archive = (xx_psdc *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_psdc_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_psdc, archive, xx_psdc_init, device, base_address)
 
 void xx_psdc_destroy(xx_psdc *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -343,14 +339,12 @@ bool xx_psdc_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_psdc_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return 0;
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_psdc_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return 0U;
-    return self->is_valid ? ((xx_psdc *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_psdc *)self)->number_of_records, true)
 }
 
 /* ----------------------------------------------------------- records --- */
@@ -407,13 +401,7 @@ const xx_archive_record *xx_psdc_get_current_archive_record(Abstractformat *self
 
 bool xx_psdc_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    (void)pd;
-    if (!self || !state || state->format != self) return false;
-    /* A PSDC container holds exactly one member. */
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_IGNORE_PD_BODY(self, state, pd)
 }
 
 bool xx_psdc_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

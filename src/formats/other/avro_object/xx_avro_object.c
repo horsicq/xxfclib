@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://avro.apache.org/docs/1.12.0/specification/
  * Object Container File metadata and decoded block payloads, no record decode.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/avro_object/xx_avro_object.h"
 #include "xxfclib/json/xx_json.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"

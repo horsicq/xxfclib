@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://www.etsi.org/deliver/etsi_ts/129200_129299/129281/18.01.00_60/ts_129281v180100p.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/gtp_message/xx_gtp_message.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_network_packet.h"

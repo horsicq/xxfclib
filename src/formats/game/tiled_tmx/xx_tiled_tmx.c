@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -8,6 +7,7 @@
  * arrays exported. External image paths retained as metadata only. Infinite/chunked maps, external TSX, compressed data, property/object/group/custom tile sections and
  * other orientations declined. Bounded32MiB input storage and4096 exported components.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/tiled_tmx/xx_tiled_tmx.h"
 #include "../../common/xx_component_text.h"
 

@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -27,6 +25,8 @@
  * With only a zero word as fixed bytes the header checks carry the
  * detection, so every field is validated before anything else is read.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/nec_pc_98_fdi/xx_nec_pc_98_fdi.h"
 #include "../../common/xx_format_options.h"

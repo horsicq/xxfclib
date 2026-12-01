@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * polarity plus typed X2 attributes and terminal M02. Original encoded commands exported. Aperture macros, arcs, transformations, blocks/repeats and rendering declined.
  * Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/gerber_rs274x/xx_gerber_rs274x.h"
 #include "../../common/xx_component_lexer.h"
 

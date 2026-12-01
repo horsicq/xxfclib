@@ -177,25 +177,21 @@ static void builder_discard(analysis_builder *builder)
     memset(builder, 0, sizeof(*builder));
 }
 
-static const xx_elf_dwarf_die *analysis_find_die(const xx_elf_dwarf *dwarf, uint64_t offset, uint64_t *index_out)
+static bool analysis_is_reference(const xx_elf_dwarf_attribute *attribute)
 {
-    uint64_t low = 0U;
-    uint64_t high = xx_elf_dwarf_get_number_of_dies(dwarf);
-    while (low < high) {
-        uint64_t middle = low + (high - low) / 2U;
-        const xx_elf_dwarf_die *die = xx_elf_dwarf_get_die(dwarf, middle);
-        if (!die) return NULL;
-        if (die->offset < offset) low = middle + 1U;
-        else high = middle;
-    }
-    if (low < xx_elf_dwarf_get_number_of_dies(dwarf)) {
-        const xx_elf_dwarf_die *die = xx_elf_dwarf_get_die(dwarf, low);
-        if (die && die->offset == offset) {
-            if (index_out) *index_out = low;
-            return die;
-        }
-    }
-    return NULL;
+    return attribute && (attribute->kind == XX_ELF_DWARF_VALUE_REFERENCE || attribute->kind == XX_ELF_DWARF_VALUE_TYPE_SIGNATURE);
+}
+
+static const xx_elf_dwarf_die *analysis_find_die(const xx_elf_dwarf *dwarf, const xx_elf_dwarf_attribute *reference)
+{
+    uint32_t section;
+    if (!analysis_is_reference(reference)) return NULL;
+    if (reference->kind == XX_ELF_DWARF_VALUE_TYPE_SIGNATURE)
+        return xx_elf_dwarf_resolve_type_signature(dwarf, reference->unsigned_value);
+    /* Supplementary files are not loaded by this reader. */
+    if (reference->form == XX_DW_FORM_REF_SUP4 || reference->form == XX_DW_FORM_REF_SUP8 || reference->form == XX_DW_FORM_GNU_REF_ALT) return NULL;
+    section = reference->form == XX_DW_FORM_REF_ADDR ? XX_DWARF_SECTION_INFO : reference->section;
+    return xx_elf_dwarf_find_die_at_offset(dwarf, section, reference->unsigned_value);
 }
 
 static const xx_elf_dwarf_attribute *analysis_effective_attribute(const xx_elf_dwarf *dwarf, const xx_elf_dwarf_die *die, uint64_t name, unsigned depth)
@@ -207,14 +203,14 @@ static const xx_elf_dwarf_attribute *analysis_effective_attribute(const xx_elf_d
     attribute = xx_elf_dwarf_find_die_attribute(dwarf, die, name);
     if (attribute) return attribute;
     link = xx_elf_dwarf_find_die_attribute(dwarf, die, DW_AT_SPECIFICATION);
-    if (link && link->kind == XX_ELF_DWARF_VALUE_REFERENCE) {
-        linked = analysis_find_die(dwarf, link->unsigned_value, NULL);
+    if (analysis_is_reference(link)) {
+        linked = analysis_find_die(dwarf, link);
         attribute = analysis_effective_attribute(dwarf, linked, name, depth + 1U);
         if (attribute) return attribute;
     }
     link = xx_elf_dwarf_find_die_attribute(dwarf, die, DW_AT_ABSTRACT_ORIGIN);
-    if (link && link->kind == XX_ELF_DWARF_VALUE_REFERENCE) {
-        linked = analysis_find_die(dwarf, link->unsigned_value, NULL);
+    if (analysis_is_reference(link)) {
+        linked = analysis_find_die(dwarf, link);
         attribute = analysis_effective_attribute(dwarf, linked, name, depth + 1U);
         if (attribute) return attribute;
     }
@@ -228,16 +224,15 @@ static const xx_elf_dwarf_die *analysis_effective_source(const xx_elf_dwarf *dwa
     if (!dwarf || !die || depth > 16U) return die;
     link = xx_elf_dwarf_find_die_attribute(dwarf, die, DW_AT_SPECIFICATION);
     if (!link) link = xx_elf_dwarf_find_die_attribute(dwarf, die, DW_AT_ABSTRACT_ORIGIN);
-    if (!link || link->kind != XX_ELF_DWARF_VALUE_REFERENCE) return die;
-    linked = analysis_find_die(dwarf, link->unsigned_value, NULL);
+    if (!analysis_is_reference(link)) return die;
+    linked = analysis_find_die(dwarf, link);
     return linked ? analysis_effective_source(dwarf, linked, depth + 1U) : die;
 }
 
 static bool analysis_attribute_u64(const xx_elf_dwarf_attribute *attribute, uint64_t *value)
 {
     if (!attribute || !value) return false;
-    if (attribute->kind == XX_ELF_DWARF_VALUE_UNSIGNED || attribute->kind == XX_ELF_DWARF_VALUE_REFERENCE || attribute->kind == XX_ELF_DWARF_VALUE_ADDRESS_INDEX ||
-        attribute->kind == XX_ELF_DWARF_VALUE_LOCLIST_INDEX || attribute->kind == XX_ELF_DWARF_VALUE_RNGLIST_INDEX) {
+    if (attribute->kind == XX_ELF_DWARF_VALUE_UNSIGNED) {
         *value = attribute->unsigned_value;
         return true;
     }
@@ -258,7 +253,7 @@ static char *analysis_join(const char *left, const char *right)
     return builder_take(&builder);
 }
 
-static char *analysis_render_type(const xx_elf_dwarf *dwarf, uint64_t offset, unsigned depth)
+static char *analysis_render_type(const xx_elf_dwarf *dwarf, const xx_elf_dwarf_attribute *reference, unsigned depth)
 {
     const xx_elf_dwarf_die *die;
     const xx_elf_dwarf_attribute *name;
@@ -266,16 +261,16 @@ static char *analysis_render_type(const xx_elf_dwarf *dwarf, uint64_t offset, un
     char *base;
     const char *suffix;
     if (!dwarf || depth > 32U) return analysis_strdup("unknown");
-    die = analysis_find_die(dwarf, offset, NULL);
+    die = analysis_find_die(dwarf, reference);
     if (!die) return analysis_strdup("unknown");
     name = analysis_effective_attribute(dwarf, die, XX_DW_AT_NAME, 0U);
     if (name && name->string_value && name->string_value[0]) return analysis_strdup(name->string_value);
     type = analysis_effective_attribute(dwarf, die, XX_DW_AT_TYPE, 0U);
-    if (!type || type->kind != XX_ELF_DWARF_VALUE_REFERENCE) {
+    if (!analysis_is_reference(type)) {
         if (die->tag == XX_DW_TAG_POINTER_TYPE) return analysis_strdup("void *");
         return analysis_strdup("void");
     }
-    base = analysis_render_type(dwarf, type->unsigned_value, depth + 1U);
+    base = analysis_render_type(dwarf, type, depth + 1U);
     if (!base) return NULL;
     switch (die->tag) {
         case XX_DW_TAG_POINTER_TYPE: suffix = " *"; break;
@@ -484,7 +479,7 @@ static bool analysis_add_parameter(xx_elf_dwarf_analysis *analysis, const xx_elf
     parameter->function_index = function_index;
     parameter->name = analysis_strdup(name && name->string_value ? name->string_value : "");
     if (!parameter->name) return false;
-    parameter->type_name = type && type->kind == XX_ELF_DWARF_VALUE_REFERENCE ? analysis_render_type(dwarf, type->unsigned_value, 0U) : analysis_strdup("unknown");
+    parameter->type_name = analysis_is_reference(type) ? analysis_render_type(dwarf, type, 0U) : analysis_strdup("unknown");
     if (!parameter->type_name) return false;
     parameter->artificial = analysis_attribute_u64(artificial, &flag) && flag != 0U;
     return true;
@@ -508,7 +503,7 @@ static bool analysis_add_variable(xx_elf_dwarf_analysis *analysis, const xx_elf_
     parsed.function_index = function_index;
     parsed.name = analysis_strdup(name->string_value);
     if (!parsed.name) return false;
-    parsed.type_name = type && type->kind == XX_ELF_DWARF_VALUE_REFERENCE ? analysis_render_type(dwarf, type->unsigned_value, 0U) : analysis_strdup("unknown");
+    parsed.type_name = analysis_is_reference(type) ? analysis_render_type(dwarf, type, 0U) : analysis_strdup("unknown");
     if (!parsed.type_name) {
         xx_mem_free((void *)parsed.name);
         return false;
@@ -553,10 +548,11 @@ static bool analysis_add_function(xx_elf_dwarf_analysis *analysis, const xx_elf 
     function->linkage_name = analysis_strdup(linkage && linkage->string_value ? linkage->string_value : "");
     if (!function->linkage_name) return false;
     type = analysis_effective_attribute(dwarf, die, XX_DW_AT_TYPE, 0U);
-    function->return_type = type && type->kind == XX_ELF_DWARF_VALUE_REFERENCE ? analysis_render_type(dwarf, type->unsigned_value, 0U) : analysis_strdup("void");
+    function->return_type = analysis_is_reference(type) ? analysis_render_type(dwarf, type, 0U) : analysis_strdup("void");
     if (!function->return_type) return false;
     if (analysis_attribute_u64(high, &high_value)) {
-        if (high->form == DW_FORM_ADDR || high->kind == XX_ELF_DWARF_VALUE_ADDRESS_INDEX) {
+        if (high->form == DW_FORM_ADDR || high->form == XX_DW_FORM_ADDRX || high->form == XX_DW_FORM_GNU_ADDR_INDEX ||
+            (high->form >= XX_DW_FORM_ADDRX1 && high->form <= XX_DW_FORM_ADDRX4)) {
             if (high_value >= address) function->size = high_value - address;
         } else if (high_value <= UINT64_MAX - address) {
             function->size = high_value;
@@ -585,13 +581,13 @@ static bool analysis_add_function(xx_elf_dwarf_analysis *analysis, const xx_elf 
     function->parameter_count = analysis->parameter_count - function->parameter_index;
     if (function->parameter_count == 0U) {
         const xx_elf_dwarf_die *source = analysis_effective_source(dwarf, die, 0U);
-        uint64_t source_index;
-        if (source && source != die && analysis_find_die(dwarf, source->offset, &source_index)) {
-            for (index = source_index + 1U; index < count; ++index) {
-                const xx_elf_dwarf_die *child = xx_elf_dwarf_get_die(dwarf, index);
-                if (!child || child->depth <= source->depth) break;
-                if (child->depth == source->depth + 1U && child->tag == XX_DW_TAG_FORMAL_PARAMETER && !analysis_add_parameter(analysis, dwarf, child, function_index))
-                    return false;
+        if (source && source != die) {
+            uint32_t child_index = source->first_child_index;
+            while (child_index != XX_DWARF_INDEX_NONE) {
+                const xx_elf_dwarf_die *child = xx_elf_dwarf_get_die(dwarf, child_index);
+                if (!child) return false;
+                if (child->tag == XX_DW_TAG_FORMAL_PARAMETER && !analysis_add_parameter(analysis, dwarf, child, function_index)) return false;
+                child_index = child->next_sibling_index;
             }
             function = &analysis->functions[function_index];
             function->parameter_count = analysis->parameter_count - function->parameter_index;

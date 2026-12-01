@@ -1,5 +1,3 @@
-#include "../../xx_format_io_helpers.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -26,6 +24,8 @@
  * listing decode every member once to find where the next record starts.
  */
 
+#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/createinstall_instcrin_extractor/xx_createinstall_instcrin_extractor.h"

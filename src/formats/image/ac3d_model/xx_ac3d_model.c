@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://www.inivis.com/ac3d/man/ac3dfileformat.html
@@ -6,6 +5,7 @@
  * records. Unknown fields, lights, subdivision and external resources unsupported. Original typed sections remain encoded. Limits64MiB input,4096 components; encoded
  * assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/ac3d_model/xx_ac3d_model.h"
 #include "../../common/xx_component_text.h"
 

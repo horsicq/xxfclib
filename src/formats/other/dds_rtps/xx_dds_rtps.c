@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://www.omg.org/spec/DDSI-RTPS/2.3/PDF */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/dds_rtps/xx_dds_rtps.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_network_fields.h"

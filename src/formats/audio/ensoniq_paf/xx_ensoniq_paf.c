@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/libsndfile/libsndfile/blob/master/src/paf.c
  * Preserves stored PCM/packed 24-bit data; does not decode PARIS packing.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/ensoniq_paf/xx_ensoniq_paf.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

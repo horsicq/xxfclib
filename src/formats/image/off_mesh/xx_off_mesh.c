@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://geomview.sourceforge.net/docs/html/OFF.html
@@ -6,6 +5,7 @@
  * COFF/NOFF/higher-dimensional and binary dialects unsupported. Original encoded typed sections exported. Limits64MiB input,4096 components; encoded assets are never
  * executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/off_mesh/xx_off_mesh.h"
 #include "../../common/xx_component_text.h"
 

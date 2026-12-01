@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * A DOS/COM or Atari ST self-extractor carrying an LHA member chain.
  * The LHA reader owns parsing, CRC validation and member extraction; the
  * outer reader only locates the stream and keeps the source device borrowed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/sfx_lha/xx_sfx_lha.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/executable/ne/xx_ne.h"

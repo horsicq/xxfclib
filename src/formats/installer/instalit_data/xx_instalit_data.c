@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> -- SPDX-License-Identifier: MIT
  * Layout: XArchive/core/xlegacystorearchive.cpp FT_INSTALIT_DATA branch.
  * Volumes with a trailer and a "[PVM]" directory are read through the directory
  * (detected automatically); footerless media fall back to the explicitly
  * selected DCL stream walk below: a raw DCL prefix does not identify its producer. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/instalit_data/xx_instalit_data.h"
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/formats/archive/dclraw/xx_dclraw.h"

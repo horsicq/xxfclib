@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/lzfsestream/xx_lzfsestream.h"
@@ -90,6 +90,7 @@
 #define XX_LZFSESTREAM_20BIT_MASK UINT64_C(0xFFFFF)
 
 /* A block boundary inside the stream and the output produced before it. */
+#include "../../xx_format_small_templates.h"
 typedef struct xx_lzfsestream_checkpoint_s {
     uint64_t offset;
     uint64_t raw;
@@ -619,14 +620,7 @@ const xx_archive_record *xx_lzfsestream_get_current_archive_record(Abstractforma
 
 bool xx_lzfsestream_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    /* One record only, so the first move always ends the walk. */
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_lzfsestream_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/ipmovie.c
@@ -6,6 +5,7 @@
  * chunks are exported; video/audio codec commands and documented opaque opcodes18-21 remain encoded, and unknown opcode/version variants are unsupported. File
  * limit64MiB, member limit4096. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/interplay_mve/xx_interplay_mve.h"
 #include "../../common/xx_audiovisual_components.h"
 static const uint8_t mve_magic[] = {0x49, 0x6e, 0x74, 0x65, 0x72, 0x70, 0x6c, 0x61, 0x79, 0x20, 0x4d, 0x56, 0x45,

@@ -1,11 +1,11 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/trx/xx_trx.h"
 #include "../../common/xx_format_options.h"
@@ -27,6 +27,7 @@
 #endif
 
 /** Streaming buffer for the CRC pass. */
+#include "../../xx_format_arithmetic.h"
 #define XX_TRX_STAGING_SIZE 65536U
 
 typedef struct xx_trx_partition_s {
@@ -65,11 +66,7 @@ static bool xx_trx_read_at(xx_io_device *device, int64_t offset, void *data, siz
 
 static bool xx_trx_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -384,10 +381,7 @@ int64_t xx_trx_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_trx_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_trx *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_trx *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_trx_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

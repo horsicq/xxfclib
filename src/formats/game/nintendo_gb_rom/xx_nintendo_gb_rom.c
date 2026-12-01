@@ -1,10 +1,11 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/gbdev/pandocs/master/src/The_Cartridge_Header.md
  * GB/CGB cartridges with full48-byte boot logo, declared ROM-size/bank table, header checksum and global16-bit checksum. Supports normal size codes0-8
  * and52-54,32KiB-8MiB. Exports original16KiB banks; mapper emulation, copier wrappers, malformed/incomplete dumps and execution unsupported.
  */
+#include "../../xx_format_small_templates.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_gb_rom/xx_nintendo_gb_rom.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
@@ -42,31 +43,18 @@ static __inline bool floats(const uint8_t *b, uint64_t at, uint64_t count, bool 
 }
 static __inline bool emit(Abstractformat *f, pm_stream *s, const char *label, uint64_t a, uint64_t n, uint64_t e)
 {
-    return span(a, n, e) && s->count < 4096 && pm_add(f, s, label, (int64_t)a, (int64_t)n);
+    XX_FORMAT_EMIT_RANGE_BODY(f, s, label, a, n, e)
 }
 static __inline bool cstr(const uint8_t *b, uint64_t *at, uint64_t end, uint64_t maximum, bool empty)
 {
-    uint64_t start = *at;
-    while (*at < end && *at - start <= maximum) {
-        uint8_t c = b[(*at)++];
-        if (!c) return empty || *at > start + 1;
-        if (c < 32 || c == 127) return false;
-    }
-    return false;
+    return xx_format_scan_printable_cstr(b, at, end, maximum, empty);
 }
 typedef struct range {
     uint64_t at, n;
 } range;
 static __inline bool reserve(range *r, unsigned *nr, unsigned max, uint64_t at, uint64_t n, uint64_t lo, uint64_t end)
 {
-    unsigned i;
-    if (*nr >= max || at < lo || !span(at, n, end)) return false;
-    for (i = 0; i < *nr; ++i)
-        if (n && r[i].n && at < r[i].at + r[i].n && r[i].at < at + n) return false;
-    r[*nr].at = at;
-    r[*nr].n = n;
-    ++*nr;
-    return true;
+    XX_FORMAT_RESERVE_RANGES_BODY(r, nr, max, at, n, lo, end)
 }
 
 static bool parse_data(Abstractformat *f, pm_stream *s, const uint8_t *b, uint64_t n, xx_pd_struct *pd)

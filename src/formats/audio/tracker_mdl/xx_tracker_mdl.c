@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent primary-layout implementation; stored encoded components only.
@@ -8,6 +7,7 @@
  * commands, instrument/sample references, envelope records, exact stored or length-framed packed sample extents. Exports complete original chunks; compressed sample
  * bytes and effects remain encoded, no decoding/playback.256MiB cap.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/tracker_mdl/xx_tracker_mdl.h"
 #include "../../common/xx_tracker_components.h"
 

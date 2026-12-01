@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Wire specification: https://docs.unidata.ucar.edu/netcdf-c/4.9.2/file_format_specifications.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/netcdf_classic/xx_netcdf_classic.h"
 #include "../../common/xx_binary_cursor.h"
 

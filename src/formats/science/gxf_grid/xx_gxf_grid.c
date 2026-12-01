@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * sections and optional EOF. Original header and sample rows exported. Compressed GTYPE, transforms/projection and unknown header extensions declined. Bounded32MiB
  * input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/gxf_grid/xx_gxf_grid.h"
 #include "../../common/xx_component_text.h"
 

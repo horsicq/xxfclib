@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Source/Core/DiscIO/WbfsBlob.cpp
@@ -6,6 +5,7 @@
  * block map, unique physical clusters and Wii header copy. Exports stored disc-cluster components; sparse-disc reconstruction, split .wbf files, game filesystem and
  * decryption unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_wbfs/xx_nintendo_wbfs.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

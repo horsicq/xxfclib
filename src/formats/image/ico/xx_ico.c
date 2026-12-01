@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://learn.microsoft.com/en-us/previous-versions/ms997538(v=msdn.10)
  * Independently implemented bounded parser; input ownership remains with caller.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/ico/xx_ico.h"
 #include "xxfclib/formats/image/png/xx_png.h"
 #include "../../xx_payload_members.h"

@@ -1,10 +1,11 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/devkitPro/3dstools/master/src/3dsxtool.cpp
  * 3DSX version0/flags0 with standard32-byte header and8-byte relocation headers, up to256MiB combined segments. Exports code/rodata/stored-data and bounded relocation
  * tables. Extended SMDH/RomFS header, unknown relocation types, loading/relocation and execution unsupported.
  */
+#include "../../xx_format_small_templates.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/nintendo_3dsx/xx_nintendo_3dsx.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
@@ -31,14 +32,7 @@ static bool emit(Abstractformat *f, pm_stream *s, const char *name, uint64_t at,
 }
 static XXFC_MAYBE_UNUSED bool zname(Abstractformat *f, uint64_t at, uint64_t end, bool empty)
 {
-    uint8_t c;
-    uint64_t i;
-    if (at >= end || end > (uint64_t)pm_available(f)) return false;
-    for (i = 0; i < 4096 && at + i < end; ++i) {
-        if (!pm_read(f, (int64_t)(at + i), &c, 1)) return false;
-        if (!c) return empty || i != 0;
-    }
-    return false;
+    XX_FORMAT_ZNAME_OPTIONAL_BODY(f, at, end, empty)
 }
 static XXFC_MAYBE_UNUSED bool bom(const uint8_t *p, bool *be)
 {

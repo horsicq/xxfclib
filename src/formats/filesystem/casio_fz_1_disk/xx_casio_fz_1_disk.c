@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -29,6 +27,8 @@
  * length field.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/casio_fz_1_disk/xx_casio_fz_1_disk.h"
 #include "../../common/xx_format_options.h"
@@ -415,12 +415,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_CASIO_F
     "application/x-casio-fz1-disk", "img", xx_casio_fz_1_disk, archive->format.destroy = fz1_vtable_destroy;)
 
 xx_casio_fz_1_disk *xx_casio_fz_1_disk_create(xx_io_device *device, int64_t base_address)
-{
-    xx_casio_fz_1_disk *archive = (xx_casio_fz_1_disk *)xx_mem_alloc(sizeof(*archive));
-    if (!archive) return NULL;
-    xx_casio_fz_1_disk_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_casio_fz_1_disk, archive, xx_casio_fz_1_disk_init, device, base_address)
 
 void xx_casio_fz_1_disk_destroy(xx_casio_fz_1_disk *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -475,10 +470,7 @@ int64_t xx_casio_fz_1_disk_get_format_size(Abstractformat *self, xx_pd_struct *p
 
 uint64_t xx_casio_fz_1_disk_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_casio_fz_1_disk *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_casio_fz_1_disk *)self)->number_of_records, true)
 }
 
 /* -------------------------------------------------------------- records -- */

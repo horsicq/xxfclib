@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -22,6 +20,8 @@
  * a time, so memory stays bounded by the chunk size and the ltree text.
  */
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/ewf2_lx01/xx_ewf2_lx01.h"
@@ -82,6 +82,7 @@
 
 /* ---------------------------------------------------------------------- */
 /* Types                                                                   */
+#include "../../xx_format_name_hash.h"
 
 typedef struct lx_section_s {
     uint32_t type;
@@ -1109,15 +1110,7 @@ static bool lx_build_path(const lx_info *info, uint32_t index, char *out, size_t
 
 static uint64_t lx_name_hash(const char *name, size_t length)
 {
-    uint64_t hash = UINT64_C(0xcbf29ce484222325);
-    size_t index;
-    for (index = 0U; index < length; ++index) {
-        uint8_t c = (uint8_t)name[index];
-        if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') c = (uint8_t)(c - (uint8_t)'A' + (uint8_t)'a');
-        hash ^= (uint64_t)c;
-        hash *= UINT64_C(0x100000001b3);
-    }
-    return hash;
+    return xx_format_name_hash_ascii(name, length);
 }
 
 /* "name%_N.ext" for the N-th record whose path repeats an earlier one;

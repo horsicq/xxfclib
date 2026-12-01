@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-shllink/747629b3-b5be-452a-8101-b9a2ec49978c */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/windows_shell_link/xx_windows_shell_link.h"
 #include "../../common/xx_serialized_value_helpers.h"
 

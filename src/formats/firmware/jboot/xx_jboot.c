@@ -1,7 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -17,6 +13,10 @@
  * bytes a caller can carve out and feed back into the detector.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/jboot/xx_jboot.h"
 #include "../../common/xx_format_options.h"
@@ -45,6 +45,7 @@
 #define XX_JBOOT_SCH2_CRC_END 36U
 
 /** Largest header this reader ever reads in one go. */
+#include "../../xx_format_arithmetic.h"
 #define XX_JBOOT_MAX_HEADER XX_JBOOT_ARM_HEADER_SIZE
 
 typedef struct xx_jboot_private_s {
@@ -93,11 +94,7 @@ static bool xx_jboot_read_at(xx_io_device *device, int64_t offset, void *data, s
 
 static bool xx_jboot_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -549,10 +546,7 @@ int64_t xx_jboot_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_jboot_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_jboot *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_jboot *)self)->number_of_records, false)
 }
 
 /* ------------------------------------------------------ record reading -- */

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/python/cpython/blob/3.13/Python/marshal.c */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/python_marshal/xx_python_marshal.h"
 #include "../../common/xx_phylogenetic_text.h"
 typedef struct tm_state {

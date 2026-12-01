@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.chg.ox.ac.uk/~gav/bgen_format/spec/v1.2.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/genomics_bgen/xx_genomics_bgen.h"
 #include "../../common/xx_memory_blob.h"
 

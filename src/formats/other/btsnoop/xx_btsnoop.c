@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://github.com/wireshark/wireshark/blob/master/wiretap/btsnoop.c
  * BTSnoop v1 raw packet records; no protocol decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/btsnoop/xx_btsnoop.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

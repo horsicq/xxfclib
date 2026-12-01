@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -25,6 +24,7 @@
  * data-struct walking come along for free.
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/xorarchive/xx_xorarchive.h"
 #include "xxfclib/global/xx_global.h"

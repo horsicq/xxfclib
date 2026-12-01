@@ -13,7 +13,6 @@
 #include "xxfclib/strings/xx_string.h"
 #include "common/xx_format_options.h"
 
-/* B14 BEGIN E16 */
 /* No path: span validation only, without reading or decoding. */
 static inline bool xx_archive_unpack_stored_legacy(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
@@ -55,9 +54,7 @@ cleanup:
     if (destination) xx_str_free(destination);
     return result;
 }
-/* B14 END E16 */
 
-/* B14 BEGIN S1 */
 typedef struct xx_archive_decoded_member {
     const char *name;       /* borrowed */
     const void *member;     /* borrowed; concrete type known to the bridge */
@@ -168,7 +165,5 @@ static inline bool xx_archive_unpack_decoded_legacy(Abstractformat *self, xx_arc
         return decode_fn(self, (const Member *)member, plain, plain_size, pd); \
     } \
     static const xx_archive_decoded_ops tag##_ops = { tag##_current, name_ok_fn, tag##_decode };
-/* B14 END S1 */
 
-/* B14: cluster sections end. */
 #endif /* XX_ARCHIVE_UNPACK_HELPERS_H */

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -8,6 +7,7 @@
  * Payload extents are contiguous. Method 0 is a complete PKWARE DCL stream;
  * method 1 stores bytes verbatim. Both are checked against the directory CRC.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/dfc/xx_dfc.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/dcl/xx_dcl.h"

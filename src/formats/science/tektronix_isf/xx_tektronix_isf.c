@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.tek.com/en/support/faqs/what-format-isf-file */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/tektronix_isf/xx_tektronix_isf.h"
 #include "../../common/xx_memory_blob.h"
 

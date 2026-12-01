@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * InstallShield InstallScript "setup.exe" launcher (InstallShield 2012 ..
@@ -33,6 +32,7 @@
  * itself leaves that choice to its -2trans switch. The record chain ends
  * at the end of the file or at the Authenticode table. Nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/installshield_script_setup/xx_installshield_script_setup.h"
 #include "../../common/xx_executable_carrier.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"

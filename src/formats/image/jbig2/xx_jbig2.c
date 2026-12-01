@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://www.itu.int/rec/T-REC-T.88-201808-I/en, https://raw.githubusercontent.com/ArtifexSoftware/jbig2dec/master/jbig2_segment.c
  * Stored encoded components only; no rendering or external-resource access.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/jbig2/xx_jbig2.h"
 #include "../../common/xx_binary_cursor.h"
 

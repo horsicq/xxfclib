@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * Bounded DWC STORE and bounded 9-15-bit LZW with packed CRC-16/ARC.
  * Active ASCII names are safe and flat; inactive name bytes and timestamps
  * remain opaque. Bounded zero/raw controls only; no producer authority.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/dwc/xx_dwc.h"
 #include "../../common/xx_bounded_archive_reader.h"
 #include "../../common/xx_format_options.h"

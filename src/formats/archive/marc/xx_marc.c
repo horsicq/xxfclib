@@ -1,9 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -21,6 +15,12 @@
  * enough for a stray "MARC" to parse as a directory.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/marc/xx_marc.h"
 #include "../../common/xx_format_options.h"
@@ -211,13 +211,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-marc", "marc", xx_marc, archive->format.destroy = xx_marc_vtable_destroy;)
 
 xx_marc *xx_marc_create(xx_io_device *device, int64_t base_address)
-{
-    xx_marc *archive = (xx_marc *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_marc_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_marc, archive, xx_marc_init, device, base_address)
 
 void xx_marc_destroy(xx_marc *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -249,10 +243,7 @@ int64_t xx_marc_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_marc_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_marc *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_marc *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -285,10 +276,10 @@ bool xx_marc_archive_record_move_to_next(Abstractformat *self, xx_archive_record
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_marc_stream, xx_marc_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_marc_unpack_current_archive_record_b14, xx_marc_stream, xx_marc_member, xx_marc_decode, xx_marc_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_marc_unpack, xx_marc_stream, xx_marc_member, xx_marc_decode, xx_marc_path_safe)
 bool xx_marc_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_marc_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_marc_unpack_ops, pd);
 }
 
 void xx_marc_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

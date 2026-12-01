@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://ase-lib.org/_modules/ase/io/dlp4.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/dl_poly_config/xx_dl_poly_config.h"
 #include "../../common/xx_molecular_text.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

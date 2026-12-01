@@ -1,6 +1,6 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/parsec_dma/xx_parsec_dma.h"
 #include "xxfclib/memory/xx_memory.h"
 void xx_parsec_dma_init(xx_parsec_dma *r, xx_io_device *d, int64_t base)

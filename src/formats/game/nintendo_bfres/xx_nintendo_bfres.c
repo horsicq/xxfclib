@@ -1,10 +1,11 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/KillzXGaming/BfresLibrary/master/BfresLibrary/WiiU/ResFileParser.cs
  * Wii U big-endian FRES versions2.4 through4.x, attachment-only files with up to1024 external resources. Validates relative dictionary/name/data pointers and declared
  * string pool. Exports attachment bytes; models/textures/animations, Switch FRES, relocation and rendering unsupported.
  */
+#include "../../xx_format_small_templates.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_bfres/xx_nintendo_bfres.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
@@ -31,14 +32,7 @@ static bool emit(Abstractformat *f, pm_stream *s, const char *name, uint64_t at,
 }
 static bool zname(Abstractformat *f, uint64_t at, uint64_t end, bool empty)
 {
-    uint8_t c;
-    uint64_t i;
-    if (at >= end || end > (uint64_t)pm_available(f)) return false;
-    for (i = 0; i < 4096 && at + i < end; ++i) {
-        if (!pm_read(f, (int64_t)(at + i), &c, 1)) return false;
-        if (!c) return empty || i != 0;
-    }
-    return false;
+    XX_FORMAT_ZNAME_OPTIONAL_BODY(f, at, end, empty)
 }
 static XXFC_MAYBE_UNUSED bool bom(const uint8_t *p, bool *be)
 {

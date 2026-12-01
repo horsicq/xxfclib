@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://planetside.co.uk/wiki/index.php?title=Terragen_.TER_Format
  * Terragen classic TER: unique SIZE/XPTS/YPTS geometry, positive finite SCAL/CRAD and fixed CRVM chunks, complete ALTW signed16 heightfield and terminal EOF. Unknown
  * chunks and terrain rendering unsupported. Original heightfield and descriptors exported. Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/terragen_ter/xx_terragen_ter.h"
 #include "../../common/xx_component_binary.h"
 

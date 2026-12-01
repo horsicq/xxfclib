@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Wire specification: https://docs.hdfgroup.org/archive/support/ftp/HDF/prev-Documentation/HDF4r15_SpecDG.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/hdf4/xx_hdf4.h"
 #include "../../common/xx_binary_cursor.h"
 

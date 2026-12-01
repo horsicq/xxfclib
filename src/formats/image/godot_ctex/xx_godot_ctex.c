@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/godotengine/godot/master/scene/resources/compressed_texture.cpp
  * Godot4 GST2 version1 raw uncompressed L8/LA8/R8/RG8/RGB8/RGBA8 textures, up to16 complete mip levels and8192-pixel dimensions. Exports each stored mip plane with
  * checked geometry/format length; PNG/WebP/Basis/GPU-compressed modes and rendering unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/godot_ctex/xx_godot_ctex.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

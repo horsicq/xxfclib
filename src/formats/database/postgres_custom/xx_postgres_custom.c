@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/postgres/postgres/blob/REL_16_STABLE/src/bin/pg_dump/pg_backup_custom.c */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/postgres_custom/xx_postgres_custom.h"
 #include "../../common/xx_serialized_value_helpers.h"
 

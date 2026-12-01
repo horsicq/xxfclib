@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -59,6 +57,8 @@
  * never fills in practice because the encoder emits CLEAR first; a full table
  * simply stops growing here rather than guessing at a reset rule.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/cpx/xx_cpx.h"
 #include "../../common/xx_format_options.h"

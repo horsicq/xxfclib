@@ -1,8 +1,8 @@
-#include "../../xx_archive_staging.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native implementation from the published Apple DOS disk layout.
  */
+#include "../../xx_archive_staging.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/apple_dos32/xx_apple_dos32.h"
 #include "../../common/xx_format_options.h"

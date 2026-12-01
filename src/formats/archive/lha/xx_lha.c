@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -78,6 +75,9 @@
  * LHARK's retagged -lk7-, and LArc -lzs-/-lz5- LZSS.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/lha/xx_lha.h"
@@ -893,13 +893,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-lzh-compressed", "lha", xx_lha, archive->format.destroy = xx_lha_vtable_destroy;)
 
 xx_lha *xx_lha_create(xx_io_device *device, int64_t base_address)
-{
-    xx_lha *archive = (xx_lha *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_lha_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_lha, archive, xx_lha_init, device, base_address)
 
 void xx_lha_destroy(xx_lha *archive)
 {
@@ -939,10 +933,7 @@ int64_t xx_lha_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_lha_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_lha *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_lha *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */

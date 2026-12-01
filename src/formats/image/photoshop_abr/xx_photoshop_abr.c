@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://raw.githubusercontent.com/GNOME/gimp/master/app/core/gimpbrush-load.c
  * ABR1/2 sampled8-bit brushes only: complete count/record framing, bounded UTF16 names/geometry, stored or fully validated row PackBits. Original brush metadata and
  * encoded bitmap payloads exported; computed brushes and ABR6+ unsupported. Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/photoshop_abr/xx_photoshop_abr.h"
 #include "../../common/xx_component_binary.h"
 

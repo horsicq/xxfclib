@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/ParmEd/ParmEd/blob/master/parmed/amber/_amberparm.py */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/amber_prmtop/xx_amber_prmtop.h"
 #include "../../common/xx_molecular_text.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

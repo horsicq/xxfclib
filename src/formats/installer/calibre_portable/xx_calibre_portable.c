@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * calibre portable installer for Windows (calibre's own setup code), measured
@@ -10,6 +9,7 @@
  * device, the ZIP inside is read by the ZIP reader and its records are this
  * reader's records. Nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/calibre_portable/xx_calibre_portable.h"
 #include "../../common/xx_executable_carrier.h"
 #include "../../common/xx_pe_resource_locator.h"

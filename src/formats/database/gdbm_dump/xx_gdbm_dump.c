@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary grammar. Payloads are never executed.
  */
 /* Primary: https://ftp.gnu.org/gnu/gdbm/gdbm-1.24.tar.gz */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/gdbm_dump/xx_gdbm_dump.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_protocol_framing.h"

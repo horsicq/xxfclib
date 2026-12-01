@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -7,6 +6,7 @@
  * Caller supplies the final substitution table; no game-key database is included.
  * No upstream implementation is incorporated.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/nitroplus_npa/xx_nitroplus_npa.h"
 #include "xxfclib/algo/store/xx_store.h"

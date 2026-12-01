@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -47,6 +44,9 @@
  * reported as a failure rather than handed back as file data.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/pma/xx_pma.h"
 #include "../../common/xx_format_options.h"
@@ -1133,13 +1133,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_PMA_FIL
     "application/x-lzh-compressed", "pma", xx_pma, archive->format.destroy = xx_pma_vtable_destroy;)
 
 xx_pma *xx_pma_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pma *archive = (xx_pma *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_pma_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_pma, archive, xx_pma_init, device, base_address)
 
 void xx_pma_destroy(xx_pma *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -1171,10 +1165,7 @@ int64_t xx_pma_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_pma_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_pma *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_pma *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */

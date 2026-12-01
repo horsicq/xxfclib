@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -7,6 +5,8 @@
  * scrambling has no header flag, so compact LZHUF members are probed in the
  * three possible archive-wide readings before extraction.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/arcv2/xx_arcv2.h"
 #include "../../common/xx_format_options.h"

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://www.erlang.org/doc/apps/erts/erl_ext_dist.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/erlang_external_term/xx_erlang_external_term.h"
 #include "../../common/xx_serialized_value_helpers.h"
 

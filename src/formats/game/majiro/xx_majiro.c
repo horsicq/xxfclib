@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -8,6 +7,7 @@
  * No upstream code is incorporated; resource hashes are lookup keys, not
  * payload checksums. Their values are preserved in the archive itself.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/majiro/xx_majiro.h"
 #include "xxfclib/algo/store/xx_store.h"

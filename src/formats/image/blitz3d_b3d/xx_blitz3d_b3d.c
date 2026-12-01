@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/assimp/assimp/master/code/AssetLib/B3D/B3DImporter.cpp
  * BB3D version1 static model hierarchies, up to1024 nodes/depth32, bounded texture/brush records and finite vertex/triangle streams. Exports encoded texture/brush/mesh
  * streams and validates bindings/indices. Bones/keyframes/animation/unknown chunks, external texture loading and rendering unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/blitz3d_b3d/xx_blitz3d_b3d.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

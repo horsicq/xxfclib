@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -44,6 +42,8 @@
  * All 17 corpus archives decode with every member's CRC matching and every
  * plaintext exactly the declared length.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/mcc/xx_mcc.h"

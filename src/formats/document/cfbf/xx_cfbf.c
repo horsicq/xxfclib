@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * General CFBF face of the shared Binder/compound-file parser. No additional
  * global autodetection priority is introduced by this selected reader. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/document/cfbf/xx_cfbf.h"
 #include "xxfclib/memory/xx_memory.h"
 

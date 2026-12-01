@@ -384,6 +384,8 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/memory/xx_memory.h
     include/xxfclib/memory/xx_arena.h
     include/xxfclib/memory/xx_mem_array.h
+    include/xxfclib/types/xx_ctype.h
+    include/xxfclib/types/xx_ctype_header.h
     include/xxfclib/formats/xx_memory_map.h
     include/xxfclib/strings/xx_string.h
     include/xxfclib/strings/xx_strings_scan.h
@@ -545,6 +547,7 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/algo/lzpis2/xx_lzpis2.h
     include/xxfclib/algo/lzip/xx_lzip.h
     include/xxfclib/algo/lzma_alone/xx_lzma_alone.h
+    include/xxfclib/algo/lzmat/xx_lzmat.h
     include/xxfclib/algo/lzo/xx_lzo.h
     include/xxfclib/algo/lzop/xx_lzop.h
     include/xxfclib/algo/tarx/xx_tarx.h
@@ -885,6 +888,7 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/formats/executable/elf/xx_elf_dwarf.h
     include/xxfclib/formats/executable/elf/xx_elf_dwarf_analysis.h
     include/xxfclib/formats/executable/dwarf/xx_dwarf_loclists.h
+    include/xxfclib/formats/executable/dwarf/xx_dwarf.h
     include/xxfclib/formats/firmware/bios_firmware/xx_bios_firmware.h
     include/xxfclib/formats/firmware/gns1/xx_gns1.h
     include/xxfclib/formats/executable/pebble/xx_pebble.h
@@ -2159,6 +2163,9 @@ set(XXFCLIB_SOURCES
     src/memory/xx_memory.c
     src/memory/xx_arena.c
     src/memory/xx_mem_array.c
+    src/types/xx_ctype.c
+    src/types/xx_ctype_header.c
+    src/types/xx_ctype_header_msvc.inc
     src/memory/xx_memory_rt.c
     src/memory/platforms/xx_memory_sse2.c
     src/memory/platforms/xx_memory_avx2.c
@@ -2403,6 +2410,7 @@ set(XXFCLIB_SOURCES
     src/algo/lzpis2/xx_lzpis2.c
     src/algo/lzip/xx_lzip.c
     src/algo/lzma_alone/xx_lzma_alone.c
+    src/algo/lzmat/xx_lzmat.c
     src/algo/lzo/xx_lzo.c
     src/algo/lzop/xx_lzop.c
     src/algo/tarx/xx_tarx.c
@@ -3339,6 +3347,7 @@ set(XXFCLIB_SOURCES
     src/formats/executable/elf/xx_elf_dwarf.c
     src/formats/executable/elf/xx_elf_dwarf_analysis.c
     src/formats/executable/dwarf/xx_dwarf_loclists.c
+    src/formats/executable/dwarf/xx_dwarf.c
     src/formats/firmware/bios_firmware/xx_bios_firmware.c
     src/formats/firmware/gns1/xx_gns1.c
     src/formats/executable/pebble/xx_pebble.c
@@ -5297,6 +5306,7 @@ function(xxfclib_configure_target target is_shared)
             ${CMAKE_CURRENT_SOURCE_DIR}/src/algo/lzpis2
             ${CMAKE_CURRENT_SOURCE_DIR}/src/algo/lzip
             ${CMAKE_CURRENT_SOURCE_DIR}/src/algo/lzma_alone
+            ${CMAKE_CURRENT_SOURCE_DIR}/src/algo/lzmat
             ${CMAKE_CURRENT_SOURCE_DIR}/src/algo/lzo
             ${CMAKE_CURRENT_SOURCE_DIR}/src/algo/lzop
             ${CMAKE_CURRENT_SOURCE_DIR}/src/algo/tarx
@@ -8243,3 +8253,5 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_dwc_tests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_freearc_4x4_tests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_freearc_tor_tests.cmake")
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_ctype_tests.cmake")

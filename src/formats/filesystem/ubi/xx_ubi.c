@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/filesystem/ubi/xx_ubi.h"
@@ -819,10 +819,7 @@ int64_t xx_ubi_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_ubi_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_ubi *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_ubi *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_ubi_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

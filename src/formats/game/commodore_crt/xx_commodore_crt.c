@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://vice-emu.sourceforge.io/vice_17.html
  * Independently implemented bounded parser; input ownership remains with caller.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/commodore_crt/xx_commodore_crt.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

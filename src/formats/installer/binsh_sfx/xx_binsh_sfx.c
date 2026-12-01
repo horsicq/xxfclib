@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Generic facade over the shared nonexecuting tail-carve parser.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/binsh_sfx/xx_binsh_sfx.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/rt/xx_rt.h"

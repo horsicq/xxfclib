@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -6,6 +5,7 @@
  * Formats/exec/xmachofat.cpp and Apple's mach-o/fat.h. Slice bytes may be
  * Mach-O objects, archives or other toolchain payloads; they are preserved.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/machofat/xx_machofat.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

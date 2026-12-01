@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/google/leveldb/blob/main/doc/log_format.md */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/leveldb_log/xx_leveldb_log.h"
 #include "../../common/xx_container_wire_helpers.h"
 

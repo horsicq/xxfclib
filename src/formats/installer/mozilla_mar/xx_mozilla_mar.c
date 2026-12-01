@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -10,6 +9,7 @@
  * compressed update payloads or binary patches; this reader publishes the
  * exact indexed bytes and does not apply a Firefox update manifest.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/mozilla_mar/xx_mozilla_mar.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"

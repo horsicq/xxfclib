@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/libyal/libevtx/blob/main/documentation/Windows%20XML%20Event%20Log%20(EVTX).asciidoc */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/windows_evtx/xx_windows_evtx.h"
 #include "../../common/xx_container_codec_helpers.h"
 

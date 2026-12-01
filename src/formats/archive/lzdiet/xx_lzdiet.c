@@ -1,13 +1,14 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
  * lZdIeT stores no original name. The archive API exposes its one decoded
  * member as "payload" and always decodes the full header/table/chunk set.
  */
+#include "../../xx_format_small_templates.h"
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/lzdiet/xx_lzdiet.h"
 #include "../../common/xx_format_options.h"
@@ -216,13 +217,7 @@ const xx_archive_record *xx_lzdiet_get_current_archive_record(Abstractformat *se
 
 bool xx_lzdiet_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_lzdiet_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

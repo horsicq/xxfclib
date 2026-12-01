@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -49,6 +47,8 @@
  * number of streams and the total model setup are capped.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/lzma86/xx_lzma86.h"
@@ -118,6 +118,7 @@
 #define XX_LZMA86_ZERO_DATA_OUTPUT 2U
 
 /* BCJ staging buffer: output is filtered in chunks of this size. */
+#include "../../xx_format_small_templates.h"
 #define XX_LZMA86_BCJ_CHUNK ((size_t)64U * 1024U)
 
 typedef struct lzma86_header_s {
@@ -1077,13 +1078,7 @@ const xx_archive_record *xx_lzma86_get_current_archive_record(Abstractformat *se
 
 bool xx_lzma86_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_lzma86_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

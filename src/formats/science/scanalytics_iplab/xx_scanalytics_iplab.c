@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * Scanalytics IPLab100f image stacks: complete endian marker/version/data/fini framing, counted channel/Z/T planes and checked integer/finite floating samples. Original
  * descriptor and typed planes exported; optional following tags/unknown sample types declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/scanalytics_iplab/xx_scanalytics_iplab.h"
 #include "../../common/xx_component_binary.h"
 

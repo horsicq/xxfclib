@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/PicoQuant/PicoQuant-Time-Tagged-File-Format-Demos */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/photontiming_ptu/xx_photontiming_ptu.h"
 #include "../../common/xx_binary_records.h"
 

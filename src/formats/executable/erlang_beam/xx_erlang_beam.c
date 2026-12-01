@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://raw.githubusercontent.com/erlang/otp/master/lib/stdlib/src/beam_lib.erl */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/erlang_beam/xx_erlang_beam.h"
 #include "../../common/xx_numeric_values.h"
 

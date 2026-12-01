@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * GNRL layout reference: https://raw.githubusercontent.com/OpenMW/openmw/master/components/bsa/ba2gnrlfile.cpp
@@ -6,6 +5,7 @@
  * the independent dream_archive 1.0.0 producer. This reader borrows the
  * source device and uses numbered safe output names.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/bethesda_ba2/xx_bethesda_ba2.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/lz4/xx_lz4.h"

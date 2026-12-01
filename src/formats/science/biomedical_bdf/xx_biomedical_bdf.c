@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.biosemi.com/faq/file_format.htm */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/biomedical_bdf/xx_biomedical_bdf.h"
 #include "../../common/xx_numeric_values.h"
 static bool bdf_float(const uint8_t *p, size_t n, bool positive)

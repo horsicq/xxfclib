@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -8,6 +7,7 @@
  * retained as original bytes. LibDsk 1.5.22's drvcpcem.c defines the optional EDSK Offset-Info trailer: 15 signature bytes followed by one LE16 track length and one LE16
  * timing offset per sector in every formatted track. Preserve the complete trailer.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/amstrad_cpc_dsk/xx_amstrad_cpc_dsk.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

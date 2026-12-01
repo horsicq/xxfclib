@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout references: https://raw.githubusercontent.com/uclouvain/openjpeg/master/src/lib/openjp2/jp2.c,
  * https://raw.githubusercontent.com/uclouvain/openjpeg/master/src/lib/openjp2/j2k.c Independently implemented; extracts stored encoded components without media decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/jpeg2000_jp2/xx_jpeg2000_jp2.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

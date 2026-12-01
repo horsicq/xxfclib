@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -9,6 +8,7 @@
  * xx_lzh1 decoder accepts exactly that prefix and rejects whole trailing
  * bytes.  All eleven MOLYBALL.DAT outputs matched the reference reader byte-for-byte.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/insa/xx_insa.h"
 #include "xxfclib/algo/lzh/xx_lzh.h"
 #include "../../xx_payload_members.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * fixed NCOLS/NROWS then XY/cellsize header order. Original descriptor and raster rows exported; NaN/Inf and nonuniform DX/DY extensions declined. Bounded32MiB
  * input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/esri_ascii_grid/xx_esri_ascii_grid.h"
 #include "../../common/xx_component_text.h"
 

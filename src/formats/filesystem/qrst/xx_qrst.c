@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -59,6 +57,8 @@
  * prefix code with a 0x207 end symbol, a 14-bit distance prefix code and a
  * 15-bit literal code over a 1/2/4 KiB window - is PKWARE DCL exactly).
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/qrst/xx_qrst.h"
 #include "../../common/xx_format_options.h"

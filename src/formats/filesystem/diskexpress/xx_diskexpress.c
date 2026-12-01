@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -42,6 +40,8 @@
  * Self-extracting Disk eXPress packages - the same header behind an MZ stub -
  * are deliberately NOT accepted: SFX containers are out of scope.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/filesystem/diskexpress/xx_diskexpress.h"

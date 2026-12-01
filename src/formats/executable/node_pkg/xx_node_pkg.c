@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Node.js single executables made by pkg (vercel/pkg 5.x and the yao-pkg
@@ -25,6 +24,7 @@
  * snapshot root; a script that exists only as code cache becomes
  * "<name>.jsc". Nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/node_pkg/xx_node_pkg.h"
 #include "../../common/xx_executable_carrier.h"
 #include "xxfclib/json/xx_json.h"

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary grammar. Payloads are never executed.
  */
 /* Primary: https://docs.oracle.com/en/java/javase/24/docs/specs/serialization/protocol.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/java_serialization/xx_java_serialization.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_protocol_framing.h"

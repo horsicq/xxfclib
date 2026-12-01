@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_names.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -9,6 +6,9 @@
  * these screens, so the overlay is a data container, not a self-extracting
  * archive, and it is NOT a CopyQM disk image behind an executable prefix.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_names.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/executable/copyqmexe/xx_copyqmexe.h"
 #include "../../common/xx_format_options.h"

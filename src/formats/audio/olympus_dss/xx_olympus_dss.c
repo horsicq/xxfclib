@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT.
@@ -6,6 +5,7 @@
  * https://github.com/FFmpeg/FFmpeg/blob/master/libavformat/dss.c
  * DS2 and ENC recognition follows Detect It Easy; payload remains encoded.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/olympus_dss/xx_olympus_dss.h"
 #include "../../common/xx_binary_cursor.h"
 #ifndef OLYMPUS_DSS

@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * RZIP2 grammar follows XArchive/Algos/xrzipdecoder.cpp (MIT).
  * Bounded input256MiB, output1GiB, substream blocks16MiB. Decode stages the
  * complete result before publishing; each chunk CRC and physical byte is checked.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/rzip/xx_rzip.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -11,6 +9,8 @@
  * IBM MFM sectors (A1 A1 A1 sync, CRC-16) for 1.44M disks.  Written from the
  * published MOOF chunk layout and the Sony GCR sector format.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/filesystem/moof/xx_moof.h"

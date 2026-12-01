@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -27,6 +25,8 @@
  * past the last one that holds a good sector (hxcfe pads 80-cylinder disks
  * to 84) are left out.  Missing sectors inside that range stay zero.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/filesystem/hxc_hfe_extended/xx_hxc_hfe_extended.h"

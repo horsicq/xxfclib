@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://web.mit.edu/~kerberos/krb5-1.20/doc/formats/keytab_file_format.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/kerberos_keytab/xx_kerberos_keytab.h"
 #include "../../common/xx_container_wire_helpers.h"
 

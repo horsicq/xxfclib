@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native PYC extent reader. Marshal layouts follow CPython Python/marshal.c
  * (1.5.2, 2.0, 2.7, 3.10, 3.14) and PEP 552. No code is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/pyc/xx_pyc.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/rt/xx_rt.h"

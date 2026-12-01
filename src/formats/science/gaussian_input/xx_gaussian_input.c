@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://gaussian.com/input/ */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/gaussian_input/xx_gaussian_input.h"
 #include "../../common/xx_quantum_chemistry_input.h"
 

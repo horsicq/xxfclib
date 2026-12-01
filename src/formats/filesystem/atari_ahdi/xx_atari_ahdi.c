@@ -1,6 +1,6 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/atari_ahdi/xx_atari_ahdi.h"
 #include "xxfclib/memory/xx_memory.h"
 void xx_atari_ahdi_init(xx_atari_ahdi *r, xx_io_device *d, int64_t base)

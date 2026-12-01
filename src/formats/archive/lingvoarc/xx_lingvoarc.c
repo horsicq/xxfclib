@@ -1,6 +1,3 @@
-#include "../../xx_format_io_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -38,6 +35,9 @@
  * at 8174 - the one choice under which the NE images decode.
  */
 
+#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/lingvoarc/xx_lingvoarc.h"
 #include "../../common/xx_format_options.h"

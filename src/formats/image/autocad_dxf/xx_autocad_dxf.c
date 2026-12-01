@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://images.autodesk.com/adsk/files/autocad_2014_pdf_dxf_reference_enu.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/autocad_dxf/xx_autocad_dxf.h"
 #include "../../common/xx_memory_blob.h"
 

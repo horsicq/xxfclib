@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * Bounded Img3 DSL1 profile: stored or complete standalone PKWARE DCL.
  * Safe ASCII catalog components are flattened to portable underscore names.
  * Header/title, trailing record bytes and the exact-size trailer stay opaque;
  * installer actions, producer provenance and checksum authority are not inferred.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/dsl1/xx_dsl1.h"
 #include "../../common/xx_bounded_archive_reader.h"
 #include "../../common/xx_format_options.h"

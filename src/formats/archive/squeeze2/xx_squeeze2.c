@@ -1,7 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_names.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -19,6 +15,10 @@
  * (archive/49, class wja, VMT 0x004f3348, slot 0 at 0x004f3860) and against
  * the corpus in F:\ARC\ARC\SQUEEZE2.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_names.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/squeeze2/xx_squeeze2.h"
 #include "../../common/xx_format_options.h"

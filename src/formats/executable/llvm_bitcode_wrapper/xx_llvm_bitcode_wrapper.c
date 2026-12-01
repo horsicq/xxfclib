@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://llvm.org/docs/BitCodeFormat.html
  * Version 0 wrapper; exports its declared raw BC stream. No LLVM IR semantic decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/llvm_bitcode_wrapper/xx_llvm_bitcode_wrapper.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

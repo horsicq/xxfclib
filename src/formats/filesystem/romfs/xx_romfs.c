@@ -1,8 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/romfs/xx_romfs.h"
 #include "../../common/xx_format_options.h"
@@ -31,6 +32,8 @@
 #define XX_ROMFS_MAX_NAME_SIZE 4096U
 
 /* Low three bits of the "next header" word. */
+#include "../../xx_filesystem_safe_name.h"
+#include "../../xx_format_arithmetic.h"
 #define XX_ROMFS_TYPE_HARDLINK 0U
 #define XX_ROMFS_TYPE_DIRECTORY 1U
 #define XX_ROMFS_TYPE_REGULAR 2U
@@ -103,11 +106,7 @@ static bool xx_romfs_read_at(xx_io_device *device, int64_t offset, void *data, s
 
 static bool xx_romfs_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -230,23 +229,7 @@ static bool xx_romfs_append_entry(xx_romfs_private *parsed, xx_romfs_entry *entr
  * rejected here even though a romfs image may legally carry it. */
 static bool xx_romfs_safe_name(const char *name)
 {
-    const char *component;
-    const char *cursor;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
-    component = name;
-    for (cursor = name;; ++cursor) {
-        unsigned char ch = (unsigned char)*cursor;
-        if (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)) return false;
-        if (ch == '/' || ch == '\\' || ch == 0U) {
-            size_t length = (size_t)(cursor - component);
-            if (length == 0U || (length == 1U && component[0] == '.') || (length == 2U && component[0] == '.' && component[1] == '.') || component[length - 1U] == ' ' ||
-                component[length - 1U] == '.') {
-                return false;
-            }
-            if (ch == 0U) return true;
-            component = cursor + 1;
-        }
-    }
+    return xx_filesystem_safe_component_path(name);
 }
 
 /* Parse-time check, deliberately looser than xx_romfs_safe_name: a romfs
@@ -684,14 +667,12 @@ bool xx_romfs_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_romfs_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return -1;
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_romfs_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return 0U;
-    return ((xx_romfs *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_romfs *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_romfs_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

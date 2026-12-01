@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://raw.githubusercontent.com/freetype/freetype/master/src/winfonts/winfnt.c
  * Standalone Windows FNT2/3 raster fonts with complete glyph directory, bounded column-major bitmap extents and device/face strings. Original glyphs and font metadata
  * are exported; vector fonts, .FON/NE wrappers and rendering are unsupported. Limit64MiB,4096 components. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/font_windows_fnt/xx_font_windows_fnt.h"
 #include "../../common/xx_texture_font_components.h"
 static bool texture_font_quick(Abstractformat *f, uint64_t n)

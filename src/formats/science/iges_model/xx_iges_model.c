@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * directory references; original descriptor/directory/entity records exported; unsupported entity forms and external references declined. Bounded32MiB input,4096
  * components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/iges_model/xx_iges_model.h"
 #include "../../common/xx_component_lexer.h"
 

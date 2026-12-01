@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -7,6 +6,7 @@
  * slot between the first member and the ZIP. Every declared record position
  * must tile the payload, so no arbitrary embedded-byte carving is needed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/sfx_softpaq4/xx_sfx_softpaq4.h"
 #include "../../common/xx_carrier_helpers.h"
 #include "xxfclib/io/xx_io.h"

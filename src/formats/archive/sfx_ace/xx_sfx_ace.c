@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded PE carrier parser; embedded ACE bytes are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/sfx_ace/xx_sfx_ace.h"
 #include "../../common/xx_executable_carrier.h"
 #include "../../common/xx_pe_resource_locator.h"

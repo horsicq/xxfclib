@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * and exact EOF. Original descriptor, reflection table and header records exported; batch blocks, big-endian and unknown extensions declined. Bounded32MiB input,4096
  * components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/crystallography_mtz/xx_crystallography_mtz.h"
 #include "../../common/xx_component_text.h"
 

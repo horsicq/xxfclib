@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/libretro/libretro-fceumm/blob/master/src/ines.c
  * Independently implemented bounded parser; input ownership remains with caller.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nes_rom/xx_nes_rom.h"
 #include "../../xx_payload_members.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

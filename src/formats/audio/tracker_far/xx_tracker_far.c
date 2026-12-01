@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent primary-layout implementation; stored encoded components only.
@@ -7,6 +6,7 @@
  * Farandole Composer1.0 complete header/order tables, up to256 stored16-channel patterns and64 stored8/16-bit samples. Validates event references, row counts, loop
  * extents and sample bitmap; exports descriptor/comment, patterns, instrument records and samples. Header extensions preserved; no playback.256MiB cap.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/tracker_far/xx_tracker_far.h"
 #include "../../common/xx_tracker_components.h"
 

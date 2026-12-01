@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://iupac.org/what-we-do/digital-standards/jcamp-dx/ */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/jcamp_dx/xx_jcamp_dx.h"
 #include "../../common/xx_molecular_text.h"
 static bool molecular_jkey(memory_blob *b, scientific_text_token line, char key[64], scientific_text_token *value)

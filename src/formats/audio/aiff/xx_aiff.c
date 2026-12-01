@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout references: https://www.mmsp.ece.mcgill.ca/Documents/AudioFormats/AIFF/Docs/AIFF-1.3.pdf,
  * https://raw.githubusercontent.com/libsndfile/libsndfile/master/src/aiff.c Independently implemented; extracts stored encoded components without media decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/aiff/xx_aiff.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

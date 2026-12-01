@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -6,6 +5,7 @@
 /* Layout: https://vice-emu.sourceforge.io/vice_17.html
  * G64 version 0, up to 84 half-tracks; exports bounded GCR tracks and optional speed maps. No GCR sector/filesystem decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/commodore_g64/xx_commodore_g64.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -7,6 +6,7 @@
  * HES version 0 DATA chunks; bounded nonoverlapping 1MiB physical ROM ranges, mapped initializer must belong to a chunk. Exports original DATA/program components; no
  * emulation.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/hes_sound/xx_hes_sound.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

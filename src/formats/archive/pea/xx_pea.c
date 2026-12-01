@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -18,6 +15,9 @@
  * simply lists nothing.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/pea/xx_pea.h"
 #include "../../common/xx_format_options.h"
@@ -47,6 +47,7 @@
 #define PEA_MAX_POOL (64U * 1024U * 1024U)
 #define PEA_MAX_RAW_NAME 65535U
 /* A raw byte becomes at most "%XX". */
+#include "../../xx_format_name_hash.h"
 #define PEA_MAX_NAME (PEA_MAX_RAW_NAME * 3U)
 #define PEA_SUFFIX_ROOM 16U
 #define PEA_COPY_CHUNK 65536U
@@ -548,15 +549,7 @@ done:
 
 static uint64_t pea_name_hash(const char *name, size_t length)
 {
-    uint64_t hash = UINT64_C(0xcbf29ce484222325);
-    size_t index;
-    for (index = 0U; index < length; ++index) {
-        uint8_t c = (uint8_t)name[index];
-        if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') c = (uint8_t)(c - (uint8_t)'A' + (uint8_t)'a');
-        hash ^= (uint64_t)c;
-        hash *= UINT64_C(0x100000001b3);
-    }
-    return hash;
+    return xx_format_name_hash_ascii(name, length);
 }
 
 typedef struct pea_key_s {
@@ -803,13 +796,7 @@ void xx_pea_init(xx_pea *archive, xx_io_device *device, int64_t base_address)
 }
 
 xx_pea *xx_pea_create(xx_io_device *device, int64_t base_address)
-{
-    xx_pea *archive = (xx_pea *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_pea_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_pea, archive, xx_pea_init, device, base_address)
 
 void xx_pea_destroy(xx_pea *archive)
 {

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Wire specification: https://www.mathworks.com/help/pdf_doc/matlab/matfile_format.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/matlab_mat5/xx_matlab_mat5.h"
 #include "../../common/xx_binary_cursor.h"
 

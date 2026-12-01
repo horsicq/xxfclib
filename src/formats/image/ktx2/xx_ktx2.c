@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://registry.khronos.org/KTX/specs/2.0/ktxspec.v2.html
  * KTX2 non-supercompressed descriptor, metadata and encoded mip levels. BasisLZ/Zstandard/zlib supercompression is rejected; no pixel decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/ktx2/xx_ktx2.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

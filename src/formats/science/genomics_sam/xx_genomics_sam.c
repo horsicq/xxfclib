@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://samtools.github.io/hts-specs/SAMv1.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/genomics_sam/xx_genomics_sam.h"
 #include "../../common/xx_scientific_text.h"
 typedef struct sam_ref {

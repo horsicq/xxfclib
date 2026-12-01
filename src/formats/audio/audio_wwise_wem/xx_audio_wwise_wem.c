@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded Wwise RIFF/RIFX chunk reader, based on container layout in
@@ -6,6 +5,7 @@
  * Exports stored metadata and encoded payload chunks, without codec decoding.
  * Plain WAV/RIFF streams without Wwise-specific evidence stay with WAV readers.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/audio_wwise_wem/xx_audio_wwise_wem.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

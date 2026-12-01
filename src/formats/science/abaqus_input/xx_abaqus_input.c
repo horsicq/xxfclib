@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * Original typed mesh blocks and comments exported; includes, solver steps, material evaluation and arbitrary keywords declined. Bounded32MiB input,4096 components and
  * bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/abaqus_input/xx_abaqus_input.h"
 #include "../../common/xx_component_lexer.h"
 

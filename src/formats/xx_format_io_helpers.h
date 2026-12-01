@@ -6,9 +6,10 @@
 #define XX_FORMAT_IO_HELPERS_H
 
 #include "xxfclib/io/xx_io.h"
+#include "xxfclib/data/xx_pd.h"
 
 /* Always seek, including size == 0. No cursor restoration on success/error.
- * Buffer validation belongs to the wrapper: E2/E15 historically have none.
+ * Buffer validation belongs to the wrapper; some callers historically have none.
  * SIZE_MAX leaves requests uncapped. No runtime/CRT calls are introduced.
  */
 static inline bool xx_format_read_exact_abs(xx_io_device *device, int64_t offset, void *buffer, size_t size, size_t max_request)
@@ -26,7 +27,6 @@ static inline bool xx_format_read_exact_abs(xx_io_device *device, int64_t offset
     return true;
 }
 
-/* Batch 04 E20: shared exact-body primitive. */
 static inline ssize_t xx_format_read_chunks(xx_io_device *device, void *buffer, size_t size, size_t capacity)
 {
     size_t done = 0;
@@ -43,7 +43,6 @@ static inline ssize_t xx_format_read_chunks(xx_io_device *device, void *buffer, 
     return (ssize_t)done;
 }
 
-/* Batch 04 E21: shared exact-body primitive. */
 static inline ssize_t xx_format_write_chunks(xx_io_device *device, const void *buffer, size_t size, size_t capacity)
 {
     size_t done = 0;
@@ -60,8 +59,6 @@ static inline ssize_t xx_format_write_chunks(xx_io_device *device, const void *b
     return (ssize_t)done;
 }
 
-/* Batch 04 E29: shared exact-body primitive. */
-#include "xxfclib/data/xx_pd.h"
 
 static inline bool xx_format_write_all(xx_io_device *device, const void *data, size_t size, xx_pd_struct *pd)
 {

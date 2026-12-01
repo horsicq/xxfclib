@@ -1,9 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -52,6 +46,12 @@
  * record, plus the zero reserved word and the two-value method field.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/bwcf/xx_bwcf.h"
 #include "../../common/xx_format_options.h"
@@ -542,13 +542,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-bwcf", "set", xx_bwcf, archive->format.destroy = xx_bwcf_vtable_destroy;)
 
 xx_bwcf *xx_bwcf_create(xx_io_device *device, int64_t base_address)
-{
-    xx_bwcf *archive = (xx_bwcf *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_bwcf_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_bwcf, archive, xx_bwcf_init, device, base_address)
 
 void xx_bwcf_destroy(xx_bwcf *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -580,10 +574,7 @@ int64_t xx_bwcf_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_bwcf_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_bwcf *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_bwcf *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -616,10 +607,10 @@ bool xx_bwcf_archive_record_move_to_next(Abstractformat *self, xx_archive_record
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_bwcf_stream, xx_bwcf_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_bwcf_unpack_current_archive_record_b14, xx_bwcf_stream, xx_bwcf_member, xx_bwcf_decode, xx_bwcf_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_bwcf_unpack, xx_bwcf_stream, xx_bwcf_member, xx_bwcf_decode, xx_bwcf_path_safe)
 bool xx_bwcf_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_bwcf_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_bwcf_unpack_ops, pd);
 }
 
 void xx_bwcf_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://midi.org/standard-midi-files
  * Independently implemented bounded parser; input ownership remains with caller.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/midi/xx_midi.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

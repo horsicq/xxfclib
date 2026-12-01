@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Generic original-byte text reader, corresponding to Formats/texts/XText.
@@ -6,6 +5,7 @@
  * stream, rejects binary controls, and only guesses BOM-less UTF-16 with strong
  * alternating-zero evidence. No global signature registration is supplied.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/document/text/xx_text.h"
 #include "../../xx_payload_members.h"
 

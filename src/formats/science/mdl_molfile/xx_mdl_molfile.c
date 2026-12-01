@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/openbabel/openbabel/blob/master/src/formats/mdlformat.cpp */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/mdl_molfile/xx_mdl_molfile.h"
 #include "../../common/xx_molecular_text.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -10,6 +9,7 @@
  * then normalize those metadata fields in a private memory view for the
  * ordinary RAR reader.  The compressed members and their CRC32s stay intact.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/sfx_rsfx/xx_sfx_rsfx.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/rar/xx_rar.h"

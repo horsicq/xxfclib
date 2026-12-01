@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://docs.imgtec.com/specifications/pvr-file-format-specification/html/topics/pvr-header-format.html
  * PVR3 both byte orders: byte-aligned channel formats and selected ETC/BC block formats, metadata and encoded mip groups. PVRTC/ASTC/Basis and pixel decoding are not
  * supported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/pvr/xx_pvr.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

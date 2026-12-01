@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT.
@@ -7,6 +6,7 @@
  * https://github.com/vgmstream/vgmstream/blob/master/src/meta/riff.c
  * This reader exposes encoded chunk bytes; it does not decode audio.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/audio_rifx_wave/xx_audio_rifx_wave.h"
 #include "../../common/xx_binary_cursor.h"
 #ifndef AUDIO_RIFX_WAVE

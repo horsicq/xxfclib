@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://web.mit.edu/kerberos/krb5-latest/doc/formats/ccache_file_format.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/kerberos_ccache/xx_kerberos_ccache.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_network_packet.h"

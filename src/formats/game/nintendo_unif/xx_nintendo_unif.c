@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented primary-format framing; no payload execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_unif/xx_nintendo_unif.h"
 #include "../../common/xx_retro_music_components.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * 360 PalmInput (360 输入法) setup (PalmInputSetup.exe, versions 2.7 and
@@ -21,6 +20,7 @@
  * "Files\"; a member is read by decoding its group once (the last decoded
  * group is kept) and copying its slice. Nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/palminput_360/xx_palminput_360.h"
 #include "../../common/xx_executable_carrier.h"
 #include "../../common/xx_pe_resource_walk.h"

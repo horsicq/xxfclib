@@ -1,4 +1,4 @@
-#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -8,6 +8,7 @@
  * the last declared payload; it is bounded printable CSS containing
  * .mstheme near its start and is never emitted as a guessed extra member.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/other/elm/xx_elm.h"
 #include "../../common/xx_format_options.h"
@@ -266,14 +267,12 @@ bool xx_elm_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_elm_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return 0;
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_elm_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return 0U;
-    return self->is_valid ? ((xx_elm *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_elm *)self)->number_of_records, true)
 }
 
 static bool xx_elm_set_record(xx_archive_record *record, const xx_elm_member *member)

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/libertyernie/brawltools/master/BrawlLib/SSBB/Types/BRES.cs
  * BRRES v0 big endian resource dictionary entries. Exports encoded resource sections; embedded string pool references retain their original offsets.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_brres/xx_nintendo_brres.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,11 +1,11 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/shrs/xx_shrs.h"
 #include "../../common/xx_format_options.h"
@@ -27,6 +27,7 @@
 
 /** Only the leading fields and the IV are read; the rest of the 0x6DC header
  *  has no established layout and is not interpreted. */
+#include "../../xx_format_arithmetic.h"
 #define XX_SHRS_PREFIX_SIZE 28U
 
 typedef struct xx_shrs_region_s {
@@ -63,11 +64,7 @@ static bool xx_shrs_read_at(xx_io_device *device, int64_t offset, void *data, si
 
 static bool xx_shrs_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -285,10 +282,7 @@ int64_t xx_shrs_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_shrs_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_shrs *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_shrs *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_shrs_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

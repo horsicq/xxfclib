@@ -1,10 +1,11 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/BrawlCrate/BrawlCrate/master/BrawlLib/SSBB/Types/Audio/RWAV.cs
  * Big-endian RWAV1.2 PCM8/PCM16 wave containers with1-8 channels and offset-based sample data. Checks INFO/DATA extents, channel table/records and sample ranges. Exports
  * INFO metadata and stored PCM planes; DSP ADPCM, absolute runtime pointers and playback unsupported.
  */
+#include "../../xx_format_small_templates.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/nintendo_brwav/xx_nintendo_brwav.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
@@ -30,14 +31,7 @@ typedef struct rg {
 } rg;
 static bool reserve(rg *r, unsigned *count, unsigned maximum, uint64_t at, uint64_t n, uint64_t lower, uint64_t end)
 {
-    unsigned i;
-    if (*count >= maximum || at < lower || !span(at, n, end)) return false;
-    for (i = 0; i < *count; ++i)
-        if (overlap(at, n, r[i].at, r[i].n)) return false;
-    r[*count].at = at;
-    r[*count].n = n;
-    ++*count;
-    return true;
+    XX_FORMAT_RESERVE_OVERLAP_BODY(r, count, maximum, at, n, lower, end)
 }
 static bool section(Abstractformat *f, uint64_t at, uint64_t total, const char *magic, uint32_t n, xx_pd_struct *pd)
 {

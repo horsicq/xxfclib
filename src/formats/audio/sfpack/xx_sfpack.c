@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -38,6 +36,8 @@
  * because the sample streams are not walked.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/audio/sfpack/xx_sfpack.h"
 #include "../../common/xx_format_options.h"
@@ -59,6 +59,7 @@
 #define XX_SFPACK_FLAG_ENCRYPTED 0x0004U
 /* The codec takes the whole file in memory and the reference refuses anything
  * past 2 GiB outright; this is the reader's own, tighter allocation bound. */
+#include "../../xx_format_small_templates.h"
 #define XX_SFPACK_MAX_INPUT ((int64_t)512 * 1024 * 1024)
 #define XX_SFPACK_PAYLOAD_NAME "soundfont.sf2"
 
@@ -307,10 +308,7 @@ int64_t xx_sfpack_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_sfpack_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_sfpack *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_sfpack *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -369,14 +367,7 @@ const xx_archive_record *xx_sfpack_get_current_archive_record(Abstractformat *se
 
 bool xx_sfpack_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    /* One rebuilt .sf2 and nothing else; there is no second member. */
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_sfpack_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

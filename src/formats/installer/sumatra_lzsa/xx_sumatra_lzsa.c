@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * SumatraPDF installers (SumatraPDF 3.x). The installer is the program with
@@ -19,6 +18,7 @@
  * the BCJ filter while copying) and checked against their CRC-32. The
  * resource walk is the shared one; nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/sumatra_lzsa/xx_sumatra_lzsa.h"
 #include "../../common/xx_executable_carrier.h"
 #include "../../common/xx_pe_resource_locator.h"

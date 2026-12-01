@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://www.sqlite.org/fileformat.html
  * Validated database header and page framing; export raw pages, no SQL.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/sqlite3/xx_sqlite3.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

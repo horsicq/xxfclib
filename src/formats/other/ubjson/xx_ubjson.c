@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://ubjson.org/type-reference/ */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/ubjson/xx_ubjson.h"
 #include "../../common/xx_serialized_value_helpers.h"
 

@@ -1,4 +1,4 @@
-#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -34,6 +34,7 @@
  * undocumented, so any magic other than "BCM!" and "BCM1" is refused.
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/bcm/xx_bcm.h"
 #include "../../common/xx_format_options.h"
@@ -454,12 +455,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_UNKNOWN, XX_BCM_FI
     "application/x-bcm", "bcm", xx_bcm, archive->format.destroy = xx_bcm_vtable_destroy;)
 
 xx_bcm *xx_bcm_create(xx_io_device *device, int64_t base_address)
-{
-    xx_bcm *archive = (xx_bcm *)xx_mem_alloc(sizeof(*archive));
-    if (!archive) return NULL;
-    xx_bcm_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_bcm, archive, xx_bcm_init, device, base_address)
 
 void xx_bcm_destroy(xx_bcm *archive)
 {
@@ -515,14 +511,12 @@ bool xx_bcm_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_bcm_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return 0;
-    return self->is_valid ? self->format_size : 0;
+    return xx_archive_size_cached(self, pd, 0, true);
 }
 
 uint64_t xx_bcm_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return 0U;
-    return self->is_valid ? ((xx_bcm *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_bcm *)self)->number_of_records, true)
 }
 
 uint8_t xx_bcm_get_version(const xx_bcm *archive)

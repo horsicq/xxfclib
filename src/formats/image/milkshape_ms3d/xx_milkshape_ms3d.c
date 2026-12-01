@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/assimp/assimp/master/code/AssetLib/MS3D/MS3DLoader.cpp
@@ -6,6 +5,7 @@
  * geometry/materials and vertex/triangle/group/material references. Exports geometry/group/material tables; skeletons/extra comments/weights, texture loading and
  * rendering unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/milkshape_ms3d/xx_milkshape_ms3d.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

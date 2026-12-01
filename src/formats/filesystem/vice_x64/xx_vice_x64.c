@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -7,6 +6,7 @@
  * X64 v1.02, single-sided 1541 35/40-track images; closed PRG/SEQ sector chains are assembled, directory/file cycles and shared sectors rejected. BAM free-count
  * consistency is intentionally not inferred.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/vice_x64/xx_vice_x64.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

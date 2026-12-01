@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/ModernMAK/Relic-Game-Tool/main/src/relic/chunky/chunky/header.py
  * Relic Chunky3.1 headers and bounded FOLD/DATA hierarchy, up to4096 chunks/depth32 with28-byte chunk headers. Exports named encoded DATA components; other revisions,
  * typed asset decoding, rendering and game execution unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/relic_chunky/xx_relic_chunky.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

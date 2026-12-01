@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://codes.ecmwf.int/grib/format/grib2/regulations/ */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/wmo_grib/xx_wmo_grib.h"
 #include "../../common/xx_memory_blob.h"
 

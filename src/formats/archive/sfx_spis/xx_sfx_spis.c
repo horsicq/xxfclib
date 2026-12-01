@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: ../XArchive/sfx/xspissfx.cpp
  * Independent bounded parser; borrowed source device; safe numbered outputs.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/sfx_spis/xx_sfx_spis.h"
 #include "xxfclib/formats/archive/spis/xx_spis.h"
 #include "../../common/xx_carrier_helpers.h"

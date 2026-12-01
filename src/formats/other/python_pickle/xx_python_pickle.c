@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/python/cpython/blob/3.13/Lib/pickletools.py */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/python_pickle/xx_python_pickle.h"
 #include "../../common/xx_phylogenetic_text.h"
 /* Kind1 hashable atom,2 list,3 dictionary,4 tuple,5 set,6 mark.

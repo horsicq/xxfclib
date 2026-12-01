@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -31,6 +29,8 @@
  * sector as a flat image.  A disk without such sectors (GCR, Amiga, ...)
  * is exposed as its tracks instead.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/filesystem/mame_floppy_image_mfi/xx_mame_floppy_image_mfi.h"

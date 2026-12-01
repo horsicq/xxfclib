@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://www.cs.cmu.edu/~maxwell/misc/vascHelpPages/sunRasterFormat.html,
  * https://gitlab.gnome.org/GNOME/gimp/-/blob/master/plug-ins/common/file-sunras.c Stored encoded component extraction; no media decoding claims.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/sun_raster/xx_sun_raster.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

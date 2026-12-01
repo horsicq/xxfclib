@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/BrawlCrate/BrawlCrate/master/BrawlLib/SSBB/Types/Audio/RSTM.cs
@@ -6,6 +5,8 @@
  * records and exports encoded HEAD metadata and each stored PCM channel. Multi-block/multitrack streams, DSP ADPCM, alternate beta headers and audio playback
  * unsupported.
  */
+#include "../../xx_format_small_templates.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/nintendo_brstm/xx_nintendo_brstm.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
@@ -31,14 +32,7 @@ typedef struct rg {
 } rg;
 static bool reserve(rg *r, unsigned *count, unsigned maximum, uint64_t at, uint64_t n, uint64_t lower, uint64_t end)
 {
-    unsigned i;
-    if (*count >= maximum || at < lower || !span(at, n, end)) return false;
-    for (i = 0; i < *count; ++i)
-        if (overlap(at, n, r[i].at, r[i].n)) return false;
-    r[*count].at = at;
-    r[*count].n = n;
-    ++*count;
-    return true;
+    XX_FORMAT_RESERVE_OVERLAP_BODY(r, count, maximum, at, n, lower, end)
 }
 static bool zeros(Abstractformat *f, uint64_t at, uint64_t n, xx_pd_struct *pd)
 {

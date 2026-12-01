@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://grischa-hahn.hier-im-netz.de/astro/ser/SER%20Doc%20V2.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/astronomy_ser/xx_astronomy_ser.h"
 #include "../../common/xx_binary_records.h"
 

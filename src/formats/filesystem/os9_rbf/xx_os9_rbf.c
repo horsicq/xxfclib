@@ -1,9 +1,9 @@
-#include "../../xx_archive_staging.h"
-#include "../../xx_archive_option_limits.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original implementation of the classic Microware OS-9/6809 RBF structures.
  */
+#include "../../xx_archive_staging.h"
+#include "../../xx_archive_option_limits.h"
 #include "xxfclib/formats/filesystem/os9_rbf/xx_os9_rbf.h"
 #include "../../common/xx_format_options.h"
 #include "xxfclib/rt/xx_rt.h"

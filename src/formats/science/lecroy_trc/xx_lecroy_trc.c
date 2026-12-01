@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.teledynelecroy.com/support/knowledgebase.aspx?docid=556 */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/lecroy_trc/xx_lecroy_trc.h"
 #include "../../common/xx_memory_blob.h"
 

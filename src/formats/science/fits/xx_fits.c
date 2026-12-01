@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://fits.gsfc.nasa.gov/standard40/fits_standard40aa-le.pdf
  * Stored encoded component extraction; no media decoding claims.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/fits/xx_fits.h"
 #include "../../xx_payload_members.h"
 

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/id-Software/Quake-III-Arena/master/code/qcommon/qfiles.h
  * Independent bounded parser; borrowed source device; numbered safe outputs.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/idtech_qvm/xx_idtech_qvm.h"
 #include "../bethesda_bsa/xx_game_table.h"
 #include "xxfclib/data/xx_data.h"

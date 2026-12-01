@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://www.ludorg.net/amnesia/TGA_File_Format_Spec.html
  * Stored encoded component extraction; no media decoding claims.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/tga/xx_tga.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

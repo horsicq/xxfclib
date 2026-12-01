@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/mqtt_packets/xx_mqtt_packets.h"
 #include "../../common/xx_container_wire_helpers.h"
 

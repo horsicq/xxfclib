@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -37,6 +35,8 @@
  * ascending R order; a TR-DOS disk gives the .trd image).  Otherwise each
  * track with sectors becomes "trackCC_H.bin" (sector data in ascending R).
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/spectrum_udi/xx_spectrum_udi.h"
 #include "../../common/xx_format_options.h"

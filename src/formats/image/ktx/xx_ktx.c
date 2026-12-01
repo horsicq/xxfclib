@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://registry.khronos.org/KTX/specs/1.0/ktxspec.v1.html
  * KTX1 endian-aware key/value data and encoded mip levels; no pixel decoding or byte-swapping. Array/volume mip data stays grouped.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/ktx/xx_ktx.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

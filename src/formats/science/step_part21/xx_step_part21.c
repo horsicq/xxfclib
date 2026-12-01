@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * references. Original encoded descriptor/entity records exported. Schema-specific CAD evaluation, SCOPE, ANCHOR/REFERENCE/signature sections and encoded-string
  * directives declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/step_part21/xx_step_part21.h"
 #include "../../common/xx_component_lexer.h"
 

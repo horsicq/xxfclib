@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://registry.khronos.org/SPIR-V/specs/unified1/SPIRV.html
  * SPIR-V 1.0-1.6 framing and required preamble, encoded instruction exports.
  * This is not a semantic shader validator or an execution engine.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/spirv/xx_spirv.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

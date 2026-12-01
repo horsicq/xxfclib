@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout/validation parity: Formats/audio/xsm8.{h,cpp}.
  * Stored mono unsigned 8-bit PCM; the original PIT divisor is retained in
  * the separately extractable header. No playback or PCM conversion occurs.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/sm8/xx_sm8.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

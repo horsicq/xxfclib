@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * counts, closed nondegenerate rings. Nonempty ASCII geometries only. Original typed geometry components exported; dimensional/SRID extensions and topology evaluation
  * declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/ogc_wkt/xx_ogc_wkt.h"
 #include "../../common/xx_component_lexer.h"
 

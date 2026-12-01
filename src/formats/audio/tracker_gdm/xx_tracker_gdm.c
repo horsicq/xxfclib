@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent primary-layout implementation; stored encoded components only.
@@ -8,6 +7,7 @@
  * channels. Checks full packed event fields,1-64 row terminators, sample flags/loops (GDM loopEnd minus one, in frames) and physical overlap. Exports
  * descriptor/orders/instruments/patterns and original8/16-bit sample bytes; no playback.256MiB cap.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/tracker_gdm/xx_tracker_gdm.h"
 #include "../../common/xx_tracker_components.h"
 

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://www.sqlite.org/fileformat.html#walformat
  * Checksummed WAL frames; exports page images without replaying transactions.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/sqlite_wal/xx_sqlite_wal.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

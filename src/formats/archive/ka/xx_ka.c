@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -8,6 +7,7 @@
  * one truncated entry (EXIT.CMD), which is omitted while the five bounded
  * entries remain extractable. Their bytes agree exactly with the reference reader output.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/ka/xx_ka.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

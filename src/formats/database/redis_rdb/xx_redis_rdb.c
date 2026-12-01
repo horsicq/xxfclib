@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/redis/redis/blob/7.2/src/rdb.c */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/redis_rdb/xx_redis_rdb.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../common/xx_serialized_value_helpers.h"

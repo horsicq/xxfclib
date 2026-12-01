@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent MONSTER.SOU VCTL/VTLK/VOC walker. Layout references:
@@ -6,6 +5,7 @@
  * https://github.com/scummvm/scummvm/blob/master/engines/scumm/sound.cpp
  * Exports each original VOC plus its mouth-sync data; no speech decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/audio_scumm_sou/xx_audio_scumm_sou.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent primary-layout implementation; stored encoded components only.
@@ -9,6 +8,7 @@
  * only. Exports original song/tables/patterns/sample/metadata records. MMD2/MMD3, synthetic/multioctave/packed/stereo/external samples, linked songs and other expansion
  * pointers rejected; no playback.256MiB cap.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/tracker_med/xx_tracker_med.h"
 #include "../../common/xx_tracker_components.h"
 

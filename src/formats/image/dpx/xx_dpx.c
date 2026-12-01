@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://pub.smpte.org/latest/st268-1/st0268-1-2014_stable2015.pdf,
  * https://raw.githubusercontent.com/ImageMagick/ImageMagick/main/coders/dpx.c Stored encoded component extraction; no image rendering or execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/dpx/xx_dpx.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

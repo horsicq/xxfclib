@@ -1,7 +1,7 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Validated original encoded music components; no playback. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/softstar_rix/xx_softstar_rix.h"
 #include "../../common/xx_music_components.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

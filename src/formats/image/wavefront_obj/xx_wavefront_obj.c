@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://raw.githubusercontent.com/blender/blender/main/source/blender/io/wavefront_obj/importer/obj_import_file_reader.cc
  * UTF8 OBJ polygon meshes: complete finite vertex/texture/normal records, positive and relative face references, bounded named groups/material metadata. Freeform curves,
  * continuations, external materials and rendering unsupported. Offset-zero detection only. Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/wavefront_obj/xx_wavefront_obj.h"
 #include "../../common/xx_component_text.h"
 

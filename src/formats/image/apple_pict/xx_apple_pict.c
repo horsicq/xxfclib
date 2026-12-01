@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * Original typed opcodes and decoded RGB raster exported; legacy picSize informational, file header when present must be512 zero bytes. JPEG/regions/vector/unknown
  * opcodes declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/apple_pict/xx_apple_pict.h"
 #include "../../common/xx_component_binary.h"
 

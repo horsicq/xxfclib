@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.tensorflow.org/tutorials/load_data/tfrecord */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/tensorflow_tfrecord/xx_tensorflow_tfrecord.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../common/xx_scientific_numbers.h"

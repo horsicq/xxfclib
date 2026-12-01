@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://raw.githubusercontent.com/sarnold/urt/master/lib/rle_getrow.c, https://brlcad.org/OLD/doxygen/d6/d94/rle__code_8h-source.html
  * Stored encoded component extraction; no image rendering or execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/utah_rle/xx_utah_rle.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/global/xx_global.h"

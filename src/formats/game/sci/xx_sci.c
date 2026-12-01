@@ -1,9 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -32,6 +26,12 @@
  * here. Every member is stored, never compressed.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/sci/xx_sci.h"
 #include "../../common/xx_format_options.h"
@@ -296,13 +296,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-sci-sixxac", "sxd", xx_sci, archive->format.destroy = xx_sci_vtable_destroy;)
 
 xx_sci *xx_sci_create(xx_io_device *device, int64_t base_address)
-{
-    xx_sci *archive = (xx_sci *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_sci_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_sci, archive, xx_sci_init, device, base_address)
 
 void xx_sci_destroy(xx_sci *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -338,10 +332,7 @@ int64_t xx_sci_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_sci_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_sci *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_sci *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -374,10 +365,10 @@ bool xx_sci_archive_record_move_to_next(Abstractformat *self, xx_archive_record_
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_sci_stream, xx_sci_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_sci_unpack_current_archive_record_b14, xx_sci_stream, xx_sci_member, xx_sci_decode, xx_sci_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_sci_unpack, xx_sci_stream, xx_sci_member, xx_sci_decode, xx_sci_path_safe)
 bool xx_sci_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_sci_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_sci_unpack_ops, pd);
 }
 
 void xx_sci_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

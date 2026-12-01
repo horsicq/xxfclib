@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -7,6 +6,7 @@
  * implementation, validated against every member of KINGPIN.EPF in the
  * local ARC corpus. It does not copy the GPL Camoto implementation.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/epf/xx_epf.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

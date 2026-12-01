@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -43,6 +41,8 @@
  * memory to keep, is simply decoded twice as before.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/lzma/xx_lzma.h"
 #include "../../common/xx_format_options.h"
@@ -78,6 +78,7 @@
 
 /* Decoded payload kept from measuring to the first unpack; 0 keeps nothing.
  * Within a memory-only scope the whole-file memory limit bounds it too. */
+#include "../../xx_format_small_templates.h"
 #ifndef XX_LZMA_UNPACK_CACHE_LIMIT
 #define XX_LZMA_UNPACK_CACHE_LIMIT (sizeof(void *) > 4U ? (uint64_t)1U << 30 : (uint64_t)0U)
 #endif
@@ -612,13 +613,7 @@ const xx_archive_record *xx_lzma_get_current_archive_record(Abstractformat *self
 
 bool xx_lzma_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_lzma_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

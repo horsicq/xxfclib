@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://developer.gimp.org/core/standards/xcf/
@@ -6,6 +5,7 @@
  * encoded tiles and structures exported; zlib/fractal compression, newer precision versions and rendering unsupported. Layer masks and unallocated empty tile levels
  * supported; bounded editing-state property payloads retained opaque. Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/gimp_xcf/xx_gimp_xcf.h"
 #include "../../common/xx_component_binary.h"
 

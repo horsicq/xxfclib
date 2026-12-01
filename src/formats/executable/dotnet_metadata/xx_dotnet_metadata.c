@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://ecma-international.org/publications-and-standards/standards/ecma-335/
  * Standalone CLI metadata root 1.1, including portable PDB streams; exports streams without decoding rows or executing code.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/dotnet_metadata/xx_dotnet_metadata.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * Bounded DH0902 32-byte records with standalone PKWARE DCL payloads.
  * Framing was corroborated on an actual archive through U3 and unchanged
  * Mark Adler blast. Unknown header words are not checksum authority.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/dh/xx_dh.h"
 #include "../../common/xx_bounded_archive_reader.h"
 #include "../../common/xx_format_options.h"

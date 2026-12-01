@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/RenolY2/j3dview/master/j3d/model.py
  * J3D2 bmd3 models with exactly the eight ordered INF1/VTX1/EVP1/DRW1/JNT1/SHP1/MAT3/TEX1 sections,32-byte aligned lengths. Exports each framed encoded section; nested
  * GPU/geometry structures are preserved without rendering or pointer interpretation. Other J3D revisions and BDL extensions unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_j3d_bmd/xx_nintendo_j3d_bmd.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

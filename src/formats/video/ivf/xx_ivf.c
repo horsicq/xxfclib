@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent IVF reader, based on the on-disk layout in
  * https://github.com/webmproject/libvpx/blob/main/ivfenc.c and ivfdec.c.
  * Lists and extracts stored coded video packets; it does not decode video.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/ivf/xx_ivf.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

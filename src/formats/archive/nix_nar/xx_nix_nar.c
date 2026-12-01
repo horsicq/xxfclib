@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://releases.nixos.org/nix/nix-2.34.8/manual/protocols/nix-archive/index.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/nix_nar/xx_nix_nar.h"
 #include "../../common/xx_serialized_value_helpers.h"
 

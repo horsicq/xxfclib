@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/mpeg.c
@@ -6,6 +5,7 @@
  * Encoded packets are exported; clean packet-boundary EOF or a terminal program-end marker is required. Zero-length PES, encryption, DVD private substream interpretation
  * and elementary codec decoding are unsupported. File limit64MiB, member limit4096. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/mpeg_program_stream/xx_mpeg_program_stream.h"
 #include "../../common/xx_audiovisual_components.h"
 static bool ps_value(audiovisual_bits *q, unsigned count, uint32_t expect)

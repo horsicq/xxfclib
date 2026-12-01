@@ -1,6 +1,6 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/xbox360_layout/xx_xbox360_layout.h"
 #include "xxfclib/memory/xx_memory.h"
 void xx_xbox360_layout_init(xx_xbox360_layout *r, xx_io_device *d, int64_t base)

@@ -1,6 +1,6 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/hpfs/xx_hpfs.h"
 #include "xxfclib/memory/xx_memory.h"
 void xx_hpfs_init(xx_hpfs *r, xx_io_device *d, int64_t base)

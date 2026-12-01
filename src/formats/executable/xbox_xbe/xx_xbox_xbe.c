@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/xemu-project/xemu/master/xemu-xbe.h
  * Original Xbox executable stored raw sections only; does not execute, relocate or verify executable signatures or section SHA-1 digests.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/xbox_xbe/xx_xbox_xbe.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -74,6 +71,9 @@
  * the file's whole CRC has been checked.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/compactpro/xx_compactpro.h"
@@ -1247,13 +1247,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_BIG, XX_FILE_TYPE_
     "application/x-compactpro", "cpt", xx_compactpro, archive->format.destroy = xx_compactpro_vtable_destroy;)
 
 xx_compactpro *xx_compactpro_create(xx_io_device *device, int64_t base_address)
-{
-    xx_compactpro *archive = (xx_compactpro *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_compactpro_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_compactpro, archive, xx_compactpro_init, device, base_address)
 
 void xx_compactpro_destroy(xx_compactpro *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -1310,10 +1304,7 @@ int64_t xx_compactpro_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_compactpro_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_compactpro *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_compactpro *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */

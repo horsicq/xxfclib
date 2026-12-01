@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://android.googlesource.com/platform/frameworks/base/+/13ac041/services/java/com/android/server/BackupManagerService.java
  * Independently implemented bounded parser; input ownership remains with caller.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/android_ab/xx_android_ab.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/adler32/xx_adler32.h"

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/dpryan79/libBigWig */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/ucsc_bigwig/xx_ucsc_bigwig.h"
 #include "../../common/xx_phylogenetic_text.h"
 #define BBI_BIGBED 0

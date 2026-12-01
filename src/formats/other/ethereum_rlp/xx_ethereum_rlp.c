@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://ethereum.org/developers/docs/data-structures-and-encoding/rlp */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/ethereum_rlp/xx_ethereum_rlp.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_network_fields.h"

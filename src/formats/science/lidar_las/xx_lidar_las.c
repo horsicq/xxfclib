@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://raw.githubusercontent.com/laspy/laspy/master/laspy/header.py */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/lidar_las/xx_lidar_las.h"
 #include "../../common/xx_numeric_values.h"
 

@@ -1,7 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/ace/xx_ace.h"
 #include "../../common/xx_format_options.h"
@@ -305,11 +306,11 @@ bool xx_ace_handle_base_info(Abstractformat *s, xx_pd_struct *pd)
 }
 int64_t xx_ace_get_format_size(Abstractformat *s, xx_pd_struct *pd)
 {
-    return s && (s->base_info_handled || xx_format_handle_base_info(s, pd)) ? s->format_size : -1;
+    return xx_archive_size_cached(s, pd, -1, false);
 }
 uint64_t xx_ace_get_number_of_archive_records(Abstractformat *s, xx_pd_struct *pd)
 {
-    return s && (s->base_info_handled || xx_format_handle_base_info(s, pd)) ? ((xx_ace *)s)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(s, pd, ((xx_ace *)s)->number_of_records, false)
 }
 xx_archive_record_state *xx_ace_create_archive_records_reading(Abstractformat *s, const xx_list_s *o, xx_pd_struct *pd)
 {

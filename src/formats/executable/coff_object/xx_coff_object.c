@@ -1,6 +1,6 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/coff_object/xx_coff_object.h"
 #include "xxfclib/memory/xx_memory.h"
 void xx_coff_object_init(xx_coff_object *r, xx_io_device *d, int64_t base)

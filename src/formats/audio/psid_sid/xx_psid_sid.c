@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -6,6 +5,7 @@
 /* Layout: https://github.com/libsidplayfp/libsidplayfp/blob/master/src/sidtune/PSID.cpp
  * PSID v1/v2 and RSID v2, single SID, bounded declared data offset/load extent/song/flag fields. Exports original header/load prefix/program bytes without execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/psid_sid/xx_psid_sid.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

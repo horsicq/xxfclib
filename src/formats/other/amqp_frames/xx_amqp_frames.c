@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/rabbitmq/amqp-0.9.1-spec/blob/main/xml/amqp0-9-1.xml */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/amqp_frames/xx_amqp_frames.h"
 #include "../../common/xx_container_wire_helpers.h"
 

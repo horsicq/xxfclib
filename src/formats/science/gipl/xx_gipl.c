@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://raw.githubusercontent.com/InsightSoftwareConsortium/ITK/master/Modules/IO/GIPL/src/itkGiplImageIO.cxx */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/gipl/xx_gipl.h"
 #include "../../common/xx_scientific_numbers.h"
 

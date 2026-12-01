@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * index/material-reference checks. Original encoded sections exported. Nonzero animation times, UV/normal/color lists, external maps, hierarchy nodes and other
  * material/node extensions declined. Bounded32MiB input storage and4096 exported components.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/autodesk_ase/xx_autodesk_ase.h"
 #include "../../common/xx_component_text.h"
 

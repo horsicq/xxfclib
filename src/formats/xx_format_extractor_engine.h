@@ -100,7 +100,7 @@ bool xx_format_extractor_next(xx_format_extractor *self, xx_format_search_state 
 void xx_format_extractor_free_search(xx_format_extractor *self, xx_format_search_state *state);
 
 /* Descriptor-binding body for legacy search constructors. Keep the original
- * declaration, linkage and callback type at the use site. The exact E1
+ * declaration, linkage and callback type at the use site. The original search-constructor
  * parameter names (self, device, options, pd) are intentional. */
 #define XX_FORMAT_SEARCH_CREATE_BODY(descriptor) \
     { \
@@ -108,8 +108,8 @@ void xx_format_extractor_free_search(xx_format_extractor *self, xx_format_search
         return xx_format_search_create(&(descriptor), device, options, pd); \
     }
 
-/* Parameter-spelling variant for E4/E17 legacy search constructors.
- * Keep declarations and descriptors at the use site; leave E1 unchanged. */
+/* Parameter-spelling variant for legacy search constructors.
+ * Keep declarations and descriptors at the use site; retain the original search-constructor macro. */
 #define XX_FORMAT_SEARCH_CREATE_BODY_PARAMS(descriptor, extractor, device, options, progress) \
     { \
         (void)extractor; \

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://www.adobe.com/devnet-apps/photoshop/fileformatashtml/
  * Stored encoded components only; no rendering or external-resource access.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/adobe_aco/xx_adobe_aco.h"
 #include "../../common/xx_binary_cursor.h"
 

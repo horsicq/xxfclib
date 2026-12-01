@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -29,6 +26,9 @@
  * container stores none -- which is why xx_dcl_scan_memory exists.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/ascend/xx_ascend.h"
 #include "../../common/xx_format_options.h"
@@ -52,6 +52,7 @@
 #define XX_ASCEND_MIN_DICTIONARY_BITS 4U
 #define XX_ASCEND_MAX_DICTIONARY_BITS 6U
 /* The member name is not stored anywhere; see the header. */
+#include "../../xx_format_small_templates.h"
 #define XX_ASCEND_MEMBER_NAME "ascend_data"
 
 typedef struct xx_ascend_context_s {
@@ -182,13 +183,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-ascend", "in!", xx_ascend, archive->format.destroy = xx_ascend_vtable_destroy;)
 
 xx_ascend *xx_ascend_create(xx_io_device *device, int64_t base_address)
-{
-    xx_ascend *archive = (xx_ascend *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_ascend_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_ascend, archive, xx_ascend_init, device, base_address)
 
 void xx_ascend_destroy(xx_ascend *archive)
 {
@@ -343,13 +338,7 @@ const xx_archive_record *xx_ascend_get_current_archive_record(Abstractformat *se
 
 bool xx_ascend_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_ascend_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

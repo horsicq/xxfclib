@@ -1,8 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -34,6 +29,11 @@
  * not this format.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/archive/fmc1/xx_fmc1.h"
@@ -500,13 +500,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-fmc1", "cmp", xx_fmc1, archive->format.destroy = xx_fmc1_vtable_destroy;)
 
 xx_fmc1 *xx_fmc1_create(xx_io_device *device, int64_t base_address)
-{
-    xx_fmc1 *archive = (xx_fmc1 *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_fmc1_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_fmc1, archive, xx_fmc1_init, device, base_address)
 
 void xx_fmc1_destroy(xx_fmc1 *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -538,10 +532,7 @@ int64_t xx_fmc1_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_fmc1_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_fmc1 *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_fmc1 *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -574,10 +565,10 @@ bool xx_fmc1_archive_record_move_to_next(Abstractformat *self, xx_archive_record
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_fmc1_stream, xx_fmc1_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_fmc1_unpack_current_archive_record_b14, xx_fmc1_stream, xx_fmc1_member, xx_fmc1_decode, xx_fmc1_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_fmc1_unpack, xx_fmc1_stream, xx_fmc1_member, xx_fmc1_decode, xx_fmc1_path_safe)
 bool xx_fmc1_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_fmc1_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_fmc1_unpack_ops, pd);
 }
 
 void xx_fmc1_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

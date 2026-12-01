@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * behaviors. Original descriptor/item motion/settings records exported; known built-in empty DistantLight/Perspective plugin blocks accepted; geometry filenames remain
  * metadata, no sidecars loaded; unknown plugins/commands declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/lightwave_scene/xx_lightwave_scene.h"
 #include "../../common/xx_component_text.h"
 

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Windows Installer packages inside the resources of a setup stub. Two
@@ -11,6 +10,7 @@
  * member named after its resource offset; the cfbf reader opens it.
  * Bounded resource walk; nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/msi_resource/xx_msi_resource.h"
 #include "../../common/xx_executable_carrier.h"
 #include "../../common/xx_pe_resource_locator.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * resolved local node references. Original mesh cards exported; solver/external includes/large-field/property/constraint/load extensions declined. Bounded32MiB
  * input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/nastran_bulk/xx_nastran_bulk.h"
 #include "../../common/xx_component_text.h"
 

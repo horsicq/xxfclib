@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/KillzXGaming/BfshaLibrary/master/ShaderLibrary/WiiU/BfshaSaverWiiU.cs
@@ -7,6 +6,7 @@
  * separation and aligned code extents. Exports model/program/GX2 headers and stored shader code; overlapping/shared payloads, geometry shaders, complex bindings, other
  * versions, Switch relocation, GPU execution and rendering unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_bfsha/xx_nintendo_bfsha.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

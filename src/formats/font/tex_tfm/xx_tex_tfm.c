@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://raw.githubusercontent.com/TeX-Live/texlive-source/trunk/texk/web2c/tex.web
@@ -6,6 +5,7 @@
  * Japanese/JFM dialects, font lookup and rendering are unsupported. Signatureless detection is offset-zero only. Limit64MiB,4096 components. No payload or external
  * resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/tex_tfm/xx_tex_tfm.h"
 #include "../../common/xx_texture_font_components.h"
 static bool texture_font_quick(Abstractformat *f, uint64_t n)

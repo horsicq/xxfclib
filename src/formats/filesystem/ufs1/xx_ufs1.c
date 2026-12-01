@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original implementation from published BSD on-disk structures and macros.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/ufs1/xx_ufs1.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/memory/xx_memory.h"

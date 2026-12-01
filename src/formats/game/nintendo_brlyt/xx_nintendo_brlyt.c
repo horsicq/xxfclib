@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/magcius/noclip.website/main/src/Common/NW4R/lyt/Layout.ts
  * Big-endian RLYT version8 with lyt1, basic pan1 pane hierarchies, texture/font lists and groups. Checks section framing, finite pane geometry, bounded strings and
  * balanced hierarchy markers. Exports individual encoded sections; picture/text/window/material extensions, external resources and rendering unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_brlyt/xx_nintendo_brlyt.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

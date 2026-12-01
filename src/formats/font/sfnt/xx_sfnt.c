@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://learn.microsoft.com/en-us/typography/opentype/spec/otff
  * Single SFNT fonts (TrueType/OpenType); validates directory and table checksums, exports tables; no TTC collection or glyph rendering.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/sfnt/xx_sfnt.h"
 #include "../../xx_payload_members.h"
 #include "xx_font_table_impl.h"

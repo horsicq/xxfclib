@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://the.earth.li/~sgtatham/putty/0.85/htmldoc/AppendixC.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/putty_ppk/xx_putty_ppk.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_security_framing.h"

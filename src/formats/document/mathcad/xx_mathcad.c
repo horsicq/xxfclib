@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -12,6 +9,9 @@
  * evidence behind each field.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/document/mathcad/xx_mathcad.h"
 #include "../../common/xx_format_options.h"
@@ -33,6 +33,7 @@
 /* The file stores no member name; one is synthesised for the single record. */
 #define XX_MATHCAD_PAYLOAD_NAME "worksheet"
 /* Size of the staging buffer used when flushing decoded bytes. */
+#include "../../xx_format_small_templates.h"
 #define XX_MATHCAD_FLUSH_SIZE 4096U
 
 typedef struct xx_mathcad_parsed_s {
@@ -415,13 +416,7 @@ const xx_archive_record *xx_mathcad_get_current_archive_record(Abstractformat *s
 
 bool xx_mathcad_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_mathcad_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

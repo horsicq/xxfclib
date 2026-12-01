@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://raw.githubusercontent.com/AcademySoftwareFoundation/OpenImageIO/main/src/softimage.imageio/softimageinput.cpp
  * Softimage PIC1.0/1.6 8/16-bit RGB/RGBA scanline packet descriptors with complete stored/pure-RLE/mixed-RLE channel packet runs and exact image extent. Original header
  * and encoded scanlines exported; unsupported fields/channel combinations and rendering refused. Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/softimage_pic/xx_softimage_pic.h"
 #include "../../common/xx_component_binary.h"
 

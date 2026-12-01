@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original sector mapping implementation. Layout facts are independently
  * recorded from the public HxC disk layout descriptions; no emulator code.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/hxc_raw_floppy/xx_hxc_raw_floppy.h"
 #include "xxfclib/formats/filesystem/hxc_xml_disk_layout/xx_hxc_xml_disk_layout.h"
 #include "xxfclib/xml/xx_xml.h"

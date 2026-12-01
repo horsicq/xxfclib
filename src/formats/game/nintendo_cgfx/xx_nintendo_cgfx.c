@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/Gericom/EveryFileExplorer/master/3DS/NintendoWare/GFX/CGFX.cs
  * Little-endian 3DS CGFX version0x05000000 with DATA and optional IMAG blocks. Validates sixteen dictionary counts, dictionary node/name/data references and block
  * extents. Exports encoded DATA/IMAG components; object/patricia-tree semantics, graphics decoding, GPU commands and rendering unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_cgfx/xx_nintendo_cgfx.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

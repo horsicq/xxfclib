@@ -1,6 +1,6 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/minix_partitions/xx_minix_partitions.h"
 #include "xxfclib/memory/xx_memory.h"
 void xx_minix_partitions_init(xx_minix_partitions *r, xx_io_device *d, int64_t base)

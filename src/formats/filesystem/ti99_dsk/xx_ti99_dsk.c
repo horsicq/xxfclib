@@ -1,10 +1,11 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_staging.h"
-#include "../../xx_archive_option_limits.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native TI-99/4A sector-based DSK filesystem reader from published TI structures.
  */
+#include "../../xx_format_small_templates.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_staging.h"
+#include "../../xx_archive_option_limits.h"
 #include "xxfclib/formats/filesystem/ti99_dsk/xx_ti99_dsk.h"
 #include "../../common/xx_format_options.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -405,25 +406,7 @@ static bool cb_record(xx_archive_record *record, const cb_view *v, const cb_memb
 }
 xx_archive_record_state *xx_ti99_dsk_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    cb_view *v = cb_parse(self, pd);
-    xx_archive_record_state *state;
-    if (!v) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        cb_view_free(v);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = v;
-    state->free_internal = cb_view_free;
-    state->total_records = (int64_t)v->count;
-    if (!xx_format_append_options(&state->options, options) || (v->count && !cb_record(&state->current_record, v, v->members))) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = v->count != 0U;
-    state->current_index = v->count ? 0 : -1;
-    return state;
+    XX_CBM_RECORDS_CREATE_BODY(self, options, pd)
 }
 const xx_archive_record *xx_ti99_dsk_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)
 {
@@ -431,23 +414,7 @@ const xx_archive_record *xx_ti99_dsk_get_current_archive_record(Abstractformat *
 }
 bool xx_ti99_dsk_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    cb_view *v;
-    if (!self || !state || state->format != self || !state->has_record || !(v = (cb_view *)state->internal_state) || cb_stopped(pd)) return false;
-    if (v->index + 1U >= v->count) {
-        v->index = v->count;
-        state->has_record = false;
-        state->current_index = -1;
-        xx_archive_record_cleanup(&state->current_record);
-        xx_archive_record_init(&state->current_record);
-        return false;
-    }
-    if (!cb_record(&state->current_record, v, v->members + v->index + 1U)) {
-        state->has_record = false;
-        return false;
-    }
-    ++v->index;
-    ++state->current_index;
-    return true;
+    XX_CBM_RECORDS_NEXT_BODY(self, state, pd)
 }
 static uint64_t cb_limit(Abstractformat *self, const xx_list_s *options, uint32_t id, uint64_t fallback)
 { return xx_archive_option_limit(self, options, id, fallback); }

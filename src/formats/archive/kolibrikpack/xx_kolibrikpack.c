@@ -1,9 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -40,6 +34,12 @@
  * fallback.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/kolibrikpack/xx_kolibrikpack.h"
 #include "../../common/xx_format_options.h"
@@ -305,13 +305,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-kolibri-kpack", "kpack", xx_kolibrikpack, archive->format.destroy = xx_kolibrikpack_vtable_destroy;)
 
 xx_kolibrikpack *xx_kolibrikpack_create(xx_io_device *device, int64_t base_address)
-{
-    xx_kolibrikpack *archive = (xx_kolibrikpack *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_kolibrikpack_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_kolibrikpack, archive, xx_kolibrikpack_init, device, base_address)
 
 void xx_kolibrikpack_destroy(xx_kolibrikpack *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -343,10 +337,7 @@ int64_t xx_kolibrikpack_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_kolibrikpack_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_kolibrikpack *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_kolibrikpack *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -379,10 +370,10 @@ bool xx_kolibrikpack_archive_record_move_to_next(Abstractformat *self, xx_archiv
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_kolibrikpack_stream, xx_kolibrikpack_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_kolibrikpack_unpack_current_archive_record_b14, xx_kolibrikpack_stream, xx_kolibrikpack_member, xx_kolibrikpack_decode, xx_kolibrikpack_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_kolibrikpack_unpack, xx_kolibrikpack_stream, xx_kolibrikpack_member, xx_kolibrikpack_decode, xx_kolibrikpack_path_safe)
 bool xx_kolibrikpack_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_kolibrikpack_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_kolibrikpack_unpack_ops, pd);
 }
 
 void xx_kolibrikpack_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -13,6 +11,8 @@
  * bytes identifies its compact F=32 variant, otherwise its wide F=60 output
  * must decode to the declared length and plaintext JAMCRC.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/arcv/xx_arcv.h"
 #include "../../common/xx_format_options.h"

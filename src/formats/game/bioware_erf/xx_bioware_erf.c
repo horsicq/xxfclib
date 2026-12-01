@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/xoreos/xoreos/master/src/aurora/erffile.cpp
  * Independent bounded parser; borrowed source device; numbered safe outputs.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/bioware_erf/xx_bioware_erf.h"
 #include "../bethesda_bsa/xx_game_table.h"
 #include "xxfclib/data/xx_data.h"

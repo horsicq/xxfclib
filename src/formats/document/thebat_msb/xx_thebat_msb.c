@@ -1,3 +1,9 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com>
+ * SPDX-License-Identifier: MIT
+ *
+ * The Bat! MSB mailbox.  Each live record stores a metadata prefix followed
+ * by an RFC 822 message.  The executable/mail program is never invoked.
+ */
 #include "../../xx_archive_reader_common.h"
 #include "../../xx_archive_unpack_helpers.h"
 #include "../../xx_archive_reader_templates.h"
@@ -5,12 +11,6 @@
 #include "../../xx_archive_names.h"
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
-/* Copyright (c) 2026 hors<horsicq@gmail.com>
- * SPDX-License-Identifier: MIT
- *
- * The Bat! MSB mailbox.  Each live record stores a metadata prefix followed
- * by an RFC 822 message.  The executable/mail program is never invoked.
- */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/document/thebat_msb/xx_thebat_msb.h"
 #include "../../common/xx_format_options.h"
@@ -217,13 +217,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_THEBAT_
     "application/x-thebat-msb", "msb", xx_thebat_msb, archive->format.destroy = xx_thebat_msb_vtable_destroy;)
 
 xx_thebat_msb *xx_thebat_msb_create(xx_io_device *device, int64_t base_address)
-{
-    xx_thebat_msb *archive = (xx_thebat_msb *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_thebat_msb_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_thebat_msb, archive, xx_thebat_msb_init, device, base_address)
 
 void xx_thebat_msb_destroy(xx_thebat_msb *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -259,10 +253,7 @@ int64_t xx_thebat_msb_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_thebat_msb_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_thebat_msb *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_thebat_msb *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -295,10 +286,10 @@ bool xx_thebat_msb_archive_record_move_to_next(Abstractformat *self, xx_archive_
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_thebat_msb_stream, xx_thebat_msb_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_thebat_msb_unpack_current_archive_record_b14, xx_thebat_msb_stream, xx_thebat_msb_member, xx_thebat_msb_decode, xx_thebat_msb_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_thebat_msb_unpack, xx_thebat_msb_stream, xx_thebat_msb_member, xx_thebat_msb_decode, xx_thebat_msb_path_safe)
 bool xx_thebat_msb_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_thebat_msb_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_thebat_msb_unpack_ops, pd);
 }
 
 void xx_thebat_msb_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

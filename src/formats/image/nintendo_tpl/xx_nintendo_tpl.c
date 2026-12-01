@@ -1,10 +1,11 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/devkitPro/libogc/master/libogc/tpl.c
  * TPL tiled texture and palette components, standard GX I/IA/RGB/RGBA/CI/CMPR formats, one mip level. Checks tile-rounded data lengths. No pixel decoding, extended TPL
  * or mip chains.
  */
+#include "../../xx_format_small_templates.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/nintendo_tpl/xx_nintendo_tpl.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
@@ -20,24 +21,11 @@ static bool span(uint64_t at, uint64_t n, uint64_t total)
 }
 static bool emit(Abstractformat *f, pm_stream *s, const char *name, uint64_t at, uint64_t n, uint64_t total)
 {
-    size_t i;
-    if (!span(at, n, total) || total > (uint64_t)pm_available(f) || s->count >= 4096) return false;
-    for (i = 0; i < s->count; ++i) {
-        uint64_t a = (uint64_t)(s->items[i].offset - f->base_address), b = (uint64_t)s->items[i].size;
-        if (n && b && at < a + b && a < at + n) return false;
-    }
-    return pm_add(f, s, name, (int64_t)at, (int64_t)n);
+    XX_FORMAT_EMIT_DISJOINT_BODY(f, s, name, at, n, total)
 }
 static XXFC_MAYBE_UNUSED bool zname(Abstractformat *f, uint64_t at, uint64_t end)
 {
-    uint8_t c;
-    uint64_t i;
-    if (at >= end || end > (uint64_t)pm_available(f)) return false;
-    for (i = 0; i < 4096 && at + i < end; ++i) {
-        if (!pm_read(f, (int64_t)(at + i), &c, 1)) return false;
-        if (!c) return i != 0;
-    }
-    return false;
+    XX_FORMAT_ZNAME_NONEMPTY_BODY(f, at, end)
 }
 
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT.
  * EA SCHl block framing: https://github.com/vgmstream/vgmstream/blob/master/src/layout/blocked_ea_schl.c
  * Exports original stream blocks, leaving their coded samples unchanged.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/ea_exa/xx_ea_exa.h"
 #include "../../common/xx_binary_cursor.h"
 #ifndef EA_EXA

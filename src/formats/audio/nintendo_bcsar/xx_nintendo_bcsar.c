@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://gota7.github.io/Citric-Composer/specs/common.html
  * NintendoWare endian-aware bounded section extraction only. Exports complete encoded STRG/INFO/FILE blocks; individual nested sounds/external files are not resolved.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/nintendo_bcsar/xx_nintendo_bcsar.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

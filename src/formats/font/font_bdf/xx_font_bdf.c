@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://raw.githubusercontent.com/freetype/freetype/master/src/bdf/bdflib.c
@@ -6,6 +5,7 @@
  * metrics and exact hexadecimal bitmap rows. Original glyph programs and global metadata remain encoded; other BDF2.2 metrics/secondary encodings, vertical metrics and
  * rendering are unsupported. Limit64MiB,4096 components. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/font_bdf/xx_font_bdf.h"
 #include "../../common/xx_texture_font_components.h"
 static bool texture_font_quick(Abstractformat *f, uint64_t n)

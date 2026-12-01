@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * packet commands with balanced stack and resolved font selections. Original encoded font/character programs exported; no DVI replay or font loading. Bounded32MiB
  * input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/tex_vf/xx_tex_vf.h"
 #include "../../common/xx_component_binary.h"
 

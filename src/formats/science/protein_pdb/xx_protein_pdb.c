@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.wwpdb.org/documentation/file-format-content/format33/sect9.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/protein_pdb/xx_protein_pdb.h"
 #include "../../common/xx_scientific_text.h"
 static bool pdb_metadata(memory_blob *b, scientific_text_token kind)

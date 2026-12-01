@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -34,6 +31,9 @@
  * carry key-XORed literals; they are reported as encrypted instead of being
  * rejected, because no key is available to confirm the unpacked CRC.
  */
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/rnc/xx_rnc.h"
 #include "../../common/xx_format_options.h"
@@ -64,6 +64,7 @@
 #define XX_RNC_MAX_RATIO ((uint64_t)8192U)
 /* Both methods may write a few bytes past the declared end while finishing
  * the last block; those bytes are discarded. */
+#include "../../xx_format_small_templates.h"
 #define XX_RNC_OVERSHOOT ((uint64_t)0x10000U)
 #define XX_RNC_MAX_BIT_READ 16U
 
@@ -697,13 +698,7 @@ const xx_archive_record *xx_rnc_get_current_archive_record(Abstractformat *self,
 
 bool xx_rnc_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_rnc_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

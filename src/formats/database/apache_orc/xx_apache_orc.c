@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://orc.apache.org/specification/ORCv1/ */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/apache_orc/xx_apache_orc.h"
 #include "../../common/xx_container_codec_helpers.h"
 

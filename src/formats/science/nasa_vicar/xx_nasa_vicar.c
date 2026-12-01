@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * NASA VICAR image subset: complete counted ASCII labels and BSQ/BIL/BIP sample layout with checked dimensions/record padding and original integer/finite floating
  * planes/records. End-of-line labels, binary prefixes/header records and unknown label syntax declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/nasa_vicar/xx_nasa_vicar.h"
 #include "../../common/xx_component_lexer.h"
 

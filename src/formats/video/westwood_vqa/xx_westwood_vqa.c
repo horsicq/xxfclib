@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/westwood_vqa.c
@@ -6,6 +5,7 @@
  * encoded components are exported; version3/high-color/unknown extensions and rendering are unsupported. File limit64MiB, member limit4096. No payload or external
  * resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/westwood_vqa/xx_westwood_vqa.h"
 #include "../../common/xx_audiovisual_components.h"
 static bool audiovisual_quick(Abstractformat *f, uint64_t n)

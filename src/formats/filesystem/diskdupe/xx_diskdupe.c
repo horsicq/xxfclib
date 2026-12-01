@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_names.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -7,6 +5,8 @@
  * written track's position inside the data area; the member is the flat
  * image those tracks reassemble into.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_names.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/diskdupe/xx_diskdupe.h"
 #include "../../common/xx_format_options.h"

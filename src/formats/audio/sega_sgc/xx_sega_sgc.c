@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented primary-format framing; no payload execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/sega_sgc/xx_sega_sgc.h"
 #include "../../common/xx_retro_music_components.h"
 #include "xxfclib/data/xx_data.h"

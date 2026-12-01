@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * connectivity. Original descriptor and row records exported; node sidecars are not loaded and element references are retained, not resolved externally. Bounded32MiB
  * input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/tetgen_mesh/xx_tetgen_mesh.h"
 #include "../../common/xx_component_text.h"
 

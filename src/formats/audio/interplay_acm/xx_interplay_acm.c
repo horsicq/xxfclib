@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT.
  * Interplay ACM header: https://github.com/dtiefling/snd2acm-portable/blob/master/src/general.h
  * Preserves encoded bytes; this reader does not decode subband audio.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/interplay_acm/xx_interplay_acm.h"
 #include "../../common/xx_binary_cursor.h"
 #ifndef INTERPLAY_ACM

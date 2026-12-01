@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * DFSee framing and LZW dialect are documented by Jan van Wijk's MIT-licensed
  * DFSee 17.1 sources (dfsimage.c, dfsimzci.c, dfsulzw.c). This bounded reader
@@ -8,6 +7,7 @@
  * zeros, matching DFSee's virtual-image reader. Their fixed marker is not CRC
  * authentication of the omitted bytes. Unsupported variants fail closed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/dfsee_imz/xx_dfsee_imz.h"
 #include "../../common/xx_format_options.h"
 #include "xxfclib/algo/store/xx_store.h"

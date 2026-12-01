@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -9,6 +6,9 @@
  * format 0002) and the size rules in unblob's partclone handler (MIT).  No
  * partclone code is used. */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/partclone_image/xx_partclone_image.h"
 #include "../../common/xx_format_options.h"
@@ -43,6 +43,7 @@
  * 8 * block_size times the input; this ceiling additionally bounds how much
  * an unattended extraction writes.  XX_META_ID_OPT_MAX_MEMBER_SIZE
  * overrides it in either direction. */
+#include "../../xx_format_arithmetic.h"
 #define XX_PCL_DEFAULT_MAX_EXPANDED (UINT64_C(1) << 40)
 
 #define XX_PCL_MEMBER_NAME "partition.img"
@@ -96,11 +97,7 @@ static bool xx_pcl_write_all(xx_io_device *device, const void *data, size_t size
 /* left + right into *result, all non-negative and inside int64_t. */
 static bool xx_pcl_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 static bool xx_pcl_mul(uint64_t left, uint64_t right, uint64_t *result)
@@ -602,10 +599,7 @@ int64_t xx_partclone_image_get_format_size(Abstractformat *self, xx_pd_struct *p
 
 uint64_t xx_partclone_image_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_partclone_image *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_partclone_image *)self)->number_of_records, false)
 }
 
 bool xx_partclone_image_unpack_to_device(xx_partclone_image *image, xx_io_device *destination, xx_pd_struct *pd)

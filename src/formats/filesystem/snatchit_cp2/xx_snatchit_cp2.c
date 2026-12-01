@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native Snatch-it CP2 implementation. LibDsk is an independent
  * fixture producer/oracle only; its source is not imported here.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/snatchit_cp2/xx_snatchit_cp2.h"
 #include "xxfclib/algo/store/xx_store.h"

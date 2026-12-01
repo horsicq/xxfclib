@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Squirrel.Windows Setup.exe (Squirrel and Clowd.Squirrel): the setup stub
@@ -9,6 +8,7 @@
  * carrier scans do not find it. The ZIP's members are listed and unpacked
  * through the ZIP reader; nothing runs. Bounded carrier parser.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/squirrel/xx_squirrel.h"
 #include "../../common/xx_executable_carrier.h"
 #include "../../common/xx_pe_resource_locator.h"

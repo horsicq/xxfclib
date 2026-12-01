@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://www.rfc-editor.org/rfc/rfc2408.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/isakmp_message/xx_isakmp_message.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_security_framing.h"

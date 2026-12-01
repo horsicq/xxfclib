@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://github.com/safetensors/safetensors */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/safetensors/xx_safetensors.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_security_framing.h"

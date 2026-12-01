@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent primary-layout implementation; stored encoded components only.
@@ -8,6 +7,7 @@
  * fields, instrument/sample references, sample formats8/16/32-bit, loop spans and complete chunk consumption, with at most four zero row-padding bytes per pattern.
  * Exports encoded chunks without playback. Envelope/echo/other extension chunks unsupported.256MiB cap.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/tracker_dbm/xx_tracker_dbm.h"
 #include "../../common/xx_tracker_components.h"
 

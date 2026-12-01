@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/megastep/makeself/blob/master/makeself-header.sh
  * Independent bounded parser; borrowed source device; safe numbered outputs.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/makeself/xx_makeself.h"
 #include "../../common/xx_carrier_helpers.h"
 #include "xxfclib/algo/bzip2/xx_bzip2.h"

@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/other/gpgsigned/xx_gpgsigned.h"
 #include "../../common/xx_format_options.h"
@@ -41,6 +41,7 @@
 /* OpenPGP packet walker (RFC 4880 section 4.2), fed with the decompressed    */
 /* bytes as they are produced.                                               */
 /* ------------------------------------------------------------------------ */
+#include "../../xx_format_small_templates.h"
 
 enum {
     XX_GPGSIGNED_ST_TAG = 0, /* expecting a packet tag octet */
@@ -554,14 +555,7 @@ const xx_archive_record *xx_gpgsigned_get_current_archive_record(Abstractformat 
 
 bool xx_gpgsigned_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    /* One record only, so the first move always ends the walk. */
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_gpgsigned_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

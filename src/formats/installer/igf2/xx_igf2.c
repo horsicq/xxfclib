@@ -1,9 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -53,6 +47,12 @@
  * 0xECDB record magic. Those must not be loosened.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/igf2/xx_igf2.h"
 #include "../../common/xx_format_options.h"
@@ -488,13 +488,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-igf", "igf", xx_igf2, archive->format.destroy = xx_igf2_vtable_destroy;)
 
 xx_igf2 *xx_igf2_create(xx_io_device *device, int64_t base_address)
-{
-    xx_igf2 *archive = (xx_igf2 *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_igf2_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_igf2, archive, xx_igf2_init, device, base_address)
 
 void xx_igf2_destroy(xx_igf2 *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -530,10 +524,7 @@ int64_t xx_igf2_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_igf2_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_igf2 *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_igf2 *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -566,10 +557,10 @@ bool xx_igf2_archive_record_move_to_next(Abstractformat *self, xx_archive_record
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_igf2_stream, xx_igf2_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_igf2_unpack_current_archive_record_b14, xx_igf2_stream, xx_igf2_member, xx_igf2_decode, xx_igf2_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_igf2_unpack, xx_igf2_stream, xx_igf2_member, xx_igf2_decode, xx_igf2_path_safe)
 bool xx_igf2_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_igf2_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_igf2_unpack_ops, pd);
 }
 
 void xx_igf2_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

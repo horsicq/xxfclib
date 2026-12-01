@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -12,6 +11,7 @@
  * determine object boundaries. Newer revisions override older entries,
  * including freed objects. Stream extents always use a resolved /Length.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/document/pdf/xxpdf.h"
 #include "xxpdf_decode.h"
 #include "xxpdf_date.h"

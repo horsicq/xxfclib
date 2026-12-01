@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/apache/hadoop/blob/trunk/hadoop-common-project/hadoop-common/src/main/java/org/apache/hadoop/io/SequenceFile.java */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/hadoop_sequencefile/xx_hadoop_sequencefile.h"
 #include "../../common/xx_container_codec_helpers.h"
 

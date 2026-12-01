@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/vgmstream/vgmstream/blob/master/src/meta/strm_abylight.c
  * Extracts the original 30-byte wrapper and complete ADTS AAC byte stream.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/abylight_strm/xx_abylight_strm.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

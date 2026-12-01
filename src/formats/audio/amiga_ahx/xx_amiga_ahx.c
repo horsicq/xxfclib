@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Independently implemented primary framing.
  * Reference: https://github.com/pete-gordon/planet-hively/blob/master/hvl_replay.c
  * No payload execution, machine restoration or synthesized audio.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/amiga_ahx/xx_amiga_ahx.h"
 #include "../../common/xx_retro_tape_components.h"
 #include "xxfclib/data/xx_data.h"

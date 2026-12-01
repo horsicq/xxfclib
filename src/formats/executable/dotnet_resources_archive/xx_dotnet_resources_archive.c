@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * .NET assemblies that embed files as manifest resources (ECMA-335 II.22.24):
@@ -13,6 +12,7 @@
  * set (CE CA EF BE), so plain WPF applications stay plain. The library's
  * .NET inspection provides the table layout; nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/dotnet_resources_archive/xx_dotnet_resources_archive.h"
 #include "../../common/xx_executable_carrier.h"
 #include "xxfclib/formats/executable/dotnet/xx_dotnet_inspect.h"

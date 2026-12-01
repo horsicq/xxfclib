@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/theochem/iodata/blob/master/iodata/formats/fchk.py */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/gaussian_fchk/xx_gaussian_fchk.h"
 #include "../../common/xx_molecular_text.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

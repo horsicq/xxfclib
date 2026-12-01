@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * defined pixel symbols. Original palette/icon records and decoded RGBA bitmap exported; arbitrary UIL modules/procedures/includes declined. Bounded32MiB input,4096
  * components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/motif_uil/xx_motif_uil.h"
 #include "../../common/xx_component_lexer.h"
 

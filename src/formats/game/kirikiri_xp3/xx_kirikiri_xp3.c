@@ -1,7 +1,7 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * Bounded XP3 index and segment parser; native zlib, complete member Adler32.
  * Wire grammar: krkrz/krkrz base/XP3Archive.cpp. No title-specific filters. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/kirikiri_xp3/xx_kirikiri_xp3.h"
 #include "../../xx_payload_members.h"
 #include "../../xx_archive_output_name.h"

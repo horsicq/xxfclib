@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * Original encoded pattern records exported; optional typed empty8BIMphry hierarchy accepted. Nonempty hierarchies, other modes/depths/compression and pixel rendering
  * declined. Bounded32MiB input storage and4096 exported components.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/photoshop_pat/xx_photoshop_pat.h"
 #include "../../common/xx_component_binary.h"
 

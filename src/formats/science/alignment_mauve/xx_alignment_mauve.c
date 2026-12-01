@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://darlinglab.org/mauve/user-guide/files.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/alignment_mauve/xx_alignment_mauve.h"
 #include "../../common/xx_sequence_alignment.h"
 static bool mauve_coords(memory_blob *b, scientific_text_token t, scientific_text_token *id, uint64_t *start, uint64_t *end)

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://kafka.apache.org/43/implementation/message-format/ */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/kafka_record_batch/xx_kafka_record_batch.h"
 #include "../../common/xx_serialized_value_helpers.h"
 

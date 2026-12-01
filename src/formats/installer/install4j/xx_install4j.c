@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * install4j Windows installers (ej-technologies install4j; measured on the
@@ -21,6 +20,7 @@
  * ZIPs' members, prefixed by the entry name without its extension; the
  * entries are decoded once into temporary devices. Nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/install4j/xx_install4j.h"
 #include "../../common/xx_executable_carrier.h"
 #include "xxfclib/formats/archive/zip/xx_zip.h"

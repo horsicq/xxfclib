@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Independently implemented primary framing.
  * Reference: https://github.com/mamedev/mame/blob/master/src/mame/vtech/vtech1.cpp
  * No payload execution, machine restoration or synthesized audio.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/vtech_vz/xx_vtech_vz.h"
 #include "../../common/xx_retro_tape_components.h"
 #include "xxfclib/data/xx_data.h"

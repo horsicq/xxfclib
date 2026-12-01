@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -9,6 +7,8 @@
  * fork cursor in the comment and terminator descriptors).
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/dmg/xx_dmg.h"
 #include "../../common/xx_format_options.h"
@@ -71,6 +71,7 @@
 /* A compressed run is staged in memory, input and output both, so its
  * declared output size is capped well below the whole-partition ceiling.
  * hdiutil writes runs of at most a few megabytes. */
+#include "../../xx_format_arithmetic.h"
 #define XX_DMG_MAX_RUN_OUTPUT (UINT64_C(64) << 20)
 #define XX_DMG_MAX_RUN_INPUT (UINT64_C(64) << 20)
 
@@ -156,11 +157,7 @@ static bool xx_dmg_write_all(xx_io_device *device, const void *data, size_t size
 
 static bool xx_dmg_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -1213,10 +1210,7 @@ int64_t xx_dmg_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_dmg_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_dmg *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_dmg *)self)->number_of_records, false)
 }
 
 bool xx_dmg_unpack_partition_to_device(xx_dmg *dmg, size_t index, xx_io_device *destination, xx_pd_struct *pd)

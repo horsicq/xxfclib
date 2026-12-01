@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -233,14 +234,7 @@ void xx_npm_init(xx_npm *npm, xx_io_device *dev, int64_t base_address)
 }
 
 xx_npm *xx_npm_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_npm *npm = (xx_npm *)xx_mem_alloc(sizeof(*npm));
-    if (!npm) {
-        return NULL;
-    }
-    xx_npm_init(npm, dev, base_address);
-    return npm;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_npm, npm, xx_npm_init, dev, base_address)
 
 void xx_npm_destroy(xx_npm *npm)
 {

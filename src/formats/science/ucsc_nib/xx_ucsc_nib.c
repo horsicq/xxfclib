@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://genome.ucsc.edu/FAQ/FAQformat.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/ucsc_nib/xx_ucsc_nib.h"
 #include "../../common/xx_sequence_alignment.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

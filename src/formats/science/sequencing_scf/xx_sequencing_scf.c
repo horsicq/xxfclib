@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://staden.sourceforge.net/manual/formats_unix_3.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/sequencing_scf/xx_sequencing_scf.h"
 #include "../../common/xx_scientific_tables_traces.h"
 

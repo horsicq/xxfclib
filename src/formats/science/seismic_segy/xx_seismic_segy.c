@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://seg.org/wp-content/uploads/2025/11/seg_y_rev1.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/seismic_segy/xx_seismic_segy.h"
 #include "../../common/xx_numeric_values.h"
 

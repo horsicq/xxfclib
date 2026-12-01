@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/nukeykt/NBlood/blob/master/source/blood/src/resource.h
  * Independent bounded parser; borrowed source device; safe numbered outputs.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/ravensoft_rff/xx_ravensoft_rff.h"
 #include "../../common/xx_carrier_helpers.h"
 

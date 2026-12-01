@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/vberlier/nbtlib/blob/master/nbtlib/tag.py */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/minecraft_nbt/xx_minecraft_nbt.h"
 #include "../../common/xx_container_wire_helpers.h"
 

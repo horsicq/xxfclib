@@ -1,5 +1,3 @@
-#include "../../xx_format_io_helpers.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -18,6 +16,8 @@
  * The stub executable is parsed only as far as its section table, optional
  * header security directory and overlay; nothing in it is executed.
  */
+#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/installer_vise_windows/xx_installer_vise_windows.h"

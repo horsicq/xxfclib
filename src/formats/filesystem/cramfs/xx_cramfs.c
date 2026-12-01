@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/cramfs/xx_cramfs.h"
 #include "../../common/xx_format_options.h"
@@ -69,6 +69,8 @@
 /* A directory payload is read into memory whole; 24 bits caps it at 16 MiB,
  * which is small enough to allocate but large enough to be worth refusing
  * when it cannot possibly be backed by the file. */
+#include "../../xx_filesystem_safe_name.h"
+#include "../../xx_format_arithmetic.h"
 #define XX_CRAMFS_MAX_DIR_SIZE (16U * 1024U * 1024U)
 
 typedef struct xx_cramfs_inode_s {
@@ -137,11 +139,7 @@ static bool xx_cramfs_read_at(xx_io_device *device, int64_t offset, void *data, 
 
 static bool xx_cramfs_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -283,25 +281,7 @@ static bool xx_cramfs_append_entry(xx_cramfs_private *parsed, xx_cramfs_entry *e
  * rejected here even though a cramfs image may legally carry it. */
 static bool xx_cramfs_safe_name(const char *name)
 {
-    const char *component;
-    const char *cursor;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
-    component = name;
-    for (cursor = name;; ++cursor) {
-        unsigned char ch = (unsigned char)*cursor;
-        if (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)) {
-            return false;
-        }
-        if (ch == '/' || ch == '\\' || ch == 0U) {
-            size_t length = (size_t)(cursor - component);
-            if (length == 0U || (length == 1U && component[0] == '.') || (length == 2U && component[0] == '.' && component[1] == '.') || component[length - 1U] == ' ' ||
-                component[length - 1U] == '.') {
-                return false;
-            }
-            if (ch == 0U) return true;
-            component = cursor + 1;
-        }
-    }
+    return xx_filesystem_safe_component_path(name);
 }
 
 /* Parse-time check, deliberately looser than xx_cramfs_safe_name: a directory
@@ -893,10 +873,7 @@ int64_t xx_cramfs_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_cramfs_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_cramfs *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_cramfs *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_cramfs_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

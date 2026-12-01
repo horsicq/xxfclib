@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/aosp-mirror/platform_frameworks_base/blob/master/libs/androidfw/include/androidfw/ResourceTypes.h */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/android_resources_arsc/xx_android_resources_arsc.h"
 #include "../../common/xx_serialized_value_helpers.h"
 

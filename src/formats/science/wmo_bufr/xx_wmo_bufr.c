@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/ecmwf/eccodes/tree/develop/definitions/bufr */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/wmo_bufr/xx_wmo_bufr.h"
 #include "../../common/xx_memory_blob.h"
 

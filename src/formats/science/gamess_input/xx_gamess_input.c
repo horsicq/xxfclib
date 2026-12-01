@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.msg.chem.iastate.edu/gamess/GAMESS_Manual/input.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/gamess_input/xx_gamess_input.h"
 #include "../../common/xx_quantum_chemistry_input.h"
 

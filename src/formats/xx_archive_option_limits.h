@@ -1,4 +1,4 @@
-/* Shared private numeric-option reader (E34). */
+/* Shared private numeric-option reader. */
 #ifndef XX_ARCHIVE_OPTION_LIMITS_H
 #define XX_ARCHIVE_OPTION_LIMITS_H
 

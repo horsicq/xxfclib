@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Independently implemented primary framing.
  * Reference: https://cpctech.cpcwiki.de/docs/snapshot.html
  * No payload execution, machine restoration or synthesized audio.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/amstrad_cpc_sna/xx_amstrad_cpc_sna.h"
 #include "../../common/xx_retro_tape_components.h"
 #include "xxfclib/data/xx_data.h"

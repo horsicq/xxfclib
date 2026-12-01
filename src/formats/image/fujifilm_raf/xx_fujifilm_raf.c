@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://raw.githubusercontent.com/Exiv2/exiv2/main/src/rafimage.cpp */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/fujifilm_raf/xx_fujifilm_raf.h"
 #include "../../common/xx_binary_records.h"
 

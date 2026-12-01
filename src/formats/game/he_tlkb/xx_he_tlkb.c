@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Humongous Entertainment TLKB speech packs, adapted from XArchive XHETLKB.
  * Root and child sizes are big endian and include their eight-byte headers.
  * Members expose decoded child payloads; no synthesized sound header is added.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/he_tlkb/xx_he_tlkb.h"
 #include "../../xx_payload_members.h"
 

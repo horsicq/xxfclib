@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original bounded native reader for PCE PFI version-0 flux streams.
  * PCE is used only to produce and verify test fixtures.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/pce_pfi/xx_pce_pfi.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../xx_payload_members.h"

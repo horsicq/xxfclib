@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Neill Corlett ECM CD image stream. Grammar and sector reconstruction follow
  * XArchive/diskimages/xecmimage.cpp; P/Q parity follows ECMA-130 Annex A.
  * The unrelated legacy ECMPACKED reader retains its own identity. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/ecm/xx_ecm.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../xx_payload_members.h"

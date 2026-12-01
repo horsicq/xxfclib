@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://pointclouds.org/documentation/tutorials/pcd_file_format.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/pointcloud_pcd/xx_pointcloud_pcd.h"
 #include "../../common/xx_numeric_values.h"
 

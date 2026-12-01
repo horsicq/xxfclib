@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Wire specification: https://raw.githubusercontent.com/OSGeo/shapelib/master/dbfopen.c */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/dbase_dbf/xx_dbase_dbf.h"
 #include "../../common/xx_binary_cursor.h"
 

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native PCE Block Image v0 translation, independently checked against the
  * original PCE image writer and block reader. No PCE code is linked here.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/pce_pbi/xx_pce_pbi.h"
 #include "../../xx_payload_members.h"
 #include <string.h>

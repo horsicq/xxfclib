@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.ks.uiuc.edu/Research/vmd/plugins/molfile/dxplugin.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/opendx_field/xx_opendx_field.h"
 #include "../../common/xx_scientific_text.h"
 static bool dx_next(scientific_text_lines *c, scientific_text_token *line)

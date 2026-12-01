@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded reader for NitroStudio2's STRM/HEAD/DATA layout:
  * https://github.com/Gota7/NitroStudio2/blob/master/docs/specs/stream.md
  * Extracts each stored channel block, without ADPCM/PCM conversion.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/audio_nitro_strm/xx_audio_nitro_strm.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

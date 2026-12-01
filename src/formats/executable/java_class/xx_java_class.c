@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://docs.oracle.com/javase/specs/jvms/se25/html/jvms-4.html
  * Class-file versions45-69, constant references and counted member/attribute
  * framing. Exports encoded components; no bytecode execution/verification.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/java_class/xx_java_class.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

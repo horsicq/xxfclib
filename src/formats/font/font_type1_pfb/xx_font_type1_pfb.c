@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://www.adobe.com/content/dam/acom/en/devnet/font/pdfs/T1_SPEC.pdf
  * Type1 PFB complete ASCII/binary/ASCII segment ordering and final marker, bounded segment sizes, font program identity, eexec transition and ASCII closing program.
  * Original encrypted font programs exported; no PostScript execution or glyph decryption. Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/font_type1_pfb/xx_font_type1_pfb.h"
 #include "../../common/xx_component_binary.h"
 

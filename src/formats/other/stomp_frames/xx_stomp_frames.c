@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://stomp.github.io/stomp-specification-1.2.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/stomp_frames/xx_stomp_frames.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_security_framing.h"

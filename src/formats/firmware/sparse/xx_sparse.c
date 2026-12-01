@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/sparse/xx_sparse.h"
@@ -62,6 +62,7 @@
  * XX_META_ID_OPT_MAX_MEMBER_SIZE overrides it in either direction, following
  * the same convention the zip and rar readers use for extraction limits.
  */
+#include "../../xx_format_arithmetic.h"
 #define XX_SPARSE_DEFAULT_MAX_EXPANDED (UINT64_C(64) << 30)
 
 #define XX_SPARSE_MEMBER_NAME "sparse.img"
@@ -118,11 +119,7 @@ static bool xx_sparse_write_all(xx_io_device *device, const void *data, size_t s
 
 static bool xx_sparse_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -563,10 +560,7 @@ int64_t xx_sparse_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_sparse_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_sparse *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_sparse *)self)->number_of_records, false)
 }
 
 bool xx_sparse_unpack_to_device(xx_sparse *sparse, xx_io_device *destination, xx_pd_struct *pd)

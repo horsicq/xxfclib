@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://docs.scipy.org/doc/scipy/reference/generated/scipy.io.hb_write.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/harwell_boeing/xx_harwell_boeing.h"
 #include "../../common/xx_scientific_structure.h"
 typedef struct hb_desc {

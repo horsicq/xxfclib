@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original bzip 0.15/0.21 stream, with whole-file CRC verification.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/bzip1/xx_bzip1.h"
 #include "../../xx_payload_members.h"
 bool xx_bzip1_decode(const uint8_t *, size_t, uint8_t **, size_t *, xx_pd_struct *);

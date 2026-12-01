@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://raw.githubusercontent.com/openmm/openmm/master/wrappers/python/openmm/app/dcdfile.py */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/charmm_dcd/xx_charmm_dcd.h"
 #include "../../common/xx_binary_records.h"
 

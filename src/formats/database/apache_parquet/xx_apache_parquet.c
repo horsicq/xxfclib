@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * and apache/thrift doc/specs/thrift-compact-protocol.md.
  * Flat required/optional primitive schemas. Encoded chunks stay encoded.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/apache_parquet/xx_apache_parquet.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../common/xx_binary_cursor.h"

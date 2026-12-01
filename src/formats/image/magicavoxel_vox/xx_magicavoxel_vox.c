@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/ephtracy/voxel-model/master/MagicaVoxel-file-format-vox.txt
@@ -6,6 +5,7 @@
  * voxel coordinates/colors and duplicate occupancy. Exports stored size/voxel/palette components; scene/material/transform extensions, other revisions and rendering
  * unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/magicavoxel_vox/xx_magicavoxel_vox.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Shockwave Audio v3 with embedded MPEG Layer III frames. The fixed header
@@ -6,6 +5,7 @@
  * https://github.com/thorsted/PRONOM_Research/tree/main/Submissions/Shockwave%20Audio/Samples
  * https://preservation.tylerthorsted.com/2023/08/04/shockwave-audio/
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/audio_shockwave_swa/xx_audio_shockwave_swa.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

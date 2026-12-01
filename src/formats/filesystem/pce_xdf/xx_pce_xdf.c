@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * PCE XDF logical-sector order, checked against original PCE writer/loader.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/pce_xdf/xx_pce_xdf.h"
 #include "../../xx_payload_members.h"
 

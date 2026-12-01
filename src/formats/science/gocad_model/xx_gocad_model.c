@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * ATOM/TRGL/border references and END framing. Original descriptor and typed surface records exported; external coordinate systems/solid/voxel/complex extensions
  * declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/gocad_model/xx_gocad_model.h"
 #include "../../common/xx_component_text.h"
 

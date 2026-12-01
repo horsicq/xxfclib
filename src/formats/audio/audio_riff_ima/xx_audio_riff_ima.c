@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent stored-packet reader. Layout and 0x80 channel interleave:
  * https://github.com/vgmstream/vgmstream/blob/master/src/meta/riff_ima.c
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/audio_riff_ima/xx_audio_riff_ima.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

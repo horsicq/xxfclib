@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/mpegts.c
@@ -6,6 +5,7 @@
  * framing, PID declarations and continuity are checked; at most4096 packets. Original encoded transport packets are exported;192/204-byte variants, fragmented tables,
  * encryption, multiple programs and codec decoding are unsupported. File limit64MiB, member limit4096. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/mpeg_transport_stream/xx_mpeg_transport_stream.h"
 #include "../../common/xx_audiovisual_components.h"
 static bool ts_descriptors(const uint8_t *b, uint64_t p, uint64_t end)

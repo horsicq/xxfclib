@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary grammar. Payloads are never executed.
  */
 /* Primary: https://github.com/openjdk/jdk/blob/master/src/java.base/share/classes/sun/security/provider/JavaKeyStore.java */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/jks_keystore/xx_jks_keystore.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_protocol_framing.h"

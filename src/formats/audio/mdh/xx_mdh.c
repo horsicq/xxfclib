@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout/validation parity: Formats/audio/xmdh.{h,cpp}.
  * Exposes the control fields, complete instrument table and original track
  * program. Track opcodes are retained verbatim, not synthesized as audio.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/mdh/xx_mdh.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

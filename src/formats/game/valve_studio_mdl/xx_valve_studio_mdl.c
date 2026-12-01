@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/ValveSoftware/halflife/master/engine/studio.h
  * GoldSrc studio model IDST version10 texture-only companions, up to100 indexed textures and bounded skin families. Validates texture/name/palette/skin-table ranges and
  * indices. Exports indexed planes, RGB palettes and skin mappings; geometry/animation/sequence groups, external textures and rendering unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/valve_studio_mdl/xx_valve_studio_mdl.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

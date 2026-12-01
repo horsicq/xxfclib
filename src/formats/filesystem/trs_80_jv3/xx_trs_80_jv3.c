@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -22,6 +20,8 @@
  * end exactly on a sector boundary at end of file, no used header after
  * that point, a 0x00/0xFF write-protect byte and few duplicate sector IDs.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/trs_80_jv3/xx_trs_80_jv3.h"
 #include "../../common/xx_format_options.h"

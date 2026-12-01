@@ -6,7 +6,7 @@
 #include "xxfclib/strings/xx_string.h"
 #include "xxfclib/rt/xx_rt.h"
 
-/* Private E30 mechanics. Callers supply their unchanged suffix and comparator.
+/* Private staging mechanics. Callers supply their unchanged suffix and comparator.
  * On success the caller owns the open device and allocated stage path; it also
  * owns closing, publication and removal after failure. The suffix format must
  * be a reviewed .xx_<identifier>.tmp.%u literal fitting the 48-byte buffer.

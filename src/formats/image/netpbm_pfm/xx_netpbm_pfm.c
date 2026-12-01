@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://raw.githubusercontent.com/opencv/opencv/4.x/modules/imgcodecs/src/grfmt_pfm.cpp
  * PF/Pf floating-point images with bounded complete dimension/scale grammar, exact finite float raster in declared endian order and no trailing bytes. Original encoded
  * float raster exported; display conversion and nonfinite values are unsupported. Limit64MiB,4096 components. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/netpbm_pfm/xx_netpbm_pfm.h"
 #include "../../common/xx_texture_font_components.h"
 static bool texture_font_quick(Abstractformat *f, uint64_t n)

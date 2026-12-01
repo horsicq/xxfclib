@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/mongodb/specifications/blob/master/source/message/OP_MSG.md */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/mongodb_wire/xx_mongodb_wire.h"
 #include "../../common/xx_container_wire_helpers.h"
 static bool bs_doc(memory_blob *, uint64_t *, uint64_t, unsigned, unsigned *, bool);

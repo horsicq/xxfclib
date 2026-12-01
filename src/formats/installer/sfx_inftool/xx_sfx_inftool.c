@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * INFTool MRI/CAB layout independently recovered from the installer stub.
@@ -9,6 +8,7 @@
  * Legacy MRI uses a 22-byte header and ZIP local records with RSFX EOF.
  * Only self-contained MRI type 1 packages are supported; no code is run.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/sfx_inftool/xx_sfx_inftool.h"
 #include "xxfclib/io/xx_io.h"
 #include "xxfclib/memory/xx_memory.h"

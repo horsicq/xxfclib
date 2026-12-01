@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/tar_bz2/xx_tar_bz2.h"
 #include "../../common/xx_format_options.h"
 #include "xx_tar_bz2_private.h"

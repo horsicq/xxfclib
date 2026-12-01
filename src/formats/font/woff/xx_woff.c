@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://www.w3.org/TR/WOFF/
  * WOFF 1.0, stored and zlib tables plus metadata/private data; verifies zlib and table checksums. No font rendering.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/woff/xx_woff.h"
 #include "../../xx_payload_members.h"
 #include "../sfnt/xx_font_table_impl.h"

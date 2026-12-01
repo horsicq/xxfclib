@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://tecplot.azureedge.net/products/360/2024r1m1/360-data-format.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/tecplot_plt/xx_tecplot_plt.h"
 #include "../../common/xx_binary_records.h"
 

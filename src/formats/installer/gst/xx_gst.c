@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -26,6 +24,8 @@
  * The CRC-32 at 0x1C matched the decoded plaintext for all 525 members, which
  * is what pins both the codec and the member boundaries.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/gst/xx_gst.h"
 #include "../../common/xx_format_options.h"

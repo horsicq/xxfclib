@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -6,6 +5,7 @@
 /* Layout: https://github.com/hatari/hatari/blob/main/src/floppies/msa.c
  * MSA 1-36 sectors per track, one/two sides, tracks 0-85; validates and decompresses exact E5 RLE tracks; exports decoded track bytes.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/atari_st_msa/xx_atari_st_msa.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/KillzXGaming/Switch-Toolbox/blob/master/File_Format_Library/FileFormats/Archives/SARC.cs
  * Big/little endian SARC v1 stored files; numeric names avoid unsafe paths. Yaz0-wrapped SARC must be decoded separately.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_sarc/xx_nintendo_sarc.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

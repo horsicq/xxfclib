@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://redis.io/docs/latest/develop/reference/protocol-spec/ */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/redis_resp/xx_redis_resp.h"
 #include "../../common/xx_container_wire_helpers.h"
 

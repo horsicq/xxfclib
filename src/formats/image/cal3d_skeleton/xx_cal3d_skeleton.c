@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * Cal3D CSF version700 skeleton: complete counted UTF8 bone names, finite local/inverse-bind transforms, resolved reciprocal parent/child IDs and acyclic hierarchy.
  * Original descriptor and individual bone records exported; later extension versions declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/cal3d_skeleton/xx_cal3d_skeleton.h"
 #include "../../common/xx_component_binary.h"
 

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.xcrysden.org/doc/XSF.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/xcrysden_xsf/xx_xcrysden_xsf.h"
 #include "../../common/xx_molecular_text.h"
 static bool molecular_xsf_line(scientific_text_lines *c, scientific_text_token *v)

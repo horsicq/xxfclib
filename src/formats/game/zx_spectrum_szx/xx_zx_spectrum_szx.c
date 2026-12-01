@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -7,6 +6,7 @@
  * SZX v1.0-v1.5 for 16K/48K/128K; requires Z80R, SPCR and complete stored 16KiB RAM pages, bounded JOY/KEYB/ZXPR/AY/CRTR state records. Compressed RAM and unsupported
  * device extensions rejected.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/zx_spectrum_szx/xx_zx_spectrum_szx.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

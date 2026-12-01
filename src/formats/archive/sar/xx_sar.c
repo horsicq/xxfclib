@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> -- SPDX-License-Identifier: MIT
  * SAR.DOC / XArchive archives/xsar.cpp: LHA level 0/1, tags LH0/LH4/LH5.
  * Reuse the complete checked LHA member-header grammar with a selected-only
  * tag policy. Decoding uses the library's existing LZH and CRC algorithms. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/sar/xx_sar.h"
 #include "xxfclib/algo/lzh/xx_lzh.h"
 #include "xxfclib/algo/crc/xx_crc.h"

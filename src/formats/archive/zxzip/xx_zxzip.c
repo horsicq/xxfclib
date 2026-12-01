@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -34,6 +32,8 @@
  * entry has to be carried verbatim from the directory walk into the decode.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/zxzip/xx_zxzip.h"
 #include "../../common/xx_format_options.h"
@@ -419,10 +419,7 @@ int64_t xx_zxzip_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_zxzip_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_zxzip *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_zxzip *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */

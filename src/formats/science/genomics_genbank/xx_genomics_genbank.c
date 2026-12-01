@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://biopython.org/docs/latest/api/Bio.SeqIO.InsdcIO.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/genomics_genbank/xx_genomics_genbank.h"
 #include "../../common/xx_sequence_alignment.h"
 static bool genbank_header(memory_blob *b, scientific_text_token line, bool *features, bool *accession)

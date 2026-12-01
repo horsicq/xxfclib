@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://www.angelcode.com/products/bmfont/doc/file_format.html
@@ -6,6 +5,7 @@
  * characters/kerning pairs). Original typed blocks exported; text/XML variants, external texture loading and rendering are unsupported. Limit64MiB,4096 components. No
  * payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/font_bmfont/xx_font_bmfont.h"
 #include "../../common/xx_texture_font_components.h"
 static bool texture_font_quick(Abstractformat *f, uint64_t n)

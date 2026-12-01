@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -15,6 +12,9 @@
  * xx_nsa.h; no decoder code is taken from any of those sources.
  */
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/nsa/xx_nsa.h"
@@ -53,6 +53,7 @@
 #define NSA_SPB_MAX_SIDE 16384U
 #define NSA_SPB_MAX_OUTPUT (512LL * 1024 * 1024)
 /* NBZ: the declared output size is capped at 1 GiB. */
+#include "../../xx_format_name_hash.h"
 #define NSA_NBZ_MAX_OUTPUT (1024LL * 1024 * 1024)
 
 typedef struct nsa_member_s {
@@ -239,15 +240,7 @@ static size_t nsa_convert_name(const uint8_t *raw, size_t length, char *out)
 
 static uint64_t nsa_name_hash(const char *name, size_t length)
 {
-    uint64_t hash = UINT64_C(0xcbf29ce484222325);
-    size_t index;
-    for (index = 0U; index < length; ++index) {
-        uint8_t c = (uint8_t)name[index];
-        if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') c = (uint8_t)(c - (uint8_t)'A' + (uint8_t)'a');
-        hash ^= (uint64_t)c;
-        hash *= UINT64_C(0x100000001b3);
-    }
-    return hash;
+    return xx_format_name_hash_ascii(name, length);
 }
 
 static void nsa_insert_suffix(char *name, size_t length, uint32_t index)

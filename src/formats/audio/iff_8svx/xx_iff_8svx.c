@@ -1,7 +1,7 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Original framed components, no playback or payload execution. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/iff_8svx/xx_iff_8svx.h"
 #include "../../common/xx_audio_components.h"
 #ifndef IFF_8SVX

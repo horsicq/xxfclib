@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native implementation of MYZ80, NanoWasp and Gotek layouts.
  * LibDsk is an independent test producer only; no LibDsk code is imported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/libdsk_extra/xx_libdsk_extra.h"
 #include "xxfclib/algo/store/xx_store.h"

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Wire specification: https://raw.githubusercontent.com/WizardMac/ReadStat/master/src/spss/readstat_sav_read.c */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/spss_sav/xx_spss_sav.h"
 #include "../../common/xx_binary_cursor.h"
 

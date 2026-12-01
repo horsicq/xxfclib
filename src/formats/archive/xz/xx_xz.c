@@ -1,8 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xx_xz_private.h"
 #include "xxfclib/global/xx_global.h"
@@ -1364,8 +1365,7 @@ bool xx_xz_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_xz_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return -1;
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_xz_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)

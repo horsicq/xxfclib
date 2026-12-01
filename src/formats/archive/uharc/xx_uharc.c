@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -29,6 +26,9 @@
  *     coder's output never starts with such a run, padded text often does.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/uharc/xx_uharc.h"
 
@@ -108,13 +108,7 @@ void xx_uharc_init(xx_uharc *archive, xx_io_device *device, int64_t base_address
 }
 
 xx_uharc *xx_uharc_create(xx_io_device *device, int64_t base_address)
-{
-    xx_uharc *archive = (xx_uharc *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_uharc_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_uharc, archive, xx_uharc_init, device, base_address)
 
 void xx_uharc_destroy(xx_uharc *archive)
 {

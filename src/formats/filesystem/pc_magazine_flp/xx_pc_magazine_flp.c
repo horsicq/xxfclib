@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -22,6 +20,8 @@
  * hxcfe zero-pads a short image; this reader refuses one instead, since a
  * three-byte signature needs the size check to keep false positives out.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/pc_magazine_flp/xx_pc_magazine_flp.h"
 #include "../../common/xx_format_options.h"

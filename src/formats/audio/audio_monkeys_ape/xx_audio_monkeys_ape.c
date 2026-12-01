@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavformat/ape.c
@@ -6,6 +5,7 @@
  * Integer8/16/24-bit mono/stereo and classic compression levels1000-5000 only. Encoded audio and its decoded CRC/descriptor MD5 remain uninterpreted; older layouts,
  * unknown header extensions and decoding are unsupported. File limit64MiB, member limit4096. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/audio_monkeys_ape/xx_audio_monkeys_ape.h"
 #include "../../common/xx_audiovisual_components.h"
 static bool ape_tag(const uint8_t *b, uint64_t at, uint64_t n)

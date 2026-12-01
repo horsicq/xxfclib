@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/FFmpeg/FFmpeg/master/libavcodec/mpegaudiodecheader.c
@@ -6,6 +5,7 @@
  * ID3v2.3/2.4 frames and padding are fully length-framed. Original metadata and encoded audio frames are exported; MPEG2/2.5, free bitrate, protected frames,
  * ID3v1/extended/unsynchronised tags and audio decoding are unsupported. File limit64MiB, member limit4096. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/audio_mpeg_mp3/xx_audio_mpeg_mp3.h"
 #include "../../common/xx_audiovisual_components.h"
 static __inline uint32_t mp_syncsafe(const uint8_t *p)

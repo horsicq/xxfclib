@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * FTSV DCX image: two self-contained context maps followed by bounded
@@ -6,6 +5,7 @@
  * shared by all FILE.SAV blocks.  Neither executable code nor VMS RMS APIs
  * are required to recover their exact byte streams.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/sfx_vms_dcx/xx_sfx_vms_dcx.h"
 #include "../../common/xx_carrier_helpers.h"
 #include "xxfclib/data/xx_data.h"

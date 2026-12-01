@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -23,6 +22,7 @@
  * IBM MFM (A1 A1 A1 FE / FB) and Amiga MFM (4489 4489, odd/even longs)
  * sectors, each checked against its CRC or checksum.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/rt/xx_rt.h"

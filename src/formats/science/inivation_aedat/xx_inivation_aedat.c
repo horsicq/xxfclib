@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://docs.inivation.com/software/software-advanced-usage/file-formats/aedat-2.0.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/inivation_aedat/xx_inivation_aedat.h"
 #include "../../common/xx_phylogenetic_text.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/id-Software/DOOM-3/master/neo/game/anim/Anim.cpp
@@ -6,6 +5,7 @@
  * ordered frame IDs, finite values and reconstructed quaternion XYZ norms. Up to1024 frames/256 joints; original text components exported. Escaped/nonASCII names,
  * comments after the final frame and playback unsupported. File limit64MiB, member limit4096. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/idtech_md5anim/xx_idtech_md5anim.h"
 #include "../../common/xx_audiovisual_components.h"
 typedef struct lex {

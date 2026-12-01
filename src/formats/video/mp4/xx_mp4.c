@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout references: https://raw.githubusercontent.com/axiomatic-systems/Bento4/master/Source/C%2B%2B/Core/Ap4Atom.cpp,
  * https://raw.githubusercontent.com/axiomatic-systems/Bento4/master/Source/C%2B%2B/Core/Ap4AtomFactory.cpp Independently implemented; extracts stored encoded components
  * without media decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/mp4/xx_mp4.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native Thomson FD side-sequential reader. Greaseweazle is used only as an
  * independent fixture producer; no code is imported from it.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/thomson_fd/xx_thomson_fd.h"
 #include "../../xx_payload_members.h"
 

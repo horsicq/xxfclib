@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://genome.ucsc.edu/FAQ/FAQformat.html#format5 */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/alignment_maf/xx_alignment_maf.h"
 #include "../../common/xx_sequence_alignment.h"
 static bool maf_header(memory_blob *b, scientific_text_token line)

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://dicom.nema.org/medical/dicom/current/output/html/part10.html,
  * https://dicom.nema.org/medical/dicom/current/output/html/part05.html Stored encoded component extraction; no media decoding claims.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/dicom/xx_dicom.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

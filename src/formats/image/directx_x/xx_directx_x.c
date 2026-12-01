@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * XSkinMeshHeader and SkinWeights records. Recognized standard templates are validated; original top-level templates and objects exported without skinning evaluation.
  * Compressed/binary/animation/custom templates declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/directx_x/xx_directx_x.h"
 #include "../../common/xx_component_lexer.h"
 

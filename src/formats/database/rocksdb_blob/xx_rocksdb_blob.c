@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/facebook/rocksdb/blob/main/db/blob/blob_log_format.h */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/rocksdb_blob/xx_rocksdb_blob.h"
 #include "../../common/xx_container_wire_helpers.h"
 

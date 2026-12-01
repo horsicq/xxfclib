@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://raw.githubusercontent.com/LibRaw/LibRaw/master/src/metadata/minolta.cpp */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/minolta_mrw/xx_minolta_mrw.h"
 #include "../../common/xx_binary_records.h"
 

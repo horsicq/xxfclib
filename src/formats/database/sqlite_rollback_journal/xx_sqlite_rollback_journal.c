@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/sqlite/sqlite/blob/master/src/pager.c */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/sqlite_rollback_journal/xx_sqlite_rollback_journal.h"
 #include "../../common/xx_phylogenetic_text.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

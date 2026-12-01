@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Wire specification: https://arrow.apache.org/docs/format/Columnar.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/apache_arrow_file/xx_apache_arrow_file.h"
 #include "../../common/xx_binary_cursor.h"
 #include "xxfclib/global/xx_global.h"

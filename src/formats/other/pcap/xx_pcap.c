@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: https://www.ietf.org/archive/id/draft-ietf-opsawg-pcap-05.html
  * PCAP 2.4 packet bytes; both endians and micro/nanosecond timestamps.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/pcap/xx_pcap.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

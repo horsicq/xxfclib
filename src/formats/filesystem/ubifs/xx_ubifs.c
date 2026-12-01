@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -24,6 +21,9 @@
  * the names and contents meaningless without a key.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/ubifs/xx_ubifs.h"
 #include "../../common/xx_format_options.h"
@@ -121,6 +121,7 @@
 /* One level-0 index branch: where a leaf node lives and what it is keyed by.
  * Keeping the key rather than the node means the tree is walked once and
  * every later lookup is a binary search over this array. */
+#include "../../xx_filesystem_safe_name.h"
 typedef struct xx_ubifs_leaf_s {
     uint32_t inum;  /**< Key word 0. For a dent this is the PARENT inode. */
     uint32_t type;  /**< Key type, 0 ino / 1 data / 2 dent / 3 xent. */
@@ -930,25 +931,7 @@ static bool xx_ubifs_populate_record(xx_archive_record *record, const xx_ubifs_e
  * rejected here even though UBIFS may legally carry it. */
 static bool xx_ubifs_safe_name(const char *name)
 {
-    const char *component;
-    const char *cursor;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
-    component = name;
-    for (cursor = name;; ++cursor) {
-        unsigned char ch = (unsigned char)*cursor;
-        if (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)) {
-            return false;
-        }
-        if (ch == '/' || ch == '\\' || ch == 0U) {
-            size_t length = (size_t)(cursor - component);
-            if (length == 0U || (length == 1U && component[0] == '.') || (length == 2U && component[0] == '.' && component[1] == '.') || component[length - 1U] == ' ' ||
-                component[length - 1U] == '.') {
-                return false;
-            }
-            if (ch == 0U) return true;
-            component = cursor + 1;
-        }
-    }
+    return xx_filesystem_safe_component_path(name);
 }
 
 static void xx_ubifs_archive_stream_free(void *pointer)
@@ -1051,10 +1034,7 @@ int64_t xx_ubifs_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_ubifs_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_ubifs *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_ubifs *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_ubifs_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://raw.githubusercontent.com/gromacs/gromacs/main/src/gromacs/fileio/trrio.cpp */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/gromacs_trr/xx_gromacs_trr.h"
 #include "../../common/xx_binary_records.h"
 

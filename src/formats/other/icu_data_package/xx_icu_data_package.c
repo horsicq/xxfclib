@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/unicode-org/icu/blob/main/icu4c/source/common/udata.cpp
  * Bounded independent carrier/container parser. No payload execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/icu_data_package/xx_icu_data_package.h"
 #include "../../common/xx_sfx_carrier.h"
 

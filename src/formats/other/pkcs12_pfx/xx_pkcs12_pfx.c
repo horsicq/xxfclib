@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://www.rfc-editor.org/rfc/rfc7292.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/pkcs12_pfx/xx_pkcs12_pfx.h"
 #include "../../common/xx_container_wire_helpers.h"
 

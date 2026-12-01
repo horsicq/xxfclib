@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native fixed-record SIMH CP/M image extraction. LibDsk is only the
  * independent fixture producer; this code does not import its sources.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/simh_disk/xx_simh_disk.h"
 #include "xxfclib/algo/store/xx_store.h"

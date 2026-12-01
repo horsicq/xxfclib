@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/ValveSoftware/source-sdk-2013/master/src/public/vtf/vtf.h
  * Valve VTF 7.0–7.2 encoded thumbnails and mip/frame/face surfaces (RGBA/RGB/BGR/BGRA, DXT1/3/5). Resource-table 7.3+ and Xbox variants are rejected; no pixel decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/valve_vtf/xx_valve_vtf.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

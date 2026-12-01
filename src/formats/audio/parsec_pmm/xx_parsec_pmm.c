@@ -1,7 +1,7 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/parsec_pmm/xx_parsec_pmm.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://raw.githubusercontent.com/libxmp/libxmp/master/src/loaders/xm_load.c,
  * https://raw.githubusercontent.com/libxmp/libxmp/master/src/loaders/xm.h Stored encoded components only; no rendering or external-resource access.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/tracker_xm/xx_tracker_xm.h"
 #include "../../common/xx_binary_cursor.h"
 

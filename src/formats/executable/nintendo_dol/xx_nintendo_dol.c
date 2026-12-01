@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Source/Core/Core/Boot/DolReader.h
  * DOL headers with first text section at0x100, up to7 text/11 data sections in cached MEM1 or MEM2 addresses. Exports separate stored executable sections; validates
  * file/memory ranges and entry point. Alternate first offsets, Ancast, relocation, loading and execution unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/nintendo_dol/xx_nintendo_dol.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

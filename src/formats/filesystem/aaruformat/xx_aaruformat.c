@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original bounded reader of AaruFormat V2 block-media layout.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/aaruformat/xx_aaruformat.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/rt/xx_rt.h"

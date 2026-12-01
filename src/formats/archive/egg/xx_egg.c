@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/dterracino/UnEgg/blob/master/EGG_Specification.pdf
  * Bounded independent carrier/container parser. No payload execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/egg/xx_egg.h"
 #include "../../common/xx_archive_carrier_readers.h"
 static bool archive_carrier_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

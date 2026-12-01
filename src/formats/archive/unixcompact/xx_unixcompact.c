@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -20,6 +18,8 @@
  * 0x1F 0x9D, which is handled by the unixcompress reader.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/unixcompact/xx_unixcompact.h"
 #include "../../common/xx_format_options.h"
@@ -44,6 +44,7 @@
 #define XX_UNIXCOMPACT_HEADER_SIZE 2
 /* Two magic bytes plus at least one byte of code: anything shorter cannot
  * even carry the end-of-file symbol. */
+#include "../../xx_format_small_templates.h"
 #define XX_UNIXCOMPACT_MIN_SIZE 4
 
 static void xx_unixcompact_vtable_destroy(Abstractformat *self);
@@ -632,13 +633,7 @@ const xx_archive_record *xx_unixcompact_get_current_archive_record(Abstractforma
 
 bool xx_unixcompact_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 /* Read the packed extent the reader already computed and decode all of it.

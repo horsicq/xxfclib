@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * coordinates, checked counts/closed rings and typed pen/brush/symbol metadata. Original descriptor and geometry components exported; external MID attributes/complex
  * projection/collection/text extensions declined. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/mapinfo_mif/xx_mapinfo_mif.h"
 #include "../../common/xx_component_text.h"
 

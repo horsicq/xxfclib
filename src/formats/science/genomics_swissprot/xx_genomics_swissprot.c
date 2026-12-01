@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://web.expasy.org/docs/userman.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/genomics_swissprot/xx_genomics_swissprot.h"
 #include "../../common/xx_sequence_alignment.h"
 static bool swiss_header(memory_blob *b, scientific_text_token line, bool *accession)

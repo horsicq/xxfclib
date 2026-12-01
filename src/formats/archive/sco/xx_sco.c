@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -28,6 +26,8 @@
  * anything the file says about itself.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/sco/xx_sco.h"
 #include "../../common/xx_format_options.h"
@@ -57,6 +57,7 @@
 #define XX_SCO_MIN_SIZE 8
 /* A runaway guard, not a format limit: nothing in the file bounds the
  * plaintext, so the decoder needs a ceiling of its own. */
+#include "../../xx_format_small_templates.h"
 #define XX_SCO_MAX_OUTPUT ((size_t)256 * 1024 * 1024)
 #define XX_SCO_INITIAL_OUTPUT ((size_t)64 * 1024)
 
@@ -704,13 +705,7 @@ const xx_archive_record *xx_sco_get_current_archive_record(Abstractformat *self,
 
 bool xx_sco_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_sco_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

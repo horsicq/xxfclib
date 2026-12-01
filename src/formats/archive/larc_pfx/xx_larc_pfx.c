@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> -- SPDX-License-Identifier: MIT
  * XArchive/archives/xlarcpfx.cpp: GEMDOS LArc PFX carrier. Known PFX 1.13P
  * instruction bodies use either an overstated LZ5 packed length bounded by
@@ -8,6 +7,7 @@
  * or structurally verified recovery of customized member metadata.
  * PFX 2.1P has a separate exact-body, single-member structural path.
  * No executable bytes are run. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/larc_pfx/xx_larc_pfx.h"
 #include "xxfclib/data/xx_data.h"
 #include "../lha/xx_lha_legacy_native.h"

@@ -1,9 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -44,6 +38,12 @@
  * instead.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/ulead/xx_ulead.h"
 #include "../../common/xx_format_options.h"
@@ -260,13 +260,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_ULEAD_F
     "application/x-ulead", "dsk", xx_ulead, archive->format.destroy = xx_ulead_vtable_destroy;)
 
 xx_ulead *xx_ulead_create(xx_io_device *device, int64_t base_address)
-{
-    xx_ulead *archive = (xx_ulead *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_ulead_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_ulead, archive, xx_ulead_init, device, base_address)
 
 void xx_ulead_destroy(xx_ulead *archive)
 {
@@ -328,10 +322,7 @@ int64_t xx_ulead_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_ulead_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_ulead *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_ulead *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -364,10 +355,10 @@ bool xx_ulead_archive_record_move_to_next(Abstractformat *self, xx_archive_recor
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_ulead_stream, xx_ulead_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_ulead_unpack_current_archive_record_b14, xx_ulead_stream, xx_ulead_member, xx_ulead_decode, xx_ulead_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_ulead_unpack, xx_ulead_stream, xx_ulead_member, xx_ulead_decode, xx_ulead_path_safe)
 bool xx_ulead_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_ulead_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_ulead_unpack_ops, pd);
 }
 
 void xx_ulead_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

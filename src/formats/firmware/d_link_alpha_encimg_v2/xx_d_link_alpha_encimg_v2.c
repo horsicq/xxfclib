@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -29,6 +27,8 @@
  * coverage is not documented for encrypted images, so it is not used.
  */
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/d_link_alpha_encimg_v2/xx_d_link_alpha_encimg_v2.h"
 #include "../../common/xx_format_options.h"

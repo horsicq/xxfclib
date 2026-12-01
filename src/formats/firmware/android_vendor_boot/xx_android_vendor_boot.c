@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://android.googlesource.com/platform/system/tools/mkbootimg/+/refs/heads/main/include/bootimg/bootimg.h
  * Versions 3/4; exports ramdisk fragments, DTB and bootconfig without decompressing ramdisks.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/firmware/android_vendor_boot/xx_android_vendor_boot.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

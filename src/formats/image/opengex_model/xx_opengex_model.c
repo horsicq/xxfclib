@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * and matching attribute cardinalities. Original top-level scene structures exported; animation/skinning/morphing/custom extensions declined. Bounded32MiB input,4096
  * components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/opengex_model/xx_opengex_model.h"
 #include "../../common/xx_component_lexer.h"
 

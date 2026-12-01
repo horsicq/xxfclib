@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original bounded parser of the published Xen/DiscUtils XVA layout.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/xva/xx_xva.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/memory/xx_memory.h"

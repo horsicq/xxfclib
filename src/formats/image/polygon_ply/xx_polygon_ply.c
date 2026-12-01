@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://raw.githubusercontent.com/dranjan/python-plyfile/master/plyfile.py */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/polygon_ply/xx_polygon_ply.h"
 #include "../../common/xx_numeric_values.h"
 

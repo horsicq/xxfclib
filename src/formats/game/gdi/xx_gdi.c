@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Dreamcast GDI: independent parser of the six-field track descriptor.
  * Format evidence: mkdcdisc docs/gd-image.md and src/build_gd.cpp, commit
  * 2b98b0d9480e364e3517355648fbc3b49fb19882. No upstream code copied.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/gdi/xx_gdi.h"
 #include "xxfclib/algo/store/xx_store.h"

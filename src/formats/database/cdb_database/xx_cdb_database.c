@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://cr.yp.to/cdb/cdb-0.75.tar.gz */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/database/cdb_database/xx_cdb_database.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_security_framing.h"

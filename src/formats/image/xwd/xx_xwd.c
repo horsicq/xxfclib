@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://raw.githubusercontent.com/NetBSD/xsrc/trunk/external/mit/xorgproto/dist/include/X11/XWDFile.h
  * Stored encoded component extraction; no image rendering or execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/xwd/xx_xwd.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

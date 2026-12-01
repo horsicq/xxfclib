@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * additive record checksums. Original descriptor and encoded elevation columns exported; sparse/truncated/nonconformant variants declined. Bounded32MiB input,4096
  * components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/dted_elevation/xx_dted_elevation.h"
 #include "../../common/xx_component_binary.h"
 

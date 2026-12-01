@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -7,6 +6,7 @@
  * default/tool/window strings and counted tooltypes. Original encoded icon components exported; NewIcons/ColorIcons/extra extensions and chained imagery declined.
  * Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/amiga_diskobject/xx_amiga_diskobject.h"
 #include "../../common/xx_component_binary.h"
 

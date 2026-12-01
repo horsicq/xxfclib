@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c)2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT. Bounded typed components; payloads never executed.
  */
 /* Primary: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/b38c36ed-2804-4868-a9ff-8dd3182128e4 */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/ntlm_message/xx_ntlm_message.h"
 #include "xxfclib/data/xx_data.h"
 #include "../../common/xx_network_fields.h"

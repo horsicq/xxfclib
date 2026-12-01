@@ -1,10 +1,11 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/magcius/noclip.website/main/src/Common/NW4R/lyt/Layout.ts
  * Big-endian RLAN version8, one pai1 block with1-32 pane bindings, one RLPA Hermite group each and1-10 tracks. Checks disjoint metadata/key tables, finite ordered
  * keyframes and channel IDs. Exports encoded pai1 component; texture/material/visibility animation, other curve types and playback unsupported.
  */
+#include "../../xx_format_small_templates.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_brlan/xx_nintendo_brlan.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
@@ -38,14 +39,7 @@ typedef struct rg {
 } rg;
 static bool reserve(rg *r, unsigned *count, unsigned maximum, uint64_t at, uint64_t n, uint64_t lower, uint64_t end)
 {
-    unsigned i;
-    if (*count >= maximum || at < lower || !span(at, n, end)) return false;
-    for (i = 0; i < *count; ++i)
-        if (overlap(at, n, r[i].at, r[i].n)) return false;
-    r[*count].at = at;
-    r[*count].n = n;
-    ++*count;
-    return true;
+    XX_FORMAT_RESERVE_OVERLAP_BODY(r, count, maximum, at, n, lower, end)
 }
 static bool nw_header(Abstractformat *f, const char *magic, uint16_t version, uint32_t *total, uint16_t *count, xx_pd_struct *pd)
 {

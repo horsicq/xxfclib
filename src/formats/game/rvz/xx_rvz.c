@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native GameCube RVZ v1 reader. The on-disk validation and junk-sector
  * reconstruction follow the local XArchive XRVZArchive reader.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/rvz/xx_rvz.h"
 #include "xxfclib/algo/sha/xx_sha.h"
 #include "xxfclib/algo/store/xx_store.h"

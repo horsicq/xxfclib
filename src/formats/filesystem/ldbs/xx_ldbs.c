@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * On-disk layout: John Elliott, LDBS disc image format v0.6.
  * LibDsk is an independent fixture producer; no LibDsk code is imported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/ldbs/xx_ldbs.h"
 #include "xxfclib/algo/store/xx_store.h"

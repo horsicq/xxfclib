@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/kode54/psflib/master/psflib.c
  * PSF1 nonempty program wrappers with bounded reserved/program/tag ranges, zlib framing and compressed-program CRC32. Exports reserved bytes, encoded program.zlib and
  * tag text; no inflation, library resolution, audio emulation or execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/sony_psf/xx_sony_psf.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../xx_payload_members.h"

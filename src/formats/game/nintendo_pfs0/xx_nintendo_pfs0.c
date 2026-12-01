@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/SciresM/hactool/blob/master/pfs0.h
  * Stored partition files with bounded string/range tables and numeric names.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_pfs0/xx_nintendo_pfs0.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

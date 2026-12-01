@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * Calma GDSII Stream: complete typed library/structure/element framing, bounded coordinates and names, finite positive units, geometry and local references. Original
  * layout records exported; no layout execution. OASIS is a distinct unsupported grammar. Bounded32MiB input storage and4096 exported components.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/calma_gdsii/xx_calma_gdsii.h"
 #include "../../common/xx_component_binary.h"
 

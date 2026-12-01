@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_staging.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Original native implementation of Apple's published classic HFS layout.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_staging.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/hfs/xx_hfs.h"

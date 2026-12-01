@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/DarklightGames/psk_psa_py/master/src/psk_psa_py/psa/writer.py
  * Classic ActorX PSA with BONENAMES/ANIMINFO/ANIMKEYS, up to256 bones,1024 sequences and262144 uncompressed transform keys. Checks hierarchy, finite transforms/rates,
  * sequence frame/bone counts and key bounds. Exports encoded bone/sequence/key tables; scale-key extensions, compression and animation playback unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/unreal_psa/xx_unreal_psa.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

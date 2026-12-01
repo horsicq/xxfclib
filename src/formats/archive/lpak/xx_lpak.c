@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * LPAK single-file LZSS stream: magic, BE32 plaintext size, then 4 KiB
  * absolute-window references with LSB-first flag bytes and lengths 3..18.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/lpak/xx_lpak.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

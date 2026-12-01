@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://www.color.org/specification/ICC.1-2022-05.pdf
  * Stored encoded component extraction; no media decoding claims.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/icc/xx_icc.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

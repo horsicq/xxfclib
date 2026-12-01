@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Native TransCopy TC table/track reader. Original PCE is used for oracles.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/pce_tc/xx_pce_tc.h"
 #include "../../xx_payload_members.h"
 #include <string.h>

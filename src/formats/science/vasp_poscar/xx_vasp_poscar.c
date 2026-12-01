@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://vasp.at/wiki/POSCAR */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/vasp_poscar/xx_vasp_poscar.h"
 #include "../../common/xx_quantum_chemistry_input.h"
 

@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/gdkchan/SPICA/master/SPICA/Formats/CtrH3D/H3DHeader.cs
@@ -6,6 +5,7 @@
  * contents/string/command/raw/relocation sections; runtime-initialized files, older compatibility levels, pointer fixups, GPU decoding and rendering unsupported.
  * Uninitialized-storage counts are preserved as metadata and never allocated.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/nintendo_bch/xx_nintendo_bch.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/antangelo/xdvdfs/main/xdvdfs-core/src/layout/volume.rs
  * XDVDFS descriptor at sector32, flat root directory with up to1024 stored files. Validates both descriptor signatures, child offsets/cycles, directory-record extents
  * and disjoint file data. Exports files with numeric names; nested directories, full-disc security sectors and ISO hybrids unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/xbox_xdvdfs/xx_xbox_xdvdfs.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

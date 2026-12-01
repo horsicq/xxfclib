@@ -1,7 +1,7 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Original music framing derived independently from primary AdPlug loader. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/ken_ksm/xx_ken_ksm.h"
 #include "../../common/xx_music_components.h"
 #include "xxfclib/data/xx_data.h"

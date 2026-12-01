@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/zeldamods/byml-v2/master/byml/byml.py
@@ -6,6 +5,7 @@
  * bounded encoded tables/nodes; validates key/string indices and sorted keys. Shared nodes, binary/64-bit values, newer revisions and application interpretation
  * unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_byaml/xx_nintendo_byaml.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

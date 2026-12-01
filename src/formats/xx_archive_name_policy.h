@@ -1,8 +1,8 @@
 /* Private legacy name policies. Deduplication only: do not strengthen these
  * acceptance rules or substitute xx_archive_output_name's device check.
- * E3/E24 split on '/' only; E18/E31 recognize both separators.
- * E18 rejects trailing separators; E3/E24/E31 accept them.
- * E31's four-byte stem rejects COM10, permits COM0; the reserved
+ * XX_NAME_LEGACY_SLASH_PARENT/XX_NAME_LEGACY_SLASH_COMPONENTS split on '/' only; XX_NAME_LEGACY_COMPONENTS/XX_NAME_LEGACY_WINDOWS_STEM recognize both separators.
+ * XX_NAME_LEGACY_COMPONENTS rejects trailing separators; XX_NAME_LEGACY_SLASH_PARENT/XX_NAME_LEGACY_SLASH_COMPONENTS/XX_NAME_LEGACY_WINDOWS_STEM accept them.
+ * XX_NAME_LEGACY_WINDOWS_STEM's four-byte stem rejects COM10, permits COM0; the reserved
  * component helper below rejects COM0 and permits COM10. DEL and
  * superscript digits retain each legacy body's treatment. */
 #ifndef XX_ARCHIVE_NAME_POLICY_H
@@ -23,7 +23,7 @@ static inline bool xx_archive_name_policy_ok(const char *name, xx_archive_name_p
     switch (policy) {
     case XX_NAME_LEGACY_SLASH_PARENT: {
         const char *cursor = name;
-    
+
         if (!name || !name[0] || name[0] == '/') return false;
         while (*cursor) {
             const char *end = cursor;
@@ -38,7 +38,7 @@ static inline bool xx_archive_name_policy_ok(const char *name, xx_archive_name_p
     case XX_NAME_LEGACY_SLASH_COMPONENTS: {
         const char *path = name;
         const char *cursor = path;
-    
+
         if (!path || !path[0] || path[0] == '/') return false;
         if (path[1] == ':') return false;
         while (*cursor) {

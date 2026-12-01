@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.quantum-espresso.org/Doc/INPUT_PW.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/quantum_espresso_input/xx_quantum_espresso_input.h"
 #include "../../common/xx_quantum_chemistry_input.h"
 

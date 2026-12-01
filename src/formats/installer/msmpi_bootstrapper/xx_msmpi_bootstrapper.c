@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Microsoft MS-MPI setup bootstrapper ("msmpisetup.exe", winget
@@ -27,6 +26,7 @@
  * only in its own strings. The compound files open with the cfbf reader.
  * Nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/msmpi_bootstrapper/xx_msmpi_bootstrapper.h"
 #include "../../common/xx_executable_carrier.h"
 

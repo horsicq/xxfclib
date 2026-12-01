@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/msgpack/msgpack/blob/master/spec.md */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/msgpack/xx_msgpack.h"
 #include "../../common/xx_serialized_value_helpers.h"
 

@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Top-level definite-length TLV support adapted from Formats XDER.
  * Selected explicitly: its broad grammar is unsuitable for automatic detection. */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/der/xx_der.h"
 #include "../../xx_payload_members.h"
 

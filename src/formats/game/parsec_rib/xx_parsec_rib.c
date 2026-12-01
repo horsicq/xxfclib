@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Parsec RIB reverse-stream decoder. The grammar follows the stream's
  * backward cursors; malformed references and output sizes are rejected.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/parsec_rib/xx_parsec_rib.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

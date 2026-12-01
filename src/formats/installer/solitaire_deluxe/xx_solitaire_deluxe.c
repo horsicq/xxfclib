@@ -1,7 +1,7 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/solitaire_deluxe/xx_solitaire_deluxe.h"
 #include "../../common/xx_format_options.h"
 #include "xxfclib/algo/dcl/xx_dcl.h"

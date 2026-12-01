@@ -1,8 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/archive/unixcompress/xx_unixcompress.h"
@@ -38,6 +39,7 @@
  * reader tries the compress 4.0 form first (a 7-Zip-form stream read that way
  * fails within a few codes because the 10-bit values exceed the table) and
  * falls back to 9-bit codes.  For every other maxbits the two are identical. */
+#include "../../xx_format_small_templates.h"
 typedef enum xx_unixcompress_variant_e {
     XX_UNIXCOMPRESS_VARIANT_AUTO = 0,
     XX_UNIXCOMPRESS_VARIANT_WIDEN9,
@@ -474,8 +476,7 @@ bool xx_unixcompress_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_unixcompress_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return -1;
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_unixcompress_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -519,11 +520,7 @@ const xx_archive_record *xx_unixcompress_get_current_archive_record(Abstractform
 
 bool xx_unixcompress_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) return false;
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_unixcompress_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

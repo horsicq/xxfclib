@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://raw.githubusercontent.com/steinbergmedia/vst3_public_sdk/master/source/vst/vstpresetfile.cpp
  * VST3 preset version1 UID and complete List directory of unique Comp/Cont/Info chunks with disjoint exact extents. Original opaque plugin states/XML bytes exported;
  * plugin loading, state interpretation and unknown chunk IDs are unsupported. Limit64MiB,4096 components. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/steinberg_vst3preset/xx_steinberg_vst3preset.h"
 #include "../../common/xx_texture_font_components.h"
 static bool texture_font_quick(Abstractformat *f, uint64_t n)

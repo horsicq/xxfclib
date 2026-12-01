@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Reference: http://www.libpng.org/pub/mng/spec/mng-1.0-20010209-pdg.html
@@ -6,6 +5,7 @@
  * ordering. Encoded IDAT is framed with an RFC1950 header but DEFLATE/Adler integrity and raster samples are not decoded. Original encoded chunks exported;
  * JNG/delta/object control/loops and pixel decoding unsupported. Limits64MiB input,4096 components; encoded assets are never executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/mng_animation/xx_mng_animation.h"
 #include "../../common/xx_component_binary.h"
 

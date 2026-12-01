@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -35,6 +33,8 @@
  * what a raw-image writer produces for a regular disk.  Diagnostic data and
  * retry copies are not part of it.  Unformatted tracks add nothing.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/t98_next_nfd/xx_t98_next_nfd.h"
 #include "../../common/xx_format_options.h"

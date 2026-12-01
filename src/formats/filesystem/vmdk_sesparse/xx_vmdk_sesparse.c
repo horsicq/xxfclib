@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -39,6 +37,8 @@
  * Written from the format structure; qemu block/vmdk.c (GPL) was used only
  * to understand the layout, no code was taken from it.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/vmdk_sesparse/xx_vmdk_sesparse.h"
 #include "../../common/xx_format_options.h"

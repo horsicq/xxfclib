@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -29,6 +27,8 @@
  * then one u32 record offset per member.  It is optional but, when present,
  * cross-checks the walk and marks the true end of the container.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/smsipak/xx_smsipak.h"
 #include "../../common/xx_format_options.h"

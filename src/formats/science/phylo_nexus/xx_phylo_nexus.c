@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://github.com/biopython/biopython/blob/master/Bio/Phylo/NexusIO.py */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/phylo_nexus/xx_phylo_nexus.h"
 #include "../../common/xx_phylogenetic_text.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

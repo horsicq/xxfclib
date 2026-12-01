@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://www.w3.org/TR/WOFF2/
  * WOFF 2.0 single fonts with null-transformed tables, Brotli metadata/private data. Transformed glyf/hmtx and font collections rejected; no rendering.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/woff2/xx_woff2.h"
 #include "../../xx_payload_members.h"
 #include "../sfnt/xx_font_table_impl.h"

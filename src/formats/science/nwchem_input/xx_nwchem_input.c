@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://nwchemgit.github.io/Input-and-Output.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/nwchem_input/xx_nwchem_input.h"
 #include "../../common/xx_quantum_chemistry_input.h"
 

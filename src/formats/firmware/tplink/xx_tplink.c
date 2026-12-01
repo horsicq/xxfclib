@@ -1,11 +1,11 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/tplink/xx_tplink.h"
 #include "../../common/xx_format_options.h"
@@ -51,6 +51,7 @@
  * The digest is computed only by handle_base_info, never by the detection
  * probe (check_is_valid), so it costs nothing at detection time.
  */
+#include "../../xx_format_arithmetic.h"
 #define XX_TPLINK_SALT_COUNT 2
 static const uint8_t xx_tplink_md5_salts[XX_TPLINK_SALT_COUNT][XX_TPLINK_MD5_SIZE] = {
     {0xDCU, 0xD7U, 0x3AU, 0xA5U, 0xC3U, 0x95U, 0x98U, 0xFBU, 0xDDU, 0xF9U, 0xE7U, 0xF4U, 0x0EU, 0xAEU, 0x47U, 0x38U},
@@ -119,11 +120,7 @@ static bool xx_tplink_read_at(xx_io_device *device, int64_t offset, void *data, 
 
 static bool xx_tplink_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 /* True when [offset, offset + size) lies inside [0, total_size). */
@@ -622,10 +619,7 @@ int64_t xx_tplink_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_tplink_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_tplink *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_tplink *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_tplink_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -22,6 +19,9 @@
  * handful of small reads on an executable without the package.
  */
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/ifah_installer/xx_ifah_installer.h"
 #include "../../common/xx_format_options.h"
@@ -80,6 +80,7 @@
 
 /* A converted name: at most "%XX" per raw byte, then "%_" and up to ten
  * digits of record index, then the terminator. */
+#include "../../xx_format_name_hash.h"
 #define IFAH_NAME_BUFFER (3 * IFAH_MAX_NAME + 2 + 10 + 1)
 #define IFAH_POLL_MASK 0x3FFU
 #define IFAH_METHOD_DEFLATE 8U
@@ -204,15 +205,7 @@ static size_t ifah_convert_name(const uint8_t *raw, size_t length, char *out, bo
  * between different names only renames a member needlessly. */
 static uint64_t ifah_name_hash(const char *name, size_t length)
 {
-    uint64_t hash = UINT64_C(0xcbf29ce484222325);
-    size_t index;
-    for (index = 0U; index < length; ++index) {
-        uint8_t c = (uint8_t)name[index];
-        if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') c = (uint8_t)(c - (uint8_t)'A' + (uint8_t)'a');
-        hash ^= (uint64_t)c;
-        hash *= UINT64_C(0x100000001b3);
-    }
-    return hash;
+    return xx_format_name_hash_ascii(name, length);
 }
 
 /* Insert "%_<index>" before the extension of the last component (or append

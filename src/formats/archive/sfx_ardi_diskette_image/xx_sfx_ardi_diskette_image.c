@@ -1,5 +1,3 @@
-#include "../../xx_format_io_helpers.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -16,6 +14,8 @@
  * prologue in a separate pass and publishing a substream window.
  */
 
+#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/archive/sfx_ardi_diskette_image/xx_sfx_ardi_diskette_image.h"

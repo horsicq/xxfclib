@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/Perfare/AssetStudio/master/AssetStudio/SerializedFile.cs
@@ -6,6 +5,7 @@
  * unique path IDs, object ranges, metadata end and absent external/script/ref-type tables. Exports object bytes; UnityFS, script objects, type trees, dependency
  * resolution and deserialization unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/unity_serialized/xx_unity_serialized.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

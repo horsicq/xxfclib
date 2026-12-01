@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Primary reference: https://raw.githubusercontent.com/legionus/kbd/master/src/libkfont/psffontop.c
  * PSF1/PSF2 console bitmap fonts with exact glyph geometry, complete bitmap array and optional fully terminated scalar Unicode mapping/sequence grammar. Encoded bitmap
  * and mappings are exported; font rendering and Sony PSF audio semantics are unrelated. Limit64MiB,4096 components. No payload or external resource is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/font/font_psf/xx_font_psf.h"
 #include "../../common/xx_texture_font_components.h"
 static bool texture_font_quick(Abstractformat *f, uint64_t n)

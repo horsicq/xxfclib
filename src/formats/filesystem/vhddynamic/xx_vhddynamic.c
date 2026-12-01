@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -54,6 +52,8 @@
  * (time stamp, saved-state flag).  The reference reader implements the dynamic variant as
  * archive/12 (class mfa, VMT 0x0049bef8).
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/vhddynamic/xx_vhddynamic.h"
 #include "../../common/xx_format_options.h"

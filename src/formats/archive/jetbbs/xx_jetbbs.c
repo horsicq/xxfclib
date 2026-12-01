@@ -1,9 +1,3 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_unpack_helpers.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_record_helpers.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -55,6 +49,12 @@
  * would be - LHA's end-of-archive marker.
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_unpack_helpers.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_record_helpers.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/jetbbs/xx_jetbbs.h"
@@ -531,13 +531,7 @@ XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TY
     "application/x-lzh-compressed", "dat", xx_jetbbs, archive->format.destroy = xx_jetbbs_vtable_destroy;)
 
 xx_jetbbs *xx_jetbbs_create(xx_io_device *device, int64_t base_address)
-{
-    xx_jetbbs *archive = (xx_jetbbs *)xx_mem_alloc(sizeof(*archive));
-
-    if (!archive) return NULL;
-    xx_jetbbs_init(archive, device, base_address);
-    return archive;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_jetbbs, archive, xx_jetbbs_init, device, base_address)
 
 void xx_jetbbs_destroy(xx_jetbbs *archive)
 XX_ARCHIVE_DESTROY_BODY(archive)
@@ -569,10 +563,7 @@ int64_t xx_jetbbs_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_jetbbs_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return self->is_valid ? ((xx_jetbbs *)self)->number_of_records : 0U;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_jetbbs *)self)->number_of_records, true)
 }
 
 /* ------------------------------------------------------------- records -- */
@@ -605,10 +596,10 @@ bool xx_jetbbs_archive_record_move_to_next(Abstractformat *self, xx_archive_reco
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_jetbbs_stream, xx_jetbbs_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_jetbbs_unpack_current_archive_record_b14, xx_jetbbs_stream, xx_jetbbs_member, xx_jetbbs_decode, xx_jetbbs_path_safe)
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_jetbbs_unpack, xx_jetbbs_stream, xx_jetbbs_member, xx_jetbbs_decode, xx_jetbbs_path_safe)
 bool xx_jetbbs_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    return xx_archive_unpack_decoded_legacy(self, state, &xx_jetbbs_unpack_current_archive_record_b14_ops, pd);
+    return xx_archive_unpack_decoded_legacy(self, state, &xx_jetbbs_unpack_ops, pd);
 }
 
 void xx_jetbbs_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state)

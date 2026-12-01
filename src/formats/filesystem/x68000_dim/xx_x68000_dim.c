@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -28,6 +26,8 @@
  * confirmed with black-box runs of hxcfe (X68000_DIM to RAW_LOADER) and
  * floptool (dim to pc98 / imd).
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/x68000_dim/xx_x68000_dim.h"
 #include "../../common/xx_format_options.h"

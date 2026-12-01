@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * A native executable carrying a Metakit mk4vfs filesystem. Share the
  * Starkit member parser and decoder so extraction exposes the real files.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/sfx_starkit/xx_sfx_starkit.h"
 #include "xxfclib/formats/executable/starkit/xx_starkit.h"
 #include "xxfclib/memory/xx_memory.h"

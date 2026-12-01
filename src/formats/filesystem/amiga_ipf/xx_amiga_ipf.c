@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Independently implemented primary framing.
@@ -15,6 +14,7 @@
  *   list (both at the block's gap offset, each ended by a zero byte; element
  *   1 = repeat length, 2 = sample of that many bits), bit 2 sizes in bits.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/amiga_ipf/xx_amiga_ipf.h"
 #include "../../common/xx_retro_resource_components.h"
 #include "xxfclib/data/xx_data.h"

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://docs.espressif.com/projects/esptool/en/latest/esp32/advanced-topics/firmware-image-format.html
  * ESP32 chip ID 0 with no appended SHA digest; verifies segment XOR checksum. No flash or firmware execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/firmware/espressif_image/xx_espressif_image.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

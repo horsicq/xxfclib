@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.ensembl.org/info/website/upload/gff.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/genomics_gtf/xx_genomics_gtf.h"
 #include "../../common/xx_scientific_tables_traces.h"
 

@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Bounded primary-layout reader. Payloads are never executed.
  */
 /* Primary layout: https://github.com/apache/thrift/blob/master/doc/specs/thrift-compact-protocol.md */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/thrift_compact/xx_thrift_compact.h"
 #include "../../common/xx_container_wire_helpers.h"
 

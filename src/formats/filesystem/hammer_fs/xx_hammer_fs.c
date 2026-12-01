@@ -1,6 +1,6 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/hammer_fs/xx_hammer_fs.h"
 #include "xxfclib/memory/xx_memory.h"
 void xx_hammer_fs_init(xx_hammer_fs *r, xx_io_device *d, int64_t base)

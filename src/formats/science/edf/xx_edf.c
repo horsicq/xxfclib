@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://www.edfplus.info/specs/edf.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/edf/xx_edf.h"
 #include "../../common/xx_scientific_numbers.h"
 

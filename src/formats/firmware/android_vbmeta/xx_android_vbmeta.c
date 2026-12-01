@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://android.googlesource.com/platform/external/avb/+/refs/heads/main/libavb/avb_vbmeta_image.h
  * Exports bounded authentication/key/descriptor components. Does not verify signatures or establish trust.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/firmware/android_vbmeta/xx_android_vbmeta.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

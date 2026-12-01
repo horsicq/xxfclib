@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_names.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -7,6 +5,8 @@
  * stores raw bit cells, so members are produced by decoding IBM MFM/FM or
  * AmigaDOS MFM sectors, including their header and data checksums.
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_names.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/filesystem/hfe/xx_hfe.h"

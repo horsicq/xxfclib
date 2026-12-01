@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout/validation parity: Formats/audio/xpma.{h,cpp}, explicitly identified
  * there as audio/x-palladix-pma. This is unrelated to the PMarc PMA archive.
  * Original channel programs/instruments are extracted without audio synthesis.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/palladix_pma/xx_palladix_pma.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

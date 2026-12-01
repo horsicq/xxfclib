@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -22,6 +19,9 @@
  * is refused before anything is allocated.
  */
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/sfx_warpin_package/xx_sfx_warpin_package.h"
 #include "../../common/xx_format_options.h"
@@ -91,6 +91,7 @@
 #define WPI_POLL_MASK 0x3FFU
 /* A package whose offsets count from an enclosing file sits behind at least
  * that file's DOS header. */
+#include "../../xx_format_name_hash.h"
 #define WPI_MIN_STUB 64
 
 typedef struct wpi_layout_s {
@@ -251,15 +252,7 @@ static size_t wpi_convert_name(const uint8_t *raw, size_t length, char *out)
  * between different names only renames a member needlessly. */
 static uint64_t wpi_name_hash(const char *name, size_t length)
 {
-    uint64_t hash = UINT64_C(0xcbf29ce484222325);
-    size_t index;
-    for (index = 0U; index < length; ++index) {
-        uint8_t c = (uint8_t)name[index];
-        if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') c = (uint8_t)(c - (uint8_t)'A' + (uint8_t)'a');
-        hash ^= (uint64_t)c;
-        hash *= UINT64_C(0x100000001b3);
-    }
-    return hash;
+    return xx_format_name_hash_ascii(name, length);
 }
 
 /* Insert "%_<index>" before the extension of the last component (or append

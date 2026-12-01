@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/jffs2_old/xx_jffs2_old.h"
 #include "../../common/xx_format_options.h"
@@ -76,6 +76,7 @@
 /* ------------------------------------------------------------ records --- */
 
 /** One validated DIRENT node. The name is owned. */
+#include "../../xx_format_arithmetic.h"
 typedef struct xx_jffs2_old_dirent_s {
     uint32_t pino;
     uint32_t ino; /**< Zero records an unlink of this name. */
@@ -172,11 +173,7 @@ static bool xx_jffs2_old_range_within(int64_t total_size, int64_t offset, int64_
 
 static bool xx_jffs2_old_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 /* Round up to the next 4-byte boundary, refusing to overflow. */
@@ -1445,10 +1442,7 @@ int64_t xx_jffs2_old_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_jffs2_old_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_jffs2_old *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_jffs2_old *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_jffs2_old_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

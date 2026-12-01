@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent primary-layout implementation; stored encoded components only.
@@ -9,6 +8,7 @@
  * plugin state without interpreting/loading plugins. A standalone FPCh zero outer byteSize is accepted only with a complete signed inner chunk length, as emitted by
  * Surge XT. Unknown versions/extensions rejected.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/steinberg_fxb/xx_steinberg_fxb.h"
 #include "../../common/xx_tracker_components.h"
 

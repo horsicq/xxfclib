@@ -1,3 +1,4 @@
+#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -49,14 +50,7 @@ void xx_ipa_init(xx_ipa *ipa, xx_io_device *dev, int64_t base_address)
 }
 
 xx_ipa *xx_ipa_create(xx_io_device *dev, int64_t base_address)
-{
-    xx_ipa *ipa = (xx_ipa *)xx_mem_alloc(sizeof(*ipa));
-    if (!ipa) {
-        return NULL;
-    }
-    xx_ipa_init(ipa, dev, base_address);
-    return ipa;
-}
+XX_ARCHIVE_CREATE_EARLY_BODY(xx_ipa, ipa, xx_ipa_init, dev, base_address)
 
 void xx_ipa_destroy(xx_ipa *ipa)
 {

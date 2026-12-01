@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Google Update (Omaha) meta-installer: the small stub that installs Google
@@ -15,6 +14,7 @@
  * resource that holds an image (<name>.exe) and every "XML" one (<name>.xml);
  * the "GOOGLEUPDATE" tag is required. Nothing is executed.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/omaha_meta_installer/xx_omaha_meta_installer.h"
 #include "../../common/xx_executable_carrier.h"
 #include "../../common/xx_pe_resource_walk.h"

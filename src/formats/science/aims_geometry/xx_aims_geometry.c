@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://fhi-aims.org/uploads/documents/FHI-aims.250320.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/aims_geometry/xx_aims_geometry.h"
 #include "../../common/xx_quantum_chemistry_input.h"
 

@@ -1,5 +1,3 @@
-#include "../../xx_format_io_helpers.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * Later GEA format reference: Copyright (c) 2026 Aron Strandberg.
  * Copyright (c) 2006-2009 The Gentee Group. All rights reserved.
@@ -72,6 +70,8 @@
  * reads, member CRCs, and the same PPM model. It does not load the whole file.
  */
 
+#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/gentee_installer/xx_gentee_installer.h"

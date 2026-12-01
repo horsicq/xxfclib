@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Active Delivery AD01: the PE actdlvry section holds an ordinary ZIP with
@@ -7,6 +6,7 @@
  * their separate password is in the decoded ADX configuration. Remaining
  * Deflate support members use the stub password. Every member is CRC-checked.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/installer/sfx_ad01/xx_sfx_ad01.h"
 #include "../../common/xx_carrier_helpers.h"
 #include "xxfclib/algo/zipcrypto/xx_zipcrypto.h"

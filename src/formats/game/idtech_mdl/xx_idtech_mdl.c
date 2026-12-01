@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/id-Software/Quake/master/WinQuake/modelgen.h
@@ -6,6 +5,7 @@
  * finite header/texture coordinates and normal indices. Exports skin planes, texcoords, triangles and encoded frame data; grouped skins/frames, rendering and external
  * palettes unsupported.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/idtech_mdl/xx_idtech_mdl.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

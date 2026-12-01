@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout references: https://raw.githubusercontent.com/libsdl-org/libtiff/master/libtiff/tif_dirread.c, https://libtiff.gitlab.io/libtiff/specification/bigtiff.html
  * Independently implemented; extracts stored encoded components without media decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/tiff/xx_tiff.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

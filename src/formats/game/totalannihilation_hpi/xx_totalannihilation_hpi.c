@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/coreprime/kbot-io/blob/main/formats/hpi/v1/reader.go
  * Independent bounded parser; borrowed source device; safe numbered outputs.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/totalannihilation_hpi/xx_totalannihilation_hpi.h"
 #include "../../common/xx_carrier_helpers.h"
 

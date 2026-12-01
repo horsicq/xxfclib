@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -8,6 +7,7 @@
  * and non-UTF8 encodings declined. ASCII NCName identifiers, calendar-valid ISO timestamps and XML1.0 declaration are checked. Bounded32MiB input,4096 components and
  * bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/collada_dae/xx_collada_dae.h"
 #include "../../common/xx_component_lexer.h"
 

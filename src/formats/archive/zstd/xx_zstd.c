@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/zstd/xx_zstd.h"
 #include "../../common/xx_format_options.h"
@@ -26,6 +26,7 @@
 #define XX_ZSTD_BLOCK_MAX (128U * 1024U)
 /* The native decoder is deliberately bounded and one-shot.  Keep format
  * recognition within the same allocation limit as TAR+Zstandard. */
+#include "../../xx_format_small_templates.h"
 #define XX_ZSTD_MAX_STREAM_SIZE ((uint64_t)1024U * 1024U * 1024U)
 
 static void xx_zstd_vtable_destroy(Abstractformat *self);
@@ -410,13 +411,7 @@ const xx_archive_record *xx_zstd_get_current_archive_record(Abstractformat *self
 
 bool xx_zstd_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) {
-        return false;
-    }
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_zstd_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

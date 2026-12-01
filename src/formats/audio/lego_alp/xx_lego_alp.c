@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/FFmpeg/FFmpeg/blob/master/libavformat/alp.c
  * Preserves LEGO Racers ALP IMA-ADPCM bytes without decoding.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/lego_alp/xx_lego_alp.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

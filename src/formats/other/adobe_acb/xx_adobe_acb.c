@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * Adobe Color Book v1: complete UTF16BE descriptor and bounded RGB/CMYK/Lab color records, page parameters and optional typed spot/process trailer. Original encoded
  * descriptor/colors exported; no color conversion. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/adobe_acb/xx_adobe_acb.h"
 #include "../../common/xx_component_binary.h"
 

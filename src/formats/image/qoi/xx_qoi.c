@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://qoiformat.org/qoi-specification.pdf, https://raw.githubusercontent.com/phoboslab/qoi/master/qoi.h
  * Stored encoded component extraction; no media decoding claims.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/qoi/xx_qoi.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/global/xx_global.h"

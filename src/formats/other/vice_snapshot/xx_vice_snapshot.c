@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent bounded primary-layout reader. Payloads are never executed.
@@ -6,6 +5,7 @@
 /* Layout: https://github.com/VICE-Team/svn-mirror/blob/main/vice/src/snapshot.c
  * VICE snapshot v1.0/v1.1 module framing and optional VICE version header; exports original modules; module-specific emulator state is not decoded.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/other/vice_snapshot/xx_vice_snapshot.h"
 #include "../../common/xx_retro_disk_components.h"
 #include "xxfclib/data/xx_data.h"

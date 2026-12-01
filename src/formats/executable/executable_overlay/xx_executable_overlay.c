@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -16,6 +15,7 @@
  * Encyclopedia, executable file header; Microsoft Windows NE executable
  * header/segment/resource tables. All reads remain within the source device.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/executable_overlay/xx_executable_overlay.h"
 #include "../../xx_payload_members.h"
 

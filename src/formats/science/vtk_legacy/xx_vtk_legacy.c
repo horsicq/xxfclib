@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://docs.vtk.org/en/latest/vtk_file_formats/vtk_legacy_file_format.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/vtk_legacy/xx_vtk_legacy.h"
 #include "../../common/xx_scientific_numbers.h"
 

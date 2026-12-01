@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/fat/xx_fat.h"
@@ -101,6 +101,7 @@
 #define XX_FAT_ENTRY_KANJI_E5 0x05U
 
 /* ---------------------------------------------------------- structures --- */
+#include "../../xx_format_arithmetic.h"
 
 typedef struct xx_fat_entry_s {
     char *name;            /**< Full '/'-joined path inside the volume. */
@@ -238,11 +239,7 @@ static bool xx_fat_range_within(int64_t total_size, int64_t offset, int64_t size
 
 static bool xx_fat_add(int64_t left, uint64_t right, int64_t *result)
 {
-    if (!result || left < 0 || right > (uint64_t)(INT64_MAX - left)) {
-        return false;
-    }
-    *result = left + (int64_t)right;
-    return true;
+    return xx_format_add_nonnegative(left, right, result);
 }
 
 static bool xx_fat_is_power_of_two(uint32_t value)
@@ -2535,10 +2532,7 @@ int64_t xx_fat_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_fat_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_fat *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_fat *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_fat_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

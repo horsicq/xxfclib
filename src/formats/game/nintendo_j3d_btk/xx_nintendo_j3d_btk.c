@@ -1,10 +1,11 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/RenolY2/j3dview/master/j3d/ttk1.py
  * J3D1 btk1 with one TTK1 texture-matrix animation section, up to256 matrices and constant/spline scalar selections. Checks all table extents, finite float values,
  * string/texture indices and selection ranges. Exports encoded animation/table components; interpolation, rendering and other animation revisions unsupported.
  */
+#include "../../xx_format_small_templates.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/nintendo_j3d_btk/xx_nintendo_j3d_btk.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
@@ -62,14 +63,7 @@ typedef struct rg {
 } rg;
 static bool reserve(rg *r, unsigned *count, unsigned maximum, uint64_t at, uint64_t n, uint64_t lower, uint64_t end)
 {
-    unsigned i;
-    if (*count >= maximum || at < lower || !span(at, n, end)) return false;
-    for (i = 0; i < *count; ++i)
-        if (overlap(at, n, r[i].at, r[i].n)) return false;
-    r[*count].at = at;
-    r[*count].n = n;
-    ++*count;
-    return true;
+    XX_FORMAT_RESERVE_OVERLAP_BODY(r, count, maximum, at, n, lower, end)
 }
 static bool section(Abstractformat *f, uint64_t at, uint64_t total, const char *magic, uint32_t n, xx_pd_struct *pd)
 {

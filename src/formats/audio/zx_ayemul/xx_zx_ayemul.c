@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Independently implemented primary framing.
  * Inert encoded components only: no playback, emulation or filesystem recovery.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/zx_ayemul/xx_zx_ayemul.h"
 #include "../../common/xx_retro_resource_components.h"
 #include "xxfclib/data/xx_data.h"

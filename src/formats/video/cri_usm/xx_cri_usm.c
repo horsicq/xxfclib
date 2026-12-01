@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/Youjose/PyCriCodecs/main/CriCodecs/src/usm/usm_reader.cpp
@@ -7,6 +6,7 @@
  * encoded metadata tables and stream packets. Opaque codec/encrypted packet bytes are preserved without decryption/decoding; scan-budget excess, flagged headers, SFSH
  * wrappers and unsupported stream IDs rejected.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/video/cri_usm/xx_cri_usm.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"

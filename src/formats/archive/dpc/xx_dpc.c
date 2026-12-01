@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * Bounded Delphi Package Collection framing with complete zlib streams.
  * Output aliases follow a strict flat-ASCII File0..FileN metadata policy.
  * Package installation, OEM names and producer provenance are not inferred.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/dpc/xx_dpc.h"
 #include "../../common/xx_bounded_archive_reader.h"
 #include "../../common/xx_format_options.h"

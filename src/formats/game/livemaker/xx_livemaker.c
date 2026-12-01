@@ -1,6 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_name_policy.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -14,6 +11,9 @@
  * library's ypf reader (src/formats/game/ypf/xx_ypf.c, MIT).
  */
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_name_policy.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/livemaker/xx_livemaker.h"
@@ -46,6 +46,7 @@
 /* zlib cannot expand by more than about 1032:1. */
 #define LM_MAX_RATIO 1100U
 /* A scrambled member is reshuffled in memory. */
+#include "../../xx_format_name_hash.h"
 #define LM_MAX_SCRAMBLED (64U * 1024U * 1024U)
 #define LM_MAX_CHUNKS (1U << 22U)
 
@@ -276,15 +277,7 @@ static size_t lm_convert_name(const uint8_t *raw, size_t length, char *out)
 
 static uint64_t lm_name_hash(const char *name, size_t length)
 {
-    uint64_t hash = UINT64_C(0xcbf29ce484222325);
-    size_t index;
-    for (index = 0U; index < length; ++index) {
-        uint8_t c = (uint8_t)name[index];
-        if (c >= (uint8_t)'A' && c <= (uint8_t)'Z') c = (uint8_t)(c - (uint8_t)'A' + (uint8_t)'a');
-        hash ^= (uint64_t)c;
-        hash *= UINT64_C(0x100000001b3);
-    }
-    return hash;
+    return xx_format_name_hash_ascii(name, length);
 }
 
 static void lm_insert_suffix(char *name, size_t length, uint32_t index)

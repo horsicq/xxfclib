@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independent native C implementation of CatSystem KIF/INT.
@@ -7,6 +6,7 @@
  * No upstream code is incorporated. Private MT19937/Blowfish helpers follow
  * the original algorithms; the supplied main key deciphers filenames.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/catsystem_kif/xx_catsystem_kif.h"
 #include "../../common/xx_format_options.h"

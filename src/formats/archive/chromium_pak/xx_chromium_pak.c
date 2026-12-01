@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Format independently implemented from Chromium's tools/grit/grit/format/data_pack.py.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/archive/chromium_pak/xx_chromium_pak.h"
 #include "../../ue2_indexed.h"
 #include "xxfclib/data/xx_data.h"

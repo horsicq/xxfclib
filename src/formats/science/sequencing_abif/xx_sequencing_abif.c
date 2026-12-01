@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://archive.gfjc.fiu.edu/workshops/resources/literature/ABIF_File_Format.pdf */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/sequencing_abif/xx_sequencing_abif.h"
 #include "../../common/xx_scientific_tables_traces.h"
 

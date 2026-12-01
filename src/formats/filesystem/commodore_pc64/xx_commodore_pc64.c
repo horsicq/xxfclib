@@ -1,10 +1,10 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Independently implemented primary framing.
  * Reference: https://vice-emu.sourceforge.io/vice_17.html#SEC382
  * No payload execution, machine restoration or synthesized audio.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/filesystem/commodore_pc64/xx_commodore_pc64.h"
 #include "../../common/xx_retro_tape_components.h"
 static bool read_components(Abstractformat *f, pm_stream *s, retro_tape_blob *b)

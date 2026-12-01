@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/OpenMW/openmw/master/components/bsa/compressedbsafile.cpp
  * Independent bounded parser; borrowed source device; numbered safe outputs.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/bethesda_bsa/xx_bethesda_bsa.h"
 #include "xx_game_table.h"
 #include "xxfclib/data/xx_data.h"

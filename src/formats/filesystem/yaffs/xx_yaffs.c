@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_common.h"
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
 
+#include "../../xx_archive_reader_common.h"
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/yaffs/xx_yaffs.h"
@@ -76,6 +76,7 @@
 /* ------------------------------------------------------------------------ */
 
 /** How the tags for a chunk are stored, if they are stored at all. */
+#include "../../xx_filesystem_safe_name.h"
 typedef enum {
     XX_YAFFS_TAGS_NONE = 0, /**< No tags; layout inferred positionally. */
     XX_YAFFS_TAGS_V1 = 1,   /**< YAFFS1 struct yaffs_spare bitfields. */
@@ -2262,25 +2263,7 @@ static void xx_yaffs_archive_stream_free(void *pointer)
  * Windows reserves. */
 static bool xx_yaffs_safe_name(const char *name)
 {
-    const char *component;
-    const char *cursor;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
-    component = name;
-    for (cursor = name;; ++cursor) {
-        unsigned char ch = (unsigned char)*cursor;
-        if (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)) {
-            return false;
-        }
-        if (ch == '/' || ch == '\\' || ch == 0U) {
-            size_t length = (size_t)(cursor - component);
-            if (length == 0U || (length == 1U && component[0] == '.') || (length == 2U && component[0] == '.' && component[1] == '.') || component[length - 1U] == ' ' ||
-                component[length - 1U] == '.') {
-                return false;
-            }
-            if (ch == 0U) return true;
-            component = cursor + 1;
-        }
-    }
+    return xx_filesystem_safe_component_path(name);
 }
 
 /* Write @p size zero bytes to @p output (NULL: count only). */
@@ -2528,10 +2511,7 @@ int64_t xx_yaffs_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 
 uint64_t xx_yaffs_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) {
-        return 0U;
-    }
-    return ((xx_yaffs *)self)->number_of_records;
+    XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_yaffs *)self)->number_of_records, false)
 }
 
 xx_archive_record_state *xx_yaffs_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)

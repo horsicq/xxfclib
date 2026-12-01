@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://docs.ase-lib.org/_modules/ase/io/crystal.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/crystal_fort34/xx_crystal_fort34.h"
 #include "../../common/xx_scientific_structure.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

@@ -1,5 +1,4 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
+#include "../../xx_archive_reader_common.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -7,7 +6,10 @@
  * a PKWARE DCL stream.  The header's original DOS name is preserved only after
  * rejecting path components and control characters.
  */
+#include "../../xx_format_small_templates.h"
 
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/dmapacked/xx_dmapacked.h"
 #include "../../common/xx_format_options.h"
@@ -225,8 +227,7 @@ bool xx_dmapacked_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
 int64_t xx_dmapacked_get_format_size(Abstractformat *self, xx_pd_struct *pd)
 {
-    if (!self || (!self->base_info_handled && !xx_format_handle_base_info(self, pd))) return -1;
-    return self->format_size;
+    return xx_archive_size_cached(self, pd, -1, false);
 }
 
 uint64_t xx_dmapacked_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
@@ -270,11 +271,7 @@ const xx_archive_record *xx_dmapacked_get_current_archive_record(Abstractformat 
 
 bool xx_dmapacked_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
-    if (!self || !state || state->format != self || !state->has_record || (pd && xx_pd_is_stopped(pd))) return false;
-    xx_archive_record_cleanup(&state->current_record);
-    xx_archive_record_init(&state->current_record);
-    state->has_record = false;
-    return false;
+    XX_FORMAT_RECORDS_EOF_BODY(self, state, pd)
 }
 
 bool xx_dmapacked_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)

@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_archive_option_limits.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * EROFS core, simple chunk-map, and bounded compressed-file reader.
@@ -8,6 +6,8 @@
  * https://erofs.docs.kernel.org/en/latest/ondisk/chunked_format.html
  * https://github.com/erofs/erofs-utils/blob/v1.9.1/include/erofs_fs.h
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_option_limits.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/filesystem/erofs/xx_erofs.h"

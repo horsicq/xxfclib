@@ -1,5 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
-#include "../../xx_format_io_helpers.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -24,6 +22,8 @@
  * Written from the observed structure of hxcfe output; no code taken from
  * HxC (GPL).
  */
+#include "../../xx_archive_reader_templates.h"
+#include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/hxc_hfe_hddd_a2_variant/xx_hxc_hfe_hddd_a2_variant.h"
 #include "../../common/xx_format_options.h"

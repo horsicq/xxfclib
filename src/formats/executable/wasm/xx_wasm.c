@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://webassembly.github.io/spec/core/binary/modules.html
  * Core version 1 sections 0-12; validates framing, order and uniqueness. Exports encoded sections; no instruction validation or execution.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/wasm/xx_wasm.h"
 #include "../../xx_payload_members.h"
 

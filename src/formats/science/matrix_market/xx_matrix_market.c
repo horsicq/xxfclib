@@ -1,8 +1,8 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
  * Independently implemented from https://math.nist.gov/MatrixMarket/formats.html */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/science/matrix_market/xx_matrix_market.h"
 #include "../../common/xx_scientific_text.h"
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

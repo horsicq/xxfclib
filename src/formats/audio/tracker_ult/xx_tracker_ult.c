@@ -1,9 +1,9 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Independently implemented from: https://raw.githubusercontent.com/libxmp/libxmp/master/src/loaders/ult_load.c,
  * https://raw.githubusercontent.com/OpenMPT/openmpt/master/soundlib/Load_ult.cpp Stored encoded components only; no rendering or external-resource access.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/audio/tracker_ult/xx_tracker_ult.h"
 #include "../../common/xx_binary_cursor.h"
 

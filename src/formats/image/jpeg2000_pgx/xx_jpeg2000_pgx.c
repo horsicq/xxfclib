@@ -1,4 +1,3 @@
-#include "../../xx_archive_reader_templates.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT
@@ -6,6 +5,7 @@
  * PGX gray planes: exact ML/LM signed or unsigned1..16bit descriptor, bounded dimensions and precision-consistent encoded sample range. Original encoded plane and
  * descriptor exported; no color rendering. Bounded32MiB input,4096 components and bounded work.
  */
+#include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/jpeg2000_pgx/xx_jpeg2000_pgx.h"
 #include "../../common/xx_component_text.h"
 
