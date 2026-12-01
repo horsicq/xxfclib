@@ -338,6 +338,7 @@ typedef struct cc_udt {
     uint32_t pure_count;
     uint64_t walk_generation; /* per-query memo for shared inheritance DAGs */
     unsigned walk_depth;      /* shallowest visit, preserves the depth limit */
+    struct it_layout *itanium; /* separate Itanium subobject layout, arena owned */
 } cc_udt;
 
 /* A virtual method as written: its signature key and return type */
@@ -354,6 +355,7 @@ typedef struct cc_gen {
     bool cpp;
     bool checks;
     bool classes;  /* LANGUAGE_CLASSES: source like C++ (inheritance, methods, native layout) */
+    bool itanium;  /* the separate native Itanium path; never changes MSVC output */
     bool refs;     /* render_type: references stay references (signatures) */
     bool annotate; /* rva and source line comments */
     bool has_symbols; /* the caller's symbol callbacks are set */
@@ -717,6 +719,7 @@ static void decl_bytes(cc_decl *decl, uint64_t size)
     decl->dim_count = 1;
 }
 
+static void append_declarator(xx_buf_t *out, const cc_decl *decl, const char *name);
 static void render_type(cc_gen *gen, uint32_t type_index, cc_decl *decl, int depth);
 
 static void udt_spelling(cc_gen *gen, const cc_udt *udt, xx_buf_t *out)
@@ -955,7 +958,15 @@ static void render_type(cc_gen *gen, uint32_t type_index, cc_decl *decl, int dep
     }
 
     if (type.kind == XX_CTYPE_MODIFIER) {
-        render_type(gen, type.element, decl, depth + 1);
+        if (gen->itanium && type.is_atomic) {
+            cc_decl inner;
+            decl_init(&inner);
+            render_type(gen, type.element, &inner, depth + 1);
+            xx_buf_append_str(&decl->base, "_Atomic(");
+            append_declarator(&decl->base, &inner, "");
+            xx_buf_append_char(&decl->base, ')');
+            decl_free(gen, &inner);
+        } else render_type(gen, type.element, decl, depth + 1);
 
         /* After the base: "T * const" is a const pointer, "int const" an int */
         if (type.is_const) {
@@ -2140,6 +2151,7 @@ typedef struct cc_class {
     int64_t vbptr_offset;
     uint64_t vbptr_size;
     bool blocked; /* an override returns a class that is not complete yet */
+    bool storage_destructor; /* Itanium fallback has a non-POD member in an overlap union */
 } cc_class;
 
 static void class_free(cc_class *cls)
@@ -2258,7 +2270,7 @@ static void collect_class(cc_gen *gen, const cc_udt *udt, cc_class *cls)
                 fn->param_names = entry->param_names;
                 fn->param_name_count = entry->param_name_count;
             }
-        } else if (field->kind == XX_CTYPE_FIELD_STATIC) {
+        } else if (field->kind == XX_CTYPE_FIELD_STATIC && !(gen->itanium && field->is_compiler_generated)) {
             cc_static *member = &cls->statics[cls->static_count++];
 
             member->name = arena_name(gen, field->name);
@@ -2586,6 +2598,8 @@ static void body_add_vfn(cc_body *body, const char *key, const char *ret, cc_udt
     body->vfn_count++;
 }
 
+static bool it_method_defaulted(cc_gen *gen, const cc_udt *udt, const cc_fn *fn, cc_fn_kind kind);
+
 /* One method declaration into body->text; false when it is left out */
 static bool write_fn(cc_body *body, const cc_udt *udt, const cc_class *cls, const char *class_short, const cc_fn *fn, bool native, cc_names *signatures)
 {
@@ -2611,7 +2625,7 @@ static bool write_fn(cc_body *body, const cc_udt *udt, const cc_class *cls, cons
     bool result = false;
     bool overrides = false; /* a base method of this signature is known */
 
-    if ((!cv_type.is_valid) || (cv_type.kind != XX_CTYPE_MEMBER_FUNCTION)) {
+    if ((!cv_type.is_valid) || (cv_type.kind != XX_CTYPE_MEMBER_FUNCTION && !(gen->itanium && cv_type.kind == XX_CTYPE_FUNCTION))) {
         return false;
     }
 
@@ -2833,6 +2847,8 @@ static bool write_fn(cc_body *body, const cc_udt *udt, const cc_class *cls, cons
         xx_buf_append_str(&line, native ? " = 0" : " /* = 0 */");
     }
 
+    if (gen->itanium && native && !fn_is_pure(fn->property) && it_method_defaulted(gen, udt, fn, kind))
+        xx_buf_append_str(&line, " = default");
     xx_buf_append_char(&line, ';');
 
     if (fn_is_intro(fn->property) && fn->has_vtable_offset) {
@@ -2860,7 +2876,7 @@ static bool write_fn(cc_body *body, const cc_udt *udt, const cc_class *cls, cons
     xx_buf_append_char(body->text, '\n');
     gen->methods++;
 
-    if (result && native && fn_is_virtual(fn->property) && ((kind == CC_FN_PLAIN) || (kind == CC_FN_OPERATOR))) {
+    if (result && native && fn_is_virtual(fn->property) && ((kind == CC_FN_PLAIN) || (kind == CC_FN_OPERATOR) || (gen->itanium && kind == CC_FN_CONVERSION))) {
         body_add_vfn(body, xx_buf_cstr(&key), xx_buf_cstr(&ret.base), returned_udt(gen, fn->type_index), fn_is_pure(fn->property));
     }
 
@@ -3023,6 +3039,7 @@ static void write_class_members(cc_body *body, const cc_udt *udt, const cc_class
     signatures.arena = &gen->arena;
     xx_buf_init(&class_short);
     short_class_name(cls->input_name, &class_short);
+    if (gen->itanium && !native && cls->storage_destructor) needs_dtor = true;
 
     /* the method names first: overloads share theirs, data members do not */
     for (i = 0; i < cls->fn_count; i++) {
@@ -3117,6 +3134,7 @@ static void write_class_members(cc_body *body, const cc_udt *udt, const cc_class
 
 /* MSVC rules are kept together, alongside where another ABI can be added. */
 #include "xx_ctype_header_msvc.inc"
+#include "xx_ctype_header_itanium.inc"
 
 /* The class a method returns a pointer or a reference to, or NULL */
 static cc_udt *returned_udt(cc_gen *gen, uint32_t function_type)
@@ -3230,7 +3248,8 @@ static void emit_class(cc_gen *gen, cc_udt *udt, int depth)
     }
 
     if (!gen->failed) {
-        write_class(gen, udt, &list, &cls);
+        if (gen->itanium) it_write_class(gen, udt, &list, &cls);
+        else write_class(gen, udt, &list, &cls);
     }
     items_free(&list);
     class_free(&cls);
@@ -3632,7 +3651,7 @@ static void write_preamble(cc_gen *gen, const xx_ctype_header_options *options)
 
     if (!gen->classes) {
         write_template(gen, "#pragma pack(push, 1)\n\n");
-    } else {
+    } else if (!gen->itanium) {
         gen_write(gen, "// Bytes in front of a base that the ");
         gen_write(gen, options->input_format_name ? options->input_format_name : "input");
         write_template(gen,
@@ -3693,7 +3712,7 @@ bool xx_ctype_write_header(const xx_ctype_db *db, xx_io_device *device, const ui
     bool result;
 
     if (!db || !device || !options || (count && !ids) || db->arena.failed ||
-        options->abi != XX_CTYPE_ABI_MSVC ||
+        (options->abi != XX_CTYPE_ABI_MSVC && options->abi != XX_CTYPE_ABI_ITANIUM) ||
         (options->language != XX_CTYPE_LANGUAGE_C && options->language != XX_CTYPE_LANGUAGE_CPP && options->language != XX_CTYPE_LANGUAGE_CLASSES)) {
         return false;
     }
@@ -3705,6 +3724,7 @@ bool xx_ctype_write_header(const xx_ctype_db *db, xx_io_device *device, const ui
     gen.db = db;
     gen.options = options;
     gen.classes = options->language == XX_CTYPE_LANGUAGE_CLASSES;
+    gen.itanium = gen.classes && options->abi == XX_CTYPE_ABI_ITANIUM;
     gen.cpp = options->language != XX_CTYPE_LANGUAGE_C;
     gen.checks = options->layout_checks;
     gen.annotate = options->annotate;

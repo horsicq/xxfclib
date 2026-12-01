@@ -890,6 +890,7 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/formats/executable/dwarf/xx_dwarf_loclists.h
     include/xxfclib/formats/executable/dwarf/xx_dwarf.h
     include/xxfclib/formats/executable/dwarf/xx_dwarf_export.h
+    include/xxfclib/formats/executable/dwarf/xx_dwarf_ctype.h
     include/xxfclib/formats/firmware/bios_firmware/xx_bios_firmware.h
     include/xxfclib/formats/firmware/gns1/xx_gns1.h
     include/xxfclib/formats/executable/pebble/xx_pebble.h
@@ -2167,6 +2168,7 @@ set(XXFCLIB_SOURCES
     src/types/xx_ctype.c
     src/types/xx_ctype_header.c
     src/types/xx_ctype_header_msvc.inc
+    src/types/xx_ctype_header_itanium.inc
     src/memory/xx_memory_rt.c
     src/memory/platforms/xx_memory_sse2.c
     src/memory/platforms/xx_memory_avx2.c
@@ -3350,6 +3352,7 @@ set(XXFCLIB_SOURCES
     src/formats/executable/dwarf/xx_dwarf_loclists.c
     src/formats/executable/dwarf/xx_dwarf.c
     src/formats/executable/dwarf/xx_dwarf_export.c
+    src/formats/executable/dwarf/xx_dwarf_ctype.c
     src/formats/firmware/bios_firmware/xx_bios_firmware.c
     src/formats/firmware/gns1/xx_gns1.c
     src/formats/executable/pebble/xx_pebble.c

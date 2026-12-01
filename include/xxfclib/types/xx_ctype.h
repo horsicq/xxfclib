@@ -265,6 +265,12 @@ typedef struct xx_ctype_field {
     const xx_ctype_method *methods;
     size_t method_count;
     uint32_t bit_offset; /* additional bit offset, ignored for plain MEMBER */
+    /* Optional DWARF metadata used by native Itanium layout. Dynamic base/member
+     * locations have offset / vbptr_offset -1, never a fabricated address. */
+    const uint8_t *location_expression;
+    size_t location_expression_size;
+    bool location_is_dynamic;
+    uint64_t alignment; /* optional member/base alignment metadata */
 } xx_ctype_field;
 
 typedef struct xx_ctype_field_list {
@@ -316,6 +322,21 @@ typedef struct xx_ctype_type {
     bool is_unaligned;            /* MODIFIER */
     bool is_forward_ref;          /* UDT / ENUM */
     bool is_scoped;               /* ENUM */
+    /* Optional format-neutral metadata. Native Itanium classes use alignment
+     * and a bit field's declared_type; explicit layouts retain their storage
+     * type in element. Bit positions count in target allocation order (from
+     * the MSB on big-endian targets), not host integer bit significance. */
+    uint64_t alignment;
+    bool is_restrict;
+    bool is_atomic;
+    uint32_t declared_type; /* BITFIELD: original type when its storage is narrowed */
+    /* Native DWARF metadata; zero means unavailable. Producer rules are kept
+     * per type because one database can contain units from different compilers.
+     * 1 = clang C++11+, 2 = GCC C++03 with defaulted-member refinements,
+     * 3 = C++03. Apple targets retain their historical C++03 layout rule. */
+    uint8_t pod_rule;
+    uint8_t defaulted; /* FUNCTION: DW_DEFAULTED_{no,in_class,out_of_class} = 0,1,2 */
+    bool record_pass_by_value; /* DW_CC_pass_by_value: trivial copy/destruction */
 } xx_ctype_type;
 
 /* The database owns a reallocatable record table and an arena of payloads. */

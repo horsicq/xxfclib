@@ -12,8 +12,7 @@
  *    vbptr as members), and
  *  - XX_CTYPE_LANGUAGE_CLASSES: the classes the way their source declared
  *    them (inheritance, methods, static members, nested types), laid out by
- *    the compiler for the target (the MSVC rules; a second ABI can sit next
- *    to them once it is implemented).
+ *    the compiler for the target (MSVC or Itanium C++ ABI).
  *
  * What the writer cannot know comes in through the options: the caller's
  * symbol information (parameter names of a method, the value of a static
@@ -43,8 +42,7 @@ typedef enum xx_ctype_language {
     XX_CTYPE_LANGUAGE_CLASSES     /* the C++ classes as their source wrote them */
 } xx_ctype_language;
 
-/* The layout ABI the writer lays the classes out for. Only MSVC exists;
- * XX_CTYPE_ABI_ITANIUM is reserved and rejected until it is implemented. */
+/* The layout ABI used for native C++ class definitions. */
 typedef enum xx_ctype_abi {
     XX_CTYPE_ABI_MSVC = 0,
     XX_CTYPE_ABI_ITANIUM
@@ -88,7 +86,7 @@ typedef struct xx_ctype_header_symbols {
 
 typedef struct xx_ctype_header_options {
     xx_ctype_language language;
-    xx_ctype_abi abi;            /* XX_CTYPE_ABI_MSVC; ITANIUM is rejected */
+    xx_ctype_abi abi;
     bool layout_checks;          /* also write the sizeof / offsetof checks */
     uint32_t pointer_size;       /* the target's pointer size (4 / 8) */
     /* The header guard macro (e.g. "CPDBR_EXPORT_H"); NULL / "" for none. */
@@ -116,6 +114,11 @@ typedef struct xx_ctype_header_options {
     void (*progress)(void *user, int stage, uint64_t current, uint64_t total);
     void (*report)(void *user, const char *text);
     void *callback_user;
+    /* Itanium classes: target triple selects fundamental alignment and
+     * platform bit-field rules. NULL means generic SysV (pointer_size).
+     * Explicit C/C++ and MSVC output ignore these options. */
+    const char *target_triple;
+    bool big_endian;
 } xx_ctype_header_options;
 
 /* The only progress stage: one call per exported type. */

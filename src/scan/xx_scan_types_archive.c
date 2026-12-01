@@ -14,8 +14,9 @@
 /* XZip::isValid, the check XFormats types a ZIP by: an end record whose whole
  * central directory agrees with every local header (XZip::findECDOffset), or,
  * without one, a bare stream of local headers with no end record after it.
- * A damaged local header, overlapping or shared member data, or ZIP64 or
- * multi-disk end records make the input no ZIP for DIE. */
+ * A damaged local header, a shared local-header offset, or ZIP64 or multi-disk
+ * end records make the input no ZIP for DIE. Overlap between distinct records
+ * is allowed only when the caller can receive the overlap flag. */
 #define XX_SCAN_ZIP_LFH 0x04034b50U
 #define XX_SCAN_ZIP_CFH 0x02014b50U
 #define XX_SCAN_ZIP_ECD 0x06054b50U
@@ -26,7 +27,7 @@
 #define XX_SCAN_ZIP_SLOT 65600U
 
 typedef struct xx_scan_zip_entry {
-    int64_t header, central, end;
+    int64_t header, central;
     uint32_t crc, compressed, uncompressed;
     uint16_t flags, method, name_length;
     uint8_t version[2];
@@ -36,7 +37,7 @@ typedef struct xx_scan_zip_entry {
 typedef struct xx_scan_zip_walk {
     int64_t directory, end;
     uint32_t total;
-    bool valid;
+    bool valid, zip_not_aligned;
     uint8_t *trail;
 } xx_scan_zip_walk;
 
@@ -48,6 +49,7 @@ typedef struct xx_scan_zip_context {
     xx_scan_zip_walk *walks;
     size_t walk_count, walk_capacity;
     xx_pd_struct *pd;
+    bool allow_overlap;
 } xx_scan_zip_context;
 
 /* Exact-size read. Scattered ZIP headers come from the whole-file cache when
@@ -111,16 +113,16 @@ static int xx_scan_zip_entry_compare(const void *left, const void *right)
 
 /* The XZip::findECDOffset entry checks of one (directory offset, entry count),
  * with records bounded by the largest end record that claims them. A later
- * (smaller) end record passes exactly when *end_out <= it: every check but
+ * (smaller) end record passes exactly when walk->end <= it: every check but
  * the bound is independent of the end record. scratch holds 3 slots. */
-static bool xx_scan_zip_walk_entries(xx_scan_zip_context *context, int64_t directory, uint32_t total, int64_t bound, int64_t *end_out)
+static bool xx_scan_zip_walk_entries(xx_scan_zip_context *context, xx_scan_zip_walk *walk, int64_t bound)
 {
     xx_io_device *device = context->device;
-    int64_t size = context->size, current = directory;
+    int64_t size = context->size, directory = walk->directory, current = directory, max_end = 0;
     uint8_t *scratch = context->scratch, *directory_bytes = NULL;
     xx_scan_zip_entry *entries;
-    uint32_t index;
-    bool valid = false;
+    uint32_t index, total = walk->total;
+    bool valid = false, overlapping = false;
     entries = (xx_scan_zip_entry *)xx_mem_alloc((size_t)total * sizeof(*entries));
     if (!entries) return false;
     /* The whole central directory in one read when it is of sane size. */
@@ -256,12 +258,17 @@ static bool xx_scan_zip_walk_entries(xx_scan_zip_context *context, int64_t direc
             if (!descriptor_size) goto done;
             end += descriptor_size;
         }
-        /* Each member owns its own bytes: shared or overlapping data is no ZIP
-         * (this also rejects two entries naming the same local header). */
-        if (end <= header || end > directory || (index && header < entries[index - 1].end)) goto done;
-        entries[index].end = end;
+        /* Distinct records may share ranges when classifying for a warning.
+         * A central directory may never name the same local header twice. */
+        if (end <= header || end > directory || (index && header == entries[index - 1].header)) goto done;
+        if (index && header < max_end) {
+            if (!context->allow_overlap) goto done;
+            overlapping = true;
+        }
+        if (end > max_end) max_end = end;
     }
-    *end_out = current;
+    walk->end = current;
+    walk->zip_not_aligned = overlapping;
     valid = true;
 done:
     xx_mem_free(directory_bytes);
@@ -298,7 +305,7 @@ static uint8_t *xx_scan_zip_trail(xx_scan_zip_context *context, int64_t current,
 
 /* One XZip::findECDOffset candidate. The entry walk is shared by every
  * candidate naming the same (directory offset, entry count). */
-static bool xx_scan_zip_directory(xx_scan_zip_context *context, int64_t eocd, const uint8_t *ecd)
+static bool xx_scan_zip_directory(xx_scan_zip_context *context, int64_t eocd, const uint8_t *ecd, bool *overlapping)
 {
     uint16_t total = xx_scan_type_u16le(ecd + 10);
     uint32_t directory_size = xx_scan_type_u32le(ecd + 12), directory_offset = xx_scan_type_u32le(ecd + 16);
@@ -324,14 +331,18 @@ static bool xx_scan_zip_directory(xx_scan_zip_context *context, int64_t eocd, co
         walk->directory = directory;
         walk->total = total;
         walk->end = 0;
+        walk->zip_not_aligned = false;
         walk->trail = NULL;
-        walk->valid = xx_scan_zip_walk_entries(context, directory, total, eocd, &walk->end);
+        walk->valid = xx_scan_zip_walk_entries(context, walk, eocd);
     }
     if (!walk->valid || walk->end > eocd) return false;
-    if (walk->end == eocd) return true;
-    if (!walk->trail && !(walk->trail = xx_scan_zip_trail(context, walk->end, eocd))) return false;
-    offset = eocd - context->base;
-    return offset >= 0 && ((walk->trail[(size_t)(offset >> 3)] >> (offset & 7)) & 1U) != 0U;
+    if (walk->end != eocd) {
+        if (!walk->trail && !(walk->trail = xx_scan_zip_trail(context, walk->end, eocd))) return false;
+        offset = eocd - context->base;
+        if (offset < 0 || !((walk->trail[(size_t)(offset >> 3)] >> (offset & 7)) & 1U)) return false;
+    }
+    *overlapping = walk->zip_not_aligned;
+    return true;
 }
 
 /* XZip::_getNumberOfLocalFileHeaders: complete local records from offset 0,
@@ -377,10 +388,10 @@ static bool xx_scan_zip_has_end_signature(xx_io_device *device, int64_t size, in
     return false;
 }
 
-static bool xx_scan_is_zip(xx_io_device *device, int64_t size, const uint8_t *head, size_t head_size, xx_pd_struct *pd)
+static bool xx_scan_is_zip(xx_io_device *device, int64_t size, const uint8_t *head, size_t head_size, xx_pd_struct *pd, bool *zip_not_aligned)
 {
     uint8_t *scratch = NULL;
-    bool found = false;
+    bool found = false, overlapping = false;
     uint32_t records = 0;
     int64_t stream_end;
     if (size < 0) return head_size >= 4U && (!memcmp(head, "PK\x03\x04", 4) || !memcmp(head, "PK\x05\x06", 4));
@@ -396,6 +407,7 @@ static bool xx_scan_is_zip(xx_io_device *device, int64_t size, const uint8_t *he
         context.window = window;
         context.tail = tail;
         context.pd = pd;
+        context.allow_overlap = zip_not_aligned != NULL;
         if (tail && xx_scan_type_read_at(device, base, tail, (size_t)window)) {
             /* The last candidate first, as XZip tries them. */
             for (position = window - 4; position >= 0 && !found; --position) {
@@ -405,7 +417,7 @@ static bool xx_scan_is_zip(xx_io_device *device, int64_t size, const uint8_t *he
                     continue;
                 if (!scratch && !(scratch = (uint8_t *)xx_mem_alloc(3U * XX_SCAN_ZIP_SLOT))) break;
                 context.scratch = scratch;
-                found = xx_scan_zip_directory(&context, current, tail + position);
+                found = xx_scan_zip_directory(&context, current, tail + position, &overlapping);
             }
         }
         for (index = 0; index < context.walk_count; ++index) xx_mem_free(context.walks[index].trail);
@@ -417,7 +429,9 @@ static bool xx_scan_is_zip(xx_io_device *device, int64_t size, const uint8_t *he
         found = records && stream_end > 0 && !xx_scan_zip_has_end_signature(device, size, stream_end);
     }
     xx_mem_free(scratch);
-    return found && !(pd && pd->is_stop);
+    if (!found || xx_pd_is_stopped(pd)) return false;
+    if (zip_not_aligned) *zip_not_aligned = overlapping;
+    return true;
 }
 
 xx_file_type_t xx_scan_type_detect_gzip(xx_io_device *device, const uint8_t *head, size_t head_size, xx_pd_struct *pd)
@@ -436,13 +450,13 @@ xx_file_type_t xx_scan_type_detect_gzip(xx_io_device *device, const uint8_t *hea
     return valid ? XX_FILE_TYPE_GZ : XX_FILE_TYPE_UNKNOWN;
 }
 
-xx_file_type_t xx_scan_type_detect_zip(xx_io_device *device, int64_t size, const uint8_t *head, size_t head_size, xx_pd_struct *pd)
+xx_file_type_t xx_scan_type_detect_zip(xx_io_device *device, int64_t size, const uint8_t *head, size_t head_size, xx_pd_struct *pd, bool *zip_not_aligned)
 {
     xx_apk apk;
     xx_ipa ipa;
     xx_jar jar;
     bool valid;
-    if (!xx_scan_is_zip(device, size, head, head_size, pd)) return XX_FILE_TYPE_UNKNOWN;
+    if (!xx_scan_is_zip(device, size, head, head_size, pd, zip_not_aligned)) return XX_FILE_TYPE_UNKNOWN;
     xx_apk_init(&apk, device, 0);
     valid = xx_apk_check_is_valid(&apk.zip.format, NULL);
     xx_apk_destroy(&apk);

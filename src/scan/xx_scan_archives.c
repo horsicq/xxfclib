@@ -1114,6 +1114,13 @@ bool xx_scan_visit_archives_ex(xx_io_device *device, const xx_scan_options *opti
         xx_lha_destroy(&reader);
     } else {
         xx_zip reader;
+        /* ZIP identification can report overlapping entries. Do not visit
+         * their payloads or fall back to local headers on those inputs. */
+        if (xx_scan_zip_has_overlapping_members(view, range_size, pd)) {
+            result = true;
+            goto done;
+        }
+        if (xx_scan_archive_stopped(pd)) goto done;
         xx_zip_init(&reader, view, 0);
         /* XZip finds the end records anywhere: a ZIP after other data, its
          * offsets counted from the file start (zip -A), is read as XZip reads it. */

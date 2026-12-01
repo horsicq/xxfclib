@@ -175,6 +175,7 @@ typedef struct xx_scan_record {
     bool is_heuristic;
     bool is_aggressive_heuristic;
     bool is_unknown;
+    bool zip_not_aligned; /**< This device has distinct ZIP members with overlapping data. */
     uint64_t scan_id;   /**< options.scan_id of the scan that produced this record. */
     uint64_t parent_id; /**< options.parent_id of that scan: 0 for the input itself. */
     /** Stable //fmt[...] identifier for bundled Binary/audio.1.sg results.
@@ -216,6 +217,7 @@ typedef struct xx_scan_result {
     char *pFileName;
     int64_t nFileSize;
     bool sort; /**< options.sort of the scan, set by signature scans. Each pass sorted its own records; merging never re-sorts. */
+    bool zip_not_aligned; /**< Overlapping ZIP member data in the scanned input itself. */
 } xx_scan_result;
 typedef struct xx_scan_result xx_scan_result_t;
 
@@ -351,6 +353,15 @@ XXFC_API void xx_scan_options_free(xx_scan_options *options);
  * The caller owns the returned list and must destroy it with xx_list_destroy().
  */
 XXFC_API xx_list_t *xx_scan_detect_type(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd);
+
+/**
+ * With a non-NULL ZIP warning pointer, recognize structurally valid ZIPs and
+ * derived formats whose distinct members overlap. The flag is initialized to
+ * false; it is true only for a recognized type with overlapping members.
+ * Callers must avoid archive-member expansion when this flag is true.
+ * NULL uses the strict behavior of xx_scan_detect_type().
+ */
+XXFC_API xx_list_t *xx_scan_detect_type_ex(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned);
 
 /**
  * Compatibility wrapper for callers that previously used the engine's type

@@ -277,6 +277,13 @@ static const char *record_file_type(const xx_scan_result *result, const xx_scan_
     }
 }
 
+static const char zip_layout_warning[] = "ZIP not aligned (overlapping member data)";
+
+static bool record_zip_not_aligned(const xx_scan_result *result, const xx_scan_record *record)
+{
+    return record ? record->zip_not_aligned : result->zip_not_aligned;
+}
+
 static int same_record_group(const xx_scan_record *left, const xx_scan_record *right)
 {
     return left->file_type == right->file_type && left->offset == right->offset && left->size == right->size && left->scan_id == right->scan_id &&
@@ -319,6 +326,7 @@ static void append_group_header(xx_buf_t *buf, const xx_scan_result *result, con
     } else {
         xx_buf_append_str(buf, record_file_type(result, record));
     }
+    if (record_zip_not_aligned(result, record)) xx_buf_appendf(buf, " [%s]", zip_layout_warning);
 }
 
 static int first_record_in_group(const xx_scan_result *result, int index)
@@ -368,7 +376,7 @@ char *xx_scan_format_text(xx_scan_result *pResult, xx_scan_options *pOptions)
 
     xx_buf_init(&buf);
     if (!pResult->nCount) {
-        xx_buf_append_str(&buf, xx_scan_file_type_name(pResult->file_type));
+        append_group_header(&buf, pResult, NULL);
         xx_buf_append_char(&buf, '\n');
     }
 
@@ -405,6 +413,9 @@ xxfc_status_t xx_scan_print_text(xx_scan_result *result, xx_scan_options *option
     status = XXFC_OK;
     if (!result->nCount) {
         status = xx_terminal_print(terminal, xx_scan_file_type_name(result->file_type));
+        if (status == XXFC_OK && result->zip_not_aligned) {
+            status = xx_terminal_print(terminal, " [ZIP not aligned (overlapping member data)]");
+        }
         if (status == XXFC_OK) status = xx_terminal_print(terminal, "\n");
     }
     for (i = 0; status == XXFC_OK && i < result->nCount; ++i) {
@@ -536,6 +547,7 @@ char *xx_scan_format_json(xx_scan_result *pResult, xx_scan_options *pOptions)
         if (!nVisible && (!header || header->scan_part != XX_SCAN_PART_ARCHIVE)) {
             xx_buf_append_str(&buf, "        {\n            \"info\": \"\",\n            \"name\": \"\",\n            \"string\": ");
             json_string(&buf, record_file_type(pResult, header));
+            if (record_zip_not_aligned(pResult, header)) xx_buf_append_str(&buf, ",\n            \"zip_not_aligned\": true");
             xx_buf_append_str(&buf, ",\n            \"type\": \"\",\n            \"version\": \"\"\n        }");
             continue;
         }
@@ -559,6 +571,7 @@ char *xx_scan_format_json(xx_scan_result *pResult, xx_scan_options *pOptions)
                            (long long)header->archive_offset, (long long)header->archive_size, header->archive_compressed ? "true" : "false",
                            header->archive_compressed ? "member" : "input");
         }
+        if (header->zip_not_aligned) xx_buf_append_str(&buf, "            \"zip_not_aligned\": true,\n");
         xx_buf_appendf(&buf, "            \"size\": \"%lld\",\n            \"values\": [\n",
                        (long long)(header->file_type == XX_FILE_TYPE_UNKNOWN ? pResult->nFileSize : header->size));
         for (j = i; j < pResult->nCount; ++j) {
@@ -604,14 +617,14 @@ char *xx_scan_format_xml(xx_scan_result *pResult, xx_scan_options *pOptions)
     xml_attribute(&buf, pFileType);
     xx_buf_append_str(&buf, "\" parentfilepart=\"Header\" filetype=\"");
     xml_attribute(&buf, pFileType);
-    xx_buf_appendf(&buf, "\" info=\"\" offset=\"0\" size=\"%lld\">\n", (long long)pResult->nFileSize);
+    xx_buf_appendf(&buf, "\" info=\"\" offset=\"0\" size=\"%lld\"", (long long)pResult->nFileSize);
+    if (pResult->zip_not_aligned) xx_buf_append_str(&buf, " zip_not_aligned=\"true\"");
+    xx_buf_append_str(&buf, ">\n");
 
     if (visible_count(pResult, pOptions) == 0) {
         xx_buf_append_str(&buf, "        <detect type=\"\" name=\"\" version=\"\" info=\"\">");
         xml_text(&buf, pFileType);
-        xx_buf_append_str(&buf, "</detect>\n    </file-part>\n</Result>\n");
-
-        return xx_buf_detach(&buf, NULL);
+        xx_buf_append_str(&buf, "</detect>\n");
     }
 
     for (i = 0; i < pResult->nCount; i++) {
@@ -619,6 +632,19 @@ char *xx_scan_format_xml(xx_scan_result *pResult, xx_scan_options *pOptions)
         xx_buf_t line;
         char *pType = NULL;
 
+        /* XML has no archive group nodes. Keep child flags visible even if
+         * their signature records are hidden. */
+        if (pRecord->zip_not_aligned && pRecord->parent_id && first_record_in_group(pResult, i)) {
+            xx_buf_append_str(&buf, "        <detect type=\"\" name=\"\" version=\"\" info=\"\" zip_not_aligned=\"true\"");
+            if (pRecord->archive_member) {
+                xx_buf_append_str(&buf, " archive_member=\"");
+                xml_attribute(&buf, pRecord->archive_member);
+                xx_buf_append_char(&buf, '"');
+            }
+            xx_buf_append_str(&buf, ">");
+            xml_text(&buf, zip_layout_warning);
+            xx_buf_append_str(&buf, "</detect>\n");
+        }
         if (pRecord->is_unknown && pOptions->hide_unknown) {
             continue;
         }
@@ -648,29 +674,34 @@ char *xx_scan_format_xml(xx_scan_result *pResult, xx_scan_options *pOptions)
     return xx_buf_detach(&buf, NULL);
 }
 
+/* A report-only row uses the same five fields as a signature row. */
+static void append_csv_report_row(xx_buf_t *buf, char separator, const char *text)
+{
+    int i;
+    for (i = 0; i < 4; ++i) xx_buf_append_char(buf, separator);
+    xx_buf_append_str(buf, text);
+    xx_buf_append_char(buf, '\n');
+}
+
 char *xx_scan_format_csv(xx_scan_result *pResult, xx_scan_options *pOptions, char nSeparator)
 {
     xx_buf_t buf;
     int i = 0;
 
     xx_buf_init(&buf);
+    if (pResult->zip_not_aligned) append_csv_report_row(&buf, nSeparator, zip_layout_warning);
 
-    /* Four empty fields then the file type, matching the other formats. */
     if (visible_count(pResult, pOptions) == 0) {
-        for (i = 0; i < 4; i++) {
-            xx_buf_append_char(&buf, nSeparator);
-        }
-
-        xx_buf_append_str(&buf, xx_scan_file_type_name(pResult->file_type));
-        xx_buf_append_char(&buf, '\n');
-
-        return xx_buf_detach(&buf, NULL);
+        append_csv_report_row(&buf, nSeparator, xx_scan_file_type_name(pResult->file_type));
     }
 
     for (i = 0; i < pResult->nCount; i++) {
         xx_scan_record *pRecord = &pResult->pRecords[i];
         char *pType = NULL;
 
+        if (pRecord->zip_not_aligned && pRecord->parent_id && first_record_in_group(pResult, i)) {
+            append_csv_report_row(&buf, nSeparator, zip_layout_warning);
+        }
         if (pRecord->is_unknown && pOptions->hide_unknown) {
             continue;
         }

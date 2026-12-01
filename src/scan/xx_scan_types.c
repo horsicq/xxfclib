@@ -135,7 +135,7 @@ oom:
     return NULL;
 }
 
-static xx_list_t *xx_scan_detect_type_window(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd)
+static xx_list_t *xx_scan_detect_type_window(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned)
 {
     uint8_t head[64] = {0};
     size_t head_size = xx_scan_read_head(device, head);
@@ -181,7 +181,7 @@ static xx_list_t *xx_scan_detect_type_window(xx_io_device *device, const xx_scan
     type = xx_scan_type_detect_dex(head, head_size);
     if (type != XX_FILE_TYPE_UNKNOWN) return xx_scan_type_list(type, pd);
     if (xx_scan_type_is_pdf(device, size, pd)) return xx_scan_type_list(XX_FILE_TYPE_PDF, pd);
-    type = xx_scan_type_detect_zip(device, size, head, head_size, pd);
+    type = xx_scan_type_detect_zip(device, size, head, head_size, pd, zip_not_aligned);
     if (type != XX_FILE_TYPE_UNKNOWN) return xx_scan_type_list(type, pd);
     type = xx_scan_type_detect_image(head, head_size);
     if (type != XX_FILE_TYPE_UNKNOWN) return xx_scan_type_list(type, pd);
@@ -194,14 +194,16 @@ static xx_list_t *xx_scan_detect_type_window(xx_io_device *device, const xx_scan
     return xx_scan_type_list(XX_FILE_TYPE_BINARY, pd);
 }
 
-xx_list_t *xx_scan_detect_type(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd)
+xx_list_t *xx_scan_detect_type_ex(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned)
 {
     xx_scan_type_window window = {0};
     xx_list_t *types;
+    bool overlapping = false;
     int64_t original_position;
     int64_t total_size;
     int64_t offset = options ? options->offset : 0;
     int64_t requested_size = options ? options->size : -1;
+    if (zip_not_aligned) *zip_not_aligned = false;
     if (!device) {
         xx_pd_set_error(pd, XXFC_ERR_NULL_PARAM, "Scan device is NULL");
         return NULL;
@@ -226,13 +228,19 @@ xx_list_t *xx_scan_detect_type(xx_io_device *device, const xx_scan_options *opti
     window.view.tell = xx_scan_window_tell;
     window.view.total_size = xx_scan_window_size;
     original_position = xx_io_tell(device);
-    types = xx_scan_detect_type_window(&window.view, options, pd);
+    types = xx_scan_detect_type_window(&window.view, options, pd, zip_not_aligned ? &overlapping : NULL);
     if (original_position >= 0) (void)xx_io_seek64(device, original_position, SEEK_SET);
     if (pd && pd->is_stop) {
         xx_list_destroy(types);
         return NULL;
     }
+    if (zip_not_aligned && types) *zip_not_aligned = overlapping;
     return types;
+}
+
+xx_list_t *xx_scan_detect_type(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd)
+{
+    return xx_scan_detect_type_ex(device, options, pd, NULL);
 }
 
 xx_list_t *xx_scan_get_file_types(xx_scan_engine *engine, xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd)

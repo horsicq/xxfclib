@@ -349,6 +349,14 @@ struct xx_elf;
 #define XX_DW_LANG_FORTRAN08 UINT64_C(0x23)
 #define XX_DW_LANG_RENDERSCRIPT UINT64_C(0x24)
 #define XX_DW_LANG_BLISS UINT64_C(0x25)
+#define XX_DW_LANG_C_PLUS_PLUS_17 UINT64_C(0x2a)
+#define XX_DW_LANG_C_PLUS_PLUS_20 UINT64_C(0x2b)
+#define XX_DW_LANG_C17 UINT64_C(0x2c)
+#define XX_DW_LANG_FORTRAN18 UINT64_C(0x2d)
+#define XX_DW_LANG_ADA2005 UINT64_C(0x2e)
+#define XX_DW_LANG_ADA2012 UINT64_C(0x2f)
+#define XX_DW_LANG_C_PLUS_PLUS_23 UINT64_C(0x3a)
+#define XX_DW_LANG_C23 UINT64_C(0x3e)
 #define XX_DW_LANG_LO_USER UINT64_C(0x8000)
 #define XX_DW_LANG_HI_USER UINT64_C(0xffff)
 
@@ -554,6 +562,8 @@ XXFC_API xx_dwarf *xx_dwarf_open_sections(const xx_dwarf_section_set *sections, 
 /** Build a reader from an already opened ELF image (see xx_elf.h). */
 XXFC_API xx_dwarf *xx_dwarf_open_elf(const struct xx_elf *elf, xx_pd_struct *pd);
 XXFC_API void xx_dwarf_free(xx_dwarf *dwarf);
+/** Byte order of the loaded DWARF sections (false for NULL). */
+XXFC_API bool xx_dwarf_is_big_endian(const xx_dwarf *dwarf);
 /** Borrow the loaded, decompressed and container-relocated section bytes.
  * Valid until xx_dwarf_free(); size may be NULL. Returns NULL and writes 0
  * for an absent section, invalid ID or NULL reader. INFO/TYPES may contain

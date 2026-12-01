@@ -124,7 +124,7 @@ static size_t xx_scan_build_plan(const xx_scan_options *options, xx_file_type_t 
 }
 
 static xx_scan_result *xx_scan_run_plan(xx_scan_engine *engine, xx_io_device *device, const xx_scan_options *options, const xx_scan_result *forbidden_result,
-                                        unsigned int archive_depth, xx_pd_struct *pd)
+                                        unsigned int archive_depth, bool zip_not_aligned, xx_pd_struct *pd)
 {
     xx_file_type_t types[3];
     size_t count = xx_scan_build_plan(options, types);
@@ -186,6 +186,7 @@ static xx_scan_result *xx_scan_run_plan(xx_scan_engine *engine, xx_io_device *de
             goto failed;
         }
         part->engine_id = (uint32_t)engine->ops->id;
+        part->zip_not_aligned = zip_not_aligned;
         for (i = 0; i < part->nCount; ++i) {
             xx_scan_record *record = &part->pRecords[i];
             if (record->offset < 0 || record->offset > INT64_MAX - region.absolute_offset) {
@@ -195,6 +196,7 @@ static xx_scan_result *xx_scan_run_plan(xx_scan_engine *engine, xx_io_device *de
             }
             record->offset += region.absolute_offset;
             record->engine_id = (uint32_t)engine->ops->id;
+            record->zip_not_aligned = zip_not_aligned;
         }
         if (!result) {
             result = part;
@@ -231,16 +233,21 @@ static bool xx_scan_validate(xx_scan_engine *engine, const xx_scan_options *opti
     return !pd || !pd->is_stop;
 }
 
-static bool xx_scan_resolve_options(xx_scan_engine *engine, xx_io_device *device, xx_scan_options *options, xx_pd_struct *pd)
+static bool xx_scan_zip_family(xx_file_type_t type)
 {
-    if (options->file_type == XX_FILE_TYPE_UNKNOWN) {
-        xx_list_t *types;
-        types = xx_scan_detect_type(device, options, pd);
+    return type == XX_FILE_TYPE_ZIP || type == XX_FILE_TYPE_ZIP64 || type == XX_FILE_TYPE_JAR || type == XX_FILE_TYPE_APK || type == XX_FILE_TYPE_IPA;
+}
+
+static bool xx_scan_resolve_options(xx_io_device *device, xx_scan_options *options, bool *zip_not_aligned, xx_pd_struct *pd)
+{
+    bool infer_type = options->file_type == XX_FILE_TYPE_UNKNOWN;
+    if (infer_type || xx_scan_zip_family(options->file_type)) {
+        xx_list_t *types = xx_scan_detect_type_ex(device, options, pd, zip_not_aligned);
         if (!types) {
             if (pd && !pd->last_error && !pd->is_stop) xx_pd_set_error(pd, XXFC_ERR_GENERIC, "Scan file-type detection failed");
             return false;
         }
-        if (types->elem_size != sizeof(xx_file_type_t) || types->count == 0 || !xx_list_get(types, types->count - 1, &options->file_type)) {
+        if (infer_type && (types->elem_size != sizeof(xx_file_type_t) || types->count == 0 || !xx_list_get(types, types->count - 1, &options->file_type))) {
             xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "Invalid scan file-type list");
             xx_list_destroy(types);
             return false;
@@ -305,8 +312,7 @@ typedef struct xx_scan_resources_context {
  * rest are never expanded. */
 static bool xx_scan_expands_archive(xx_file_type_t type)
 {
-    return type == XX_FILE_TYPE_ZIP || type == XX_FILE_TYPE_ZIP64 || type == XX_FILE_TYPE_JAR || type == XX_FILE_TYPE_APK || type == XX_FILE_TYPE_IPA ||
-           type == XX_FILE_TYPE_FAT || type == XX_FILE_TYPE_ATARI_ST_MSA;
+    return xx_scan_zip_family(type) || type == XX_FILE_TYPE_FAT || type == XX_FILE_TYPE_ATARI_ST_MSA;
 }
 
 /* Report the pending archive error in result, as the "Last error" record of
@@ -701,6 +707,7 @@ static xx_scan_result *xx_scan_internal(xx_scan_engine *engine, xx_io_device *de
     xx_io_device *scan_device = device;
     xx_scan_result *result = NULL;
     void *buffer = NULL;
+    bool zip_not_aligned = false;
     /* A failed file-buffer-sized allocation (a cache window, a decoder's I/O
      * buffer) hides bytes from a reader: the scan fails visibly instead. */
     uintptr_t alloc_failures = xx_io_alloc_failures();
@@ -771,8 +778,8 @@ static xx_scan_result *xx_scan_internal(xx_scan_engine *engine, xx_io_device *de
         resolved.archive_compressed = false;
         resolved.archive_method = NULL;
     }
-    if (!xx_scan_resolve_options(engine, scan_device, &resolved, pd)) goto done;
-    result = xx_scan_run_plan(engine, scan_device, &resolved, forbidden_result, archive_depth, pd);
+    if (!xx_scan_resolve_options(scan_device, &resolved, &zip_not_aligned, pd)) goto done;
+    result = xx_scan_run_plan(engine, scan_device, &resolved, forbidden_result, archive_depth, zip_not_aligned, pd);
     if (result && resolved.resources_scan) {
 #if XXFC_ENABLE_STREAM_RESOURCES
         result = xx_scan_run_resources(engine, scan_device, &resolved, result, archive_depth, shared, pd);
@@ -782,7 +789,7 @@ static xx_scan_result *xx_scan_internal(xx_scan_engine *engine, xx_io_device *de
         result = NULL;
 #endif
     }
-    if (result && resolved.archives_scan && xx_scan_expands_archive(resolved.file_type))
+    if (result && resolved.archives_scan && !zip_not_aligned && xx_scan_expands_archive(resolved.file_type))
         result = xx_scan_run_archives(engine, scan_device, &resolved, result, archive_depth, shared, pd);
     if (result && resolved.overlay_scan) result = xx_scan_run_overlay(engine, scan_device, &resolved, result, archive_depth, shared, pd);
     /* As XScanEngine::scanProcess ends: a pending archive error becomes this

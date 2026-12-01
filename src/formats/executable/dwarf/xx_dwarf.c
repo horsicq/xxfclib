@@ -2952,6 +2952,11 @@ bool xx_dwarf_has_valid_line_table(const xx_dwarf *dwarf)
     return dwarf && dwarf->line_table_valid;
 }
 
+bool xx_dwarf_is_big_endian(const xx_dwarf *dwarf)
+{
+    return dwarf && dwarf->big_endian;
+}
+
 const uint8_t *xx_dwarf_get_section_data(const xx_dwarf *dwarf, uint32_t section, uint64_t *size)
 {
     if (size) *size = 0U;
