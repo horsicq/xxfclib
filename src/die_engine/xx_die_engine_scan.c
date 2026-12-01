@@ -23,6 +23,7 @@
  * then every applicable detection script in database order.               */
 
 #include "xx_die_engine_internal.h"
+#include "xx_die_engine_engine.h"
 #include "xxfclib/scan/xx_scan.h"
 #include "xxfclib/sig/xx_sig.h"
 #include "xxfclib/strings/xx_string.h"
@@ -1214,14 +1215,17 @@ static int64_t scan_detection_size(xx_io_device *device)
 /* Orchestrate signature passes over the borrowed, bounded input device.
  * Type detection, input metadata and pass selection use xx_io directly;
  * only scan_run_pass creates the buffered input device. */
-static int scan_engine_run(xx_io_device *device, DBase *pDb, xx_scan_options *pOptions, XFileType selectedType, xx_scan_result *pResult, xx_pd_struct *pd,
-                           const die_engine_debug_config *debug)
+static int scan_engine_run(xx_io_device *device, DBase *pDb, xx_scan_options *pOptions, XFileType selectedType, bool report_zip_layout,
+                            xx_scan_result *pResult, xx_pd_struct *pd, const die_engine_debug_config *debug)
 {
     xx_scan_file_type_set set;
     scan_detection_device detection = {0};
     XFileType fileType = XFT_BINARY;
     const char *file_name;
     int64_t device_size;
+    bool zip_not_aligned = false;
+    bool probe_zip_layout = report_zip_layout && (selectedType == XFT_UNKNOWN || selectedType == XFT_ZIP || selectedType == XFT_JAR ||
+                                                  selectedType == XFT_APK || selectedType == XFT_IPA);
     int bIsCliAssembly = 0;
     int nResult = 0;
 #if defined(XXFC_BUILD_SHARED)
@@ -1258,7 +1262,7 @@ static int scan_engine_run(xx_io_device *device, DBase *pDb, xx_scan_options *pO
     detection.device.seek64 = scan_detection_seek64;
     detection.device.tell = scan_detection_tell;
     detection.device.total_size = scan_detection_size;
-    if (!xx_scan_file_type_set_detect(&detection.device, file_name, &set) || detection.failed) {
+    if (!die_engine_scan_type_set(&detection.device, file_name, &set, probe_zip_layout ? &zip_not_aligned : NULL) || detection.failed) {
         xx_pd_set_error(pd, XXFC_ERR_IO, "Cannot detect DIE input type");
         goto scan_done;
     }
@@ -1357,6 +1361,11 @@ scan_done:
     }
 #endif
 
+    if (nResult && zip_not_aligned) {
+        int i;
+        pResult->zip_not_aligned = true;
+        for (i = 0; i < pResult->nCount; ++i) pResult->pRecords[i].zip_not_aligned = true;
+    }
     return nResult;
 }
 
@@ -1395,9 +1404,10 @@ int die_engine_detect_file_types(const char *pFileName, die_engine_file_type_fn 
     return 1;
 }
 
-int die_engine_scan_pass_device(xx_io_device *device, DBase *database, xx_scan_options *options, XFileType type, xx_scan_result *result, xx_pd_struct *pd)
+int die_engine_scan_pass_device(xx_io_device *device, DBase *database, xx_scan_options *options, XFileType type, bool report_zip_layout,
+                                xx_scan_result *result, xx_pd_struct *pd)
 {
-    return scan_engine_run(device, database, options, type, result, pd, NULL);
+    return scan_engine_run(device, database, options, type, report_zip_layout, result, pd, NULL);
 }
 
 /* A debugger owns a single target/rule execution, not archive recursion. Keep
@@ -1455,7 +1465,7 @@ int die_engine_scan_file_type_debug_pd(const char *file_name, DBase *database, x
         xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot create DIE debugger input view");
         goto done;
     }
-    scanned = scan_engine_run(view, database, &local, file_type, result, pd, config);
+    scanned = scan_engine_run(view, database, &local, file_type, false, result, pd, config);
     for (i = 0; i < result->nCount; ++i) {
         xx_scan_record *record = &result->pRecords[i];
         if (record->offset < 0 || record->offset > INT64_MAX - local.offset) {

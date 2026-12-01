@@ -83,19 +83,30 @@ else()
         src/global/platforms/xx_global_posix.c)
 endif()
 
-# The native CPU core also references its executable image loaders. Keep their
-# bounded reader closure available to focused emulator consumers without the
-# full format registry, inspectors, extractors or unrelated codecs.
-set(XXFC_EMUL_NATIVE_FORMAT_SOURCES
-    src/formats/executable/com/xx_com.c
-    src/formats/executable/msdos/xx_msdos.c
-    src/formats/executable/pe/xx_pe.c
-    src/formats/executable/pe/xx_pe_stream_common.c src/formats/executable/pe/xx_pe_export.c
-    src/formats/executable/pe/xx_pe_metadata.c src/formats/executable/pe/xx_pe_import.c
-    src/formats/executable/pe/xx_pe_yx.c    src/formats/executable/pe/xx_pe_yx_authenticode.c
-    src/formats/executable/elf/xx_elf.c src/formats/executable/elf/xx_elf_symbols.c src/formats/executable/elf/xx_elf_resources.c
-    src/formats/executable/elf/xx_elf_yx.c
-    src/formats/executable/macho/xx_macho.c)
+# Other focused profiles historically provide all native readers. The native
+# emulator can request only the formats used by its selected guest platforms.
+if(NOT DEFINED XXFC_EMUL_READERS)
+    set(XXFC_EMUL_READERS msdos windows elf darwin)
+endif()
+if("msdos" IN_LIST XXFC_EMUL_READERS)
+    list(APPEND XXFC_EMUL_NATIVE_FORMAT_SOURCES
+        src/formats/executable/com/xx_com.c src/formats/executable/msdos/xx_msdos.c)
+endif()
+if("windows" IN_LIST XXFC_EMUL_READERS)
+    list(APPEND XXFC_EMUL_NATIVE_FORMAT_SOURCES
+        src/formats/executable/pe/xx_pe.c
+        src/formats/executable/pe/xx_pe_stream_common.c src/formats/executable/pe/xx_pe_export.c
+        src/formats/executable/pe/xx_pe_metadata.c src/formats/executable/pe/xx_pe_import.c
+        src/formats/executable/pe/xx_pe_yx.c src/formats/executable/pe/xx_pe_yx_authenticode.c)
+endif()
+if("elf" IN_LIST XXFC_EMUL_READERS)
+    list(APPEND XXFC_EMUL_NATIVE_FORMAT_SOURCES
+        src/formats/executable/elf/xx_elf.c src/formats/executable/elf/xx_elf_symbols.c
+        src/formats/executable/elf/xx_elf_resources.c src/formats/executable/elf/xx_elf_yx.c)
+endif()
+if("darwin" IN_LIST XXFC_EMUL_READERS)
+    list(APPEND XXFC_EMUL_NATIVE_FORMAT_SOURCES src/formats/executable/macho/xx_macho.c)
+endif()
 set(XXFC_EMUL_SOURCES ${XXFC_EMUL_CORE_SOURCES}
     ${XXFC_EMUL_FORMAT_SOURCES} ${XXFC_EMUL_NATIVE_FORMAT_SOURCES})
 list(REMOVE_DUPLICATES XXFC_EMUL_SOURCES)

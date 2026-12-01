@@ -224,7 +224,7 @@ static bool xx_deflate_decompress_memory_impl(const void *src_buf, size_t src_si
         return false;
     }
     if (dictionary_size != 0U && !dictionary) return false;
-    if ((flags & ~XX_DEFLATE_UNPACK_ZLIB_STRICT) != 0U) return false;
+    if ((flags & ~(XX_DEFLATE_UNPACK_ZLIB_STRICT | XX_DEFLATE_UNPACK_PREFIX)) != 0U) return false;
 
     if (src_size == 0) {
         if (out_written) *out_written = 0;

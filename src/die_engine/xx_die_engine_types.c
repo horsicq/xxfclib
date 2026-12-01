@@ -19,7 +19,7 @@
  * SOFTWARE.
  */
 
-#include "xxfclib/die_engine/die_engine.h"
+#include "xx_die_engine_engine.h"
 #include "../scan/xx_scan_types_internal.h"
 #include "xxfclib/fs/xx_fs.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -57,7 +57,7 @@ bool xx_scan_file_type_set_contains(const xx_scan_file_type_set *set, XFileType 
     return set && (uint32_t)type < (uint32_t)XFT_COUNT && set->types[type];
 }
 
-bool xx_scan_file_type_set_detect(xx_io_device *device, const char *file_name, xx_scan_file_type_set *set)
+bool die_engine_scan_type_set(xx_io_device *device, const char *file_name, xx_scan_file_type_set *set, bool *zip_not_aligned)
 {
     xx_scan_options options;
     xx_list_t *types;
@@ -67,7 +67,7 @@ bool xx_scan_file_type_set_detect(xx_io_device *device, const char *file_name, x
     xx_scan_file_type_set_add(set, XFT_BINARY);
     xx_scan_options_init(&options);
     options.file_name = file_name;
-    types = xx_scan_detect_type(device, &options, NULL);
+    types = xx_scan_detect_type_ex(device, &options, NULL, zip_not_aligned);
     if (!types) return false;
     for (index = 0; index < xx_list_count(types); ++index) {
         xx_file_type_t type = *(xx_file_type_t *)xx_list_at(types, index);
@@ -176,6 +176,11 @@ bool xx_scan_file_type_set_detect(xx_io_device *device, const char *file_name, x
     }
     xx_list_destroy(types);
     return true;
+}
+
+bool xx_scan_file_type_set_detect(xx_io_device *device, const char *file_name, xx_scan_file_type_set *set)
+{
+    return die_engine_scan_type_set(device, file_name, set, NULL);
 }
 
 XFileType xx_scan_pick_file_type(xx_io_device *device, const char *file_name, const xx_scan_file_type_set *pSet)

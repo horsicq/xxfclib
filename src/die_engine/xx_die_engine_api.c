@@ -350,7 +350,7 @@ static JSVal api_dispatch(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, v
         if (die_engine_api_dispatch_pe(pEngine, pCtx, id, nArgc, pArgv, &result)) return result;
     } else if (id >= A_getComment && id <= A_getExifCameraName) {
         if (die_engine_api_dispatch_jpeg(pEngine, pCtx, id, nArgc, pArgv, &result)) return result;
-    } else if (id >= A_getAndroidManifestRecord && id <= A_getAndroidManifest) {
+    } else if (id >= A_getAndroidManifestRecord && id <= A_getSigningBlockIDs) {
         if (die_engine_api_dispatch_apk(pEngine, pCtx, id, nArgc, pArgv, &result)) return result;
     } else if (id >= A_getHeaderCommentAsHex && id <= A_getPermissions) {
         if (die_engine_api_dispatch_pdf(pEngine, pCtx, id, nArgc, pArgv, &result)) return result;

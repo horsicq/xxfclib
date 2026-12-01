@@ -54,7 +54,7 @@ static xx_scan_result *die_engine_legacy_region(xx_scan_engine *engine, xx_io_de
         return NULL;
     }
     type = die_engine_xft_from_native(options->file_type);
-    if (!die_engine_scan_pass_device(view, (DBase *)engine->context, (xx_scan_options *)options, type, result, pd)) {
+    if (!die_engine_scan_pass_device(view, (DBase *)engine->context, (xx_scan_options *)options, type, true, result, pd)) {
         xx_io_close(view);
         xx_scan_free_result(engine, result);
         return NULL;

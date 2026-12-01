@@ -68,7 +68,7 @@ static xx_scan_result *die_engine_scan_region(xx_scan_engine *engine, const xx_s
         xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate DIE scan result");
         return NULL;
     }
-    success = die_engine_scan_pass_device(region->device, (DBase *)engine->context, &local, type, result, pd) != 0;
+    success = die_engine_scan_pass_device(region->device, (DBase *)engine->context, &local, type, false, result, pd) != 0;
     if (!success || xx_pd_is_stopped(pd) || (pd && pd->last_error)) {
         if (!xx_pd_is_stopped(pd) && (!pd || !pd->last_error)) xx_pd_set_error(pd, XXFC_ERR_IO, "DIE signature scan failed");
         xx_scan_free_result(engine, result);

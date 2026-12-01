@@ -591,6 +591,7 @@ typedef struct {
     size_t dict_size;
     bool direct;
     bool capped; /* buffered mode with a memory sink */
+    bool prefix; /* stop at the capacity of a direct memory sink */
     bool error;
 } xx_out_lin;
 
@@ -719,6 +720,7 @@ static bool xx_out_overflow_match(xx_out_lin *out, size_t distance, size_t lengt
 
 static bool xx_out_copy_checked(xx_out_lin *out, size_t distance, size_t length)
 {
+    if (out->prefix && length > (size_t)(out->limit - out->pos)) length = (size_t)(out->limit - out->pos);
     if (!xx_out_make_room(out, length)) return xx_out_overflow_match(out, distance, length);
     xx_copy_exact(out->pos, distance, length);
     out->pos += length;
@@ -1164,6 +1166,7 @@ static bool xx_dec_huffman_block(const uint32_t *lit_table, unsigned lit_max, co
 {
     for (;;) {
         uint32_t entry, kind;
+        if (out->prefix && out->pos == out->limit) return true;
         int state = fast(lit_table, dist_table, reader, out);
         if (state > 0) return true;
         if (state < 0) return false;
@@ -1187,6 +1190,7 @@ static bool xx_dec_huffman_block(const uint32_t *lit_table, unsigned lit_max, co
             if (entry & XX_HF_EXC) return false;
             extra = XX_HE_EXTRA(entry);
             distance = (size_t)(entry >> 16) + (extra != 0U ? (size_t)xx_br_read(reader, (int)extra) : 0U);
+            if (out->prefix && reader->error) return false;
             if (distance == 0U || distance > out->win_size || distance > (size_t)(out->pos - out->base)) return false;
             if (!xx_out_copy_checked(out, distance, length)) return false;
         } else {
@@ -1223,6 +1227,7 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
 {
     size_t win_size = xx_deflate_resolve_window(is_deflate64, window_size);
     const bool strict = (flags & XX_DEFLATE_UNPACK_ZLIB_STRICT) != 0U;
+    const bool prefix = (flags & XX_DEFLATE_UNPACK_PREFIX) != 0U;
     xx_out_lin out;
     xx_dec_state *st;
     xx_dec_fast_pair fast;
@@ -1232,8 +1237,10 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
     bool stopped;
 
     if (!reader || win_size == 0U || (dictionary_size != 0U && !dictionary) || dictionary_size > win_size) return false;
-    if ((flags & ~XX_DEFLATE_UNPACK_ZLIB_STRICT) != 0U) return false;
+    if ((flags & ~(XX_DEFLATE_UNPACK_ZLIB_STRICT | XX_DEFLATE_UNPACK_PREFIX)) != 0U ||
+        (prefix && (dst_dev || !mem_dst || !reader->mem_src || dictionary_size != 0U))) return false;
     if (!xx_out_lin_init(&out, dst_dev, mem_dst, mem_cap, win_size, dictionary, dictionary_size)) return false;
+    out.prefix = prefix;
     st = (xx_dec_state *)xx_mem_alloc(sizeof(*st));
     if (!st) {
         xx_out_lin_free(&out);
@@ -1246,7 +1253,7 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
         pd_level = xx_pd_enter_level(pd, 0, is_deflate64 ? "Unpacking Deflate64" : "Unpacking Deflate");
     }
 
-    while (!bfinal && !reader->error) {
+    while (!bfinal && !reader->error && !(prefix && out.pos == out.limit)) {
         uint32_t final_bit, btype;
         if (pd && xx_pd_is_stopped(pd)) {
             success = false;
@@ -1256,6 +1263,7 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
         final_bit = xx_br_read(reader, 1);
         bfinal = (final_bit != 0);
         btype = xx_br_read(reader, 2);
+        if (prefix && reader->error) break;
 
         if (btype == 0) {
             /* Block Type 0: Stored / Uncompressed. Copied in the chunks of
@@ -1265,6 +1273,7 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
             xx_br_align_byte(reader);
             len = (uint16_t)xx_br_read(reader, 16);
             nlen = (uint16_t)xx_br_read(reader, 16);
+            if (prefix && reader->error) break;
             if (len != (uint16_t)(~nlen)) {
                 success = false;
                 break;
@@ -1273,6 +1282,13 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
                 size_t logical = dictionary_size + (size_t)xx_out_total(&out);
                 size_t chunk = win_size - (logical & (win_size - 1U));
                 if (chunk > len) chunk = len;
+                if (prefix) {
+                    size_t available = reader->mem_size - reader->mem_pos + (size_t)reader->bit_count / 8U;
+                    size_t room = (size_t)(out.limit - out.pos);
+                    if (chunk > available) chunk = available;
+                    if (chunk > room) chunk = room;
+                    if (!chunk) break;
+                }
                 if (!xx_out_make_room(&out, chunk)) {
                     out.error = true;
                     success = false;
@@ -1285,7 +1301,7 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
                 out.pos += chunk;
                 len = (uint16_t)(len - chunk);
             }
-            if (!success) break;
+            if (!success || (prefix && len != 0U)) break;
 
         } else if (btype == 1 || btype == 2) {
             /* Block Type 1 (Fixed) or Type 2 (Dynamic) */
@@ -1399,6 +1415,7 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
                 dist_max = st->dist_max;
             }
 
+            if (prefix && reader->error) break;
             if (!xx_dec_huffman_block(lit_table, lit_max, dist_table, dist_max, reader, &out, spec ? fast.spec : fast.plain)) {
                 success = false;
                 break;
@@ -1415,7 +1432,7 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
         }
     }
 
-    if (reader->error) success = false;
+    if (reader->error) success = prefix && reader->eof;
     stopped = pd && xx_pd_is_stopped(pd);
     if (out.dev) {
         /* A cut input still delivers everything decoded to the device. */

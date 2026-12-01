@@ -3,6 +3,7 @@
  */
 
 #include "xx_scan_types_internal.h"
+#include "xx_scan_archives_internal.h"
 #include "xxfclib/formats/installer/apk/xx_apk.h"
 #include "xxfclib/formats/installer/ipa/xx_ipa.h"
 #include "xxfclib/formats/executable/jar/xx_jar.h"
@@ -170,7 +171,8 @@ static bool xx_scan_zip_walk_entries(xx_scan_zip_context *context, xx_scan_zip_w
         uint16_t central_flags = entry->flags, method = entry->method, name_length = entry->name_length, local_flags, local_name_length, local_extra_length;
         uint32_t crc = entry->crc, compressed = entry->compressed, uncompressed = entry->uncompressed, local_crc, local_compressed, local_uncompressed;
         int64_t header = entry->header, data, end;
-        bool local_zip64, flags_ok;
+        bool local_zip64, flags_ok, shared_ascii_name;
+        bool overlaps_prior = index && header < max_end && header != entries[index - 1].header;
         size_t position;
         if ((context->pd && context->pd->is_stop) || !xx_scan_zip_read(device, size, header, local, 30U + (size_t)name_length)) goto done;
         local_flags = xx_scan_type_u16le(local + 6);
@@ -181,15 +183,20 @@ static bool xx_scan_zip_walk_entries(xx_scan_zip_context *context, xx_scan_zip_w
         local_extra_length = xx_scan_type_u16le(local + 28);
         data = header + 30 + (int64_t)local_name_length + local_extra_length;
         flags_ok = local_flags == central_flags || (xx_scan_type_u16le(local + 8) == 8U && ((local_flags ^ central_flags) & 0x7FF9U) == 0U); /* ~0x8006 */
-        if (xx_scan_type_u32le(local) != XX_SCAN_ZIP_LFH || local[4] != entry->version[0] || local[5] != entry->version[1] || !flags_ok ||
-            xx_scan_type_u16le(local + 8) != method || local_name_length != name_length || data > directory || (int64_t)compressed > directory - data ||
+        shared_ascii_name = context->allow_overlap && overlaps_prior && (local_flags ^ central_flags) == 0x0800U;
+        if (xx_scan_type_u32le(local) != XX_SCAN_ZIP_LFH || (!flags_ok && !shared_ascii_name) || xx_scan_type_u16le(local + 8) != method ||
+            local_name_length != name_length || data > directory || (int64_t)compressed > directory - data ||
             (!(local_flags & 8U) && (local_crc != crc || local_compressed != compressed || local_uncompressed != uncompressed)))
             goto done;
         if (directory_bytes) central_name = directory_bytes + (entry->central - directory) + 46;
         else if (!xx_scan_zip_read(device, size, entry->central + 46, scratch, name_length)) goto done;
-        /* Names agree byte for byte, except where both carry a codepage byte. */
-        for (position = 0; position < name_length; ++position)
-            if (local[30 + position] != central_name[position] && (local[30 + position] < 0x80U || central_name[position] < 0x80U)) goto done;
+        /* A UTF-8 flag disagreement is harmless only for an identical ASCII name.
+         * Otherwise preserve the existing byte comparison for codepage names. */
+        for (position = 0; position < name_length; ++position) {
+            uint8_t local_byte = local[30 + position], central_byte = central_name[position];
+            if (shared_ascii_name && local_byte >= 0x80U) goto done;
+            if (local_byte != central_byte && (local_byte < 0x80U || central_byte < 0x80U)) goto done;
+        }
         local_zip64 = local_compressed == 0xFFFFFFFFU || local_uncompressed == 0xFFFFFFFFU;
         if (local_zip64) {
             bool found = false, sizes_ok = true;
@@ -261,9 +268,12 @@ static bool xx_scan_zip_walk_entries(xx_scan_zip_context *context, xx_scan_zip_w
         /* Distinct records may share ranges when classifying for a warning.
          * A central directory may never name the same local header twice. */
         if (end <= header || end > directory || (index && header == entries[index - 1].header)) goto done;
-        if (index && header < max_end) {
+        if (overlaps_prior) {
             if (!context->allow_overlap) goto done;
+            /* Extraction-version metadata may differ for a validated shared range. */
             overlapping = true;
+        } else if (local[4] != entry->version[0] || local[5] != entry->version[1]) {
+            goto done;
         }
         if (end > max_end) max_end = end;
     }
@@ -429,9 +439,20 @@ static bool xx_scan_is_zip(xx_io_device *device, int64_t size, const uint8_t *he
         found = records && stream_end > 0 && !xx_scan_zip_has_end_signature(device, size, stream_end);
     }
     xx_mem_free(scratch);
-    if (!found || xx_pd_is_stopped(pd)) return false;
+    if (!found || (pd && pd->is_stop)) return false;
     if (zip_not_aligned) *zip_not_aligned = overlapping;
     return true;
+}
+
+bool xx_scan_zip_has_overlapping_members(xx_io_device *device, int64_t size, xx_pd_struct *pd)
+{
+    bool overlapping = false;
+    int64_t position;
+    if (!device || size < 22 || (pd && pd->is_stop)) return false;
+    position = xx_io_tell(device);
+    (void)xx_scan_is_zip(device, size, NULL, 0, pd, &overlapping);
+    if (position >= 0) (void)xx_io_seek64(device, position, SEEK_SET);
+    return overlapping;
 }
 
 xx_file_type_t xx_scan_type_detect_gzip(xx_io_device *device, const uint8_t *head, size_t head_size, xx_pd_struct *pd)

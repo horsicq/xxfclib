@@ -70,4 +70,7 @@ bool xx_scan_visit_archives(xx_io_device *device, const xx_scan_options *options
  * device cursor is preserved. */
 bool xx_scan_archive_is_tar(xx_io_device *device);
 
+/* Check ZIP layout without reading member payloads. Preserves the cursor. */
+bool xx_scan_zip_has_overlapping_members(xx_io_device *device, int64_t size, xx_pd_struct *pd);
+
 #endif /* XX_SCAN_ARCHIVES_INTERNAL_H */

@@ -155,6 +155,9 @@ XXFC_API bool xx_deflate_decompress_memory_with_dictionary(const void *src_buf, 
  * error, and the bytes are the same. The flag costs nothing outside block
  * headers. */
 #define XX_DEFLATE_UNPACK_ZLIB_STRICT 0x1U
+/* For in-memory decoding only: return the decoded prefix when the output
+ * capacity or input bytes are exhausted. Reject malformed codes as usual. */
+#define XX_DEFLATE_UNPACK_PREFIX 0x2U
 
 /** xx_deflate_unpack_device_ex() with decoding flags. */
 XXFC_API bool xx_deflate_unpack_device_flags(xx_io_device *src_dev, int64_t src_offset, int64_t comp_size, xx_io_device *dst_dev, bool is_deflate64, size_t window_size,

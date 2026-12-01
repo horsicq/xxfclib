@@ -1277,6 +1277,7 @@ typedef struct xx_zip_stream_state {
     int64_t curr_offset;
     uint64_t current_index;
     uint64_t total_records;
+    bool annotate_zipcrypto;
 } xx_zip_stream_state;
 
 static void xx_zip_stream_state_free(void *ptr)
@@ -1292,7 +1293,8 @@ static void xx_zip_stream_state_free(void *ptr)
 static void xx_zip_zipcrypto_annotate(xx_zip *zip, xx_archive_record_state *state, xx_pd_struct *pd);
 #endif
 
-xx_archive_record_state *xx_zip_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
+static xx_archive_record_state *xx_zip_create_archive_records_reading_impl(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd,
+                                                                          bool annotate_zipcrypto)
 {
     if (!self || !self->device || !xx_format_handle_split_format(self, pd)) {
         return NULL;
@@ -1339,6 +1341,7 @@ xx_archive_record_state *xx_zip_create_archive_records_reading(Abstractformat *s
     zstate->curr_offset = zip->cd_offset;
     zstate->current_index = 0;
     zstate->total_records = zip->number_of_records;
+    zstate->annotate_zipcrypto = annotate_zipcrypto;
 
     state->internal_state = zstate;
     state->free_internal = xx_zip_stream_state_free;
@@ -1385,9 +1388,14 @@ xx_archive_record_state *xx_zip_create_archive_records_reading(Abstractformat *s
     xx_pd_leave_level(pd, pd_level);
 
 #if !defined(XXFC_PROFILE_APK_EMUL)
-    xx_zip_zipcrypto_annotate(zip, state, pd);
+    if (zstate->annotate_zipcrypto) xx_zip_zipcrypto_annotate(zip, state, pd);
 #endif
     return state;
+}
+
+xx_archive_record_state *xx_zip_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
+{
+    return xx_zip_create_archive_records_reading_impl(self, options, pd, true);
 }
 
 const xx_archive_record *xx_zip_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)
@@ -1457,7 +1465,7 @@ bool xx_zip_archive_record_move_to_next(Abstractformat *self, xx_archive_record_
 
     xx_pd_leave_level(pd, pd_level);
 #if !defined(XXFC_PROFILE_APK_EMUL)
-    xx_zip_zipcrypto_annotate((xx_zip *)self, state, pd);
+    if (zstate->annotate_zipcrypto) xx_zip_zipcrypto_annotate((xx_zip *)self, state, pd);
 #endif
     return true;
 }
@@ -4367,6 +4375,87 @@ static bool xx_zip_record_name_equals(const xx_archive_record *record, const cha
     matches = original && !xx_rt_strcmp(original, name);
     xx_str_free(owned_name);
     return matches;
+}
+
+static bool xx_zip_read_bounded_record(xx_zip *zip, const xx_archive_record *record, size_t max_output, size_t max_input, bool prefix, uint8_t **data,
+                                       size_t *size, xx_pd_struct *pd)
+{
+    uint8_t local[30];
+    uint64_t packed_size, declared_size;
+    uint16_t flags, method;
+    int64_t data_offset, cd_offset = zip->cd_offset;
+    size_t input_size, output_limit, written = 0;
+    uint8_t *input, *output;
+    bool ok;
+
+    if (!record || record->header_offset < 0 || record->compressed_size < 0 || cd_offset < (int64_t)sizeof(local) ||
+        record->header_offset > cd_offset - (int64_t)sizeof(local)) return false;
+    packed_size = (uint64_t)record->compressed_size;
+    declared_size = xx_archive_record_get_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, UINT64_MAX);
+    flags = (uint16_t)xx_archive_record_get_meta_u64(record, XX_META_ID_FLAGS, UINT64_MAX);
+    method = (uint16_t)xx_archive_record_get_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, UINT64_MAX);
+    if ((flags & 0x41U) || (method != 0U && method != 8U) || declared_size == UINT64_MAX ||
+        (!prefix && (packed_size > max_input || declared_size > max_output || (method == 0U && packed_size > max_output))) ||
+        (prefix && (!packed_size || !declared_size))) return false;
+
+    /* Read just the fixed header. The ordinary extraction resolver may fetch
+     * a local-header cache window that extends past the requested input cap. */
+    if (!xx_io_read_at(zip->format.device, record->header_offset, local, sizeof(local)) ||
+        xx_data_get_u32(local, sizeof(local), 0, false) != XX_ZIP_LOCAL_FILE_HEADER_SIGNATURE || (xx_zip_read_le16_bytes(local + 6) & 0x41U) ||
+        xx_zip_read_le16_bytes(local + 8) != method) return false;
+    data_offset = record->header_offset + (int64_t)sizeof(local);
+    if ((int64_t)xx_zip_read_le16_bytes(local + 26) + xx_zip_read_le16_bytes(local + 28) > cd_offset - data_offset) return false;
+    data_offset += (int64_t)xx_zip_read_le16_bytes(local + 26) + xx_zip_read_le16_bytes(local + 28);
+    if (packed_size > (uint64_t)(cd_offset - data_offset) || xx_pd_is_stopped(pd)) return false;
+
+    input_size = packed_size < max_input ? (size_t)packed_size : max_input;
+    output_limit = prefix && declared_size < max_output ? (size_t)declared_size : max_output;
+    if (method == 0U && input_size > output_limit) input_size = output_limit;
+    input = (uint8_t *)xx_mem_alloc(input_size ? input_size : 1U);
+    if (!input) return false;
+    if (input_size && !xx_io_read_at(zip->format.device, data_offset, input, input_size)) {
+        xx_mem_free(input);
+        return false;
+    }
+    if (method == 0U || (prefix && !input_size)) {
+        *data = input;
+        *size = input_size;
+        return true;
+    }
+    output = (uint8_t *)xx_mem_alloc(output_limit ? output_limit : 1U);
+    ok = output && input_size && xx_deflate_decompress_memory_flags(input, input_size, output, output_limit, &written, false,
+                                                                   prefix ? XX_DEFLATE_UNPACK_PREFIX : 0U);
+    xx_mem_free(input);
+    if (!ok) {
+        xx_mem_free(output);
+        return false;
+    }
+    *data = output;
+    *size = written;
+    return true;
+}
+
+bool xx_zip_read_file_bounded(xx_zip *zip, const char *name, size_t max_output, size_t max_input, bool prefix, uint8_t **data, size_t *size,
+                              xx_pd_struct *pd)
+{
+    xx_archive_record_state *state;
+    uint64_t visited = 0;
+    bool ok = false;
+    if (data) *data = NULL;
+    if (size) *size = 0;
+    if (!zip || !name || !*name || !data || !size || !zip->format.device || zip->is_split || zip->is_zip64 || xx_pd_is_stopped(pd)) return false;
+    /* A signature lookup is metadata-only until it finds the named record. */
+    state = xx_zip_create_archive_records_reading_impl(&zip->format, NULL, pd, false);
+    while (state && state->has_record && visited++ < 100000U && !xx_pd_is_stopped(pd)) {
+        const xx_archive_record *record = xx_zip_get_current_archive_record(&zip->format, state);
+        if (record && xx_zip_record_name_equals(record, name)) {
+            ok = xx_zip_read_bounded_record(zip, record, max_output, max_input, prefix, data, size, pd);
+            break;
+        }
+        if (!xx_zip_archive_record_move_to_next(&zip->format, state, NULL)) break;
+    }
+    if (state) xx_zip_free_archive_records_reading(&zip->format, state);
+    return ok;
 }
 
 bool xx_zip_read_file(xx_zip *zip, const char *name, size_t limit, uint8_t **data, size_t *size, xx_pd_struct *pd)

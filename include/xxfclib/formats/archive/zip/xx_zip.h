@@ -182,6 +182,10 @@ XXFC_API bool xx_zip_has_valid_file(Abstractformat *self, const char *record_nam
  * results are borrowed until destruction. Selected member reads validate
  * their decoded size and CRC and never open an archive-derived output path. */
 XXFC_API bool xx_zip_read_file(xx_zip *zip, const char *name, size_t limit, uint8_t **data, size_t *size, xx_pd_struct *pd);
+/* Bounded, read-only inspection of a named Store/Deflate record. Prefix mode
+ * may stop at either byte budget and does not expand any other record. */
+XXFC_API bool xx_zip_read_file_bounded(xx_zip *zip, const char *name, size_t max_output, size_t max_input, bool prefix, uint8_t **data, size_t *size,
+                                      xx_pd_struct *pd);
 XXFC_API bool xx_zip_analyze(xx_zip *zip, xx_pd_struct *pd);
 XXFC_API void xx_zip_cleanup_analysis(xx_zip *zip);
 XXFC_API const xx_list_s *xx_zip_get_record_names(const xx_zip *zip);

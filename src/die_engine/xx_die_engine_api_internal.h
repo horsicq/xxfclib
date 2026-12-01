@@ -271,6 +271,10 @@ typedef enum {
     /* ---- APK ---- */
     A_getAndroidManifestRecord,
     A_getAndroidManifest,
+    A_readArchiveMember,
+    A_readArchiveMemberPart,
+    A_inflateRaw,
+    A_getSigningBlockIDs,
 
     /* ---- PDF ---- */
     A_getHeaderCommentAsHex,

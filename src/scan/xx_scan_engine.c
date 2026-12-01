@@ -386,7 +386,8 @@ static bool xx_scan_is_scanable_types(const xx_list_t *types)
  * detector names Binary. */
 static bool xx_scan_child_is_scanable(xx_scan_engine *engine, xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd)
 {
-    xx_list_t *types = xx_scan_detect_type(device, options, pd);
+    bool zip_not_aligned;
+    xx_list_t *types = xx_scan_detect_type_ex(device, options, pd, &zip_not_aligned);
     bool scanable = xx_scan_is_scanable_types(types);
     if (types) xx_list_destroy(types);
     if (!scanable && !xx_pd_is_stopped(pd) && !(pd && pd->last_error)) scanable = xx_scan_archive_is_tar(device);
