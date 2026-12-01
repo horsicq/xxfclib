@@ -131,6 +131,14 @@
 #define DWARF_COFF_SYMBOL_SIZE 18U
 #define DWARF_COFF_RELOCATION_SIZE 10U
 
+/* Open flags for the internal container loaders (public entry points
+ * combine them): DWARF_OPEN_RELOCATIONS applies container relocations of
+ * relocatable files, DWARF_OPEN_FIRST_SECTION keeps the first section of a
+ * repeated debug-section name instead of concatenating the contributions
+ * (the view the Qt XDWARF reader builds). */
+#define DWARF_OPEN_RELOCATIONS 1U
+#define DWARF_OPEN_FIRST_SECTION 2U
+
 /* Image-relative relocations understood inside debug sections. */
 #define DWARF_REL_AMD64_ADDR64 UINT16_C(0x0001)
 #define DWARF_REL_AMD64_ADDR32 UINT16_C(0x0002)
@@ -181,6 +189,7 @@ struct xx_dwarf {
     uint8_t default_address_size;
     dwarf_section sections[DWARF_SLOT_COUNT];
     uint64_t unhandled_relocations;
+    unsigned open_flags;
     xx_dwarf_unit *units;
     uint32_t unit_count;
     uint32_t unit_capacity;
@@ -518,7 +527,7 @@ static bool dwarf_store_section(xx_dwarf *dwarf, int slot, uint8_t *data, uint64
         xx_mem_free(data);
         return false;
     }
-    if (dwarf->sections[slot].data && (slot == DWARF_SLOT_TYPES || slot == DWARF_SLOT_INFO)) {
+    if (dwarf->sections[slot].data && (slot == DWARF_SLOT_TYPES || slot == DWARF_SLOT_INFO) && !(dwarf->open_flags & DWARF_OPEN_FIRST_SECTION)) {
         dwarf_section *previous = &dwarf->sections[slot];
         uint8_t *joined;
         if (size > DWARF_SECTION_LIMIT - previous->size) {
@@ -862,7 +871,7 @@ static bool dwarf_elf_decode_compressed(const xx_elf *elf, const uint8_t *raw, u
 /** Collect the debug sections of an ELF image.  The seven classic sections
  * keep the historic strictness (a malformed match fails the load); a malformed
  * .debug_types is skipped because older readers ignored that section. */
-static bool dwarf_load_elf_sections(const xx_elf *elf, xx_dwarf *dwarf)
+static bool dwarf_load_elf_sections(const xx_elf *elf, xx_dwarf *dwarf, unsigned open_flags)
 {
     uint64_t index;
     if (!elf || !dwarf) return false;
@@ -909,7 +918,7 @@ static bool dwarf_load_elf_sections(const xx_elf *elf, xx_dwarf *dwarf)
         view.data = raw;
         view.size = decoded ? decoded_size : header->size;
         view.address = header->address;
-        if (!dwarf_elf_apply_relocations(elf, index, &view, &dwarf->unhandled_relocations)) {
+        if ((open_flags & DWARF_OPEN_RELOCATIONS) && !dwarf_elf_apply_relocations(elf, index, &view, &dwarf->unhandled_relocations)) {
             xx_mem_free(raw);
             if (slot == DWARF_SLOT_TYPES) continue;
             return false;
@@ -1059,7 +1068,7 @@ static void dwarf_coff_apply_relocations(xx_io_device *device, uint16_t machine,
 
 /** Shared COFF reader: coff_offset addresses the COFF file header (0 for
  * objects, after the PE signature for images). */
-static xx_dwarf *dwarf_load_coff(xx_io_device *device, uint64_t coff_offset, bool is_image, xx_pd_struct *pd)
+static xx_dwarf *dwarf_load_coff(xx_io_device *device, uint64_t coff_offset, bool is_image, xx_pd_struct *pd, unsigned open_flags)
 {
     uint8_t header[DWARF_IMAGE_FILE_HEADER_SIZE];
     uint16_t machine;
@@ -1094,6 +1103,7 @@ static xx_dwarf *dwarf_load_coff(xx_io_device *device, uint64_t coff_offset, boo
     memset(dwarf, 0, sizeof(*dwarf));
     dwarf->big_endian = false;
     dwarf->default_address_size = dwarf_coff_address_size(machine);
+    dwarf->open_flags = open_flags;
     for (index = 0U; index < section_count; ++index) {
         uint8_t entry[DWARF_COFF_SECTION_HEADER_SIZE];
         char name[64];
@@ -1164,7 +1174,8 @@ static xx_dwarf *dwarf_load_coff(xx_io_device *device, uint64_t coff_offset, boo
             goto fail;
         }
         if (!is_image && reloc_count != 0U) {
-            dwarf_coff_apply_relocations(device, machine, reloc_offset, reloc_count, symbol_table, symbol_count, data, raw_size, &dwarf->unhandled_relocations);
+            if (open_flags & DWARF_OPEN_RELOCATIONS)
+                dwarf_coff_apply_relocations(device, machine, reloc_offset, reloc_count, symbol_table, symbol_count, data, raw_size, &dwarf->unhandled_relocations);
         }
         if (!dwarf_store_section(dwarf, slot, data, raw_size, address)) goto fail;
     }
@@ -1174,13 +1185,13 @@ fail:
     return NULL;
 }
 
-static xx_dwarf *dwarf_open_pe(xx_io_device *device, xx_pd_struct *pd)
+static xx_dwarf *dwarf_open_pe(xx_io_device *device, xx_pd_struct *pd, unsigned open_flags)
 {
     uint64_t pe_offset;
     uint8_t signature[4];
     if (!dwarf_device_uint(device, 0x3cU, 4U, false, &pe_offset) || pe_offset < 0x40U) return NULL;
     if (!dwarf_device_read(device, pe_offset, signature, sizeof(signature)) || memcmp(signature, "PE\0\0", 4U) != 0) return NULL;
-    return dwarf_load_coff(device, pe_offset + 4U, true, pd);
+    return dwarf_load_coff(device, pe_offset + 4U, true, pd, open_flags);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1260,7 +1271,7 @@ static void dwarf_macho_apply_relocations(xx_io_device *device, bool big_endian,
     }
 }
 
-static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_struct *pd)
+static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_struct *pd, unsigned open_flags)
 {
     uint8_t header[32];
     uint32_t magic;
@@ -1376,6 +1387,7 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
     memset(dwarf, 0, sizeof(*dwarf));
     dwarf->big_endian = big_endian;
     dwarf->default_address_size = is64 ? 8U : 4U;
+    dwarf->open_flags = open_flags;
     for (index = 0U; index < section_count; ++index) {
         const dwarf_macho_section *section = &sections[index];
         uint8_t *data;
@@ -1388,7 +1400,7 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
             xx_mem_free(data);
             goto fail;
         }
-        if (is_object && section->reloc_count != 0U) {
+        if ((open_flags & DWARF_OPEN_RELOCATIONS) && is_object && section->reloc_count != 0U) {
             uint8_t *entries;
             if (section->reloc_offset == 0U || section->reloc_count > DWARF_RELOCATION_LIMIT ||
                 !dwarf_device_span(device, base, section->reloc_offset) ||
@@ -2747,7 +2759,7 @@ static bool dwarf_parse_all(xx_dwarf *dwarf, xx_pd_struct *pd)
     return dwarf_build_address_line_rows(dwarf) && dwarf_build_source_files(dwarf);
 }
 
-xx_dwarf *xx_dwarf_open_elf(const struct xx_elf *elf, xx_pd_struct *pd)
+static xx_dwarf *dwarf_open_elf_ex(const struct xx_elf *elf, xx_pd_struct *pd, unsigned open_flags)
 {
     xx_dwarf *dwarf;
     if (!elf || !elf->format.device || !elf->format.is_valid || !elf->format.base_info_handled || !elf->section_headers || xx_pd_is_stopped(pd)) return NULL;
@@ -2756,12 +2768,18 @@ xx_dwarf *xx_dwarf_open_elf(const struct xx_elf *elf, xx_pd_struct *pd)
     memset(dwarf, 0, sizeof(*dwarf));
     dwarf->big_endian = elf->data_encoding == XX_ELF_DATA_MSB;
     dwarf->default_address_size = elf->elf_class == XX_ELF_CLASS_64 ? 8U : 4U;
-    if (!dwarf_load_elf_sections(elf, dwarf) || (dwarf->sections[DWARF_SLOT_INFO].data != NULL && dwarf->sections[DWARF_SLOT_ABBREV].data == NULL) ||
+    dwarf->open_flags = open_flags;
+    if (!dwarf_load_elf_sections(elf, dwarf, open_flags) || (dwarf->sections[DWARF_SLOT_INFO].data != NULL && dwarf->sections[DWARF_SLOT_ABBREV].data == NULL) ||
         !dwarf_parse_all(dwarf, pd)) {
         xx_dwarf_free(dwarf);
         return NULL;
     }
     return dwarf;
+}
+
+xx_dwarf *xx_dwarf_open_elf(const struct xx_elf *elf, xx_pd_struct *pd)
+{
+    return dwarf_open_elf_ex(elf, pd, DWARF_OPEN_RELOCATIONS);
 }
 
 xx_dwarf *xx_dwarf_open_sections(const xx_dwarf_section_set *sections, xx_pd_struct *pd)
@@ -2832,7 +2850,7 @@ static bool dwarf_fat_slice(xx_io_device *device, uint32_t slice_index, uint64_t
     return true;
 }
 
-static xx_dwarf *dwarf_open_slice(xx_io_device *device, uint32_t slice_index, xx_pd_struct *pd)
+static xx_dwarf *dwarf_open_slice_ex(xx_io_device *device, uint32_t slice_index, xx_pd_struct *pd, unsigned open_flags)
 {
     uint8_t magic[4];
     uint32_t little;
@@ -2852,13 +2870,13 @@ static xx_dwarf *dwarf_open_slice(xx_io_device *device, uint32_t slice_index, xx
             xx_elf_free(elf);
             return NULL;
         }
-        dwarf = xx_dwarf_open_elf(elf, pd);
+        dwarf = dwarf_open_elf_ex(elf, pd, open_flags);
         xx_elf_free(elf);
         return dwarf;
     }
     if (little == UINT32_C(0xfeedface) || little == UINT32_C(0xfeedfacf) || little == UINT32_C(0xcefaedfe) || little == UINT32_C(0xcffaedfe)) {
         if (slice_index != 0U) return NULL;
-        loaded = dwarf_open_macho(device, 0U, pd);
+        loaded = dwarf_open_macho(device, 0U, pd, open_flags);
     }
     else if (big == UINT32_C(0xcafebabe) || big == UINT32_C(0xcafebabf) || big == UINT32_C(0xbebafeca) || big == UINT32_C(0xbfbafeca)) {
         uint64_t slice_offset;
@@ -2867,16 +2885,16 @@ static xx_dwarf *dwarf_open_slice(xx_io_device *device, uint32_t slice_index, xx
         if (!dwarf_fat_slice(device, slice_index, &slice_offset, &slice_size)) return NULL;
         slice = xx_io_sub_open_ro(device, (int64_t)slice_offset, (int64_t)slice_size);
         if (!slice) return NULL;
-        loaded = dwarf_open_macho(slice, 0U, pd);
+        loaded = dwarf_open_macho(slice, 0U, pd, open_flags);
         xx_io_close(slice);
     }
     else if (magic[0] == 'M' && magic[1] == 'Z') {
         if (slice_index != 0U) return NULL;
-        loaded = dwarf_open_pe(device, pd);
+        loaded = dwarf_open_pe(device, pd, open_flags);
     }
     else {
         if (slice_index != 0U) return NULL;
-        loaded = dwarf_load_coff(device, 0U, false, pd);
+        loaded = dwarf_load_coff(device, 0U, false, pd, open_flags);
     }
     if (loaded && !dwarf_parse_all(loaded, pd)) {
         xx_dwarf_free(loaded);
@@ -2887,12 +2905,17 @@ static xx_dwarf *dwarf_open_slice(xx_io_device *device, uint32_t slice_index, xx
 
 xx_dwarf *xx_dwarf_open(xx_io_device *device, xx_pd_struct *pd)
 {
-    return dwarf_open_slice(device, 0U, pd);
+    return dwarf_open_slice_ex(device, 0U, pd, DWARF_OPEN_RELOCATIONS);
+}
+
+xx_dwarf *xx_dwarf_open_unrelocated(xx_io_device *device, xx_pd_struct *pd)
+{
+    return dwarf_open_slice_ex(device, 0U, pd, DWARF_OPEN_FIRST_SECTION);
 }
 
 xx_dwarf *xx_dwarf_open_fat_slice(xx_io_device *device, uint32_t slice_index, xx_pd_struct *pd)
 {
-    return dwarf_open_slice(device, slice_index, pd);
+    return dwarf_open_slice_ex(device, slice_index, pd, DWARF_OPEN_RELOCATIONS);
 }
 
 void xx_dwarf_free(xx_dwarf *dwarf)

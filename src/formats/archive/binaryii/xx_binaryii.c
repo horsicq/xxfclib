@@ -422,28 +422,18 @@ uint64_t xx_binaryii_get_number_of_archive_records(Abstractformat *format, xx_pd
     return format && (format->base_info_handled || xx_binaryii_handle_base_info(format, pd)) ? ((xx_binaryii *)format)->number_of_records : 0U;
 }
 
-xx_archive_record_state *xx_binaryii_create_archive_records_reading(Abstractformat *format, const xx_list_s *options, xx_pd_struct *pd)
+static b2_stream *xx_binaryii_parse_records(Abstractformat *self, xx_pd_struct *pd)
 {
     b2_stream *stream;
-    xx_archive_record_state *state;
     (void)pd;
-    if (!b2_parse(format, &stream)) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        b2_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, format);
-    state->internal_state = stream;
-    state->free_internal = b2_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || !b2_set_record(&state->current_record, &stream->items[0])) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = true;
-    state->current_index = 0;
-    return state;
+    if (!b2_parse(self, &stream)) return NULL;
+    return stream;
+}
+
+xx_archive_record_state *xx_binaryii_create_archive_records_reading(Abstractformat *format, const xx_list_s *options, xx_pd_struct *pd)
+{
+    Abstractformat *self = format;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(b2_stream, xx_binaryii_parse_records, b2_stream_free, b2_set_record)
 }
 
 const xx_archive_record *xx_binaryii_get_current_archive_record(Abstractformat *format, xx_archive_record_state *state)

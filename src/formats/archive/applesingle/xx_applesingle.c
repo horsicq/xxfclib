@@ -281,28 +281,18 @@ uint64_t xx_applesingle_get_number_of_archive_records(Abstractformat *format, xx
     return format && (format->base_info_handled || xx_applesingle_handle_base_info(format, pd)) ? ((xx_applesingle *)format)->number_of_records : 0U;
 }
 
-xx_archive_record_state *xx_applesingle_create_archive_records_reading(Abstractformat *format, const xx_list_s *options, xx_pd_struct *pd)
+static as_stream *xx_applesingle_parse_records(Abstractformat *self, xx_pd_struct *pd)
 {
     as_stream *stream;
-    xx_archive_record_state *state;
     (void)pd;
-    if (!as_parse(format, &stream)) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        as_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, format);
-    state->internal_state = stream;
-    state->free_internal = as_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || !as_set_record(&state->current_record, &stream->items[0])) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = true;
-    state->current_index = 0;
-    return state;
+    if (!as_parse(self, &stream)) return NULL;
+    return stream;
+}
+
+xx_archive_record_state *xx_applesingle_create_archive_records_reading(Abstractformat *format, const xx_list_s *options, xx_pd_struct *pd)
+{
+    Abstractformat *self = format;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(as_stream, xx_applesingle_parse_records, as_stream_free, as_set_record)
 }
 
 const xx_archive_record *xx_applesingle_get_current_archive_record(Abstractformat *format, xx_archive_record_state *state)

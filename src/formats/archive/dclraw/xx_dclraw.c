@@ -632,27 +632,17 @@ uint64_t xx_dclraw_get_number_of_archive_records(Abstractformat *format, xx_pd_s
     return format->is_valid ? ((xx_dclraw *)format)->number_of_records : 0U;
 }
 
-xx_archive_record_state *xx_dclraw_create_archive_records_reading(Abstractformat *format, const xx_list_s *options, xx_pd_struct *pd)
+static dclraw_stream *xx_dclraw_parse_records(Abstractformat *self, xx_pd_struct *pd)
 {
     dclraw_stream *stream;
-    xx_archive_record_state *state;
-    if (!dclraw_parse(format, pd, &stream)) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        dclraw_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, format);
-    state->internal_state = stream;
-    state->free_internal = dclraw_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || !dclraw_set_record(&state->current_record, &stream->items[0])) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = true;
-    state->current_index = 0;
-    return state;
+    if (!dclraw_parse(self, pd, &stream)) return NULL;
+    return stream;
+}
+
+xx_archive_record_state *xx_dclraw_create_archive_records_reading(Abstractformat *format, const xx_list_s *options, xx_pd_struct *pd)
+{
+    Abstractformat *self = format;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(dclraw_stream, xx_dclraw_parse_records, dclraw_stream_free, dclraw_set_record)
 }
 
 const xx_archive_record *xx_dclraw_get_current_archive_record(Abstractformat *format, xx_archive_record_state *state)

@@ -536,6 +536,13 @@ typedef struct xx_dwarf xx_dwarf;
  * 2 through 5 units (including DWARF 4 .debug_types and DWARF 5 type units),
  * abbreviations and forms, and DWARF 2 through 5 line programs. */
 XXFC_API xx_dwarf *xx_dwarf_open(xx_io_device *device, xx_pd_struct *pd);
+/** Like xx_dwarf_open(), but with the two container behaviours the Qt
+ * XDWARF reader (behind xdwarfdump --export) has: relocations of
+ * relocatable files are left unapplied so attribute values keep the bytes
+ * stored in the file, and when a debug section name repeats only the first
+ * section is kept instead of concatenating the contributions. This is the
+ * view the declaration exporter uses. */
+XXFC_API xx_dwarf *xx_dwarf_open_unrelocated(xx_io_device *device, xx_pd_struct *pd);
 /** Like xx_dwarf_open(), but picks slice slice_index of a fat Mach-O (slice 0
  * is also used for thin files). */
 XXFC_API xx_dwarf *xx_dwarf_open_fat_slice(xx_io_device *device, uint32_t slice_index, xx_pd_struct *pd);

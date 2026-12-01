@@ -443,28 +443,7 @@ static bool xx_zxzip_set_record(xx_archive_record *record, const xx_zxzip_member
 
 xx_archive_record_state *xx_zxzip_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    xx_zxzip_stream *stream;
-    xx_archive_record_state *state;
-
-    if (!self || !self->device) return NULL;
-    stream = xx_zxzip_parse(self, pd);
-    if (!stream) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        xx_zxzip_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = stream;
-    state->free_internal = xx_zxzip_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || !xx_zxzip_set_record(&state->current_record, &stream->items[0])) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = true;
-    state->current_index = 0;
-    return state;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(xx_zxzip_stream, xx_zxzip_parse, xx_zxzip_stream_free, xx_zxzip_set_record)
 }
 
 const xx_archive_record *xx_zxzip_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)

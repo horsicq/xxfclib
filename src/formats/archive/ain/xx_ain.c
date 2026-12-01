@@ -277,11 +277,13 @@ xx_archive_record_state *xx_ain_create_archive_records_reading(Abstractformat *f
     r->internal_state = s;
     r->free_internal = stream_free;
     r->total_records = s->count;
-    if (!xx_format_append_options(&r->options, o) || !record(&r->current_record, &s->items[0])) {
+    /* parse() already rejects a missing device and an empty directory; the
+     * count check keeps items[0] from being read should that ever change. */
+    if (!xx_format_append_options(&r->options, o) || (s->count != 0 && !record(&r->current_record, &s->items[0]))) {
         xx_archive_record_state_free(r);
         return NULL;
     }
-    r->has_record = true;
+    r->has_record = s->count != 0;
     return r;
 }
 const xx_archive_record *xx_ain_get_current_archive_record(Abstractformat *f, xx_archive_record_state *s)

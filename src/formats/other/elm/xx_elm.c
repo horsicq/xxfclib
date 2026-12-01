@@ -291,25 +291,7 @@ static bool xx_elm_set_record(xx_archive_record *record, const xx_elm_member *me
 
 xx_archive_record_state *xx_elm_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
 {
-    xx_elm_stream *stream = xx_elm_parse(self, pd);
-    xx_archive_record_state *state;
-    if (!stream) return NULL;
-    state = (xx_archive_record_state *)xx_mem_alloc(sizeof(*state));
-    if (!state) {
-        xx_elm_stream_free(stream);
-        return NULL;
-    }
-    xx_archive_record_state_init(state, self);
-    state->internal_state = stream;
-    state->free_internal = xx_elm_stream_free;
-    state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || !xx_elm_set_record(&state->current_record, &stream->items[0])) {
-        xx_archive_record_state_free(state);
-        return NULL;
-    }
-    state->has_record = true;
-    state->current_index = 0;
-    return state;
+    XX_ARCHIVE_RECORDS_CREATE_BODY(xx_elm_stream, xx_elm_parse, xx_elm_stream_free, xx_elm_set_record)
 }
 
 const xx_archive_record *xx_elm_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)

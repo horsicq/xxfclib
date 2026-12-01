@@ -889,6 +889,7 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/formats/executable/elf/xx_elf_dwarf_analysis.h
     include/xxfclib/formats/executable/dwarf/xx_dwarf_loclists.h
     include/xxfclib/formats/executable/dwarf/xx_dwarf.h
+    include/xxfclib/formats/executable/dwarf/xx_dwarf_export.h
     include/xxfclib/formats/firmware/bios_firmware/xx_bios_firmware.h
     include/xxfclib/formats/firmware/gns1/xx_gns1.h
     include/xxfclib/formats/executable/pebble/xx_pebble.h
@@ -3348,6 +3349,7 @@ set(XXFCLIB_SOURCES
     src/formats/executable/elf/xx_elf_dwarf_analysis.c
     src/formats/executable/dwarf/xx_dwarf_loclists.c
     src/formats/executable/dwarf/xx_dwarf.c
+    src/formats/executable/dwarf/xx_dwarf_export.c
     src/formats/firmware/bios_firmware/xx_bios_firmware.c
     src/formats/firmware/gns1/xx_gns1.c
     src/formats/executable/pebble/xx_pebble.c
