@@ -10,45 +10,10 @@
 
 #include "xxfclib/formats/executable/microsoft_pdb/xx_microsoft_pdb_debug.h"
 #include "xxfclib/memory/xx_memory.h"
+#include "xx_microsoft_pdb_internal.h"
 
 #define DUMP_MAX_STREAM_SIZE (512u * 1024u * 1024u)
 #define DUMP_BLOB_CAP 4096u
-
-/* Matching internal layout of xx_ms_pdb up to stream directory */
-typedef struct pdb_chunk pdb_chunk;
-typedef struct pdb_istr pdb_istr;
-typedef struct pdb_stream_rec {
-    uint32_t size;
-    uint32_t block_count;
-    uint32_t dir_offset;
-    bool is_nil;
-} pdb_stream_rec;
-
-typedef struct xx_ms_pdb_internal {
-    xx_io_device *device;
-    xx_pd_struct *pd;
-    int64_t file_size;
-    xx_ms_pdb_type type;
-    bool is_legacy;
-    bool strict;
-    xx_ms_pdb_msf_header msf;
-
-    /* string arena + intern table */
-    pdb_chunk *chunks;
-    pdb_istr *intern;
-    size_t intern_capacity;
-    size_t intern_count;
-    uint8_t *scratch;
-    size_t scratch_size;
-
-    /* stream directory */
-    bool streams_loaded;
-    uint8_t *directory;
-    int32_t directory_size;
-    int32_t block_width; /* bytes per block number: 4 (DS) or 2 (JG) */
-    pdb_stream_rec *streams;
-    int32_t stream_count;
-} xx_ms_pdb_internal;
 
 typedef struct dump_ctx {
     xx_ms_pdb *pdb;
@@ -327,6 +292,8 @@ static uint8_t *dump_read_stream(dump_ctx *ctx, int32_t stream_index, size_t *ou
         size_t new_cap = (size_t)size + 16384;
         uint8_t *new_buf = (uint8_t *)xx_mem_realloc(ctx->buf, new_cap);
         if (!new_buf) {
+            xx_ms_pdb_note_oom(ctx->pdb);
+            ctx->stopped = true;
             return NULL;
         }
         ctx->buf = new_buf;
@@ -347,6 +314,10 @@ static void dump_set_role(dump_ctx *ctx, int32_t stream, const char *role)
     if (stream >= 0 && stream < ctx->roles_count && role && !ctx->stream_roles[stream]) {
         size_t len = strlen(role);
         char *copy = (char *)xx_mem_alloc(len + 1);
+        if (!copy) {
+            xx_ms_pdb_note_oom(ctx->pdb);
+            ctx->stopped = true;
+        }
         if (copy) {
             memcpy(copy, role, len + 1);
             ctx->stream_roles[stream] = copy;
@@ -364,7 +335,12 @@ static void dump_init_roles(dump_ctx *ctx)
     if (ctx->stream_count <= 0) return;
     ctx->roles_count = ctx->stream_count;
     ctx->stream_roles = (char **)xx_mem_calloc((size_t)ctx->roles_count, sizeof(char *));
-    if (!ctx->stream_roles) return;
+    if (!ctx->stream_roles) {
+        ctx->roles_count = 0;
+        xx_ms_pdb_note_oom(ctx->pdb);
+        ctx->stopped = true;
+        return;
+    }
 
     dump_set_role(ctx, 0, "Old MSF Directory");
     dump_set_role(ctx, 1, "PDB Stream");
@@ -545,7 +521,7 @@ static const char *dump_flags_str(uint32_t flags, const dump_flag_name *names, c
 static void dump_walk_msf(dump_ctx *ctx)
 {
     int32_t i = 0;
-    xx_ms_pdb_internal *p_int = (xx_ms_pdb_internal *)ctx->pdb;
+    const xx_ms_pdb *p_int = ctx->pdb;
 
     dump_begin(ctx, "msf", -1, -1);
 
@@ -2185,5 +2161,5 @@ bool xx_ms_pdb_dump(xx_ms_pdb *pdb, uint32_t what, const xx_ms_pdb_names *names,
         xx_mem_free(ctx.buf);
     }
 
-    return !ctx.stopped;
+    return !ctx.stopped && !xx_ms_pdb_oom(pdb);
 }

@@ -21,6 +21,8 @@
  */
 #include "xxfclib/formats/executable/microsoft_pdb/xx_microsoft_pdb.h"
 
+#include "xx_microsoft_pdb_internal.h"
+
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/memory/xx_memory.h"
 
@@ -59,121 +61,29 @@
 
 /* ---- small helpers -------------------------------------------------------- */
 
-typedef struct pdb_chunk {
-    struct pdb_chunk *next;
-    size_t used;
-    size_t capacity;
-} pdb_chunk;
-
-typedef struct pdb_istr {
-    const char *string;
-    uint32_t hash;
-    uint32_t length;
-} pdb_istr;
-
-typedef struct pdb_pmap_entry {
-    const char *key; /* interned string */
-    uint32_t value;
-} pdb_pmap_entry;
-
-typedef struct pdb_pmap {
-    pdb_pmap_entry *entries;
-    size_t capacity;
-    size_t count;
-} pdb_pmap;
-
-typedef struct pdb_stream_rec {
-    uint32_t size; /* a nil stream holds 0, as in XPDB */
-    uint32_t block_count;
-    uint32_t dir_offset; /* offset of the block numbers inside the directory */
-    bool is_nil;
-} pdb_stream_rec;
-
-typedef struct pdb_named {
-    const char *name;
-    uint32_t index;
-} pdb_named;
-
-struct xx_ms_pdb {
-    xx_io_device *device;
-    xx_pd_struct *pd;
-    int64_t file_size;
-    xx_ms_pdb_type type;
-    bool is_legacy; /* JG: the 16t / ST records are normalised, see pdb_legacy_record */
-    bool strict;    /* xx_ms_pdb_set_strict: decode correctly instead of the XPDB way */
-    xx_ms_pdb_msf_header msf;
-
-    /* string arena + intern table */
-    pdb_chunk *chunks;
-    pdb_istr *intern;
-    size_t intern_capacity;
-    size_t intern_count;
-    uint8_t *scratch;
-    size_t scratch_size;
-
-    /* stream directory */
-    bool streams_loaded;
-    uint8_t *directory;
-    int32_t directory_size;
-    int32_t block_width; /* bytes per block number: 4 (DS) or 2 (JG) */
-    pdb_stream_rec *streams;
-    int32_t stream_count;
-
-    /* cached stream headers */
-    bool pdb_info_loaded;
-    xx_ms_pdb_info pdb_info;
-    uint32_t *features;
-    pdb_named *named;
-    size_t named_count;
-    bool named_sorted;
-    pdb_pmap named_map; /* name -> slot of `named` */
-
-    bool tpi_loaded;
-    xx_ms_pdb_tpi_info tpi_info;
-    bool ipi_loaded;
-    xx_ms_pdb_tpi_info ipi_info;
-
-    bool dbi_loaded;
-    xx_ms_pdb_dbi_info dbi_info;
-    uint16_t *dbg_streams;
-
-    bool modules_loaded;
-    xx_ms_pdb_module *modules;
-    size_t module_count;
-
-    bool sections_loaded;
-    xx_ms_pdb_section_header *sections;
-    size_t section_count;
-
-    bool portable_loaded;
-    xx_ms_pdb_portable_info portable_info;
-    xx_ms_pdb_md_stream *md_streams;
-
-    /* type record cache, filled by xx_ms_pdb_load_types */
-    bool types_loaded;
-    uint8_t *type_records;
-    int32_t type_records_size;
-    int32_t *type_offsets;
-    int32_t *type_sizes; /* legacy (JG) only: sizes of the normalised records */
-    uint32_t type_offset_count;
-    uint32_t type_index_begin;
-    uint32_t type_index_end;
-    pdb_pmap unique_names;
-    pdb_pmap names;
-    pdb_pmap hash_adjusters;
-    uint8_t *names_stream;
-    int32_t names_stream_size;
-    bool names_stream_loaded;
-
-    /* IPI record offsets, filled by the first xx_ms_pdb_get_id_by_index */
-    bool ids_loaded;
-    uint32_t *id_offsets; /* stream offsets of the records (header included) */
-    uint32_t id_offset_count;
-    uint32_t id_index_begin;
-    uint8_t *id_record; /* one record, 0x10002 bytes at most */
-};
-
 static const char g_pdb_empty[1] = {0};
+
+/* Sticky out-of-memory marker: every allocation failure in this file that
+ * would otherwise degrade silently (missing streams, types, members) raises
+ * it, and the entry points turn it into a plain failure. */
+static bool pdb_note_oom(xx_ms_pdb *pdb)
+{
+    if (pdb) {
+        pdb->oom = true;
+    }
+
+    return false;
+}
+
+bool xx_ms_pdb_oom(const xx_ms_pdb *pdb)
+{
+    return pdb ? pdb->oom : false;
+}
+
+void xx_ms_pdb_note_oom(xx_ms_pdb *pdb)
+{
+    pdb_note_oom(pdb);
+}
 
 static bool pdb_not_canceled(const xx_ms_pdb *pdb)
 {
@@ -251,6 +161,7 @@ static void *pdb_arena_alloc(xx_ms_pdb *pdb, size_t size)
         chunk = (pdb_chunk *)xx_mem_alloc(sizeof(pdb_chunk) + capacity);
 
         if (!chunk) {
+            pdb_note_oom(pdb);
             return NULL;
         }
 
@@ -293,6 +204,7 @@ static bool pdb_intern_grow(xx_ms_pdb *pdb)
     size_t i = 0;
 
     if (!table) {
+        pdb_note_oom(pdb);
         return false;
     }
 
@@ -475,6 +387,7 @@ static bool pdb_scratch(xx_ms_pdb *pdb, size_t size)
         uint8_t *buffer = (uint8_t *)xx_mem_realloc(pdb->scratch, size);
 
         if (!buffer) {
+            pdb_note_oom(pdb);
             return false;
         }
 
@@ -1323,6 +1236,7 @@ static uint8_t *pdb_read_directory(xx_ms_pdb *pdb, const uint8_t *block_list, in
     result = (uint8_t *)xx_mem_alloc((size_t)size);
 
     if (!result) {
+        pdb_note_oom(pdb);
         return NULL;
     }
 
@@ -1385,6 +1299,7 @@ static void pdb_parse_stream_directory(xx_ms_pdb *pdb)
     pdb->streams = (pdb_stream_rec *)xx_mem_calloc(number_of_streams, sizeof(pdb_stream_rec));
 
     if (!pdb->streams) {
+        pdb_note_oom(pdb);
         return;
     }
 
@@ -1450,6 +1365,7 @@ static bool pdb_parse_stream_directory2(xx_ms_pdb *pdb, int32_t count_size)
     streams = (pdb_stream_rec *)xx_mem_calloc(number_of_streams, sizeof(pdb_stream_rec));
 
     if (!streams) {
+        pdb_note_oom(pdb);
         return false;
     }
 
@@ -1522,6 +1438,10 @@ static bool pdb_load_streams(xx_ms_pdb *pdb)
             if ((block_map_offset > 0) && ((block_map_offset + directory_blocks * 4) <= pdb->file_size)) {
                 block_list = (uint8_t *)xx_mem_alloc((size_t)(directory_blocks * 4));
 
+                if (!block_list) {
+                    pdb_note_oom(pdb);
+                }
+
                 if (block_list && (pdb_file_read(pdb, block_map_offset, block_list, directory_blocks * 4) == directory_blocks * 4)) {
                     pdb->block_width = 4;
                     pdb->directory = pdb_read_directory(pdb, block_list, directory_blocks, 4, &pdb->directory_size);
@@ -1534,6 +1454,10 @@ static bool pdb_load_streams(xx_ms_pdb *pdb)
         } else if (pdb->type == XX_MS_PDB_TYPE_PDB2) {
             if ((0x3C + directory_blocks * 2) <= block_size) {
                 block_list = (uint8_t *)xx_mem_calloc((size_t)directory_blocks, 2);
+
+                if (!block_list) {
+                    pdb_note_oom(pdb);
+                }
 
                 if (block_list) {
                     /* A page number behind the end of the file reads as 0, as XBinary::read_uint16 does */
@@ -1674,6 +1598,7 @@ static uint8_t *pdb_stream_region(xx_ms_pdb *pdb, int32_t index, int64_t offset,
     result = (uint8_t *)xx_mem_alloc((size_t)size);
 
     if (!result) {
+        pdb_note_oom(pdb);
         return NULL;
     }
 
@@ -1715,8 +1640,15 @@ static const xx_ms_pdb_portable_info *pdb_portable_info(xx_ms_pdb *pdb);
 
 xx_ms_pdb *xx_ms_pdb_open(xx_io_device *device, xx_pd_struct *pd)
 {
+    return xx_ms_pdb_open_status(device, pd, NULL);
+}
+
+xx_ms_pdb *xx_ms_pdb_open_status(xx_io_device *device, xx_pd_struct *pd, bool *oom)
+{
     xx_ms_pdb *pdb = NULL;
     bool is_valid = false;
+
+    if (oom) *oom = false;
 
     if (!device) {
         return NULL;
@@ -1725,6 +1657,7 @@ xx_ms_pdb *xx_ms_pdb_open(xx_io_device *device, xx_pd_struct *pd)
     pdb = (xx_ms_pdb *)xx_mem_calloc(1, sizeof(xx_ms_pdb));
 
     if (!pdb) {
+        if (oom) *oom = true;
         return NULL;
     }
 
@@ -1747,7 +1680,9 @@ xx_ms_pdb *xx_ms_pdb_open(xx_io_device *device, xx_pd_struct *pd)
     /* The progress object is only borrowed for the open itself, see xx_ms_pdb_set_pd */
     pdb->pd = NULL;
 
-    if (!is_valid) {
+    if (oom) *oom = pdb->oom;
+
+    if (!is_valid || pdb->oom) {
         xx_ms_pdb_close(pdb);
         pdb = NULL;
     }
@@ -1884,11 +1819,15 @@ bool xx_ms_pdb_get_streams(xx_ms_pdb *pdb, xx_ms_pdb_stream_list *out)
     out->items = NULL;
     out->count = 0;
 
-    if (!pdb) {
+    if (!pdb || pdb->oom) {
         return false;
     }
 
     pdb_load_streams(pdb);
+
+    if (pdb->oom) {
+        return false;
+    }
 
     if (pdb->stream_count == 0) {
         return true;
@@ -1897,6 +1836,7 @@ bool xx_ms_pdb_get_streams(xx_ms_pdb *pdb, xx_ms_pdb_stream_list *out)
     out->items = (xx_ms_pdb_stream *)xx_mem_calloc((size_t)pdb->stream_count, sizeof(xx_ms_pdb_stream));
 
     if (!out->items) {
+        pdb_note_oom(pdb);
         return false;
     }
 
@@ -2048,6 +1988,7 @@ static const xx_ms_pdb_portable_info *pdb_portable_info(xx_ms_pdb *pdb)
 
         if ((record.offset + (int64_t)record.size) <= total_size) {
             if (!pdb_list_reserve((void **)&pdb->md_streams, &capacity, result->stream_count, sizeof(xx_ms_pdb_md_stream))) {
+                pdb_note_oom(pdb);
                 break;
             }
 
@@ -2128,10 +2069,12 @@ static void pdb_named_insert(xx_ms_pdb *pdb, size_t *capacity, const char *name,
     }
 
     if (!pdb_list_reserve((void **)&pdb->named, capacity, pdb->named_count, sizeof(pdb_named))) {
+        pdb_note_oom(pdb);
         return;
     }
 
     if (!pdb_pmap_set(&pdb->named_map, name, (uint32_t)pdb->named_count)) {
+        pdb_note_oom(pdb);
         return;
     }
 
@@ -2251,6 +2194,7 @@ static const xx_ms_pdb_info *pdb_get_pdb_info(xx_ms_pdb *pdb)
                         offset += 4;
 
                         if (!pdb_list_reserve((void **)&pdb->features, &feature_capacity, result->feature_count, sizeof(uint32_t))) {
+                            pdb_note_oom(pdb);
                             break;
                         }
 
@@ -2438,11 +2382,15 @@ bool xx_ms_pdb_get_named_streams(xx_ms_pdb *pdb, xx_ms_pdb_stream_list *out)
     out->items = NULL;
     out->count = 0;
 
-    if (!pdb) {
+    if (!pdb || pdb->oom) {
         return false;
     }
 
     xx_ms_pdb_get_pdb_info(pdb);
+
+    if (pdb->oom) {
+        return false;
+    }
 
     if (pdb->named_count == 0) {
         return true;
@@ -2453,7 +2401,10 @@ bool xx_ms_pdb_get_named_streams(xx_ms_pdb *pdb, xx_ms_pdb_stream_list *out)
         pdb_sort_named(pdb->named, pdb->named_count);
 
         for (i = 0; i < pdb->named_count; i++) {
-            pdb_pmap_set(&pdb->named_map, pdb->named[i].name, (uint32_t)i);
+            if (!pdb_pmap_set(&pdb->named_map, pdb->named[i].name, (uint32_t)i)) {
+                pdb_note_oom(pdb);
+                return false;
+            }
         }
 
         pdb->named_sorted = true;
@@ -2462,6 +2413,7 @@ bool xx_ms_pdb_get_named_streams(xx_ms_pdb *pdb, xx_ms_pdb_stream_list *out)
     out->items = (xx_ms_pdb_stream *)xx_mem_calloc(pdb->named_count, sizeof(xx_ms_pdb_stream));
 
     if (!out->items) {
+        pdb_note_oom(pdb);
         return false;
     }
 
@@ -2715,6 +2667,8 @@ static const xx_ms_pdb_dbi_info *pdb_get_dbi_info(xx_ms_pdb *pdb)
                     }
 
                     result->dbg_stream_count = count;
+                } else {
+                    pdb_note_oom(pdb);
                 }
             }
 
@@ -2751,7 +2705,7 @@ static void pdb_load_modules(xx_ms_pdb *pdb)
     const xx_ms_pdb_dbi_info *dbi_info = NULL;
     size_t capacity = 0;
 
-    if (pdb->modules_loaded) {
+    if (pdb->modules_loaded || pdb->oom) {
         return;
     }
 
@@ -2801,6 +2755,7 @@ static void pdb_load_modules(xx_ms_pdb *pdb)
             name_offset += length + 1;
 
             if (!pdb_list_reserve((void **)&pdb->modules, &capacity, pdb->module_count, sizeof(xx_ms_pdb_module))) {
+                pdb_note_oom(pdb);
                 break;
             }
 
@@ -2815,7 +2770,13 @@ static void pdb_load_modules(xx_ms_pdb *pdb)
         }
     }
 
-    pdb->modules_loaded = pdb_not_canceled(pdb);
+    if (pdb->oom) {
+        xx_mem_free(pdb->modules);
+        pdb->modules = NULL;
+        pdb->module_count = 0;
+    }
+
+    pdb->modules_loaded = !pdb->oom && pdb_not_canceled(pdb);
 }
 
 bool xx_ms_pdb_get_modules(xx_ms_pdb *pdb, xx_ms_pdb_module_list *out)
@@ -2827,11 +2788,15 @@ bool xx_ms_pdb_get_modules(xx_ms_pdb *pdb, xx_ms_pdb_module_list *out)
     out->items = NULL;
     out->count = 0;
 
-    if (!pdb) {
+    if (!pdb || pdb->oom) {
         return false;
     }
 
     pdb_load_modules(pdb);
+
+    if (pdb->oom) {
+        return false;
+    }
 
     if (pdb->module_count == 0) {
         return true;
@@ -2840,6 +2805,7 @@ bool xx_ms_pdb_get_modules(xx_ms_pdb *pdb, xx_ms_pdb_module_list *out)
     out->items = (xx_ms_pdb_module *)xx_mem_alloc(pdb->module_count * sizeof(xx_ms_pdb_module));
 
     if (!out->items) {
+        pdb_note_oom(pdb);
         return false;
     }
 
@@ -2897,6 +2863,7 @@ bool xx_ms_pdb_get_section_contribs(xx_ms_pdb *pdb, int32_t limit, xx_ms_pdb_sec
             record.reloc_crc = pdb_u32(data, data_size, offset + 24);
 
             if (!pdb_list_reserve((void **)&out->items, &capacity, out->count, sizeof(xx_ms_pdb_section_contrib))) {
+                pdb_note_oom(pdb);
                 xx_ms_pdb_section_contrib_list_free(out);
                 result = false;
                 break;
@@ -2912,6 +2879,11 @@ bool xx_ms_pdb_get_section_contribs(xx_ms_pdb *pdb, int32_t limit, xx_ms_pdb_sec
         }
     }
 
+    if (pdb->oom) {
+        xx_ms_pdb_section_contrib_list_free(out);
+        return false;
+    }
+
     return result;
 }
 
@@ -2920,7 +2892,7 @@ static void pdb_load_sections(xx_ms_pdb *pdb)
     const xx_ms_pdb_dbi_info *dbi_info = NULL;
     size_t capacity = 0;
 
-    if (pdb->sections_loaded) {
+    if (pdb->sections_loaded || pdb->oom) {
         return;
     }
 
@@ -2952,6 +2924,7 @@ static void pdb_load_sections(xx_ms_pdb *pdb)
                 record.characteristics = pdb_u32(data, data_size, offset + 36);
 
                 if (!pdb_list_reserve((void **)&pdb->sections, &capacity, pdb->section_count, sizeof(xx_ms_pdb_section_header))) {
+                    pdb_note_oom(pdb);
                     break;
                 }
 
@@ -2966,7 +2939,13 @@ static void pdb_load_sections(xx_ms_pdb *pdb)
         }
     }
 
-    pdb->sections_loaded = pdb_not_canceled(pdb);
+    if (pdb->oom) {
+        xx_mem_free(pdb->sections);
+        pdb->sections = NULL;
+        pdb->section_count = 0;
+    }
+
+    pdb->sections_loaded = !pdb->oom && pdb_not_canceled(pdb);
 }
 
 bool xx_ms_pdb_get_section_headers(xx_ms_pdb *pdb, xx_ms_pdb_section_header_list *out)
@@ -2978,11 +2957,15 @@ bool xx_ms_pdb_get_section_headers(xx_ms_pdb *pdb, xx_ms_pdb_section_header_list
     out->items = NULL;
     out->count = 0;
 
-    if (!pdb) {
+    if (!pdb || pdb->oom) {
         return false;
     }
 
     pdb_load_sections(pdb);
+
+    if (pdb->oom) {
+        return false;
+    }
 
     if (pdb->section_count == 0) {
         return true;
@@ -2991,6 +2974,7 @@ bool xx_ms_pdb_get_section_headers(xx_ms_pdb *pdb, xx_ms_pdb_section_header_list
     out->items = (xx_ms_pdb_section_header *)xx_mem_alloc(pdb->section_count * sizeof(xx_ms_pdb_section_header));
 
     if (!out->items) {
+        pdb_note_oom(pdb);
         return false;
     }
 
@@ -3431,6 +3415,7 @@ static bool pdb_parse_symbols(xx_ms_pdb *pdb, const uint8_t *data, int32_t data_
             xx_ms_pdb_symbol *record = NULL;
 
             if (!pdb_list_reserve((void **)&out->items, &capacity, out->count, sizeof(xx_ms_pdb_symbol))) {
+                pdb_note_oom(pdb);
                 xx_ms_pdb_symbol_list_free(out);
 
                 return false;
@@ -3453,6 +3438,11 @@ static bool pdb_parse_symbols(xx_ms_pdb *pdb, const uint8_t *data, int32_t data_
         }
 
         offset += record_size + tail_size;
+    }
+
+    if (pdb->oom) {
+        xx_ms_pdb_symbol_list_free(out);
+        return false;
     }
 
     return true;
@@ -3505,6 +3495,11 @@ static bool pdb_get_symbols(xx_ms_pdb *pdb, int32_t read_limit, int32_t limit, u
         }
     }
 
+    if (pdb->oom) {
+        xx_ms_pdb_symbol_list_free(out);
+        return false;
+    }
+
     return result;
 }
 
@@ -3554,6 +3549,11 @@ bool xx_ms_pdb_get_module_symbols(xx_ms_pdb *pdb, int32_t module_index, int32_t 
         }
     }
 
+    if (pdb->oom) {
+        xx_ms_pdb_symbol_list_free(out);
+        return false;
+    }
+
     return result;
 }
 
@@ -3574,7 +3574,7 @@ static bool pdb_get_types(xx_ms_pdb *pdb, int32_t stream_index, int32_t limit, x
     out->items = NULL;
     out->count = 0;
 
-    if (!pdb) {
+    if (!pdb || pdb->oom) {
         return false;
     }
 
@@ -3586,8 +3586,8 @@ static bool pdb_get_types(xx_ms_pdb *pdb, int32_t stream_index, int32_t limit, x
          * rewritten records */
         uint32_t i = 0;
 
-        if (!pdb->types_loaded) {
-            xx_ms_pdb_load_types(pdb);
+        if (!xx_ms_pdb_load_types(pdb)) {
+            return false;
         }
 
         for (i = 0; (i < pdb->type_offset_count) && pdb_not_canceled(pdb); i++) {
@@ -3608,12 +3608,18 @@ static bool pdb_get_types(xx_ms_pdb *pdb, int32_t stream_index, int32_t limit, x
             record.record_size = pdb->type_sizes[i];
 
             if (!pdb_list_reserve((void **)&out->items, &capacity, out->count, sizeof(xx_ms_pdb_type_record))) {
+                pdb_note_oom(pdb);
                 xx_ms_pdb_type_record_list_free(out);
 
                 return false;
             }
 
             out->items[out->count++] = record;
+        }
+
+        if (pdb->oom) {
+            xx_ms_pdb_type_record_list_free(out);
+            return false;
         }
 
         return true;
@@ -3696,6 +3702,7 @@ static bool pdb_get_types(xx_ms_pdb *pdb, int32_t stream_index, int32_t limit, x
             }
 
             if (!pdb_list_reserve((void **)&out->items, &capacity, out->count, sizeof(xx_ms_pdb_type_record))) {
+                pdb_note_oom(pdb);
                 xx_ms_pdb_type_record_list_free(out);
                 result = false;
                 break;
@@ -3710,6 +3717,11 @@ static bool pdb_get_types(xx_ms_pdb *pdb, int32_t stream_index, int32_t limit, x
         if (data) {
             xx_mem_free(data);
         }
+    }
+
+    if (pdb->oom) {
+        xx_ms_pdb_type_record_list_free(out);
+        return false;
     }
 
     return result;
@@ -4320,12 +4332,14 @@ static void pdb_legacy_convert_types(xx_ms_pdb *pdb)
 
         if (!pdb_list_reserve((void **)&pdb->type_offsets, &offsets_capacity, pdb->type_offset_count, sizeof(int32_t)) ||
             !pdb_list_reserve((void **)&pdb->type_sizes, &sizes_capacity, pdb->type_offset_count, sizeof(int32_t))) {
+            pdb_note_oom(pdb);
             break;
         }
 
         pdb_legacy_record(&out, data + offset, record_size, true);
 
         if (out.failed) {
+            pdb_note_oom(pdb);
             out.size = record_start;
             break;
         }
@@ -4710,7 +4724,9 @@ static void pdb_load_hash_adjusters(xx_ms_pdb *pdb, const xx_ms_pdb_tpi_info *tp
                     const char *name = pdb_names_string(pdb, name_offset);
 
                     if (name[0]) {
-                        pdb_pmap_set(&pdb->hash_adjusters, name, type_index);
+                        if (!pdb_pmap_set(&pdb->hash_adjusters, name, type_index)) {
+                            pdb_note_oom(pdb);
+                        }
                     }
 
                     i += steps;
@@ -4738,11 +4754,22 @@ bool xx_ms_pdb_load_types(xx_ms_pdb *pdb)
         return false;
     }
 
+    if (pdb->oom) {
+        xx_ms_pdb_unload_types(pdb);
+        return false;
+    }
+
     if (pdb->types_loaded) {
         return true;
     }
 
     tpi_info = pdb_get_tpi_info(pdb, XX_MS_PDB_STREAM_TPI);
+
+    if (pdb->oom) {
+        /* The TPI header could not be read because an allocation failed;
+         * a missing type stream would be a valid empty type list instead */
+        return false;
+    }
 
     if (!tpi_info->is_valid) {
         /* A portable PDB holds no CodeView types at all, and a stub PDB(one
@@ -4760,6 +4787,11 @@ bool xx_ms_pdb_load_types(xx_ms_pdb *pdb)
 
     pdb->type_records = pdb_stream_region(pdb, XX_MS_PDB_STREAM_TPI, tpi_info->header_size, tpi_info->type_record_bytes, &pdb->type_records_size);
 
+    if (pdb->oom) {
+        xx_ms_pdb_unload_types(pdb);
+        return false;
+    }
+
     data = pdb->type_records;
     data_size = pdb->type_records_size;
 
@@ -4776,7 +4808,7 @@ bool xx_ms_pdb_load_types(xx_ms_pdb *pdb)
         data_size = pdb->type_records_size;
 
         /* The same walk as below over the normalised records */
-        for (i = 0; (i < pdb->type_offset_count) && pdb_not_canceled(pdb); i++) {
+        for (i = 0; (i < pdb->type_offset_count) && !pdb->oom && pdb_not_canceled(pdb); i++) {
             uint16_t kind = pdb_u16(data, data_size, pdb->type_offsets[i] + 2);
 
             if (xx_ms_pdb_is_udt_leaf(kind) || (kind == XX_MS_PDB_LF_ENUM)) {
@@ -4786,11 +4818,15 @@ bool xx_ms_pdb_load_types(xx_ms_pdb *pdb)
 
                 if (!cvtype.is_forward_ref) {
                     if (cvtype.unique_name[0]) {
-                        pdb_pmap_set(&pdb->unique_names, cvtype.unique_name, type_index + i);
+                        if (!pdb_pmap_set(&pdb->unique_names, cvtype.unique_name, type_index + i)) {
+                            pdb_note_oom(pdb);
+                        }
                     }
 
                     if (cvtype.name[0]) {
-                        pdb_pmap_set(&pdb->names, cvtype.name, type_index + i);
+                        if (!pdb_pmap_set(&pdb->names, cvtype.name, type_index + i)) {
+                            pdb_note_oom(pdb);
+                        }
                     }
                 }
             }
@@ -4800,7 +4836,7 @@ bool xx_ms_pdb_load_types(xx_ms_pdb *pdb)
         offset = data_size; /* Nothing is left for the walk below */
     }
 
-    while ((((int64_t)offset + 4) <= data_size) && pdb_not_canceled(pdb)) {
+    while ((((int64_t)offset + 4) <= data_size) && !pdb->oom && pdb_not_canceled(pdb)) {
         uint16_t record_length = pdb_u16(data, data_size, offset);
         int32_t record_size = 0;
         uint16_t kind = 0;
@@ -4816,6 +4852,7 @@ bool xx_ms_pdb_load_types(xx_ms_pdb *pdb)
         }
 
         if (!pdb_list_reserve((void **)&pdb->type_offsets, &capacity, pdb->type_offset_count, sizeof(int32_t))) {
+            pdb_note_oom(pdb);
             break;
         }
 
@@ -4834,14 +4871,18 @@ bool xx_ms_pdb_load_types(xx_ms_pdb *pdb)
                  * built from translation units that did not agree. The last one
                  * is the one a forward reference resolves to. */
                 if (cvtype.unique_name[0]) {
-                    pdb_pmap_set(&pdb->unique_names, cvtype.unique_name, type_index);
+                    if (!pdb_pmap_set(&pdb->unique_names, cvtype.unique_name, type_index)) {
+                        pdb_note_oom(pdb);
+                    }
                 }
 
                 /* Without a unique name several definitions of the same name
                  * cannot be told apart; the last one wins, which is what the
                  * TPI hash table of such a PDB resolves a forward reference to */
                 if (cvtype.name[0]) {
-                    pdb_pmap_set(&pdb->names, cvtype.name, type_index);
+                    if (!pdb_pmap_set(&pdb->names, cvtype.name, type_index)) {
+                        pdb_note_oom(pdb);
+                    }
                 }
             }
         }
@@ -4852,7 +4893,17 @@ bool xx_ms_pdb_load_types(xx_ms_pdb *pdb)
 
     pdb->type_index_end = type_index;
 
+    if (pdb->oom) {
+        xx_ms_pdb_unload_types(pdb);
+        return false;
+    }
+
     pdb_load_hash_adjusters(pdb, tpi_info);
+
+    if (pdb->oom) {
+        xx_ms_pdb_unload_types(pdb);
+        return false;
+    }
 
     pdb->types_loaded = true;
 
@@ -4889,8 +4940,8 @@ xx_ms_pdb_cvtype xx_ms_pdb_get_type_by_index(xx_ms_pdb *pdb, uint32_t type_index
         return result;
     }
 
-    if (!pdb->types_loaded) {
-        xx_ms_pdb_load_types(pdb);
+    if (!xx_ms_pdb_load_types(pdb)) {
+        return result;
     }
 
     offset = pdb_type_record_offset(pdb, type_index);
@@ -4904,6 +4955,10 @@ xx_ms_pdb_cvtype xx_ms_pdb_get_type_by_index(xx_ms_pdb *pdb, uint32_t type_index
             pdb_decode_type(pdb, data + offset, record_size, type_index, &result);
             result.record_offset = offset;
         }
+    }
+
+    if (pdb->oom) {
+        result.is_valid = false;
     }
 
     return result;
@@ -4960,8 +5015,8 @@ bool xx_ms_pdb_get_hash_adjuster(xx_ms_pdb *pdb, const char *name, uint32_t *typ
         return false;
     }
 
-    if (!pdb->types_loaded) {
-        xx_ms_pdb_load_types(pdb);
+    if (!xx_ms_pdb_load_types(pdb)) {
+        return false;
     }
 
     key = pdb_intern(pdb, name, pdb_strlen(name), false);
@@ -4983,8 +5038,8 @@ size_t xx_ms_pdb_get_hash_adjuster_count(xx_ms_pdb *pdb)
         return 0;
     }
 
-    if (!pdb->types_loaded) {
-        xx_ms_pdb_load_types(pdb);
+    if (!xx_ms_pdb_load_types(pdb)) {
+        return 0;
     }
 
     return pdb->hash_adjusters.count;
@@ -5144,8 +5199,8 @@ bool xx_ms_pdb_get_field_list(xx_ms_pdb *pdb, uint32_t type_index, xx_ms_pdb_cvf
         return false;
     }
 
-    if (!pdb->types_loaded) {
-        xx_ms_pdb_load_types(pdb);
+    if (!xx_ms_pdb_load_types(pdb)) {
+        return false;
     }
 
     /* LF_INDEX continues the list in another record */
@@ -5176,6 +5231,11 @@ bool xx_ms_pdb_get_field_list(xx_ms_pdb *pdb, uint32_t type_index, xx_ms_pdb_cvf
         }
 
         if ((i < visited_count) || !pdb_list_reserve((void **)&visited, &visited_capacity, visited_count, sizeof(uint32_t))) {
+            if (i >= visited_count) {
+                pdb_note_oom(pdb);
+                xx_ms_pdb_cvfield_list_free(out);
+                result = false;
+            }
             break;
         }
 
@@ -5203,6 +5263,7 @@ bool xx_ms_pdb_get_field_list(xx_ms_pdb *pdb, uint32_t type_index, xx_ms_pdb_cvf
                  * and are left out, as in a JG file (pdb_legacy_fields). */
             } else {
                 if (!pdb_list_reserve((void **)&out->items, &capacity, out->count, sizeof(xx_ms_pdb_cvfield))) {
+                    pdb_note_oom(pdb);
                     xx_ms_pdb_cvfield_list_free(out);
                     result = false;
                     break;
@@ -5217,6 +5278,11 @@ bool xx_ms_pdb_get_field_list(xx_ms_pdb *pdb, uint32_t type_index, xx_ms_pdb_cvf
 
     if (visited) {
         xx_mem_free(visited);
+    }
+
+    if (pdb->oom) {
+        xx_ms_pdb_cvfield_list_free(out);
+        return false;
     }
 
     return result;
@@ -5238,8 +5304,8 @@ bool xx_ms_pdb_get_method_list(xx_ms_pdb *pdb, uint32_t type_index, int32_t coun
         return false;
     }
 
-    if (!pdb->types_loaded) {
-        xx_ms_pdb_load_types(pdb);
+    if (!xx_ms_pdb_load_types(pdb)) {
+        return false;
     }
 
     record_offset = pdb_type_record_offset(pdb, type_index);
@@ -5280,6 +5346,7 @@ bool xx_ms_pdb_get_method_list(xx_ms_pdb *pdb, uint32_t type_index, int32_t coun
                 }
 
                 if (!pdb_list_reserve((void **)&out->items, &capacity, out->count, sizeof(xx_ms_pdb_cvfield))) {
+                    pdb_note_oom(pdb);
                     xx_ms_pdb_cvfield_list_free(out);
 
                     return false;
@@ -5288,6 +5355,11 @@ bool xx_ms_pdb_get_method_list(xx_ms_pdb *pdb, uint32_t type_index, int32_t coun
                 out->items[out->count++] = record;
             }
         }
+    }
+
+    if (pdb->oom) {
+        xx_ms_pdb_cvfield_list_free(out);
+        return false;
     }
 
     return true;
@@ -5309,8 +5381,8 @@ bool xx_ms_pdb_get_arg_list(xx_ms_pdb *pdb, uint32_t type_index, xx_ms_pdb_u32_l
         return false;
     }
 
-    if (!pdb->types_loaded) {
-        xx_ms_pdb_load_types(pdb);
+    if (!xx_ms_pdb_load_types(pdb)) {
+        return false;
     }
 
     record_offset = pdb_type_record_offset(pdb, type_index);
@@ -5327,6 +5399,7 @@ bool xx_ms_pdb_get_arg_list(xx_ms_pdb *pdb, uint32_t type_index, xx_ms_pdb_u32_l
 
             for (i = 0; (i < count) && ((offset + 4) <= record_end); i++) {
                 if (!pdb_list_reserve((void **)&out->items, &capacity, out->count, sizeof(uint32_t))) {
+                    pdb_note_oom(pdb);
                     xx_ms_pdb_u32_list_free(out);
 
                     return false;
@@ -5336,6 +5409,11 @@ bool xx_ms_pdb_get_arg_list(xx_ms_pdb *pdb, uint32_t type_index, xx_ms_pdb_u32_l
                 offset += 4;
             }
         }
+    }
+
+    if (pdb->oom) {
+        xx_ms_pdb_u32_list_free(out);
+        return false;
     }
 
     return true;
@@ -5352,7 +5430,7 @@ static void pdb_load_ids(xx_ms_pdb *pdb)
     int32_t offset = 0;
     size_t capacity = 0;
 
-    if (pdb->ids_loaded) {
+    if (pdb->ids_loaded || pdb->oom) {
         return;
     }
 
@@ -5380,7 +5458,12 @@ static void pdb_load_ids(xx_ms_pdb *pdb)
             break;
         }
 
-        if ((pdb->id_offset_count == UINT32_MAX) || !pdb_list_reserve((void **)&pdb->id_offsets, &capacity, pdb->id_offset_count, sizeof(uint32_t))) {
+        if (pdb->id_offset_count == UINT32_MAX) {
+            break;
+        }
+
+        if (!pdb_list_reserve((void **)&pdb->id_offsets, &capacity, pdb->id_offset_count, sizeof(uint32_t))) {
+            pdb_note_oom(pdb);
             break;
         }
 
@@ -5392,10 +5475,12 @@ static void pdb_load_ids(xx_ms_pdb *pdb)
         xx_mem_free(data);
     }
 
-    if (!pdb_not_canceled(pdb)) {
+    if (pdb->oom || !pdb_not_canceled(pdb)) {
         /* A stopped walk is not the list; the next call walks again */
         pdb->ids_loaded = false;
         pdb->id_offset_count = 0;
+        xx_mem_free(pdb->id_offsets);
+        pdb->id_offsets = NULL;
     }
 }
 
@@ -5407,6 +5492,10 @@ static int32_t pdb_read_id_record(xx_ms_pdb *pdb, uint32_t id_index, int64_t *re
     int32_t record_size = 0;
 
     pdb_load_ids(pdb);
+
+    if (pdb->oom) {
+        return 0;
+    }
 
     if ((id_index < pdb->id_index_begin) || ((id_index - pdb->id_index_begin) >= pdb->id_offset_count)) {
         return 0;
@@ -5424,6 +5513,7 @@ static int32_t pdb_read_id_record(xx_ms_pdb *pdb, uint32_t id_index, int64_t *re
         pdb->id_record = (uint8_t *)xx_mem_alloc(0x10002);
 
         if (!pdb->id_record) {
+            pdb_note_oom(pdb);
             return 0;
         }
     }
@@ -5495,6 +5585,13 @@ bool xx_ms_pdb_get_id_by_index(xx_ms_pdb *pdb, uint32_t id_index, xx_ms_pdb_id_r
         out->count = pdb_u32(data, data_size, 4);
     }
 
+    if (pdb->oom) {
+        xx_mem_zero(out, sizeof(*out));
+        out->id_index = id_index;
+        out->name = g_pdb_empty;
+        return false;
+    }
+
     return true;
 }
 
@@ -5534,6 +5631,7 @@ bool xx_ms_pdb_get_id_list(xx_ms_pdb *pdb, uint32_t id_index, xx_ms_pdb_u32_list
 
         for (i = 0; (i < count) && ((offset + 4) <= data_size); i++) {
             if (!pdb_list_reserve((void **)&out->items, &capacity, out->count, sizeof(uint32_t))) {
+                pdb_note_oom(pdb);
                 xx_ms_pdb_u32_list_free(out);
 
                 return false;
@@ -5542,6 +5640,11 @@ bool xx_ms_pdb_get_id_list(xx_ms_pdb *pdb, uint32_t id_index, xx_ms_pdb_u32_list
             out->items[out->count++] = pdb_u32(data, data_size, offset);
             offset += 4;
         }
+    }
+
+    if (pdb->oom) {
+        xx_ms_pdb_u32_list_free(out);
+        return false;
     }
 
     return true;

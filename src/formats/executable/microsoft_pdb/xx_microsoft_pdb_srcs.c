@@ -6,6 +6,8 @@
  */
 #include "xxfclib/formats/executable/microsoft_pdb/xx_microsoft_pdb_debug.h"
 
+#include "xx_microsoft_pdb_internal.h"
+
 #include <ctype.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -106,6 +108,7 @@ bool xx_ms_pdb_read_named_stream(xx_ms_pdb *pdb, const char *name, uint8_t **dat
 
     buf = (uint8_t *)xx_mem_alloc((size_t)stream_size + 1);
     if (!buf) {
+        xx_ms_pdb_note_oom(pdb);
         return false;
     }
 
@@ -147,6 +150,7 @@ bool xx_ms_pdb_get_embedded_sources(xx_ms_pdb *pdb, const xx_ms_pdb_names *names
 
     arena = (xx_arena_t *)xx_mem_calloc(1, sizeof(xx_arena_t));
     if (!arena) {
+        xx_ms_pdb_note_oom(pdb);
         return false;
     }
     xx_arena_init(arena);
@@ -234,6 +238,7 @@ bool xx_ms_pdb_get_embedded_sources(xx_ms_pdb *pdb, const xx_ms_pdb_names *names
                             size_t new_cap = (tmp_cap == 0) ? 16 : tmp_cap * 2;
                             xx_ms_pdb_embedded_source *n_items = (xx_ms_pdb_embedded_source *)xx_mem_realloc(tmp_items, new_cap * sizeof(xx_ms_pdb_embedded_source));
                             if (!n_items) {
+                                xx_ms_pdb_note_oom(pdb);
                                 break;
                             }
                             tmp_items = n_items;
@@ -292,6 +297,7 @@ bool xx_ms_pdb_get_embedded_sources(xx_ms_pdb *pdb, const xx_ms_pdb_names *names
                     size_t new_cap = (tmp_cap == 0) ? 16 : tmp_cap * 2;
                     xx_ms_pdb_embedded_source *n_items = (xx_ms_pdb_embedded_source *)xx_mem_realloc(tmp_items, new_cap * sizeof(xx_ms_pdb_embedded_source));
                     if (!n_items) {
+                        xx_ms_pdb_note_oom(pdb);
                         break;
                     }
                     tmp_items = n_items;
@@ -323,6 +329,14 @@ bool xx_ms_pdb_get_embedded_sources(xx_ms_pdb *pdb, const xx_ms_pdb_names *names
     }
     if (tmp_items) {
         xx_mem_free(tmp_items);
+    }
+
+    if (arena->failed) {
+        xx_ms_pdb_note_oom(pdb);
+    }
+    if (xx_ms_pdb_oom(pdb)) {
+        xx_ms_pdb_embedded_source_list_free(out);
+        return false;
     }
 
     return true;
@@ -421,12 +435,14 @@ static char *srcs_expand_srcsrv(xx_arena_t *arena, const char *pattern, const xx
                 if (paren) {
                     size_t arg_len = (size_t)(paren - arg_start);
                     char *arg_copy = (char *)xx_mem_alloc(arg_len + 1);
+                    if (!arg_copy) arena->failed = true;
                     if (arg_copy) {
                         char *exp_arg = NULL;
                         memcpy(arg_copy, arg_start, arg_len);
                         arg_copy[arg_len] = '\0';
                         exp_arg = srcs_expand_srcsrv(arena, arg_copy, variables, var_count, file_vars, file_var_count, targ, depth + 1);
                         xx_mem_free(arg_copy);
+                        if (!exp_arg) return NULL;
 
                         if (fn_type == 1) { /* fnbksl: '/' -> '\\' */
                             for (char *c = exp_arg; *c && len + 1 < sizeof(buf); c++) {
@@ -449,6 +465,7 @@ static char *srcs_expand_srcsrv(xx_arena_t *arena, const char *pattern, const xx
                             const char *val = srcs_lookup_var(exp_arg, variables, var_count, file_vars, file_var_count, targ);
                             if (val) {
                                 char *exp_val = srcs_expand_srcsrv(arena, val, variables, var_count, file_vars, file_var_count, targ, depth + 1);
+                                if (!exp_val) return NULL;
                                 while (*exp_val && len + 1 < sizeof(buf)) {
                                     buf[len++] = *exp_val++;
                                 }
@@ -481,6 +498,7 @@ static char *srcs_expand_srcsrv(xx_arena_t *arena, const char *pattern, const xx
                 val = srcs_lookup_var(var_name, variables, var_count, file_vars, file_var_count, targ);
                 if (val) {
                     char *exp_val = srcs_expand_srcsrv(arena, val, variables, var_count, file_vars, file_var_count, targ, depth + 1);
+                    if (!exp_val) return NULL;
                     while (*exp_val && len + 1 < sizeof(buf)) {
                         buf[len++] = *exp_val++;
                     }
@@ -597,7 +615,10 @@ bool xx_ms_pdb_parse_srcsrv(const char *text, size_t size, xx_ms_pdb_srcsrv *out
                     if (ini_count >= ini_cap) {
                         size_t ncap = (ini_cap == 0) ? 16 : ini_cap * 2;
                         xx_ms_pdb_env_pair *np = (xx_ms_pdb_env_pair *)xx_mem_realloc(tmp_ini, ncap * sizeof(xx_ms_pdb_env_pair));
-                        if (!np) break;
+                        if (!np) {
+                            arena->failed = true;
+                            break;
+                        }
                         tmp_ini = np;
                         ini_cap = ncap;
                     }
@@ -608,7 +629,10 @@ bool xx_ms_pdb_parse_srcsrv(const char *text, size_t size, xx_ms_pdb_srcsrv *out
                     if (var_count >= var_cap) {
                         size_t ncap = (var_cap == 0) ? 16 : var_cap * 2;
                         xx_ms_pdb_env_pair *np = (xx_ms_pdb_env_pair *)xx_mem_realloc(tmp_vars, ncap * sizeof(xx_ms_pdb_env_pair));
-                        if (!np) break;
+                        if (!np) {
+                            arena->failed = true;
+                            break;
+                        }
                         tmp_vars = np;
                         var_cap = ncap;
                     }
@@ -647,7 +671,10 @@ bool xx_ms_pdb_parse_srcsrv(const char *text, size_t size, xx_ms_pdb_srcsrv *out
             if (file_count >= file_cap) {
                 size_t ncap = (file_cap == 0) ? 16 : file_cap * 2;
                 xx_ms_pdb_srcsrv_file *np = (xx_ms_pdb_srcsrv_file *)xx_mem_realloc(tmp_files, ncap * sizeof(xx_ms_pdb_srcsrv_file));
-                if (!np) break;
+                if (!np) {
+                    arena->failed = true;
+                    break;
+                }
                 tmp_files = np;
                 file_cap = ncap;
             }
@@ -712,6 +739,11 @@ bool xx_ms_pdb_parse_srcsrv(const char *text, size_t size, xx_ms_pdb_srcsrv *out
     }
     if (tmp_files) {
         xx_mem_free(tmp_files);
+    }
+
+    if (arena->failed) {
+        xx_ms_pdb_srcsrv_free(out);
+        return false;
     }
 
     return true;
@@ -874,6 +906,7 @@ static void srcs_parse_sourcelink_json(xx_arena_t *arena, const char *json, xx_m
             size_t ncap = (*doc_cap == 0) ? 16 : *doc_cap * 2;
             xx_ms_pdb_env_pair *np = (xx_ms_pdb_env_pair *)xx_mem_realloc(*docs, ncap * sizeof(xx_ms_pdb_env_pair));
             if (!np) {
+                arena->failed = true;
                 break;
             }
             *docs = np;
@@ -909,6 +942,7 @@ bool xx_ms_pdb_get_sourcelink(xx_ms_pdb *pdb, xx_ms_pdb_sourcelink *out)
 
     arena = (xx_arena_t *)xx_mem_calloc(1, sizeof(xx_arena_t));
     if (!arena) {
+        xx_ms_pdb_note_oom(pdb);
         return false;
     }
     xx_arena_init(arena);
@@ -939,6 +973,7 @@ bool xx_ms_pdb_get_sourcelink(xx_ms_pdb *pdb, xx_ms_pdb_sourcelink *out)
                 int64_t s_sz = named_list.items[i].size;
                 if (s_idx >= 0 && s_sz > 0 && s_sz < SRCS_MAX_STREAM_SIZE) {
                     char *buf = (char *)xx_mem_alloc((size_t)s_sz + 1);
+                    if (!buf) xx_ms_pdb_note_oom(pdb);
                     if (buf) {
                         if (xx_ms_pdb_read_stream(pdb, s_idx, 0, buf, s_sz) == s_sz) {
                             buf[s_sz] = '\0';
@@ -965,6 +1000,14 @@ bool xx_ms_pdb_get_sourcelink(xx_ms_pdb *pdb, xx_ms_pdb_sourcelink *out)
         xx_mem_free(tmp_docs);
     }
 
+    if (arena->failed) {
+        xx_ms_pdb_note_oom(pdb);
+    }
+    if (xx_ms_pdb_oom(pdb)) {
+        xx_ms_pdb_sourcelink_free(out);
+        return false;
+    }
+
     return true;
 }
 
@@ -981,6 +1024,11 @@ void xx_ms_pdb_sourcelink_free(xx_ms_pdb_sourcelink *sl)
 }
 
 char *xx_ms_pdb_sourcelink_map(const xx_ms_pdb_sourcelink *sl, const char *path)
+{
+    return xx_ms_pdb_sourcelink_map_checked(NULL, sl, path);
+}
+
+char *xx_ms_pdb_sourcelink_map_checked(xx_ms_pdb *pdb, const xx_ms_pdb_sourcelink *sl, const char *path)
 {
     size_t i = 0;
 
@@ -1019,6 +1067,7 @@ char *xx_ms_pdb_sourcelink_map(const xx_ms_pdb_sourcelink *sl, const char *path)
                     size_t u1 = (size_t)(ustar - url);
                     size_t u2 = strlen(ustar + 1);
                     char *res = (char *)xx_mem_alloc(u1 + u2 + 1);
+                    if (!res) xx_ms_pdb_note_oom(pdb);
                     if (res) {
                         memcpy(res, url, u1);
                         memcpy(res + u1, ustar + 1, u2 + 1);
@@ -1027,6 +1076,7 @@ char *xx_ms_pdb_sourcelink_map(const xx_ms_pdb_sourcelink *sl, const char *path)
                 } else {
                     size_t ulen = strlen(url);
                     char *res = (char *)xx_mem_alloc(ulen + 1);
+                    if (!res) xx_ms_pdb_note_oom(pdb);
                     if (res) {
                         memcpy(res, url, ulen + 1);
                     }
@@ -1087,6 +1137,7 @@ char *xx_ms_pdb_sourcelink_map(const xx_ms_pdb_sourcelink *sl, const char *path)
                 size_t total = u1 + subst_len + u2;
                 char *res = (char *)xx_mem_alloc(total + 1);
                 if (!res) {
+                    xx_ms_pdb_note_oom(pdb);
                     return NULL;
                 }
                 memcpy(res, url, u1);
@@ -1098,6 +1149,7 @@ char *xx_ms_pdb_sourcelink_map(const xx_ms_pdb_sourcelink *sl, const char *path)
             } else {
                 size_t ulen = strlen(url);
                 char *res = (char *)xx_mem_alloc(ulen + 1);
+                if (!res) xx_ms_pdb_note_oom(pdb);
                 if (res) {
                     memcpy(res, url, ulen + 1);
                 }
@@ -1129,6 +1181,7 @@ bool xx_ms_pdb_get_frame_info(xx_ms_pdb *pdb, const xx_ms_pdb_names *names, xx_m
 
     arena = (xx_arena_t *)xx_mem_calloc(1, sizeof(xx_arena_t));
     if (!arena) {
+        xx_ms_pdb_note_oom(pdb);
         return false;
     }
     xx_arena_init(arena);
@@ -1145,6 +1198,7 @@ bool xx_ms_pdb_get_frame_info(xx_ms_pdb *pdb, const xx_ms_pdb_names *names, xx_m
             size_t fpo_count = (size_t)(s_size / 16);
             uint8_t *fpo_data = (uint8_t *)xx_mem_alloc((size_t)s_size);
 
+            if (!fpo_data) xx_ms_pdb_note_oom(pdb);
             if (fpo_data) {
                 if (xx_ms_pdb_read_stream(pdb, s_idx, 0, fpo_data, s_size) == s_size) {
                     out->fpo = (xx_ms_pdb_fpo *)xx_arena_alloc_array(arena, fpo_count, sizeof(xx_ms_pdb_fpo));
@@ -1181,6 +1235,7 @@ bool xx_ms_pdb_get_frame_info(xx_ms_pdb *pdb, const xx_ms_pdb_names *names, xx_m
             size_t frame_count = (size_t)((s_size - offset) / 32);
             uint8_t *frame_data = (uint8_t *)xx_mem_alloc((size_t)s_size);
 
+            if (!frame_data) xx_ms_pdb_note_oom(pdb);
             if (frame_data) {
                 if (xx_ms_pdb_read_stream(pdb, s_idx, 0, frame_data, s_size) == s_size) {
                     out->frames = (xx_ms_pdb_frame_data *)xx_arena_alloc_array(arena, frame_count, sizeof(xx_ms_pdb_frame_data));
@@ -1213,6 +1268,14 @@ bool xx_ms_pdb_get_frame_info(xx_ms_pdb *pdb, const xx_ms_pdb_names *names, xx_m
                 xx_mem_free(frame_data);
             }
         }
+    }
+
+    if (arena->failed) {
+        xx_ms_pdb_note_oom(pdb);
+    }
+    if (xx_ms_pdb_oom(pdb)) {
+        xx_ms_pdb_frame_info_free(out);
+        return false;
     }
 
     return true;

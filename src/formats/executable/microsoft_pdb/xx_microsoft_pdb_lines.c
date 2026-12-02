@@ -5,6 +5,8 @@
  */
 #include "xxfclib/formats/executable/microsoft_pdb/xx_microsoft_pdb_debug.h"
 
+#include "xx_microsoft_pdb_internal.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -20,6 +22,7 @@ typedef struct lines_vec {
     size_t count;
     size_t capacity;
     size_t elem_size;
+    bool failed;
 } lines_vec;
 
 static bool lines_vec_init(lines_vec *v, size_t elem_size, size_t initial_cap)
@@ -28,7 +31,8 @@ static bool lines_vec_init(lines_vec *v, size_t elem_size, size_t initial_cap)
     v->capacity = (initial_cap > 0) ? initial_cap : 8;
     v->elem_size = elem_size;
     v->items = xx_mem_alloc(v->capacity * elem_size);
-    return v->items != NULL;
+    v->failed = v->items == NULL;
+    return !v->failed;
 }
 
 static void *lines_vec_add(lines_vec *v)
@@ -37,6 +41,7 @@ static void *lines_vec_add(lines_vec *v)
         size_t new_cap = v->capacity < 8 ? 8 : v->capacity * 2;
         void *p = xx_mem_realloc(v->items, new_cap * v->elem_size);
         if (!p) {
+            v->failed = true;
             return NULL;
         }
         v->items = p;
@@ -148,6 +153,7 @@ bool xx_ms_pdb_get_module_lines(xx_ms_pdb *pdb, int32_t module_index, const xx_m
 
     xx_arena_t *arena = (xx_arena_t *)xx_mem_calloc(1, sizeof(xx_arena_t));
     if (!arena) {
+        xx_ms_pdb_note_oom(pdb);
         return false;
     }
     xx_arena_init(arena);
@@ -155,7 +161,8 @@ bool xx_ms_pdb_get_module_lines(xx_ms_pdb *pdb, int32_t module_index, const xx_m
 
     xx_ms_pdb_module_list mod_list = {0};
     if (!xx_ms_pdb_get_modules(pdb, &mod_list)) {
-        return true;
+        xx_ms_pdb_module_lines_free(out);
+        return false;
     }
     if ((size_t)module_index >= mod_list.count) {
         xx_ms_pdb_module_list_free(&mod_list);
@@ -199,6 +206,7 @@ bool xx_ms_pdb_get_module_lines(xx_ms_pdb *pdb, int32_t module_index, const xx_m
 
     uint8_t *c13_buf = (uint8_t *)xx_mem_alloc((size_t)c13_size);
     if (!c13_buf) {
+        xx_ms_pdb_note_oom(pdb);
         xx_ms_pdb_module_lines_free(out);
         return false;
     }
@@ -212,6 +220,7 @@ bool xx_ms_pdb_get_module_lines(xx_ms_pdb *pdb, int32_t module_index, const xx_m
     /* Pass 1: Collect files from DEBUG_S_FILECHKSMS (0xF4) */
     lines_vec files_vec;
     if (!lines_vec_init(&files_vec, sizeof(xx_ms_pdb_source_file), 16)) {
+        xx_ms_pdb_note_oom(pdb);
         xx_mem_free(c13_buf);
         xx_ms_pdb_module_lines_free(out);
         return false;
@@ -279,6 +288,7 @@ bool xx_ms_pdb_get_module_lines(xx_ms_pdb *pdb, int32_t module_index, const xx_m
     if (files_vec.count > 0) {
         out->files = (xx_ms_pdb_source_file *)xx_arena_alloc_array(arena, files_vec.count, sizeof(xx_ms_pdb_source_file));
         if (!out->files) {
+            xx_ms_pdb_note_oom(pdb);
             lines_vec_free(&files_vec);
             xx_mem_free(c13_buf);
             xx_ms_pdb_module_lines_free(out);
@@ -287,12 +297,20 @@ bool xx_ms_pdb_get_module_lines(xx_ms_pdb *pdb, int32_t module_index, const xx_m
         memcpy(out->files, files_vec.items, files_vec.count * sizeof(xx_ms_pdb_source_file));
         out->file_count = files_vec.count;
     }
+    if (files_vec.failed || arena->failed) {
+        xx_ms_pdb_note_oom(pdb);
+        lines_vec_free(&files_vec);
+        xx_mem_free(c13_buf);
+        xx_ms_pdb_module_lines_free(out);
+        return false;
+    }
     lines_vec_free(&files_vec);
 
     /* Pass 2: Lines, Inlinees, Others */
-    lines_vec lines_v, inlinees_v, others_v;
+    lines_vec lines_v = {0}, inlinees_v = {0}, others_v = {0};
     if (!lines_vec_init(&lines_v, sizeof(xx_ms_pdb_line), 64) || !lines_vec_init(&inlinees_v, sizeof(xx_ms_pdb_inlinee_line), 16) ||
         !lines_vec_init(&others_v, sizeof(xx_ms_pdb_subsection), 8)) {
+        xx_ms_pdb_note_oom(pdb);
         lines_vec_free(&lines_v);
         lines_vec_free(&inlinees_v);
         lines_vec_free(&others_v);
@@ -465,9 +483,20 @@ bool xx_ms_pdb_get_module_lines(xx_ms_pdb *pdb, int32_t module_index, const xx_m
         sub_off = payload_off + padded;
     }
 
+    if (lines_v.failed || inlinees_v.failed || others_v.failed || arena->failed) {
+        xx_ms_pdb_note_oom(pdb);
+        lines_vec_free(&lines_v);
+        lines_vec_free(&inlinees_v);
+        lines_vec_free(&others_v);
+        xx_mem_free(c13_buf);
+        xx_ms_pdb_module_lines_free(out);
+        return false;
+    }
+
     if (lines_v.count > 0) {
         out->lines = (xx_ms_pdb_line *)xx_arena_alloc_array(arena, lines_v.count, sizeof(xx_ms_pdb_line));
         if (!out->lines) {
+            xx_ms_pdb_note_oom(pdb);
             lines_vec_free(&lines_v);
             lines_vec_free(&inlinees_v);
             lines_vec_free(&others_v);
@@ -483,6 +512,7 @@ bool xx_ms_pdb_get_module_lines(xx_ms_pdb *pdb, int32_t module_index, const xx_m
     if (inlinees_v.count > 0) {
         out->inlinees = (xx_ms_pdb_inlinee_line *)xx_arena_alloc_array(arena, inlinees_v.count, sizeof(xx_ms_pdb_inlinee_line));
         if (!out->inlinees) {
+            xx_ms_pdb_note_oom(pdb);
             lines_vec_free(&inlinees_v);
             lines_vec_free(&others_v);
             xx_mem_free(c13_buf);
@@ -497,6 +527,7 @@ bool xx_ms_pdb_get_module_lines(xx_ms_pdb *pdb, int32_t module_index, const xx_m
     if (others_v.count > 0) {
         out->others = (xx_ms_pdb_subsection *)xx_arena_alloc_array(arena, others_v.count, sizeof(xx_ms_pdb_subsection));
         if (!out->others) {
+            xx_ms_pdb_note_oom(pdb);
             lines_vec_free(&others_v);
             xx_mem_free(c13_buf);
             xx_ms_pdb_module_lines_free(out);

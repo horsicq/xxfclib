@@ -6,6 +6,8 @@
  */
 #include "xxfclib/formats/executable/microsoft_pdb/xx_microsoft_pdb_debug.h"
 
+#include "xx_microsoft_pdb_internal.h"
+
 #include <stdlib.h>
 #include <string.h>
 
@@ -57,6 +59,7 @@ static uint8_t *names_read_stream(xx_ms_pdb *pdb, int32_t index, uint32_t max, u
     }
     data = (uint8_t *)xx_mem_alloc((size_t)stream_size + 1);
     if (!data) {
+        xx_ms_pdb_note_oom(pdb);
         return NULL;
     }
     if (xx_ms_pdb_read_stream(pdb, index, 0, data, stream_size) != stream_size) {
@@ -92,11 +95,13 @@ xx_ms_pdb_names *xx_ms_pdb_names_open(xx_ms_pdb *pdb)
     }
     names = (xx_ms_pdb_names *)xx_mem_calloc(1, sizeof(*names));
     if (!names) {
+        xx_ms_pdb_note_oom(pdb);
         xx_mem_free(data);
         return NULL;
     }
     names->buffer = (char *)xx_mem_alloc((size_t)buffer_size + 1);
     if (!names->buffer) {
+        xx_ms_pdb_note_oom(pdb);
         xx_mem_free(names);
         xx_mem_free(data);
         return NULL;
@@ -139,6 +144,7 @@ static bool map_load_sections(xx_ms_pdb *pdb, int32_t stream, xx_ms_pdb_addr_map
     if (map->section_count) {
         map->section_va = (uint32_t *)xx_mem_alloc(sizeof(uint32_t) * map->section_count);
         if (!map->section_va) {
+            xx_ms_pdb_note_oom(pdb);
             map->section_count = 0;
             xx_mem_free(data);
             return false;
@@ -162,6 +168,11 @@ xx_ms_pdb_addr_map *xx_ms_pdb_addr_map_open(xx_ms_pdb *pdb)
 {
     xx_ms_pdb_addr_map *map = (xx_ms_pdb_addr_map *)xx_mem_calloc(1, sizeof(*map));
     xx_ms_pdb_dbi_info dbi;
+
+    if (!map && pdb) {
+        xx_ms_pdb_note_oom(pdb);
+        return NULL;
+    }
     int32_t omap_stream = -1;
     int32_t orig_stream = -1;
     int32_t sect_stream = -1;
@@ -173,6 +184,10 @@ xx_ms_pdb_addr_map *xx_ms_pdb_addr_map_open(xx_ms_pdb *pdb)
         return map;
     }
     dbi = xx_ms_pdb_get_dbi_info(pdb);
+    if (xx_ms_pdb_oom(pdb)) {
+        xx_ms_pdb_addr_map_close(map);
+        return NULL;
+    }
     if (!dbi.is_valid || !dbi.dbg_streams) {
         return map;
     }
@@ -198,6 +213,7 @@ xx_ms_pdb_addr_map *xx_ms_pdb_addr_map_open(xx_ms_pdb *pdb)
                 qsort(map->omap, map->omap_count, sizeof(pdb_omap_entry), map_cmp_omap);
                 map->has_omap = true;
             } else {
+                xx_ms_pdb_note_oom(pdb);
                 map->omap_count = 0;
             }
         }
@@ -210,6 +226,10 @@ xx_ms_pdb_addr_map *xx_ms_pdb_addr_map_open(xx_ms_pdb *pdb)
     }
     if (!map->has_omap && sect_stream >= 0) {
         map_load_sections(pdb, sect_stream, map);
+    }
+    if (xx_ms_pdb_oom(pdb)) {
+        xx_ms_pdb_addr_map_close(map);
+        return NULL;
     }
     return map;
 }

@@ -4,6 +4,8 @@
  * Microsoft PDB: compiler/build info and procedure details from module symbols.
  */
 #include "xxfclib/formats/executable/microsoft_pdb/xx_microsoft_pdb_debug.h"
+
+#include "xx_microsoft_pdb_internal.h"
 #include "xxfclib/formats/executable/microsoft_pdb/xx_microsoft_pdb_def.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/memory/xx_arena.h"
@@ -692,7 +694,10 @@ bool xx_ms_pdb_get_module_compile_info(xx_ms_pdb *pdb, int32_t module_index, xx_
     out->build_command_line = "";
 
     xx_arena_t *arena = (xx_arena_t *)xx_mem_alloc(sizeof(xx_arena_t));
-    if (!arena) return false;
+    if (!arena) {
+        xx_ms_pdb_note_oom(pdb);
+        return false;
+    }
     xx_arena_init(arena);
     out->internal_ = arena;
 
@@ -718,6 +723,7 @@ bool xx_ms_pdb_get_module_compile_info(xx_ms_pdb *pdb, int32_t module_index, xx_
 
     uint8_t *data = (uint8_t *)xx_mem_alloc(sym_size + 4);
     if (!data) {
+        xx_ms_pdb_note_oom(pdb);
         xx_ms_pdb_module_list_free(&mods);
         xx_ms_pdb_compile_info_free(out);
         return false;
@@ -860,6 +866,8 @@ bool xx_ms_pdb_get_module_compile_info(xx_ms_pdb *pdb, int32_t module_index, xx_
                     if (nb) {
                         env_buf = nb;
                         env_cap = new_cap;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (env_count < env_cap) {
@@ -886,6 +894,15 @@ bool xx_ms_pdb_get_module_compile_info(xx_ms_pdb *pdb, int32_t module_index, xx_
     }
     if (env_buf) xx_mem_free(env_buf);
     xx_mem_free(data);
+
+    if (arena->failed) {
+        xx_ms_pdb_note_oom(pdb);
+    }
+    if (xx_ms_pdb_oom(pdb)) {
+        xx_ms_pdb_compile_info_free(out);
+        return false;
+    }
+
     return true;
 }
 
@@ -959,7 +976,7 @@ static void syms_parse_defrange(const xx_ms_pdb_addr_map *map, const uint8_t *re
     }
 }
 
-static void syms_decode_inline_annotations(xx_arena_t *arena, uint64_t proc_rva, const uint8_t *ann, size_t ann_size, xx_ms_pdb_inline_site *site)
+static void syms_decode_inline_annotations(xx_ms_pdb *pdb, xx_arena_t *arena, uint64_t proc_rva, const uint8_t *ann, size_t ann_size, xx_ms_pdb_inline_site *site)
 {
     size_t pos = 0;
     uint32_t cur_code_offset = 0;
@@ -985,6 +1002,8 @@ static void syms_decode_inline_annotations(xx_arena_t *arena, uint64_t proc_rva,
                     if (nb) {
                         temp_ranges = nb;
                         r_cap = nc;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (r_count < r_cap) {
@@ -1037,6 +1056,8 @@ static void syms_decode_inline_annotations(xx_arena_t *arena, uint64_t proc_rva,
                     if (nb) {
                         temp_ranges = nb;
                         r_cap = nc;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (r_count < r_cap) {
@@ -1059,6 +1080,8 @@ static void syms_decode_inline_annotations(xx_arena_t *arena, uint64_t proc_rva,
                     if (nb) {
                         temp_ranges = nb;
                         r_cap = nc;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (r_count < r_cap) {
@@ -1132,9 +1155,11 @@ static void syms_finalize_proc(xx_arena_t *arena, syms_temp_proc *tp)
                         tp->detail.locals[i].range_count = tp->locals_buf[i].ranges_count;
                     }
                 }
-                if (tp->locals_buf[i].ranges_buf) xx_mem_free(tp->locals_buf[i].ranges_buf);
             }
             tp->detail.local_count = tp->locals_count;
+        }
+        for (size_t i = 0; i < tp->locals_count; i++) {
+            xx_mem_free(tp->locals_buf[i].ranges_buf);
         }
         xx_mem_free(tp->locals_buf);
         tp->locals_buf = NULL;
@@ -1161,7 +1186,10 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
     out->module_index = module_index;
 
     xx_arena_t *arena = (xx_arena_t *)xx_mem_alloc(sizeof(xx_arena_t));
-    if (!arena) return false;
+    if (!arena) {
+        xx_ms_pdb_note_oom(pdb);
+        return false;
+    }
     xx_arena_init(arena);
     out->internal_ = arena;
 
@@ -1187,6 +1215,7 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
 
     uint8_t *data = (uint8_t *)xx_mem_alloc(sym_size + 4);
     if (!data) {
+        xx_ms_pdb_note_oom(pdb);
         xx_ms_pdb_module_list_free(&mods);
         xx_ms_pdb_module_procs_free(out);
         return false;
@@ -1253,6 +1282,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                     if (nb) {
                         procs_buf = nb;
                         procs_cap = nc;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (procs_count < procs_cap) {
@@ -1320,6 +1351,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                         if (nb) {
                             procs_buf = nb;
                             procs_cap = nc;
+                        } else {
+                            xx_ms_pdb_note_oom(pdb);
                         }
                     }
                     if (procs_count < procs_cap) {
@@ -1370,7 +1403,7 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
 
                     uint32_t ann_off = (kind == 0x115D) ? 20 : 16;
                     if ((size_t)(rec_len + 2) >= ann_off) {
-                        syms_decode_inline_annotations(arena, cur_proc.detail.rva, rec + ann_off, (rec_len + 2) - ann_off, &site);
+                        syms_decode_inline_annotations(pdb, arena, cur_proc.detail.rva, rec + ann_off, (rec_len + 2) - ann_off, &site);
                     }
 
                     if (cur_proc.inlines_count >= cur_proc.inlines_cap) {
@@ -1379,6 +1412,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                         if (nb) {
                             cur_proc.inlines_buf = nb;
                             cur_proc.inlines_cap = nc;
+                        } else {
+                            xx_ms_pdb_note_oom(pdb);
                         }
                     }
                     if (cur_proc.inlines_count < cur_proc.inlines_cap) {
@@ -1413,6 +1448,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                     if (nb) {
                         cur_proc.locals_buf = nb;
                         cur_proc.locals_cap = nc;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (cur_proc.locals_count < cur_proc.locals_cap) cur_proc.locals_buf[cur_proc.locals_count++] = loc;
@@ -1435,6 +1472,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                     if (nb) {
                         cur_proc.locals_buf = nb;
                         cur_proc.locals_cap = nc;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (cur_proc.locals_count < cur_proc.locals_cap) cur_proc.locals_buf[cur_proc.locals_count++] = loc;
@@ -1457,6 +1496,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                     if (nb) {
                         cur_proc.locals_buf = nb;
                         cur_proc.locals_cap = nc;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (cur_proc.locals_count < cur_proc.locals_cap) cur_proc.locals_buf[cur_proc.locals_count++] = loc;
@@ -1476,6 +1517,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                     if (nb) {
                         cur_proc.locals_buf = nb;
                         cur_proc.locals_cap = nc;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (cur_proc.locals_count < cur_proc.locals_cap) cur_proc.locals_buf[cur_proc.locals_count++] = loc;
@@ -1491,6 +1534,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                         if (nb) {
                             last_loc->ranges_buf = nb;
                             last_loc->ranges_cap = nc;
+                        } else {
+                            xx_ms_pdb_note_oom(pdb);
                         }
                     }
                     if (last_loc->ranges_count < last_loc->ranges_cap) {
@@ -1514,6 +1559,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                     if (nb) {
                         cur_proc.locals_buf = nb;
                         cur_proc.locals_cap = nc;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (cur_proc.locals_count < cur_proc.locals_cap) cur_proc.locals_buf[cur_proc.locals_count++] = loc;
@@ -1534,6 +1581,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                     if (nb) {
                         cur_proc.locals_buf = nb;
                         cur_proc.locals_cap = nc;
+                    } else {
+                        xx_ms_pdb_note_oom(pdb);
                     }
                 }
                 if (cur_proc.locals_count < cur_proc.locals_cap) cur_proc.locals_buf[cur_proc.locals_count++] = loc;
@@ -1557,6 +1606,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                 if (nb) {
                     thunks_buf = nb;
                     thunks_cap = nc;
+                } else {
+                    xx_ms_pdb_note_oom(pdb);
                 }
             }
             if (thunks_count < thunks_cap) thunks_buf[thunks_count++] = thunk;
@@ -1574,6 +1625,8 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
             if (nb) {
                 procs_buf = nb;
                 procs_cap = nc;
+            } else {
+                xx_ms_pdb_note_oom(pdb);
             }
         }
         if (procs_count < procs_cap) {
@@ -1601,6 +1654,13 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
     }
 
     xx_mem_free(data);
+    if (arena->failed) {
+        xx_ms_pdb_note_oom(pdb);
+    }
+    if (xx_ms_pdb_oom(pdb)) {
+        xx_ms_pdb_module_procs_free(out);
+        return false;
+    }
     return true;
 }
 
