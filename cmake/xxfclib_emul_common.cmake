@@ -107,6 +107,10 @@ endif()
 if("darwin" IN_LIST XXFC_EMUL_READERS)
     list(APPEND XXFC_EMUL_NATIVE_FORMAT_SOURCES src/formats/executable/macho/xx_macho.c)
 endif()
+if("os2" IN_LIST XXFC_EMUL_READERS)
+    list(APPEND XXFC_EMUL_NATIVE_FORMAT_SOURCES
+        src/formats/executable/le/xx_le.c src/formats/executable/lx/xx_lx.c)
+endif()
 set(XXFC_EMUL_SOURCES ${XXFC_EMUL_CORE_SOURCES}
     ${XXFC_EMUL_FORMAT_SOURCES} ${XXFC_EMUL_NATIVE_FORMAT_SOURCES} ${XXFC_EMUL_WIDGET_SOURCES})
 list(REMOVE_DUPLICATES XXFC_EMUL_SOURCES)
