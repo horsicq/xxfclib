@@ -925,7 +925,7 @@ XX_FORMAT_READER_PROBE(hes_sound, XX_FILE_TYPE_HES_SOUND,
 XX_FORMAT_READER_PROBE(audio_dolby_ac3, XX_FILE_TYPE_AUDIO_DOLBY_AC3,
     (total_size >= 128 && header_size >= 2U && ((header[0] == 0x0bU && header[1] == 0x77U))))
 XX_FORMAT_READER_PROBE(audio_mpeg_mp3, XX_FILE_TYPE_AUDIO_MPEG_MP3,
-    (total_size >= 21 && header_size >= 3U && ((header[0] == 0x49U && header[1] == 0x44U && header[2] == 0x33U) || (header[0] == 0xffU && header[1] == 0xfbU))))
+    (total_size >= 21 && header_size >= 3U && ((header[0] == 0x49U && header[1] == 0x44U && header[2] == 0x33U) || (header[0] == 0xffU && (header[1] & 0xe7U) == 0xe3U && (header[1] & 0x18U) != 0x08U))))
 XX_FORMAT_READER_PROBE(audio_aac_adts, XX_FILE_TYPE_AUDIO_AAC_ADTS,
     (total_size >= 8 && header_size >= 2U && ((header[0] == 0xffU && header[1] == 0xf1U))))
 XX_FORMAT_READER_PROBE(audio_monkeys_ape, XX_FILE_TYPE_AUDIO_MONKEYS_APE,

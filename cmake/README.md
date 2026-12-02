@@ -1,5 +1,14 @@
 # Focused emulator builds
 
+## UPX sample collection builds on Windows
+
+Configure the library used by the collection scanner and XFU with
+`-DXXFC_ENABLE_BUNDLED_UPX_HELPER=ON`, and install the matching trusted
+`xfu_upx_helper.exe` beside each executable. The decoder receives the sample
+bytes through the existing bounded pipe protocol. The option permits only
+explicit UPX requests and leaves other external helpers disabled in profiles
+that define `XXFC_NO_EXTERNAL_HELPERS`. The default is `OFF`.
+
 The default `XXFC_BUILD_PROFILE=full` keeps the complete xxfclib build.
 Select `apk_emul` to build the explicit source manifest in
 `xxfclib_apk_emul.cmake`, without the format catalog, automatic detection

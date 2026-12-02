@@ -257,7 +257,6 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
 #include "xxfclib/formats/archive/trcpak/xx_trcpak.h"
 #include "xxfclib/formats/archive/swagpacket/xx_swagpacket.h"
 #include "xxfclib/formats/installer/sw/xx_sw.h"
-#include "xxfclib/formats/filesystem/sos/xx_sos.h"
 #include "xxfclib/formats/image/secondnature/xx_secondnature.h"
 #include "xxfclib/formats/game/seadata/xx_seadata.h"
 #include "xxfclib/formats/game/sci/xx_sci.h"
@@ -1743,7 +1742,6 @@ XX_FORMAT_READER_ADAPTER(XX_FORMAT_INLINE_ALLOWED, xx_format_is_seadata_device, 
 
 XX_FORMAT_READER_ADAPTER(XX_FORMAT_INLINE_ALLOWED, xx_format_is_secondnature_device, xx_secondnature, device, value, result, XX_FORMAT_ALLOW_NULL, handle_base_info)
 
-XX_FORMAT_READER_ADAPTER(XX_FORMAT_INLINE_ALLOWED, xx_format_is_sos_device, xx_sos, device, value, result, XX_FORMAT_ALLOW_NULL, handle_base_info)
 
 XX_FORMAT_READER_ADAPTER(XX_FORMAT_INLINE_ALLOWED, xx_format_is_sw_device, xx_sw, device, value, result, XX_FORMAT_ALLOW_NULL, handle_base_info)
 
@@ -2832,6 +2830,20 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
             (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
             if (valid) return document;
         }
+        /* Full reader validation still checks lengths, integrity and the decoder. */
+        if (magic_size >= 40 && !xx_rt_memcmp(magic, "GRZipII\0\x02\x04:)", 12)) return XX_FILE_TYPE_GRZIP;
+        if (magic_size >= 10 && !xx_rt_memcmp(magic, "paq8", 4)) {
+            size_t revision_end = (magic[4] == 'j' && magic[5] == 'd') ? 6U : 5U;
+            if ((revision_end == 6U || magic[4] == 'f' || magic[4] == 'l' || magic[4] == 'o') && magic_size >= revision_end + 5U &&
+                magic[revision_end] == ' ' && magic[revision_end + 1U] == '-' && magic[revision_end + 2U] >= '0' &&
+                magic[revision_end + 2U] <= '9' && magic[revision_end + 3U] == '\r' && magic[revision_end + 4U] == '\n')
+                return XX_FILE_TYPE_PAQ8;
+        }
+        if (magic_size >= 9 && magic[0] == 'p' && magic[1] == 'Q' && magic[3] >= '0' && magic[3] <= '9' &&
+            xx_data_get_u32(magic + 4, 4, 0, true) <= 64U * 1024U * 1024U) {
+            if (magic[2] == 1) return XX_FILE_TYPE_LPAQ1;
+            if (magic[2] == 5) return XX_FILE_TYPE_LPAQ5;
+        }
         if (magic_size >= 16 && !xx_rt_memcmp(magic, "\x30\x26\xb2\x75\x8e\x66\xcf\x11\xa6\xd9\x00\xaa\x00\x62\xce\x6c", 16)) return XX_FILE_TYPE_ASF;
         if (magic_size >= 8 && !xx_rt_memcmp(magic + 4, "\x57\x90\x75\x36", 4)) return XX_FILE_TYPE_AUDIBLE_AA;
         if (magic_size >= 12 && !xx_rt_memcmp(magic, "ITOLITLS", 8) && magic[8] == 1 && !magic[9] && !magic[10] && !magic[11]) {
@@ -2981,6 +2993,14 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
         xx_sfx_lha_init(&value, dev, 0);
         valid = xx_sfx_lha_check_is_valid(&value.format, NULL);
         xx_sfx_lha_destroy(&value);
+        /* The specific inline GEMDOS carrier has its own archive type. The
+         * bounded SFX reader above already checked its complete dispatcher
+         * and archive span. Also require the reader used for GEMDOS LHA. */
+        if (valid && magic_size >= 60U && magic[28] == 0x60U && magic[29] == 0x0cU && xx_rt_memcmp(magic + 38, "SFX\0", 4U) == 0 &&
+            xx_format_validate_registered_gemdos_lha(dev)) {
+            (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
+            return XX_FILE_TYPE_GEMDOS_LHA;
+        }
         (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
         if (valid) return XX_FILE_TYPE_SFX_LHA;
     }
@@ -3640,7 +3660,6 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
     bool is_trcpak = magic_size >= 28 && xx_rt_memcmp(magic, "TRCPAK", 7U) == 0;
     bool is_swagpacket = magic_size >= 48 && xx_rt_memcmp(magic, "SWAGOLX.EXE (c) 1993 GDSOFT  ALL RIGHTS RESERVED", 48U) == 0;
     bool is_sw = magic_size >= 15 && xx_rt_memcmp(magic, "im001V", 6U) == 0;
-    bool is_sos = magic_size >= 20 && xx_rt_memcmp(magic, "DOS", 3U) == 0 && xx_rt_memcmp(magic + 0x10U, "SOS1", 4U) == 0;
     bool is_secondnature = magic_size >= 32 && ((magic[0] == 'S' && magic[1] == 'e') || ((uint8_t)~magic[0] == 'S' && (uint8_t)~magic[1] == 'e'));
     bool is_seadata = magic_size >= 8 && magic[0] == 0x43U && magic[1] == 0x34U && magic[2] == 0x21U && magic[3] == 0x12U;
     bool is_sci = magic_size >= 46 && xx_rt_memcmp(magic, "SCI", 3U) == 0 && (magic[3] == '1' || magic[3] == '2');
@@ -3772,6 +3791,14 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
         if (valid) return XX_FILE_TYPE_INSTALLER_VISE_WINDOWS;
     }
 
+    /* XCOFF is the AIX launcher, while its validated footer and index identify
+     * the complete InstallShield MultiPlatform package. */
+    if (magic_size >= 2U && magic[0] == 0x01U && (magic[1] == 0xdfU || magic[1] == 0xf7U) && xx_installshield_multiplatform_has_footer(dev)) {
+        bool valid = xx_format_probe_installshield_multiplatform(dev);
+        (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
+        if (valid) return XX_FILE_TYPE_INSTALLSHIELD_MULTIPLATFORM;
+    }
+
     const xx_format_probe_context registered_probes = {dev, total_size, orig_pos, is_mz, magic, magic_size};
     {
         xx_file_type_t registered = xx_format_probe_registered_primary(&registered_probes);
@@ -3788,7 +3815,6 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
     /* InstallShield MultiPlatform (installshield_multiplatform). */
     if (((magic_size >= 2 && magic[0] == 0x4DU && magic[1] == 0x5AU) ||
          (magic_size >= 4 && magic[0] == 0x7FU && magic[1] == 0x45U && magic[2] == 0x4CU && magic[3] == 0x46U) ||
-         (magic_size >= 2 && magic[0] == 0x01U && (magic[1] == 0xDFU || magic[1] == 0xF7U)) ||
          (magic_size >= 4 && magic[0] == 0x02U && (magic[1] == 0x0BU || magic[1] == 0x10U || magic[1] == 0x14U) && magic[2] == 0x01U &&
           (magic[3] == 0x07U || magic[3] == 0x08U || magic[3] == 0x0BU)))) {
         bool valid = xx_format_probe_installshield_multiplatform(dev);
@@ -4981,13 +5007,6 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
         if (xx_format_is_sw_device(dev)) {
             (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
             return XX_FILE_TYPE_SW;
-        }
-        (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
-    }
-    if (is_sos) {
-        if (xx_format_is_sos_device(dev)) {
-            (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
-            return XX_FILE_TYPE_SOS;
         }
         (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
     }

@@ -12,6 +12,15 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/xxformats.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/xxsettings.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/xxterminal.cmake")
 
+option(XXFC_ENABLE_BUNDLED_ARCHIVE_CODEC_HELPER
+    "Allow the bundled Windows archive codec decoder for PAQ, GRZip and QUAD" OFF)
+if(WIN32 AND XXFC_ENABLE_BUNDLED_ARCHIVE_CODEC_HELPER)
+    foreach(_codec IN ITEMS paq8 grzip quad lpaq1 lpaq5 lpaq8)
+        set_property(SOURCE "src/formats/archive/${_codec}/xx_${_codec}.c"
+            APPEND PROPERTY COMPILE_DEFINITIONS XXFC_ENABLE_BUNDLED_ARCHIVE_CODEC_HELPER=1)
+    endforeach()
+endif()
+
 # Threads are part of the hosted runtime: hosts that share this target with
 # xxwidgets (XXWIDGETS_USE_XXFCLIB_TARGET) need xx_thread_* / xx_mutex_* /
 # xx_atomic_* from it.

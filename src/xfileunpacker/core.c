@@ -803,6 +803,24 @@ static bool handle_may_replace(xx_io_device *device, xx_file_type_t detected, xx
     return !valid;
 }
 
+static bool handle_confirms_inferred_archive(xx_io_device *device, xx_file_type_t candidate, const char *path)
+{
+    Abstractformat *format;
+    bool has_members;
+    int64_t saved;
+
+    /* A raw LZMA payload containing only zeroes also parses as an empty TAR.
+     * Without a compound suffix, automatic promotion would silently hide
+     * the decoded file. An explicit reader or handle can still select it. */
+    if (candidate != XX_FILE_TYPE_TAR_LZMA || xx_format_get_file_type_extension(path) == candidate) return true;
+    saved = xx_io_tell(device);
+    if (saved < 0) return false;
+    format = xx_format_create_reader(candidate, device, 0);
+    has_members = format && xx_format_handle_base_info(format, NULL) && format->number_of_archive_records > 0U;
+    xx_format_free_reader(format);
+    return xx_io_seek64(device, saved, SEEK_SET) == 0 && has_members;
+}
+
 /* Readers that decode one compressed stream from the start of the file: how
  * far they have read is how far they are. */
 #if XFU_FORMAT_SUPPORT_FULL
@@ -1463,6 +1481,29 @@ static bool numbered_quantum(const char *path, xx_io_device *borrowed, xx_pd_str
     return valid;
 }
 
+/* A DOS BACKUP control file uses .001 but is a catalogue for BACKUP.nnn,
+ * with independent record boundaries rather than a raw byte split. */
+static bool numbered_ms_dos_backup2(const char *path, xx_io_device *borrowed, xx_pd_struct *pd)
+{
+    static const unsigned char signature[] = {0x8b, 'B', 'A', 'C', 'K', 'U', 'P', ' ', ' '};
+    unsigned char header[sizeof(signature)];
+    xx_io_device *source = borrowed ? borrowed : xx_io_file_open(path, "rb");
+    xxfc_opened probe = {0};
+    int64_t saved;
+    bool valid = false;
+    if (!source) return false;
+    saved = xx_io_tell(source);
+    if (saved >= 0 && xx_io_read_at(source, 0, header, sizeof(header)) && !memcmp(header, signature, sizeof(signature)) &&
+        xxfc_open_named(&probe, source, 0, "ms_dos_backup2") && xx_format_is_valid(probe.format, pd) && xx_format_handle_base_info(probe.format, pd)) {
+        valid = true;
+    }
+    xxfc_close(&probe);
+    if (borrowed) {
+        if (saved >= 0) (void)xx_io_seek64(source, saved, SEEK_SET);
+    } else xx_io_close(source);
+    return valid;
+}
+
 static bool numbered_red(const char *path, xx_io_device *borrowed, xx_pd_struct *pd)
 {
     unsigned char h[4];
@@ -1623,7 +1664,8 @@ static int walk_device(const xfu_request *request, const char *unpack_to, xx_pd_
         return xfu_native_empty_read(request, pd);
     }
     if (!request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && xfu_split_is_first_volume(archive_path) && !cancelled(request, pd)) {
-        const char *numbered_reader = numbered_instalit(archive_path, preopened, pd)         ? "instalit_data"
+        const char *numbered_reader = numbered_ms_dos_backup2(archive_path, preopened, pd)   ? "ms_dos_backup2"
+                                      : numbered_instalit(archive_path, preopened, pd)       ? "instalit_data"
                                       : numbered_ibmpack(archive_path, preopened, pd)        ? "ibmpack"
                                       : numbered_gtu(archive_path, preopened, pd)            ? "gtu"
                                       : numbered_lifkd(archive_path, preopened, pd)          ? "lifkd"
@@ -1746,7 +1788,7 @@ layers:
             for (i = 0; handles && i < handles->count; ++i) {
                 const xx_unpack_handle_t *it = (const xx_unpack_handle_t *)xx_list_at(handles, i);
                 xx_file_type_t candidate = it->type;
-                if (is_compressed_tar_type(candidate)) original = candidate;
+                if (is_compressed_tar_type(candidate) && handle_confirms_inferred_archive(probe, candidate, hint)) original = candidate;
             }
             xx_list_destroy(handles);
         }
@@ -1918,6 +1960,8 @@ layers:
                 const xx_unpack_handle_t *it = (const xx_unpack_handle_t *)xx_list_at(handles, i);
                 xx_file_type_t candidate = it->type;
                 if (candidate != XX_FILE_TYPE_UNKNOWN) {
+                    if (detected == XX_FILE_TYPE_LZMA && request->file_type == XX_FILE_TYPE_UNKNOWN && !handle_confirms_inferred_archive(device, candidate, hint))
+                        continue;
                     size_t known_count = xx_format_get_file_type_chain(detected, types, XX_FILE_TYPE_CHAIN_MAX);
                     size_t j;
                     for (j = 0; j < known_count && types[j] != candidate; ++j) {
@@ -2290,7 +2334,10 @@ reader_opened:
         }
         xx_pd_clear_error(pd);
     }
-    if (!opened.format->is_archive) {
+    /* Some executable and ROM readers expose extractable sections while
+     * retaining their non-archive identity for format and emulation clients. */
+    if (!opened.format->is_archive &&
+        !(opened.format->create_archive_records_reading && opened.format->unpack_current_archive_record)) {
         if (!engine_attempted && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && !xxfc_reader_uses_helper(&opened) && !xx_pd_is_stopped(pd)) {
             engine_attempted = true;
             if (xxfc_open_fallback(&opened, device, 0, archive_path, request->password, selected, pd)) {

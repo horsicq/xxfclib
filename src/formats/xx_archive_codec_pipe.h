@@ -252,7 +252,7 @@ static bool af_sibling_path(char *path, size_t capacity)
 #endif
 static bool af_start(af_process *p, const char *helper, uint64_t memory)
 {
-#ifdef XXFC_NO_EXTERNAL_HELPERS
+#if defined(XXFC_NO_EXTERNAL_HELPERS) && !(defined(_WIN32) && defined(XXFC_ENABLE_BUNDLED_ARCHIVE_CODEC_HELPER))
     (void)p;
     (void)helper;
     (void)memory;

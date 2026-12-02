@@ -216,9 +216,10 @@ static void sb_close(sb_process *p)
     }
 #endif
 }
-static bool sb_start(sb_process *p, const char *helper, uint64_t memory)
+static bool sb_start(sb_process *p, const char *helper, const char *handler, uint64_t memory)
 {
-#ifdef XXFC_NO_EXTERNAL_HELPERS
+    (void)handler;
+#if defined(XXFC_NO_EXTERNAL_HELPERS) && !(defined(_WIN32) && defined(XXFC_ENABLE_BUNDLED_UPX_HELPER))
     (void)p;
     (void)helper;
     (void)memory;
@@ -226,6 +227,7 @@ static bool sb_start(sb_process *p, const char *helper, uint64_t memory)
 #else
 #ifdef _WIN32
     wchar_t path[32768], pipe_name[128], *converted = NULL, *command = NULL;
+    const wchar_t *helper_leaf = L"xfu_sevenzip_helper.exe";
     HANDLE child_read = NULL, child_write = NULL;
     SECURITY_ATTRIBUTES sa = {sizeof(sa), NULL, TRUE};
     STARTUPINFOEXW si;
@@ -235,6 +237,13 @@ static bool sb_start(sb_process *p, const char *helper, uint64_t memory)
     bool ok = false, attributes_live = false;
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
     static volatile LONG pipe_counter;
+#ifdef XXFC_NO_EXTERNAL_HELPERS
+    /* This opt-in uses only the installed UPX decoder for an explicit UPX
+     * request. Resolve its fixed name independently of the supplied path. */
+    if (!helper || !handler || xx_rt_strcmp(handler, "UPX")) return false;
+    helper = NULL;
+    helper_leaf = L"xfu_upx_helper.exe";
+#endif
     xx_rt_memset(&si, 0, sizeof(si));
     xx_rt_memset(&pi, 0, sizeof(pi));
     si.StartupInfo.cb = sizeof(si);
@@ -243,10 +252,11 @@ static bool sb_start(sb_process *p, const char *helper, uint64_t memory)
         if (!converted) goto done;
     } else {
         DWORD n = GetModuleFileNameW(NULL, path, 32768);
+        size_t leaf_length = xx_str_wlen(helper_leaf) + 1U;
         if (!n || n >= 32768U) goto done;
         while (n && path[n - 1] != L'\\' && path[n - 1] != L'/') --n;
-        if (!n || n + 24U >= 32768U) goto done;
-        xx_rt_memcpy(path + n, L"xfu_sevenzip_helper.exe", sizeof(L"xfu_sevenzip_helper.exe"));
+        if (!n || leaf_length > 32768U - n) goto done;
+        xx_rt_memcpy(path + n, helper_leaf, leaf_length * sizeof(*helper_leaf));
     }
     {
         const wchar_t *use = converted ? converted : path;
@@ -456,7 +466,7 @@ static bool sb_run(xx_io_device *source, int64_t base, int64_t length, const cha
      * unknown output sizes stay indeterminate until the caller completes TEST. */
     if (operation == 2) decode_level = xx_pd_enter_level(p.pd, expected == UINT64_MAX ? 0 : expected, "7-Zip decode");
     if (!sb_live(&p)) goto done;
-    if (!sb_start(&p, opts ? opts->helper_path : NULL, memory)) {
+    if (!sb_start(&p, opts ? opts->helper_path : NULL, handler, memory)) {
         p.status = XX_SEVENZIP_BACKEND_UNAVAILABLE;
         goto done;
     }

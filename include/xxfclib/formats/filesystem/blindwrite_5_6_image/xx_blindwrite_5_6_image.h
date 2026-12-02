@@ -58,11 +58,10 @@ extern "C" {
  *   trackNN.iso   2048-byte sectors (DVD tracks, cooked CD data)
  *   trackNN.cdda  audio tracks stored as 2352-byte sectors
  *   trackNN.bin   anything else (raw data sectors, sectors + subchannel)
- * An xx_io_device has no path, so the data files cannot be found from the
- * descriptor alone: the tracks are listed and measured, but unpacking needs
- * the data files attached first, by a caller that knows the descriptor's
- * path (xx_blindwrite_5_6_image_open_data_files) or one device per data
- * block (xx_blindwrite_5_6_image_set_data_device).
+ * Unpacking a file-backed descriptor at offset zero looks for unattached
+ * data files beside it. Callers with a different data source can attach
+ * files with xx_blindwrite_5_6_image_open_data_files or set one device per
+ * block with xx_blindwrite_5_6_image_set_data_device.
  */
 typedef struct xx_blindwrite_5_6_image {
     Abstractformat format;
@@ -75,6 +74,7 @@ typedef struct xx_blindwrite_5_6_image {
     xx_io_device *data[XX_BLINDWRITE_5_6_IMAGE_MAX_BLOCKS];
     /** True when the reader opened data[i] itself and must close it. */
     bool data_owned[XX_BLINDWRITE_5_6_IMAGE_MAX_BLOCKS];
+    bool companions_tried;
 } xx_blindwrite_5_6_image;
 
 typedef xx_blindwrite_5_6_image xx_blindwrite_5_6_image_t;

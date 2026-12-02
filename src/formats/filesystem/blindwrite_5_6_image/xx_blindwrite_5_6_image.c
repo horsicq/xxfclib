@@ -707,6 +707,7 @@ bool xx_blindwrite_5_6_image_archive_record_move_to_next(Abstractformat *format,
 
 bool xx_blindwrite_5_6_image_unpack_current_archive_record(Abstractformat *format, xx_archive_record_state *state, xx_pd_struct *pd)
 {
+    xx_blindwrite_5_6_image *archive;
     bw_image *image;
     const bw_track *track;
     const xx_var *path_option;
@@ -718,7 +719,15 @@ bool xx_blindwrite_5_6_image_unpack_current_archive_record(Abstractformat *forma
     if (!format || !state || state->format != format || !state->has_record || !(image = (bw_image *)state->internal_state) || image->index >= image->track_count ||
         (pd && xx_pd_is_stopped(pd)))
         return false;
+    archive = (xx_blindwrite_5_6_image *)format;
     track = &image->tracks[image->index];
+    if (track->size >= 0 && !archive->companions_tried && format->base_address == 0) {
+        const char *descriptor_path = xx_io_source_path(format->device);
+        if (descriptor_path && descriptor_path[0] && !bw_track_attached(image, track)) {
+            archive->companions_tried = true;
+            (void)xx_blindwrite_5_6_image_open_data_files(archive, descriptor_path);
+        }
+    }
     if (track->size < 0 || !bw_track_attached(image, track)) return false;
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return bw_copy_track(image, track, NULL, pd);

@@ -58,6 +58,10 @@ static bool vr_info(Abstractformat *f, pm_stream *s, const char *extra)
 #include "xx_volume_hpfs.inc"
 #include "xx_volume_legacy_fs.inc"
 #include "xx_volume_modern_fs.inc"
+#ifdef XXFC_NO_EXTERNAL_HELPERS
+#include "../amiga_sfs/xx_amiga_sfs_files.inc"
+#include "../xfs/xx_xfs_files.inc"
+#endif
 #include "xx_volume_filesystems.inc"
 #include "xx_volume_partitions.inc"
 #include "xx_volume_aff.inc"

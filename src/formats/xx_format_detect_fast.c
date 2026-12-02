@@ -69,7 +69,25 @@
 #include "xxfclib/formats/archive/larc_pfx/xx_larc_pfx.h"
 #include "xxfclib/formats/game/wii_wad/xx_wii_wad.h"
 #include "xxfclib/formats/installer/binsh_sfx/xx_binsh_sfx.h"
+#include "xxfclib/formats/filesystem/sos/xx_sos.h"
 #include <string.h>
+
+static xx_file_type_t xx_format_detect_sos(xx_io_device *device, int64_t base)
+{
+    uint8_t boot[20];
+    xx_sos reader;
+    bool valid;
+
+    /* SOS disks share the AmigaDOS boot signature and .adf extension. The
+     * marker at offset 16 is only a prefilter for the SOS directory parser. */
+    if (!xx_io_read_at(device, base, boot, sizeof(boot)) || memcmp(boot, "DOS", 3U) != 0 || memcmp(boot + 16, "SOS1", 4U) != 0) {
+        return XX_FILE_TYPE_UNKNOWN;
+    }
+    xx_sos_init(&reader, device, base);
+    valid = xx_sos_check_is_valid(&reader.format, NULL);
+    xx_sos_destroy(&reader);
+    return valid ? XX_FILE_TYPE_SOS : XX_FILE_TYPE_UNKNOWN;
+}
 
 static xx_file_type_t (*const signature_readers[])(xx_io_device *, int64_t) = {
     xx_legacy_sound_driver_detect,
@@ -136,6 +154,7 @@ static xx_file_type_t (*const signature_readers[])(xx_io_device *, int64_t) = {
     xx_rdc_detect,
     xx_dcp_disk_detect,
     xx_sony_image_detect,
+    xx_format_detect_sos,
 };
 
 xx_file_type_t xx_format_detect_signature_readers(xx_io_device *device, xx_pd_struct *pd)

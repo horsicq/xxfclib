@@ -20,6 +20,12 @@ set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_streams.cmake")
 
+option(XXFC_ENABLE_BUNDLED_UPX_HELPER "Allow the bundled Windows UPX decoder in helper-disabled builds" OFF)
+if(WIN32 AND XXFC_ENABLE_BUNDLED_UPX_HELPER)
+    set_property(SOURCE src/formats/archive/sevenzip_backend/xx_sevenzip_backend.c
+        APPEND PROPERTY COMPILE_DEFINITIONS XXFC_ENABLE_BUNDLED_UPX_HELPER=1)
+endif()
+
 option(XXFC_BUILD_TRANSLATION_TESTS "Build standalone PO translation regression tests" OFF)
 if(XXFC_BUILD_TRANSLATION_TESTS)
     enable_testing()
@@ -5236,6 +5242,18 @@ if(NOT WIN32)
     find_package(Threads REQUIRED)
 endif()
 
+# Reserved round-2 decoder sources: each new file has one lane owner.
+# Discover additions without concurrent edits to this shared source list.
+file(GLOB XXFC_QUERY_DECODERS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/formats/executable/dwarf/xx_query_ranges.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/formats/executable/dwarf/xx_query_cfi.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/formats/executable/elf/xx_query_elf_symbols.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/formats/executable/elf/xx_query_debuglink.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/formats/executable/macho/xx_query_macho_symbols.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/formats/executable/macho/xx_query_uuid.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/formats/executable/pe/xx_query_pe_unwind.c"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/formats/executable/microsoft_pdb/xx_query_portable.c")
+list(APPEND XXFCLIB_SOURCES ${XXFC_QUERY_DECODERS})
 xxfclib_select_stream_sources(XXFCLIB_SOURCES)
 
 # Helper to configure target include dirs, warnings, and export/import definitions

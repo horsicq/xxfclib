@@ -151,6 +151,10 @@ static bool vr_filesystem(Abstractformat *f,pm_stream *s,xx_pd_struct *pd) {
     if(!r->identity_only && vr_modern_name(f->file_type) && (f->file_type!=XX_FILE_TYPE_REISERFS || !r->block_size)) return vr_modern_files(f,s,pd);
     if(!r->identity_only && vr_classic_name(f->file_type)) return vr_classic_files(f,s,pd,b,at);
     if(f->file_type==XX_FILE_TYPE_GFS2) return vr_gfs2(f,s,pd,b);
+#ifdef XXFC_NO_EXTERNAL_HELPERS
+    if(!r->identity_only && f->file_type==XX_FILE_TYPE_AMIGA_SFS) return vr_amiga_sfs_files(f,s,pd,b);
+    if(!r->identity_only && f->file_type==XX_FILE_TYPE_XFS) return vr_xfs_files(f,s,pd,b);
+#endif
     if(!r->identity_only && vr_grub_name(f->file_type) && (f->file_type!=XX_FILE_TYPE_REISERFS || r->block_size)) return vr_grub_files(f,s,pd);
     if(!r->identity_only) { if(pd && !pd->last_error) xx_pd_set_error(pd,1,"Filesystem directory and allocation layout is unsupported"); return false; }
     return pm_add(f,s,"superblock.bin",at,(int64_t)header) && vr_info(f,s,"Integrity scope: filesystem identity and superblock fields only. File data and allocation trees are not tested.\n");
