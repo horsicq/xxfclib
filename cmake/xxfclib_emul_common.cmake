@@ -127,7 +127,7 @@ set_target_properties(xxfclib PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF
     POSITION_INDEPENDENT_CODE ON)
 if(MSVC)
-    target_compile_options(xxfclib PRIVATE /W4)
+    target_compile_options(xxfclib PRIVATE $<$<COMPILE_LANGUAGE:C>:/W4>)
     target_compile_definitions(xxfclib PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(xxfclib PUBLIC kernel32)
 else()
