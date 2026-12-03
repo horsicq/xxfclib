@@ -1245,6 +1245,7 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
     size_t thunks_cap = 0;
     size_t thunks_count = 0;
 
+    size_t inline_stack_overflow = 0;
     syms_temp_proc cur_proc;
     memset(&cur_proc, 0, sizeof(cur_proc));
     cur_proc.inline_stack_top = -1;
@@ -1291,6 +1292,7 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                 }
                 memset(&cur_proc, 0, sizeof(cur_proc));
                 cur_proc.inline_stack_top = -1;
+                inline_stack_overflow = 0;
                 in_proc = false;
             }
 
@@ -1298,6 +1300,7 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                 in_proc = true;
                 memset(&cur_proc, 0, sizeof(cur_proc));
                 cur_proc.inline_stack_top = -1;
+                inline_stack_overflow = 0;
                 cur_proc.detail.kind = kind;
                 cur_proc.detail.record_offset = (int64_t)off;
                 cur_proc.detail.code_size = syms_u32(rec + 16);
@@ -1360,6 +1363,7 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                     }
                     memset(&cur_proc, 0, sizeof(cur_proc));
                     cur_proc.inline_stack_top = -1;
+                    inline_stack_overflow = 0;
                     in_proc = false;
                 }
             } else if (kind == XX_MS_PDB_S_LABEL32) {
@@ -1421,11 +1425,17 @@ bool xx_ms_pdb_get_module_procs(xx_ms_pdb *pdb, int32_t module_index, const xx_m
                         cur_proc.inlines_buf[cur_proc.inlines_count++] = site;
                         if (cur_proc.inline_stack_top + 1 < 256) {
                             cur_proc.inline_stack[++cur_proc.inline_stack_top] = s_idx;
+                        } else {
+                            /* Keep the retained parent until every unstored
+                             * nested push has consumed its matching END. */
+                            inline_stack_overflow++;
                         }
                     }
                 }
             } else if (kind == XX_MS_PDB_S_INLINESITE_END) {
-                if (cur_proc.inline_stack_top >= 0) {
+                if (inline_stack_overflow > 0) {
+                    inline_stack_overflow--;
+                } else if (cur_proc.inline_stack_top >= 0) {
                     cur_proc.inline_stack_top--;
                 }
             } else if (kind == XX_MS_PDB_S_REGREL32 && rec_len >= 12) {

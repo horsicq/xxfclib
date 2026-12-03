@@ -328,6 +328,10 @@ XXFC_API bool xx_io_extract_salvage(uint64_t *written, int64_t *declared);
  */
 XXFC_API const char *xx_io_source_path(xx_io_device *device);
 
+/** Read or set an open regular file's last-write time as a local DOS date and
+ * time. Set requires write access. Midnight is a valid zero time. */
+XXFC_API bool xx_io_file_dos_timestamp(xx_io_device *device, uint16_t *date, uint16_t *time, bool set);
+
 /** UTF-8/wide filesystem helpers used for failure-safe extraction. */
 XXFC_API bool xx_io_file_exists_a(const char *path);
 XXFC_API bool xx_io_file_exists_w(const wchar_t *path);

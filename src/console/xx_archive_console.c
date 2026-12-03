@@ -1014,7 +1014,7 @@ static void usage(const xx_archive_console_config *config, FILE *out, const char
             "Usage: %s <command> <archive> [arguments]\n"
             "\n"
             "Commands (7-Zip letters):\n"
-            "  x <archive> [-o<dir>]     Extract with full paths\n"
+            "  x <archive> [-o<dir>|--unp]  Extract with full paths\n"
             "  l <archive> [--advanced]  List contents and optional metadata\n"
             "  p <archive>              Retrieve verified embedded passwords\n"
             "  t <archive> [--verbose]  Test in memory; percentage or member results\n"
@@ -1025,6 +1025,7 @@ static void usage(const xx_archive_console_config *config, FILE *out, const char
             "  --json, -j  Write one JSON document to standard output\n"
             "  --xml, -x   Write one XML document to standard output\n"
             "  -o<dir>   Output directory for x (default: the current directory)\n"
+            "  --unp     For x: extract into <archive>.unp next to the archive\n"
             "  --force   For x: keep the readable part of a member whose stream is damaged\n"
             "  --advanced, -slt  Show all available metadata for each listed file\n"
             "  --verbose, -v  Show each member's OK/FAILED result for t\n"
@@ -1823,6 +1824,7 @@ static int run_cli_arguments(const xx_archive_console_config *config, int argc, 
 {
     xfu_request request = {0};
     const char **files = NULL;
+    char *beside_output = NULL; /* owned: --unp destination */
     bool literal_files = false;
     bool get_password = false;
     bool verbose_test = false;
@@ -1991,6 +1993,15 @@ static int run_cli_arguments(const xx_archive_console_config *config, int argc, 
             request.force = true;
         } else if (request.command == XFU_COMMAND_EXTRACT && strncmp(argv[i], "-o", 2) == 0) {
             ok = option_set(&options, OPTION_OUTPUT, "-o", argv[i] + 2, false);
+        } else if (request.command == XFU_COMMAND_EXTRACT && !strcmp(argv[i], "--unp")) {
+            /* Beside the archive: <archive folder>/<archive name>.unp. */
+            if (beside_output) {
+                fprintf(stderr, "--unp: specified more than once\n");
+                ok = false;
+            } else if (!(beside_output = xfu_output_beside_archive(request.archive_path))) {
+                fprintf(stderr, "--unp: cannot derive an output folder from the archive path\n");
+                ok = false;
+            } else ok = option_set(&options, OPTION_OUTPUT, "--unp", beside_output, true);
         } else {
             console_error_argument(argv[i][0] == '-' ? "unknown option: " : "unexpected argument: ", argv[i], "");
             ok = false;
@@ -2050,6 +2061,7 @@ cleanup:
     retrieval_cleanup(&retrieval);
     options_release(&options);
     free(files);
+    free(beside_output);
     return result;
 }
 

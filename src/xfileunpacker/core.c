@@ -94,6 +94,26 @@ static const char *option_next(const char *at, size_t *length)
     return at;
 }
 
+char *xfu_output_beside_archive(const char *archive_path)
+{
+    size_t length, name = 0, i;
+    char *result;
+    if (!archive_path) return NULL;
+    length = strlen(archive_path);
+    for (i = 0; i < length; ++i)
+#ifdef _WIN32
+        if (archive_path[i] == '/' || archive_path[i] == '\\' || (i == 1 && archive_path[i] == ':')) name = i + 1;
+#else
+        if (archive_path[i] == '/') name = i + 1;
+#endif
+    if (name >= length || !strcmp(archive_path + name, ".") || !strcmp(archive_path + name, "..")) return NULL;
+    result = (char *)malloc(length + 5);
+    if (!result) return NULL;
+    memcpy(result, archive_path, length);
+    memcpy(result + length, ".unp", 5);
+    return result;
+}
+
 bool xfu_option_listed(const char *options, const char *pair)
 {
     size_t length, wanted = strlen(pair);

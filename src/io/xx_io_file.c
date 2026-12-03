@@ -41,6 +41,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "platforms/xx_io_platform.h"
 #include "xx_io_policy.h"
+#include <time.h>
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -314,6 +315,48 @@ const char *xx_io_source_path(xx_io_device *device)
         device = volume.device;
     }
     return NULL;
+}
+
+bool xx_io_file_dos_timestamp(xx_io_device *device, uint16_t *date, uint16_t *time, bool set)
+{
+    xx_io_file_state *state = xx_io_file_state_of(device);
+    if (!state || !state->handle || !date || !time || (set && (state->read_only || !xx_io_policy_mutation_allowed()))) return false;
+    if (set && (!(*date & 31u) || (*time & 31u) > 29u || ((*time >> 5u) & 63u) > 59u || (*time >> 11u) > 23u)) return false;
+#if defined(_WIN32)
+    FILETIME local, utc;
+    HANDLE handle = (HANDLE)state->handle;
+    if (set) {
+        return DosDateTimeToFileTime(*date, *time, &local) && LocalFileTimeToFileTime(&local, &utc) && SetFileTime(handle, NULL, NULL, &utc);
+    }
+    return GetFileTime(handle, NULL, NULL, &utc) && FileTimeToLocalFileTime(&utc, &local) && FileTimeToDosDateTime(&local, date, time);
+#else
+    FILE *stream = (FILE *)state->handle;
+    struct tm calendar;
+    struct stat info;
+    int descriptor = fileno(stream);
+    if ((!state->read_only && fflush(stream) != 0) || fstat(descriptor, &info) != 0 || !S_ISREG(info.st_mode)) return false;
+    if (set) {
+        int month = (int)((*date >> 5u) & 15u);
+        int day = (int)(*date & 31u);
+        if (month < 1 || month > 12) return false;
+        calendar = (struct tm){0};
+        calendar.tm_year = (int)(*date >> 9u) + 80;
+        calendar.tm_mon = month - 1;
+        calendar.tm_mday = day;
+        calendar.tm_hour = (int)(*time >> 11u);
+        calendar.tm_min = (int)((*time >> 5u) & 63u);
+        calendar.tm_sec = (int)(*time & 31u) * 2;
+        calendar.tm_isdst = -1;
+        time_t instant = mktime(&calendar);
+        if (instant == (time_t)-1 || calendar.tm_mon != month - 1 || calendar.tm_mday != day) return false;
+        const struct timespec times[2] = {{0, UTIME_OMIT}, {instant, 0}};
+        return futimens(descriptor, times) == 0;
+    }
+    if (!localtime_r(&info.st_mtime, &calendar) || calendar.tm_year < 80 || calendar.tm_year > 207) return false;
+    *date = (uint16_t)((calendar.tm_year - 80) << 9u | (calendar.tm_mon + 1) << 5u | calendar.tm_mday);
+    *time = (uint16_t)(calendar.tm_hour << 11u | calendar.tm_min << 5u | calendar.tm_sec / 2);
+    return true;
+#endif
 }
 
 xx_io_device *io_file_open(const char *path, const char *mode)
