@@ -512,7 +512,7 @@ typedef struct xx_dwarf_line_row {
 
 /** One debug section supplied by the caller of xx_dwarf_open_sections().
  * name uses the container spelling (".debug_info", ".debug_info.dwo",
- * ".zdebug_info" or the Mach-O "__debug_*" forms); data is copied by the
+ * ".zdebug_info" or the Mach-O "__debug_*" / "__zdebug_*" forms); data is copied by the
  * reader, so the caller keeps ownership.  address is the load address of the
  * section (0 inside relocatable objects) and is currently informational. */
 typedef struct xx_dwarf_section {
@@ -537,7 +537,8 @@ typedef struct xx_dwarf xx_dwarf;
 /** Detect the container (ELF 32/64 LE/BE, PE image, COFF object, Mach-O 32/64
  * or the first slice of a fat Mach-O) and load its DWARF sections.  ELF
  * relocations of relocatable files are applied, SHF_COMPRESSED (zlib and
- * zstd) and .zdebug_ sections are decoded; simple Mach-O object relocations
+ * zstd), ELF .zdebug_ and Mach-O __zdebug_ (zlib-gnu: "ZLIB" + big-endian
+ * size + zlib) sections are decoded; simple Mach-O object relocations
  * (unsigned absolute) are applied, others are left unrelocated and counted by
  * xx_dwarf_get_number_of_unhandled_relocations().  Split DWARF .dwo files are
  * opened on their own through their ".debug_*.dwo" sections.  Supports DWARF
@@ -555,7 +556,7 @@ XXFC_API xx_dwarf *xx_dwarf_open_unrelocated(xx_io_device *device, xx_pd_struct 
  * is also used for thin files). */
 XXFC_API xx_dwarf *xx_dwarf_open_fat_slice(xx_io_device *device, uint32_t slice_index, xx_pd_struct *pd);
 /** Build a reader from caller-supplied sections.  Section data is copied;
- * ".zdebug_" sections are zlib-decoded. Repeated .debug_info/.debug_types
+ * ".zdebug_" and "__zdebug_" sections are zlib-decoded. Repeated .debug_info/.debug_types
  * sections are concatenated in input order; returned offsets refer to this
  * combined view. The caller applies relocations. */
 XXFC_API xx_dwarf *xx_dwarf_open_sections(const xx_dwarf_section_set *sections, xx_pd_struct *pd);

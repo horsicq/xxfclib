@@ -448,8 +448,10 @@ static bool dwarf_device_uint(xx_io_device *device, uint64_t offset, unsigned wi
 /* ------------------------------------------------------------------ */
 
 /** Map a container section name to a slot.  Accepts ".debug_*", GNU
- * compressed ".zdebug_*", split DWARF "*.dwo" and the Mach-O "__debug_*"
- * spellings (including the truncated "__debug_str_offs"). */
+ * compressed ".zdebug_*", split DWARF "*.dwo", the Mach-O "__debug_*"
+ * spellings (including the truncated "__debug_str_offs") and the Mach-O
+ * zlib-gnu "__zdebug_*" spellings, whose 16 character section names cut
+ * "str_offsets", "line_str", "loclists" and "rnglists" one byte shorter. */
 static int dwarf_debug_section_slot(const char *name, bool *is_zlib)
 {
     static const struct {
@@ -471,10 +473,21 @@ static int dwarf_debug_section_slot(const char *name, bool *is_zlib)
         {"rnglists", DWARF_SLOT_RNGLISTS},
         {"frame", DWARF_SLOT_FRAME},
     };
+    static const struct {
+        const char *suffix;
+        int slot;
+    } macho_z_names[] = {
+        /* "__zdebug_" leaves 7 of the 16 Mach-O name bytes for the suffix. */
+        {"str_off", DWARF_SLOT_STR_OFFSETS},
+        {"line_st", DWARF_SLOT_LINE_STR},
+        {"loclist", DWARF_SLOT_LOCLISTS},
+        {"rnglist", DWARF_SLOT_RNGLISTS},
+    };
     const char *suffix;
     size_t length;
     size_t index;
     bool compressed = false;
+    bool macho_z = false;
     if (is_zlib) *is_zlib = false;
     if (name && strncmp(name, ".gnu.linkonce.wt.", 16U) == 0) return DWARF_SLOT_TYPES;
     if (!name) return -1;
@@ -485,6 +498,10 @@ static int dwarf_debug_section_slot(const char *name, bool *is_zlib)
         compressed = true;
     } else if (strncmp(name, "__debug_", 8U) == 0) {
         suffix = name + 8U;
+    } else if (strncmp(name, "__zdebug_", 9U) == 0) {
+        suffix = name + 9U;
+        compressed = true;
+        macho_z = true;
     } else {
         return -1;
     }
@@ -496,10 +513,21 @@ static int dwarf_debug_section_slot(const char *name, bool *is_zlib)
             return names[index].slot;
         }
     }
+    if (macho_z && length == 7U) {
+        for (index = 0U; index < sizeof(macho_z_names) / sizeof(macho_z_names[0]); ++index) {
+            if (memcmp(suffix, macho_z_names[index].suffix, 7U) == 0) {
+                if (is_zlib) *is_zlib = true;
+                return macho_z_names[index].slot;
+            }
+        }
+    }
     return -1;
 }
 
-/** Decode a GNU .zdebug_ payload ("ZLIB" + big-endian size + zlib stream). */
+/** Decode a zlib-gnu payload of an ELF ".zdebug_*" or Mach-O "__zdebug_*"
+ * section ("ZLIB" + big-endian uint64 decoded size + zlib stream).  The size is
+ * bounded by dwarf_decoded_size_valid() before anything is allocated and the
+ * stream must decode to exactly that many bytes. */
 static bool dwarf_zlib_decode(const uint8_t *input, uint64_t input_size, uint8_t **output, uint64_t *output_size)
 {
     uint64_t decoded_size;
@@ -1205,6 +1233,7 @@ typedef struct dwarf_macho_section {
     uint64_t reloc_offset;
     uint64_t reloc_count;
     int slot;
+    bool zlib; /* "__zdebug_*": zlib-gnu payload, relocations address the decoded bytes */
 } dwarf_macho_section;
 
 /** Apply simple Mach-O object relocations: absolute, non-scattered,
@@ -1345,7 +1374,7 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
                 uint64_t at = command_offset + header_size + (uint64_t)section_index * section_size;
                 char name[17];
                 int slot;
-                bool zlib;
+                bool zlib = false;
                 dwarf_macho_section record;
                 if (!dwarf_device_read(device, at, raw, (size_t)section_size)) goto fail;
                 memcpy(name, raw, 16U);
@@ -1370,6 +1399,7 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
                 slot = memcmp(raw + 16U, "__DWARF\0", 8U) == 0 ? dwarf_debug_section_slot(name, &zlib) : -1;
                 if (slot < 0 || record.size == 0U) continue;
                 record.slot = slot;
+                record.zlib = zlib;
                 if (!dwarf_grow((void **)&sections, &section_capacity, section_count + 1U, sizeof(*sections), DWARF_COFF_SECTION_LIMIT * 16U)) goto fail;
                 sections[section_count++] = record;
             }
@@ -1399,6 +1429,24 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
         if (!data || !dwarf_device_read(device, base + section->offset, data, size)) {
             xx_mem_free(data);
             goto fail;
+        }
+        if (section->zlib) {
+            uint8_t *decoded = NULL;
+            uint64_t decoded_size = 0U;
+            bool decoded_ok;
+            if (dwarf->sections[section->slot].data && (open_flags & DWARF_OPEN_FIRST_SECTION)) {
+                /* Keep-first mode drops this repeated .debug_info/.debug_types
+                 * contribution in dwarf_store_section(); do not decode (or fail
+                 * on) a payload that would be discarded. The raw bytes were
+                 * bounds-checked and read exactly as for an uncompressed twin. */
+                xx_mem_free(data);
+                continue;
+            }
+            decoded_ok = dwarf_zlib_decode(data, size, &decoded, &decoded_size);
+            xx_mem_free(data);
+            if (!decoded_ok) goto fail;
+            data = decoded;
+            size = decoded_size;
         }
         if ((open_flags & DWARF_OPEN_RELOCATIONS) && is_object && section->reloc_count != 0U) {
             uint8_t *entries;
