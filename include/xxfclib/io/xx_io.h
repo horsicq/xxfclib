@@ -332,6 +332,9 @@ XXFC_API const char *xx_io_source_path(xx_io_device *device);
  * time. Set requires write access. Midnight is a valid zero time. */
 XXFC_API bool xx_io_file_dos_timestamp(xx_io_device *device, uint16_t *date, uint16_t *time, bool set);
 
+/** Flush pending data for an open regular file. Read-only files have no pending writes. */
+XXFC_API bool xx_io_file_flush(xx_io_device *device);
+
 /** UTF-8/wide filesystem helpers used for failure-safe extraction. */
 XXFC_API bool xx_io_file_exists_a(const char *path);
 XXFC_API bool xx_io_file_exists_w(const wchar_t *path);

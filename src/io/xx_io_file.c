@@ -359,6 +359,19 @@ bool xx_io_file_dos_timestamp(xx_io_device *device, uint16_t *date, uint16_t *ti
 #endif
 }
 
+bool xx_io_file_flush(xx_io_device *device)
+{
+    xx_io_file_state *state = xx_io_file_state_of(device);
+    if (!state || !state->handle) return false;
+    if (state->read_only) return true;
+#if defined(_WIN32)
+    return FlushFileBuffers((HANDLE)state->handle) != 0;
+#else
+    FILE *stream = (FILE *)state->handle;
+    return fflush(stream) == 0 && fsync(fileno(stream)) == 0;
+#endif
+}
+
 xx_io_device *io_file_open(const char *path, const char *mode)
 {
     return xx_io_file_open(path, mode);
