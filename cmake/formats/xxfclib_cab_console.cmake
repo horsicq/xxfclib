@@ -8,4 +8,7 @@ xxfclib_add_family_console(cab
         src/formats/archive/cab/xx_cab.c
         src/formats/archive/cab/xx_cab_extractor.c
         src/algo/lzx/xx_lzx.c
-        src/algo/quantum/xx_quantum.c)
+        src/algo/quantum/xx_quantum.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

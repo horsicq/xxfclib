@@ -158,10 +158,11 @@ typedef struct xfu_request {
 } xfu_request;
 
 xfu_command xfu_parse_command(const char *text);
-/* Extraction folder beside the archive: "<archive folder>/<archive file
- * name>.unp", e.g. C:\in\setup.exe -> C:\in\setup.exe.unp (a bare name
- * stays relative). Returns malloc'd UTF-8 the caller frees, or NULL when the
- * path names no file or memory runs out. */
+/* Extraction folder beside the archive: "<archive folder>/<archive name
+ * without its last extension>.unp", e.g. C:\in\setup.exe -> C:\in\setup.unp
+ * (an archive named *.unp keeps its full name; a bare name stays relative).
+ * Returns malloc'd UTF-8 the caller frees, or NULL when the path names no
+ * file or memory runs out. */
 char *xfu_output_beside_archive(const char *archive_path);
 /* 0: success, 1: partial failure/cancellation, 2: usage/open/format failure.
  * The core never prints; diagnostics only go to the attached log callback. */

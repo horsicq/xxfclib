@@ -560,6 +560,37 @@ XXFC_API xx_dwarf *xx_dwarf_open_fat_slice(xx_io_device *device, uint32_t slice_
  * sections are concatenated in input order; returned offsets refer to this
  * combined view. The caller applies relocations. */
 XXFC_API xx_dwarf *xx_dwarf_open_sections(const xx_dwarf_section_set *sections, xx_pd_struct *pd);
+/** Status of the additive checked opens; legacy opens keep their contract. */
+typedef enum xx_dwarf_open_status {
+    XX_DWARF_OPEN_OK = 0,
+    XX_DWARF_OPEN_OUT_OF_MEMORY = 1,
+    XX_DWARF_OPEN_BAD_FORMAT = 2
+} xx_dwarf_open_status;
+/** Checked opens report this reader's allocation failures (including optional
+ * line parsing) and return no reader on failure. Callback allocations do not
+ * affect the status. Nested ELF/container allocations are checked; zlib/zstd
+ * decoder-internal OOM cannot be distinguished from malformed compressed data.
+ * shared_sections is the OR of (UINT32_C(1) << XX_DWARF_SECTION_x). Selected
+ * unique uncompressed sections are borrowed and must outlive the reader.
+ * Masked .zdebug_/__zdebug_ sections are copied and decoded. Every borrowed or
+ * copied section has the same 512 MiB input/decoded limit. Other sections are
+ * copied as in xx_dwarf_open_sections(). Duplicate borrowed unit sections fail.
+ */
+XXFC_API xx_dwarf *xx_dwarf_open_sections_shared(const xx_dwarf_section_set *sections, xx_pd_struct *pd,
+                                               uint32_t shared_sections, xx_dwarf_open_status *status);
+/** Also borrow the already parsed line files/rows/index from lines (non-NULL),
+ * without parsing .debug_line again. lines and all borrowed bytes must outlive
+ * the returned reader. Use for split CUs inheriting the skeleton line context.
+ * Lifetimes are transitive: if lines itself borrows from another reader, that
+ * reader must outlive the result too. The source-file list of the returned
+ * reader holds only its own units' names, not the files of the borrowed rows.
+ * A NULL status keeps the legacy rule for all opens: a usable reader is still
+ * returned after an allocation failure in optional line parsing. */
+XXFC_API xx_dwarf *xx_dwarf_open_sections_shared_lines(const xx_dwarf_section_set *sections, xx_pd_struct *pd,
+                                                     uint32_t shared_sections, const xx_dwarf *lines,
+                                                     xx_dwarf_open_status *status);
+XXFC_API xx_dwarf *xx_dwarf_open_fat_slice_checked(xx_io_device *device, uint32_t slice_index,
+                                                 xx_pd_struct *pd, xx_dwarf_open_status *status);
 /** Build a reader from an already opened ELF image (see xx_elf.h). */
 XXFC_API xx_dwarf *xx_dwarf_open_elf(const struct xx_elf *elf, xx_pd_struct *pd);
 XXFC_API void xx_dwarf_free(xx_dwarf *dwarf);

@@ -11,6 +11,7 @@
 
 #include "xxfclib/formats/executable/dwarf/xx_dwarf.h"
 #include "xxfclib/formats/executable/elf/xx_elf.h"
+#include "../elf/xx_elf_status_private.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/zstd/xx_zstd.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -186,10 +187,13 @@ typedef struct dwarf_cursor {
 
 struct xx_dwarf {
     bool big_endian;
+    bool out_of_memory; /* sticky, only this reader and its nested loaders */
+    bool shared_lines;
     uint8_t default_address_size;
     dwarf_section sections[DWARF_SLOT_COUNT];
     uint64_t unhandled_relocations;
     unsigned open_flags;
+    uint32_t shared_sections; /* borrowed immutable storage, owned by caller */
     xx_dwarf_unit *units;
     uint32_t unit_count;
     uint32_t unit_capacity;
@@ -271,7 +275,44 @@ static bool dwarf_add_u64(uint64_t left, uint64_t right, uint64_t *result)
     return true;
 }
 
-static bool dwarf_grow(void **pointer, uint32_t *capacity, uint32_t needed, size_t element_size, uint32_t limit)
+/* All reader allocations feed this flag; caller callbacks cannot affect it. */
+static void *dwarf_alloc(xx_dwarf *dwarf, size_t size)
+{
+    void *result = xx_mem_alloc(size);
+    if (!result && size) dwarf->out_of_memory = true;
+    return result;
+}
+
+static void *dwarf_realloc(xx_dwarf *dwarf, void *old, size_t size)
+{
+    void *result = xx_mem_realloc(old, size);
+    if (!result && size) dwarf->out_of_memory = true;
+    return result;
+}
+
+static xx_dwarf *dwarf_new(xx_dwarf_open_status *status)
+{
+    xx_dwarf *dwarf = (xx_dwarf *)xx_mem_alloc(sizeof(*dwarf));
+    if (!dwarf) {
+        if (status) *status = XX_DWARF_OPEN_OUT_OF_MEMORY;
+        return NULL;
+    }
+    memset(dwarf, 0, sizeof(*dwarf));
+    return dwarf;
+}
+
+static xx_dwarf *dwarf_finish_open(xx_dwarf *dwarf, bool valid, xx_dwarf_open_status *status)
+{
+    if (status) *status = dwarf->out_of_memory ? XX_DWARF_OPEN_OUT_OF_MEMORY :
+                         valid ? XX_DWARF_OPEN_OK : XX_DWARF_OPEN_BAD_FORMAT;
+    if (!valid || (status && dwarf->out_of_memory)) {
+        xx_dwarf_free(dwarf);
+        return NULL;
+    }
+    return dwarf;
+}
+
+static bool dwarf_grow(xx_dwarf *dwarf, void **pointer, uint32_t *capacity, uint32_t needed, size_t element_size, uint32_t limit)
 {
     uint32_t next;
     void *allocation;
@@ -286,7 +327,7 @@ static bool dwarf_grow(void **pointer, uint32_t *capacity, uint32_t needed, size
         next *= 2U;
     }
     if ((size_t)next > SIZE_MAX / element_size) return false;
-    allocation = xx_mem_realloc(*pointer, (size_t)next * element_size);
+    allocation = dwarf_realloc(dwarf, *pointer, (size_t)next * element_size);
     if (!allocation) return false;
     *pointer = allocation;
     *capacity = next;
@@ -372,14 +413,14 @@ static const char *dwarf_section_string(const dwarf_section *section, uint64_t o
     return NULL;
 }
 
-static char *dwarf_strdup(const char *value)
+static char *dwarf_strdup(xx_dwarf *dwarf, const char *value)
 {
     size_t length;
     char *copy;
     if (!value) return NULL;
     length = strlen(value);
     if (length == SIZE_MAX) return NULL;
-    copy = (char *)xx_mem_alloc(length + 1U);
+    copy = (char *)dwarf_alloc(dwarf, length + 1U);
     if (!copy) return NULL;
     memcpy(copy, value, length + 1U);
     return copy;
@@ -528,7 +569,7 @@ static int dwarf_debug_section_slot(const char *name, bool *is_zlib)
  * section ("ZLIB" + big-endian uint64 decoded size + zlib stream).  The size is
  * bounded by dwarf_decoded_size_valid() before anything is allocated and the
  * stream must decode to exactly that many bytes. */
-static bool dwarf_zlib_decode(const uint8_t *input, uint64_t input_size, uint8_t **output, uint64_t *output_size)
+static bool dwarf_zlib_decode(xx_dwarf *dwarf, const uint8_t *input, uint64_t input_size, uint8_t **output, uint64_t *output_size)
 {
     uint64_t decoded_size;
     uint8_t *decoded;
@@ -536,7 +577,7 @@ static bool dwarf_zlib_decode(const uint8_t *input, uint64_t input_size, uint8_t
     if (!input || !output || !output_size || input_size < 12U || memcmp(input, "ZLIB", 4U) != 0) return false;
     decoded_size = dwarf_u64(input + 4U, true);
     if (!dwarf_decoded_size_valid(input_size, decoded_size)) return false;
-    decoded = (uint8_t *)xx_mem_alloc((size_t)decoded_size);
+    decoded = (uint8_t *)dwarf_alloc(dwarf, (size_t)decoded_size);
     if (!decoded) return false;
     if (!xx_zlib_stream_decode_memory(input + 12U, (size_t)(input_size - 12U), decoded, (size_t)decoded_size, &written) || written != decoded_size) {
         xx_mem_free(decoded);
@@ -557,12 +598,17 @@ static bool dwarf_store_section(xx_dwarf *dwarf, int slot, uint8_t *data, uint64
     }
     if (dwarf->sections[slot].data && (slot == DWARF_SLOT_TYPES || slot == DWARF_SLOT_INFO) && !(dwarf->open_flags & DWARF_OPEN_FIRST_SECTION)) {
         dwarf_section *previous = &dwarf->sections[slot];
+        /* A later copied/compressed contribution must never realloc a borrow. */
+        if (dwarf->shared_sections & (UINT32_C(1) << (unsigned)slot)) {
+            xx_mem_free(data);
+            return false;
+        }
         uint8_t *joined;
         if (size > DWARF_SECTION_LIMIT - previous->size) {
             xx_mem_free(data);
             return false;
         }
-        joined = (uint8_t *)xx_mem_realloc(previous->data, (size_t)(previous->size + size));
+        joined = (uint8_t *)dwarf_realloc(dwarf, previous->data, (size_t)(previous->size + size));
         if (!joined) {
             xx_mem_free(data);
             return false;
@@ -593,10 +639,10 @@ static bool dwarf_add_raw_section(xx_dwarf *dwarf, int slot, bool zlib, const ui
     if (zlib) {
         uint8_t *decoded = NULL;
         uint64_t decoded_size = 0U;
-        if (!dwarf_zlib_decode(data, size, &decoded, &decoded_size)) return false;
+        if (!dwarf_zlib_decode(dwarf, data, size, &decoded, &decoded_size)) return false;
         return dwarf_store_section(dwarf, slot, decoded, decoded_size, address);
     }
-    copy = (uint8_t *)xx_mem_alloc((size_t)size);
+    copy = (uint8_t *)dwarf_alloc(dwarf, (size_t)size);
     if (!copy) return false;
     memcpy(copy, data, (size_t)size);
     return dwarf_store_section(dwarf, slot, copy, size, address);
@@ -854,7 +900,7 @@ static bool dwarf_elf_apply_relocations(const xx_elf *elf, uint64_t target_index
 }
 
 /** SHF_COMPRESSED payload: Elf32/64_Chdr followed by a zlib or zstd stream. */
-static bool dwarf_elf_decode_compressed(const xx_elf *elf, const uint8_t *raw, uint64_t raw_size, uint8_t **output, uint64_t *output_size)
+static bool dwarf_elf_decode_compressed(xx_dwarf *dwarf, const xx_elf *elf, const uint8_t *raw, uint64_t raw_size, uint8_t **output, uint64_t *output_size)
 {
     bool big_endian;
     uint64_t type;
@@ -877,7 +923,7 @@ static bool dwarf_elf_decode_compressed(const xx_elf *elf, const uint8_t *raw, u
         header_size = 12U;
     }
     if (!dwarf_decoded_size_valid(raw_size, decoded_size)) return false;
-    decoded = (uint8_t *)xx_mem_alloc((size_t)decoded_size);
+    decoded = (uint8_t *)dwarf_alloc(dwarf, (size_t)decoded_size);
     if (!decoded) return false;
     if (type == ELF_COMPRESS_ZLIB) {
         ok = xx_zlib_stream_decode_memory(raw + header_size, (size_t)(raw_size - header_size), decoded, (size_t)decoded_size, &written) && written == decoded_size;
@@ -921,13 +967,13 @@ static bool dwarf_load_elf_sections(const xx_elf *elf, xx_dwarf *dwarf, unsigned
         }
         if (elf->format.base_address < 0 || !dwarf_device_span(elf->format.device, (uint64_t)elf->format.base_address, header->offset) ||
             !dwarf_device_span(elf->format.device, (uint64_t)elf->format.base_address + header->offset, header->size)) return false;
-        raw = (uint8_t *)xx_mem_alloc((size_t)header->size);
+        raw = (uint8_t *)dwarf_alloc(dwarf, (size_t)header->size);
         if (!raw || !dwarf_elf_read(elf, header->offset, raw, header->size)) {
             xx_mem_free(raw);
             return false;
         }
         if ((header->flags & XX_ELF_SECTION_FLAG_COMPRESSED) != 0U) {
-            if (!dwarf_elf_decode_compressed(elf, raw, header->size, &decoded, &decoded_size)) {
+            if (!dwarf_elf_decode_compressed(dwarf, elf, raw, header->size, &decoded, &decoded_size)) {
                 xx_mem_free(raw);
                 if (slot == DWARF_SLOT_TYPES) continue;
                 return false;
@@ -935,7 +981,7 @@ static bool dwarf_load_elf_sections(const xx_elf *elf, xx_dwarf *dwarf, unsigned
             xx_mem_free(raw);
             raw = decoded;
         } else if (zlib) {
-            if (!dwarf_zlib_decode(raw, header->size, &decoded, &decoded_size)) {
+            if (!dwarf_zlib_decode(dwarf, raw, header->size, &decoded, &decoded_size)) {
                 xx_mem_free(raw);
                 if (slot == DWARF_SLOT_TYPES) continue;
                 return false;
@@ -1096,7 +1142,7 @@ static void dwarf_coff_apply_relocations(xx_io_device *device, uint16_t machine,
 
 /** Shared COFF reader: coff_offset addresses the COFF file header (0 for
  * objects, after the PE signature for images). */
-static xx_dwarf *dwarf_load_coff(xx_io_device *device, uint64_t coff_offset, bool is_image, xx_pd_struct *pd, unsigned open_flags)
+static bool dwarf_load_coff(xx_dwarf *dwarf, xx_io_device *device, uint64_t coff_offset, bool is_image, xx_pd_struct *pd, unsigned open_flags)
 {
     uint8_t header[DWARF_IMAGE_FILE_HEADER_SIZE];
     uint16_t machine;
@@ -1105,14 +1151,13 @@ static xx_dwarf *dwarf_load_coff(xx_io_device *device, uint64_t coff_offset, boo
     uint32_t symbol_count = 0U;
     uint64_t string_table = 0U;
     uint64_t section_table;
-    if (xx_pd_is_stopped(pd)) return NULL;
+    if (xx_pd_is_stopped(pd)) return false;
     uint32_t index;
-    xx_dwarf *dwarf;
-    if (!device || !dwarf_device_read(device, coff_offset, header, sizeof(header))) return NULL;
+    if (!device || !dwarf_device_read(device, coff_offset, header, sizeof(header))) return false;
     machine = dwarf_u16(header, false);
     section_count = dwarf_u16(header + 2U, false);
-    if (!is_image && !dwarf_coff_machine_supported(machine)) return NULL;
-    if (section_count == 0U || section_count > DWARF_COFF_SECTION_LIMIT) return NULL;
+    if (!is_image && !dwarf_coff_machine_supported(machine)) return false;
+    if (section_count == 0U || section_count > DWARF_COFF_SECTION_LIMIT) return false;
     if (dwarf_u32(header + 8U, false) != 0U) {
         symbol_table = dwarf_u32(header + 8U, false);
         symbol_count = dwarf_u32(header + 12U, false);
@@ -1120,15 +1165,12 @@ static xx_dwarf *dwarf_load_coff(xx_io_device *device, uint64_t coff_offset, boo
             string_table = 0U;
     }
     section_table = coff_offset + DWARF_IMAGE_FILE_HEADER_SIZE + dwarf_u16(header + 16U, false);
-    if (section_table < coff_offset) return NULL;
+    if (section_table < coff_offset) return false;
     {
         uint64_t table_end;
         int64_t total = xx_io_total_size(device);
-        if (total < 0 || !dwarf_add_u64(section_table, (uint64_t)section_count * DWARF_COFF_SECTION_HEADER_SIZE, &table_end) || table_end > (uint64_t)total) return NULL;
+        if (total < 0 || !dwarf_add_u64(section_table, (uint64_t)section_count * DWARF_COFF_SECTION_HEADER_SIZE, &table_end) || table_end > (uint64_t)total) return false;
     }
-    dwarf = (xx_dwarf *)xx_mem_alloc(sizeof(*dwarf));
-    if (!dwarf) return NULL;
-    memset(dwarf, 0, sizeof(*dwarf));
     dwarf->big_endian = false;
     dwarf->default_address_size = dwarf_coff_address_size(machine);
     dwarf->open_flags = open_flags;
@@ -1156,7 +1198,7 @@ static xx_dwarf *dwarf_load_coff(xx_io_device *device, uint64_t coff_offset, boo
         address = is_image ? dwarf_u32(entry + 12U, false) : 0U;
         if (raw_size == 0U) continue;
         if (raw_size > DWARF_SECTION_LIMIT || raw_size > SIZE_MAX || !dwarf_device_span(device, raw_offset, raw_size)) goto fail;
-        data = (uint8_t *)xx_mem_alloc((size_t)raw_size);
+        data = (uint8_t *)dwarf_alloc(dwarf, (size_t)raw_size);
         if (!data || !dwarf_device_read(device, raw_offset, data, raw_size)) {
             xx_mem_free(data);
             goto fail;
@@ -1164,7 +1206,7 @@ static xx_dwarf *dwarf_load_coff(xx_io_device *device, uint64_t coff_offset, boo
         if (zlib) {
             uint8_t *decoded = NULL;
             uint64_t decoded_size = 0U;
-            if (!dwarf_zlib_decode(data, raw_size, &decoded, &decoded_size)) {
+            if (!dwarf_zlib_decode(dwarf, data, raw_size, &decoded, &decoded_size)) {
                 xx_mem_free(data);
                 goto fail;
             }
@@ -1207,19 +1249,18 @@ static xx_dwarf *dwarf_load_coff(xx_io_device *device, uint64_t coff_offset, boo
         }
         if (!dwarf_store_section(dwarf, slot, data, raw_size, address)) goto fail;
     }
-    return dwarf;
+    return true;
 fail:
-    xx_dwarf_free(dwarf);
-    return NULL;
+    return false;
 }
 
-static xx_dwarf *dwarf_open_pe(xx_io_device *device, xx_pd_struct *pd, unsigned open_flags)
+static bool dwarf_open_pe(xx_dwarf *dwarf, xx_io_device *device, xx_pd_struct *pd, unsigned open_flags)
 {
     uint64_t pe_offset;
     uint8_t signature[4];
-    if (!dwarf_device_uint(device, 0x3cU, 4U, false, &pe_offset) || pe_offset < 0x40U) return NULL;
-    if (!dwarf_device_read(device, pe_offset, signature, sizeof(signature)) || memcmp(signature, "PE\0\0", 4U) != 0) return NULL;
-    return dwarf_load_coff(device, pe_offset + 4U, true, pd, open_flags);
+    if (!dwarf_device_uint(device, 0x3cU, 4U, false, &pe_offset) || pe_offset < 0x40U) return false;
+    if (!dwarf_device_read(device, pe_offset, signature, sizeof(signature)) || memcmp(signature, "PE\0\0", 4U) != 0) return false;
+    return dwarf_load_coff(dwarf, device, pe_offset + 4U, true, pd, open_flags);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1300,12 +1341,12 @@ static void dwarf_macho_apply_relocations(xx_io_device *device, bool big_endian,
     }
 }
 
-static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_struct *pd, unsigned open_flags)
+static bool dwarf_open_macho(xx_dwarf *dwarf, xx_io_device *device, uint64_t base, xx_pd_struct *pd, unsigned open_flags)
 {
     uint8_t header[32];
     uint32_t magic;
     bool is64;
-    if (xx_pd_is_stopped(pd)) return NULL;
+    if (xx_pd_is_stopped(pd)) return false;
     bool big_endian;
     uint32_t file_type;
     uint32_t command_count;
@@ -1321,11 +1362,10 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
     uint64_t symbol_table = 0U;
     uint32_t symbol_count = 0U;
     bool is_object = false;
-    xx_dwarf *dwarf = NULL;
     uint32_t index;
-    if (!device) return NULL;
+    if (!device) return false;
     memset(header, 0, sizeof(header));
-    if (!dwarf_device_read(device, base, header, 4U)) return NULL;
+    if (!dwarf_device_read(device, base, header, 4U)) return false;
     magic = dwarf_u32(header, false);
     if (magic == UINT32_C(0xfeedface)) {
         is64 = false;
@@ -1340,17 +1380,17 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
         is64 = true;
         big_endian = true;
     } else {
-        return NULL;
+        return false;
     }
-    if (!dwarf_device_read(device, base, header, is64 ? 32U : 28U)) return NULL;
+    if (!dwarf_device_read(device, base, header, is64 ? 32U : 28U)) return false;
     file_type = dwarf_u32(header + 12U, big_endian);
     command_count = dwarf_u32(header + 16U, big_endian);
-    if (command_count > DWARF_MACHO_COMMAND_LIMIT) return NULL;
+    if (command_count > DWARF_MACHO_COMMAND_LIMIT) return false;
     is_object = file_type == DWARF_MACHO_MH_OBJECT;
     command_offset = base + (is64 ? 32U : 28U);
     commands_end = command_offset + dwarf_u32(header + 20U, big_endian);
     if (commands_end < command_offset || !dwarf_device_span(device, command_offset, commands_end - command_offset) ||
-        command_count > (commands_end - command_offset) / 8U) return NULL;
+        command_count > (commands_end - command_offset) / 8U) return false;
     for (command_index = 0U; command_index < command_count; ++command_index) {
         uint8_t command[8];
         uint32_t cmd;
@@ -1392,7 +1432,7 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
                     record.reloc_offset = dwarf_u32(raw + 48U, big_endian);
                     record.reloc_count = dwarf_u32(raw + 52U, big_endian);
                 }
-                if (!dwarf_grow((void **)&section_addresses, &section_address_capacity, section_address_count + 1U, sizeof(*section_addresses),
+                if (!dwarf_grow(dwarf, (void **)&section_addresses, &section_address_capacity, section_address_count + 1U, sizeof(*section_addresses),
                                 DWARF_COFF_SECTION_LIMIT * 16U))
                     goto fail;
                 section_addresses[section_address_count++] = record.address;
@@ -1400,7 +1440,7 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
                 if (slot < 0 || record.size == 0U) continue;
                 record.slot = slot;
                 record.zlib = zlib;
-                if (!dwarf_grow((void **)&sections, &section_capacity, section_count + 1U, sizeof(*sections), DWARF_COFF_SECTION_LIMIT * 16U)) goto fail;
+                if (!dwarf_grow(dwarf, (void **)&sections, &section_capacity, section_count + 1U, sizeof(*sections), DWARF_COFF_SECTION_LIMIT * 16U)) goto fail;
                 sections[section_count++] = record;
             }
         } else if (cmd == DWARF_MACHO_LC_SYMTAB) {
@@ -1412,9 +1452,6 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
         }
         command_offset += cmd_size;
     }
-    dwarf = (xx_dwarf *)xx_mem_alloc(sizeof(*dwarf));
-    if (!dwarf) goto fail;
-    memset(dwarf, 0, sizeof(*dwarf));
     dwarf->big_endian = big_endian;
     dwarf->default_address_size = is64 ? 8U : 4U;
     dwarf->open_flags = open_flags;
@@ -1425,7 +1462,7 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
         if (dwarf->sections[section->slot].data && section->slot != DWARF_SLOT_TYPES && section->slot != DWARF_SLOT_INFO) continue;
         if (size > DWARF_SECTION_LIMIT || size > SIZE_MAX || !dwarf_device_span(device, base, section->offset) ||
             !dwarf_device_span(device, base + section->offset, size)) goto fail;
-        data = (uint8_t *)xx_mem_alloc((size_t)size);
+        data = (uint8_t *)dwarf_alloc(dwarf, (size_t)size);
         if (!data || !dwarf_device_read(device, base + section->offset, data, size)) {
             xx_mem_free(data);
             goto fail;
@@ -1442,7 +1479,7 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
                 xx_mem_free(data);
                 continue;
             }
-            decoded_ok = dwarf_zlib_decode(data, size, &decoded, &decoded_size);
+            decoded_ok = dwarf_zlib_decode(dwarf, data, size, &decoded, &decoded_size);
             xx_mem_free(data);
             if (!decoded_ok) goto fail;
             data = decoded;
@@ -1456,7 +1493,7 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
                 xx_mem_free(data);
                 goto fail;
             }
-            entries = (uint8_t *)xx_mem_alloc((size_t)(section->reloc_count * 8U));
+            entries = (uint8_t *)dwarf_alloc(dwarf, (size_t)(section->reloc_count * 8U));
             if (!entries || !dwarf_device_read(device, base + section->reloc_offset, entries, section->reloc_count * 8U)) {
                 xx_mem_free(entries);
                 xx_mem_free(data);
@@ -1470,12 +1507,11 @@ static xx_dwarf *dwarf_open_macho(xx_io_device *device, uint64_t base, xx_pd_str
     }
     xx_mem_free(sections);
     xx_mem_free(section_addresses);
-    return dwarf;
+    return true;
 fail:
     xx_mem_free(sections);
     xx_mem_free(section_addresses);
-    xx_dwarf_free(dwarf);
-    return NULL;
+    return false;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1504,7 +1540,7 @@ static bool dwarf_parse_abbreviations(xx_dwarf *dwarf)
             continue;
         }
         if (!dwarf_cursor_uleb(&cursor, &tag) || !dwarf_cursor_uint(&cursor, 1U, &children) || children > 1U ||
-            !dwarf_grow((void **)&dwarf->abbreviations, &dwarf->abbreviation_capacity, dwarf->abbreviation_count + 1U, sizeof(*dwarf->abbreviations),
+            !dwarf_grow(dwarf, (void **)&dwarf->abbreviations, &dwarf->abbreviation_capacity, dwarf->abbreviation_count + 1U, sizeof(*dwarf->abbreviations),
                         DWARF_ABBREV_LIMIT))
             return false;
         abbreviation = &dwarf->abbreviations[dwarf->abbreviation_count++];
@@ -1522,7 +1558,7 @@ static bool dwarf_parse_abbreviations(xx_dwarf *dwarf)
             if (!dwarf_cursor_uleb(&cursor, &name) || !dwarf_cursor_uleb(&cursor, &form)) return false;
             if (name == 0U && form == 0U) break;
             if (name == 0U || form == 0U ||
-                !dwarf_grow((void **)&dwarf->specifications, &dwarf->specification_capacity, dwarf->specification_count + 1U, sizeof(*dwarf->specifications),
+                !dwarf_grow(dwarf, (void **)&dwarf->specifications, &dwarf->specification_capacity, dwarf->specification_count + 1U, sizeof(*dwarf->specifications),
                             DWARF_SPEC_LIMIT))
                 return false;
             specification = &dwarf->specifications[dwarf->specification_count++];
@@ -1551,7 +1587,7 @@ static bool dwarf_build_abbreviation_index(xx_dwarf *dwarf)
     uint32_t mask;
     if (dwarf->abbreviation_count == 0U) return true;
     if (!dwarf_hash_capacity(dwarf->abbreviation_count, &capacity)) return false;
-    dwarf->abbreviation_slots = (uint32_t *)xx_mem_alloc((size_t)capacity * sizeof(*dwarf->abbreviation_slots));
+    dwarf->abbreviation_slots = (uint32_t *)dwarf_alloc(dwarf, (size_t)capacity * sizeof(*dwarf->abbreviation_slots));
     if (!dwarf->abbreviation_slots) return false;
     memset(dwarf->abbreviation_slots, 0, (size_t)capacity * sizeof(*dwarf->abbreviation_slots));
     dwarf->abbreviation_slot_capacity = capacity;
@@ -1866,7 +1902,7 @@ static bool dwarf_parse_units(xx_dwarf *dwarf, int slot, uint8_t section_kind)
             if (tail == cursor.size) break;
         }
         if (!dwarf_parse_unit_header(&cursor, &parsed, &unit_end, section_kind) || parsed.abbreviation_offset >= dwarf->sections[DWARF_SLOT_ABBREV].size ||
-            !dwarf_grow((void **)&dwarf->units, &dwarf->unit_capacity, dwarf->unit_count + 1U, sizeof(*dwarf->units), DWARF_UNIT_LIMIT))
+            !dwarf_grow(dwarf, (void **)&dwarf->units, &dwarf->unit_capacity, dwarf->unit_count + 1U, sizeof(*dwarf->units), DWARF_UNIT_LIMIT))
             goto cleanup;
         parsed.die_index = dwarf->die_count;
         unit_index = dwarf->unit_count;
@@ -1886,7 +1922,7 @@ static bool dwarf_parse_units(xx_dwarf *dwarf, int slot, uint8_t section_kind)
                 continue;
             }
             abbreviation = dwarf_find_abbreviation(dwarf, unit->abbreviation_offset, code);
-            if (!abbreviation || !dwarf_grow((void **)&dwarf->dies, &dwarf->die_capacity, dwarf->die_count + 1U, sizeof(*dwarf->dies), DWARF_DIE_LIMIT))
+            if (!abbreviation || !dwarf_grow(dwarf, (void **)&dwarf->dies, &dwarf->die_capacity, dwarf->die_count + 1U, sizeof(*dwarf->dies), DWARF_DIE_LIMIT))
                 goto cleanup;
             die_index = dwarf->die_count++;
             die = &dwarf->dies[die_index];
@@ -1904,12 +1940,12 @@ static bool dwarf_parse_units(xx_dwarf *dwarf, int slot, uint8_t section_kind)
             die->section = section_kind;
             if (depth + 1U > depth_capacity) {
                 uint32_t previous = depth_capacity;
-                if (!dwarf_grow((void **)&last_at_depth, &depth_capacity, depth + 1U, sizeof(*last_at_depth), DWARF_DIE_LIMIT)) goto cleanup;
+                if (!dwarf_grow(dwarf, (void **)&last_at_depth, &depth_capacity, depth + 1U, sizeof(*last_at_depth), DWARF_DIE_LIMIT)) goto cleanup;
                 memset(last_at_depth + previous, 0xff, (size_t)(depth_capacity - previous) * sizeof(*last_at_depth));
             }
             if (depth + 1U > parent_capacity) {
                 uint32_t previous = parent_capacity;
-                if (!dwarf_grow((void **)&last_parent, &parent_capacity, depth + 1U, sizeof(*last_parent), DWARF_DIE_LIMIT)) goto cleanup;
+                if (!dwarf_grow(dwarf, (void **)&last_parent, &parent_capacity, depth + 1U, sizeof(*last_parent), DWARF_DIE_LIMIT)) goto cleanup;
                 memset(last_parent + previous, 0xff, (size_t)(parent_capacity - previous) * sizeof(*last_parent));
             }
             if (depth > 0U) {
@@ -1929,7 +1965,7 @@ static bool dwarf_parse_units(xx_dwarf *dwarf, int slot, uint8_t section_kind)
             for (spec_index = 0U; spec_index < abbreviation->attribute_spec_count; ++spec_index) {
                 const xx_dwarf_attribute_spec *specification = &dwarf->specifications[abbreviation->attribute_spec_index + spec_index];
                 xx_dwarf_attribute *attribute;
-                if (dwarf->attribute_count >= dwarf->record_limit || !dwarf_grow((void **)&dwarf->attributes, &dwarf->attribute_capacity, dwarf->attribute_count + 1U, sizeof(*dwarf->attributes),
+                if (dwarf->attribute_count >= dwarf->record_limit || !dwarf_grow(dwarf, (void **)&dwarf->attributes, &dwarf->attribute_capacity, dwarf->attribute_count + 1U, sizeof(*dwarf->attributes),
                                 DWARF_ATTRIBUTE_LIMIT))
                     goto cleanup;
                 attribute = &dwarf->attributes[dwarf->attribute_count];
@@ -2095,7 +2131,7 @@ static bool dwarf_build_signatures(xx_dwarf *dwarf)
     }
     if (candidates == 0U) return true;
     if (!dwarf_hash_capacity(candidates, &capacity)) return false;
-    dwarf->signature_slots = (uint32_t *)xx_mem_alloc((size_t)capacity * sizeof(*dwarf->signature_slots));
+    dwarf->signature_slots = (uint32_t *)dwarf_alloc(dwarf, (size_t)capacity * sizeof(*dwarf->signature_slots));
     if (!dwarf->signature_slots) return false;
     memset(dwarf->signature_slots, 0, (size_t)capacity * sizeof(*dwarf->signature_slots));
     dwarf->signature_capacity = capacity;
@@ -2156,7 +2192,7 @@ static bool dwarf_build_line_unit_index(xx_dwarf *dwarf)
     }
     if (candidates == 0U) return true;
     if (!dwarf_hash_capacity(candidates, &capacity)) return false;
-    dwarf->line_unit_slots = (uint32_t *)xx_mem_alloc((size_t)capacity * sizeof(*dwarf->line_unit_slots));
+    dwarf->line_unit_slots = (uint32_t *)dwarf_alloc(dwarf, (size_t)capacity * sizeof(*dwarf->line_unit_slots));
     if (!dwarf->line_unit_slots) return false;
     memset(dwarf->line_unit_slots, 0, (size_t)capacity * sizeof(*dwarf->line_unit_slots));
     dwarf->line_unit_capacity = capacity;
@@ -2205,7 +2241,7 @@ static bool dwarf_path_has_directory_prefix(const char *path, const char *direct
     return strncmp(path, directory, length) == 0 && (path[length] == '\0' || path[length] == '/' || path[length] == '\\');
 }
 
-static char *dwarf_join_path(const char *directory, const char *name)
+static char *dwarf_join_path(xx_dwarf *dwarf, const char *directory, const char *name)
 {
     size_t directory_length;
     size_t name_length;
@@ -2213,13 +2249,13 @@ static char *dwarf_join_path(const char *directory, const char *name)
     bool separator;
     char *result;
     if (!name) return NULL;
-    if (!directory || !directory[0] || dwarf_path_is_absolute(name)) return dwarf_strdup(name);
+    if (!directory || !directory[0] || dwarf_path_is_absolute(name)) return dwarf_strdup(dwarf, name);
     directory_length = strlen(directory);
     name_length = strlen(name);
     separator = directory[directory_length - 1U] != '/' && directory[directory_length - 1U] != '\\';
     if (directory_length > SIZE_MAX - name_length - (separator ? 2U : 1U)) return NULL;
     total = directory_length + name_length + (separator ? 2U : 1U);
-    result = (char *)xx_mem_alloc(total);
+    result = (char *)dwarf_alloc(dwarf, total);
     if (!result) return NULL;
     memcpy(result, directory, directory_length);
     if (separator) result[directory_length++] = '/';
@@ -2307,7 +2343,7 @@ static bool dwarf_add_line_file(xx_dwarf *dwarf, uint64_t program_offset, uint16
     char *name_copy;
     char *path;
     if (!dwarf || !name ||
-        !dwarf_grow((void **)&dwarf->line_files, &dwarf->line_file_capacity, dwarf->line_file_count + 1U, sizeof(*dwarf->line_files), DWARF_LINE_FILE_LIMIT))
+        !dwarf_grow(dwarf, (void **)&dwarf->line_files, &dwarf->line_file_capacity, dwarf->line_file_count + 1U, sizeof(*dwarf->line_files), DWARF_LINE_FILE_LIMIT))
         return false;
     if (version >= 5U) {
         if (directory_index < directory_count) directory = directories[directory_index];
@@ -2317,8 +2353,8 @@ static bool dwarf_add_line_file(xx_dwarf *dwarf, uint64_t program_offset, uint16
         directory = directories[directory_index - 1U];
     }
     if (!dwarf_take_string_budget(dwarf, directory, name, 2U)) return false;
-    name_copy = dwarf_strdup(name);
-    path = dwarf_join_path(directory, name);
+    name_copy = dwarf_strdup(dwarf, name);
+    path = dwarf_join_path(dwarf, directory, name);
     if (!name_copy || !path) {
         xx_mem_free(name_copy);
         xx_mem_free(path);
@@ -2342,10 +2378,10 @@ static bool dwarf_add_line_file(xx_dwarf *dwarf, uint64_t program_offset, uint16
 static bool dwarf_add_directory(xx_dwarf *dwarf, char ***directories, uint32_t *count, uint32_t *capacity, const char *base, const char *path)
 {
     char *copy;
-    if (!directories || !count || !capacity || !path || !dwarf_grow((void **)directories, capacity, *count + 1U, sizeof(**directories), DWARF_DIRECTORY_LIMIT))
+    if (!directories || !count || !capacity || !path || !dwarf_grow(dwarf, (void **)directories, capacity, *count + 1U, sizeof(**directories), DWARF_DIRECTORY_LIMIT))
         return false;
     if (!dwarf_take_string_budget(dwarf, base, path, 1U)) return false;
-    copy = dwarf_path_has_directory_prefix(path, base) ? dwarf_strdup(path) : dwarf_join_path(base, path);
+    copy = dwarf_path_has_directory_prefix(path, base) ? dwarf_strdup(dwarf, path) : dwarf_join_path(dwarf, base, path);
     if (!copy) return false;
     (*directories)[(*count)++] = copy;
     return true;
@@ -2389,7 +2425,7 @@ static bool dwarf_append_line_row(xx_dwarf *dwarf, uint64_t program_offset, uint
     xx_dwarf_line_row *row;
     uint64_t local_index;
     if (!dwarf || !state || state->line < 0 || (uint64_t)state->line > UINT32_MAX || state->column > UINT32_MAX || state->isa > UINT32_MAX ||
-        !dwarf_grow((void **)&dwarf->line_rows, &dwarf->line_row_capacity, dwarf->line_row_count + 1U, sizeof(*dwarf->line_rows), DWARF_LINE_ROW_LIMIT))
+        !dwarf_grow(dwarf, (void **)&dwarf->line_rows, &dwarf->line_row_capacity, dwarf->line_row_count + 1U, sizeof(*dwarf->line_rows), DWARF_LINE_ROW_LIMIT))
         return false;
     if (version >= 5U) local_index = state->file;
     else if (state->file != 0U) local_index = state->file - 1U;
@@ -2653,8 +2689,15 @@ cleanup:
 static bool dwarf_parse_lines(xx_dwarf *dwarf)
 {
     dwarf_cursor cursor;
-    const dwarf_section *line = &dwarf->sections[DWARF_SLOT_LINE];
+    const dwarf_section *line;
     if (!dwarf) return false;
+    line = &dwarf->sections[DWARF_SLOT_LINE];
+#ifdef XXFC_DWARF_TEST_HOOKS
+    {
+        extern void oom_test_dwarf_line_parse(uint64_t bytes);
+        if (line->size) oom_test_dwarf_line_parse(line->size);
+    }
+#endif
     if (!line->data) return true;
     cursor.data = line->data;
     cursor.size = line->size;
@@ -2684,8 +2727,8 @@ static bool dwarf_build_address_line_rows(xx_dwarf *dwarf)
     if (!dwarf) return false;
     if (dwarf->line_row_count == 0U) return true;
     if (!dwarf_hash_capacity(dwarf->line_row_count, &capacity)) return false;
-    dwarf->address_line_row_indices = (uint32_t *)xx_mem_alloc((size_t)dwarf->line_row_count * sizeof(*dwarf->address_line_row_indices));
-    slots = (uint32_t *)xx_mem_alloc((size_t)capacity * sizeof(*slots));
+    dwarf->address_line_row_indices = (uint32_t *)dwarf_alloc(dwarf, (size_t)dwarf->line_row_count * sizeof(*dwarf->address_line_row_indices));
+    slots = (uint32_t *)dwarf_alloc(dwarf, (size_t)capacity * sizeof(*slots));
     if (!dwarf->address_line_row_indices || !slots) {
         xx_mem_free(slots);
         return false;
@@ -2716,10 +2759,10 @@ static bool dwarf_add_source_file(xx_dwarf *dwarf, uint32_t *slots, uint32_t mas
         if (strcmp(dwarf->source_files[slots[slot] - 1U], path) == 0) return true;
         slot = (slot + 1U) & mask;
     }
-    if (!dwarf_grow((void **)&dwarf->source_files, &dwarf->source_file_capacity, dwarf->source_file_count + 1U, sizeof(*dwarf->source_files), DWARF_SOURCE_FILE_LIMIT))
+    if (!dwarf_grow(dwarf, (void **)&dwarf->source_files, &dwarf->source_file_capacity, dwarf->source_file_count + 1U, sizeof(*dwarf->source_files), DWARF_SOURCE_FILE_LIMIT))
         return false;
     if (!dwarf_take_string_budget(dwarf, NULL, path, 1U)) return false;
-    copy = dwarf_strdup(path);
+    copy = dwarf_strdup(dwarf, path);
     if (!copy) return false;
     dwarf->source_files[dwarf->source_file_count] = copy;
     slots[slot] = ++dwarf->source_file_count;
@@ -2736,7 +2779,7 @@ static bool dwarf_build_source_files(xx_dwarf *dwarf)
     candidates = (uint64_t)dwarf->unit_count + dwarf->line_file_count;
     if (candidates == 0U) return true;
     if (!dwarf_hash_capacity(candidates, &capacity)) return false;
-    slots = (uint32_t *)xx_mem_alloc((size_t)capacity * sizeof(*slots));
+    slots = (uint32_t *)dwarf_alloc(dwarf, (size_t)capacity * sizeof(*slots));
     if (!slots) return false;
     memset(slots, 0, (size_t)capacity * sizeof(*slots));
     for (index = 0U; index < dwarf->unit_count; ++index) {
@@ -2748,7 +2791,7 @@ static bool dwarf_build_source_files(xx_dwarf *dwarf)
             xx_mem_free(slots);
             return false;
         }
-        path = dwarf_join_path(unit->compilation_directory, unit->name);
+        path = dwarf_join_path(dwarf, unit->compilation_directory, unit->name);
         if (!path) {
             xx_mem_free(slots);
             return false;
@@ -2760,7 +2803,9 @@ static bool dwarf_build_source_files(xx_dwarf *dwarf)
             return false;
         }
     }
-    for (index = 0U; index < dwarf->address_line_row_count; ++index) {
+    /* A shared-lines reader borrows the whole skeleton row table; walking it per
+     * split CU would be quadratic and list other units' files. */
+    for (index = 0U; !dwarf->shared_lines && index < dwarf->address_line_row_count; ++index) {
         const xx_dwarf_line_row *row = &dwarf->line_rows[dwarf->address_line_row_indices[index]];
         if (row->file_index != UINT32_MAX && row->file_index < dwarf->line_file_count &&
             !dwarf_add_source_file(dwarf, slots, capacity - 1U, dwarf->line_files[row->file_index].path)) {
@@ -2786,8 +2831,10 @@ static bool dwarf_parse_all(xx_dwarf *dwarf, xx_pd_struct *pd)
                            dwarf->sections[DWARF_SLOT_ABBREV].size) * 8U + 16U;
     if (!dwarf_parse_abbreviations(dwarf) || !dwarf_build_abbreviation_index(dwarf) ||
         !dwarf_parse_units(dwarf, DWARF_SLOT_INFO, XX_DWARF_SECTION_INFO) || !dwarf_parse_types_section(dwarf) ||
-        !dwarf_build_signatures(dwarf) || !dwarf_resolve_indexed_values(dwarf) || !dwarf_build_line_unit_index(dwarf) || xx_pd_is_stopped(pd))
+        !dwarf_build_signatures(dwarf) || !dwarf_resolve_indexed_values(dwarf) || xx_pd_is_stopped(pd))
         return false;
+    if (dwarf->shared_lines) return dwarf_build_source_files(dwarf);
+    if (!dwarf_build_line_unit_index(dwarf)) return false;
     dwarf->line_table_valid = dwarf_parse_lines(dwarf);
     if (!dwarf->line_table_valid) {
         uint32_t index;
@@ -2807,39 +2854,39 @@ static bool dwarf_parse_all(xx_dwarf *dwarf, xx_pd_struct *pd)
     return dwarf_build_address_line_rows(dwarf) && dwarf_build_source_files(dwarf);
 }
 
-static xx_dwarf *dwarf_open_elf_ex(const struct xx_elf *elf, xx_pd_struct *pd, unsigned open_flags)
+static bool dwarf_load_elf(const struct xx_elf *elf, xx_dwarf *dwarf, xx_pd_struct *pd, unsigned open_flags)
 {
-    xx_dwarf *dwarf;
-    if (!elf || !elf->format.device || !elf->format.is_valid || !elf->format.base_info_handled || !elf->section_headers || xx_pd_is_stopped(pd)) return NULL;
-    dwarf = (xx_dwarf *)xx_mem_alloc(sizeof(*dwarf));
-    if (!dwarf) return NULL;
-    memset(dwarf, 0, sizeof(*dwarf));
+    if (!elf || !elf->format.device || !elf->format.is_valid || !elf->format.base_info_handled || !elf->section_headers || xx_pd_is_stopped(pd)) return false;
     dwarf->big_endian = elf->data_encoding == XX_ELF_DATA_MSB;
     dwarf->default_address_size = elf->elf_class == XX_ELF_CLASS_64 ? 8U : 4U;
     dwarf->open_flags = open_flags;
-    if (!dwarf_load_elf_sections(elf, dwarf, open_flags) || (dwarf->sections[DWARF_SLOT_INFO].data != NULL && dwarf->sections[DWARF_SLOT_ABBREV].data == NULL) ||
-        !dwarf_parse_all(dwarf, pd)) {
-        xx_dwarf_free(dwarf);
-        return NULL;
-    }
-    return dwarf;
+    return dwarf_load_elf_sections(elf, dwarf, open_flags) &&
+           !(dwarf->sections[DWARF_SLOT_INFO].data != NULL && dwarf->sections[DWARF_SLOT_ABBREV].data == NULL);
 }
 
 xx_dwarf *xx_dwarf_open_elf(const struct xx_elf *elf, xx_pd_struct *pd)
 {
-    return dwarf_open_elf_ex(elf, pd, DWARF_OPEN_RELOCATIONS);
+    xx_dwarf *dwarf;
+    bool valid;
+    if (!elf || xx_pd_is_stopped(pd)) return NULL;
+    dwarf = dwarf_new(NULL);
+    if (!dwarf) return NULL;
+    valid = dwarf_load_elf(elf, dwarf, pd, DWARF_OPEN_RELOCATIONS) && dwarf_parse_all(dwarf, pd);
+    return dwarf_finish_open(dwarf, valid, NULL);
 }
 
-xx_dwarf *xx_dwarf_open_sections(const xx_dwarf_section_set *sections, xx_pd_struct *pd)
+static xx_dwarf *dwarf_open_sections_shared(const xx_dwarf_section_set *sections, xx_pd_struct *pd, uint32_t shared,
+                                           const xx_dwarf *lines, xx_dwarf_open_status *status)
 {
     xx_dwarf *dwarf;
     uint64_t index;
+    bool valid;
+    if (status) *status = XX_DWARF_OPEN_BAD_FORMAT;
     if (!sections || (sections->section_count != 0U && !sections->sections) || sections->section_count > DWARF_COFF_SECTION_LIMIT * 16U ||
         (sections->address_size != 0U && sections->address_size != 1U && sections->address_size != 2U && sections->address_size != 4U && sections->address_size != 8U) || xx_pd_is_stopped(pd))
         return NULL;
-    dwarf = (xx_dwarf *)xx_mem_alloc(sizeof(*dwarf));
+    dwarf = dwarf_new(status);
     if (!dwarf) return NULL;
-    memset(dwarf, 0, sizeof(*dwarf));
     dwarf->big_endian = sections->big_endian;
     dwarf->default_address_size = sections->address_size ? sections->address_size : 8U;
     for (index = 0U; index < sections->section_count; ++index) {
@@ -2849,16 +2896,48 @@ xx_dwarf *xx_dwarf_open_sections(const xx_dwarf_section_set *sections, xx_pd_str
         slot = dwarf_debug_section_slot(section->name, &zlib);
         if (slot < 0 || (dwarf->sections[slot].data && slot != DWARF_SLOT_TYPES && slot != DWARF_SLOT_INFO)) continue;
         if (section->size == 0U) continue;
-        if (!dwarf_add_raw_section(dwarf, slot, zlib, section->data, section->size, section->address)) {
-            xx_dwarf_free(dwarf);
-            return NULL;
+        /* Compressed sections always take the copy/decode path, even masked. */
+        if (!zlib && (shared & (UINT32_C(1) << (unsigned)slot))) {
+            if (!section->data || section->size > DWARF_SECTION_LIMIT || section->size > SIZE_MAX || dwarf->sections[slot].data)
+                return dwarf_finish_open(dwarf, false, status);
+            dwarf->sections[slot].data = (uint8_t *)section->data;
+            dwarf->sections[slot].size = section->size;
+            dwarf->sections[slot].address = section->address;
+            dwarf->shared_sections |= UINT32_C(1) << (unsigned)slot;
+            continue;
         }
+        if (!dwarf_add_raw_section(dwarf, slot, zlib, section->data, section->size, section->address))
+            return dwarf_finish_open(dwarf, false, status);
     }
-    if ((dwarf->sections[DWARF_SLOT_INFO].data != NULL && dwarf->sections[DWARF_SLOT_ABBREV].data == NULL) || !dwarf_parse_all(dwarf, pd)) {
-        xx_dwarf_free(dwarf);
-        return NULL;
+    if (lines) {
+        dwarf->shared_lines = true;
+        dwarf->line_table_valid = lines->line_table_valid;
+        dwarf->line_files = lines->line_files;
+        dwarf->line_file_count = lines->line_file_count;
+        dwarf->line_rows = lines->line_rows;
+        dwarf->line_row_count = lines->line_row_count;
+        dwarf->address_line_row_indices = lines->address_line_row_indices;
+        dwarf->address_line_row_count = lines->address_line_row_count;
     }
-    return dwarf;
+    valid = !(dwarf->sections[DWARF_SLOT_INFO].data != NULL && dwarf->sections[DWARF_SLOT_ABBREV].data == NULL) && dwarf_parse_all(dwarf, pd);
+    return dwarf_finish_open(dwarf, valid, status);
+}
+
+xx_dwarf *xx_dwarf_open_sections(const xx_dwarf_section_set *sections, xx_pd_struct *pd)
+{
+    return dwarf_open_sections_shared(sections, pd, 0, NULL, NULL);
+}
+
+xx_dwarf *xx_dwarf_open_sections_shared(const xx_dwarf_section_set *sections, xx_pd_struct *pd,
+                                       uint32_t shared_sections, xx_dwarf_open_status *status)
+{
+    return dwarf_open_sections_shared(sections, pd, shared_sections, NULL, status);
+}
+
+xx_dwarf *xx_dwarf_open_sections_shared_lines(const xx_dwarf_section_set *sections, xx_pd_struct *pd,
+                                             uint32_t shared_sections, const xx_dwarf *lines, xx_dwarf_open_status *status)
+{
+    return dwarf_open_sections_shared(sections, pd, shared_sections, lines, status);
 }
 
 /** Locate one slice of a fat Mach-O; the fat headers are big-endian. */
@@ -2898,72 +2977,76 @@ static bool dwarf_fat_slice(xx_io_device *device, uint32_t slice_index, uint64_t
     return true;
 }
 
-static xx_dwarf *dwarf_open_slice_ex(xx_io_device *device, uint32_t slice_index, xx_pd_struct *pd, unsigned open_flags)
+static xx_dwarf *dwarf_open_slice_ex(xx_io_device *device, uint32_t slice_index, xx_pd_struct *pd,
+                                    unsigned open_flags, xx_dwarf_open_status *status)
 {
     uint8_t magic[4];
-    uint32_t little;
-    uint32_t big;
-    xx_dwarf *loaded = NULL;
-    if (!device || xx_pd_is_stopped(pd)) return NULL;
-    if (!dwarf_device_read(device, 0U, magic, sizeof(magic))) return NULL;
+    uint32_t little, big;
+    xx_dwarf *dwarf;
+    bool valid = false;
+    if (status) *status = XX_DWARF_OPEN_BAD_FORMAT;
+    if (!device || xx_pd_is_stopped(pd) || !dwarf_device_read(device, 0U, magic, sizeof(magic))) return NULL;
     little = dwarf_u32(magic, false);
     big = dwarf_u32(magic, true);
+    dwarf = dwarf_new(status);
+    if (!dwarf) return NULL;
     if (magic[0] == 0x7fU && magic[1] == 'E' && magic[2] == 'L' && magic[3] == 'F') {
         xx_elf *elf;
-        xx_dwarf *dwarf;
-        if (slice_index != 0U) return NULL;
+        bool oom = false;
+        if (slice_index != 0U) goto done;
         elf = xx_elf_create(device, 0);
-        if (!elf) return NULL;
-        if (!elf->format.handle_base_info || !elf->format.handle_base_info(&elf->format, pd)) {
-            xx_elf_free(elf);
-            return NULL;
-        }
-        dwarf = dwarf_open_elf_ex(elf, pd, open_flags);
+        if (!elf) { dwarf->out_of_memory = true; goto done; }
+        valid = xx_elf_handle_base_info_status(&elf->format, pd, &oom) && dwarf_load_elf(elf, dwarf, pd, open_flags);
+        if (oom) dwarf->out_of_memory = true;
         xx_elf_free(elf);
-        return dwarf;
     }
-    if (little == UINT32_C(0xfeedface) || little == UINT32_C(0xfeedfacf) || little == UINT32_C(0xcefaedfe) || little == UINT32_C(0xcffaedfe)) {
-        if (slice_index != 0U) return NULL;
-        loaded = dwarf_open_macho(device, 0U, pd, open_flags);
+    else if (little == UINT32_C(0xfeedface) || little == UINT32_C(0xfeedfacf) || little == UINT32_C(0xcefaedfe) || little == UINT32_C(0xcffaedfe)) {
+        if (slice_index != 0U) goto done;
+        valid = dwarf_open_macho(dwarf, device, 0U, pd, open_flags);
     }
     else if (big == UINT32_C(0xcafebabe) || big == UINT32_C(0xcafebabf) || big == UINT32_C(0xbebafeca) || big == UINT32_C(0xbfbafeca)) {
-        uint64_t slice_offset;
-        uint64_t slice_size;
+        uint64_t slice_offset, slice_size;
         xx_io_device *slice;
-        if (!dwarf_fat_slice(device, slice_index, &slice_offset, &slice_size)) return NULL;
+        if (!dwarf_fat_slice(device, slice_index, &slice_offset, &slice_size)) goto done;
+        if ((!device->seek64 && !device->seek) || !device->read) goto done;
         slice = xx_io_sub_open_ro(device, (int64_t)slice_offset, (int64_t)slice_size);
-        if (!slice) return NULL;
-        loaded = dwarf_open_macho(slice, 0U, pd, open_flags);
+        /* Bounds/device have been validated; sub-open only allocates. */
+        if (!slice) { dwarf->out_of_memory = true; goto done; }
+        valid = dwarf_open_macho(dwarf, slice, 0U, pd, open_flags);
         xx_io_close(slice);
     }
     else if (magic[0] == 'M' && magic[1] == 'Z') {
-        if (slice_index != 0U) return NULL;
-        loaded = dwarf_open_pe(device, pd, open_flags);
+        if (slice_index != 0U) goto done;
+        valid = dwarf_open_pe(dwarf, device, pd, open_flags);
     }
     else {
-        if (slice_index != 0U) return NULL;
-        loaded = dwarf_load_coff(device, 0U, false, pd, open_flags);
+        if (slice_index != 0U) goto done;
+        valid = dwarf_load_coff(dwarf, device, 0U, false, pd, open_flags);
     }
-    if (loaded && !dwarf_parse_all(loaded, pd)) {
-        xx_dwarf_free(loaded);
-        return NULL;
-    }
-    return loaded;
+    if (valid) valid = dwarf_parse_all(dwarf, pd);
+done:
+    return dwarf_finish_open(dwarf, valid, status);
 }
 
 xx_dwarf *xx_dwarf_open(xx_io_device *device, xx_pd_struct *pd)
 {
-    return dwarf_open_slice_ex(device, 0U, pd, DWARF_OPEN_RELOCATIONS);
+    return dwarf_open_slice_ex(device, 0U, pd, DWARF_OPEN_RELOCATIONS, NULL);
 }
 
 xx_dwarf *xx_dwarf_open_unrelocated(xx_io_device *device, xx_pd_struct *pd)
 {
-    return dwarf_open_slice_ex(device, 0U, pd, DWARF_OPEN_FIRST_SECTION);
+    return dwarf_open_slice_ex(device, 0U, pd, DWARF_OPEN_FIRST_SECTION, NULL);
 }
 
 xx_dwarf *xx_dwarf_open_fat_slice(xx_io_device *device, uint32_t slice_index, xx_pd_struct *pd)
 {
-    return dwarf_open_slice_ex(device, slice_index, pd, DWARF_OPEN_RELOCATIONS);
+    return dwarf_open_slice_ex(device, slice_index, pd, DWARF_OPEN_RELOCATIONS, NULL);
+}
+
+xx_dwarf *xx_dwarf_open_fat_slice_checked(xx_io_device *device, uint32_t slice_index,
+                                         xx_pd_struct *pd, xx_dwarf_open_status *status)
+{
+    return dwarf_open_slice_ex(device, slice_index, pd, DWARF_OPEN_RELOCATIONS, status);
 }
 
 void xx_dwarf_free(xx_dwarf *dwarf)
@@ -2971,14 +3054,16 @@ void xx_dwarf_free(xx_dwarf *dwarf)
     uint32_t index;
     if (!dwarf) return;
     for (index = 0U; index < dwarf->source_file_count; ++index) xx_mem_free(dwarf->source_files[index]);
-    for (index = 0U; index < dwarf->line_file_count; ++index) {
-        xx_mem_free((void *)dwarf->line_files[index].name);
-        xx_mem_free((void *)dwarf->line_files[index].path);
+    if (!dwarf->shared_lines) {
+        for (index = 0U; index < dwarf->line_file_count; ++index) {
+            xx_mem_free((void *)dwarf->line_files[index].name);
+            xx_mem_free((void *)dwarf->line_files[index].path);
+        }
+        xx_mem_free(dwarf->address_line_row_indices);
+        xx_mem_free(dwarf->line_rows);
+        xx_mem_free(dwarf->line_files);
     }
     xx_mem_free(dwarf->source_files);
-    xx_mem_free(dwarf->address_line_row_indices);
-    xx_mem_free(dwarf->line_rows);
-    xx_mem_free(dwarf->line_files);
     xx_mem_free(dwarf->signature_slots);
     xx_mem_free(dwarf->line_unit_slots);
     xx_mem_free(dwarf->abbreviation_slots);
@@ -2987,7 +3072,8 @@ void xx_dwarf_free(xx_dwarf *dwarf)
     xx_mem_free(dwarf->specifications);
     xx_mem_free(dwarf->abbreviations);
     xx_mem_free(dwarf->units);
-    for (index = 0U; index < DWARF_SLOT_COUNT; ++index) xx_mem_free(dwarf->sections[index].data);
+    for (index = 0U; index < DWARF_SLOT_COUNT; ++index)
+        if (!(dwarf->shared_sections & (UINT32_C(1) << index))) xx_mem_free(dwarf->sections[index].data);
     xx_mem_free(dwarf);
 }
 

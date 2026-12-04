@@ -17,4 +17,7 @@ xxfclib_add_family_console(7zip
         src/algo/lz5/xx_lz5.c
         src/algo/ppmd7/xx_ppmd7_common.c
         src/algo/ppmd7/xx_ppmd7_dec.c
-        src/algo/ppmd7/xx_ppmd7_enc.c)
+        src/algo/ppmd7/xx_ppmd7_enc.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

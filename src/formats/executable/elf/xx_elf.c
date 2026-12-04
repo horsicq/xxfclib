@@ -4,6 +4,7 @@
 
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/elf/xx_elf.h"
+#include "xx_elf_status_private.h"
 
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -127,7 +128,7 @@ static bool xx_elf_read_section_header(Abstractformat *format, uint8_t elf_class
     return true;
 }
 
-static bool xx_elf_parse_program_headers(Abstractformat *format, xx_elf_parsed *parsed, int64_t available, bool big_endian, uint64_t *extent, xx_pd_struct *pd)
+static bool xx_elf_parse_program_headers(Abstractformat *format, xx_elf_parsed *parsed, int64_t available, bool big_endian, uint64_t *extent, xx_pd_struct *pd, bool *out_of_memory)
 {
     uint64_t index;
     uint16_t canonical_size = parsed->elf_class == XX_ELF_CLASS_64 ? XX_ELF_PROGRAM64_SIZE : XX_ELF_PROGRAM32_SIZE;
@@ -140,7 +141,7 @@ static bool xx_elf_parse_program_headers(Abstractformat *format, xx_elf_parsed *
         return false;
     }
     parsed->program_headers = (xx_elf_program_header *)xx_mem_alloc((size_t)parsed->program_header_count * sizeof(*parsed->program_headers));
-    if (!parsed->program_headers) return false;
+    if (!parsed->program_headers) { if (out_of_memory) *out_of_memory = true; return false; }
     xx_mem_zero(parsed->program_headers, (size_t)parsed->program_header_count * sizeof(*parsed->program_headers));
     for (index = 0U; index < parsed->program_header_count; ++index) {
         xx_elf_program_header *program = &parsed->program_headers[index];
@@ -184,7 +185,7 @@ static bool xx_elf_parse_program_headers(Abstractformat *format, xx_elf_parsed *
     return true;
 }
 
-static bool xx_elf_parse_section_headers(Abstractformat *format, xx_elf_parsed *parsed, int64_t available, bool big_endian, uint64_t *extent, xx_pd_struct *pd)
+static bool xx_elf_parse_section_headers(Abstractformat *format, xx_elf_parsed *parsed, int64_t available, bool big_endian, uint64_t *extent, xx_pd_struct *pd, bool *out_of_memory)
 {
     uint64_t index;
     uint16_t canonical_size = parsed->elf_class == XX_ELF_CLASS_64 ? XX_ELF_SECTION64_SIZE : XX_ELF_SECTION32_SIZE;
@@ -200,7 +201,7 @@ static bool xx_elf_parse_section_headers(Abstractformat *format, xx_elf_parsed *
         return false;
     }
     parsed->section_headers = (xx_elf_section_header *)xx_mem_alloc((size_t)parsed->section_header_count * sizeof(*parsed->section_headers));
-    if (!parsed->section_headers) return false;
+    if (!parsed->section_headers) { if (out_of_memory) *out_of_memory = true; return false; }
     xx_mem_zero(parsed->section_headers, (size_t)parsed->section_header_count * sizeof(*parsed->section_headers));
     for (index = 0U; index < parsed->section_header_count; ++index) {
         xx_elf_section_header *section = &parsed->section_headers[index];
@@ -222,7 +223,7 @@ static bool xx_elf_parse_section_headers(Abstractformat *format, xx_elf_parsed *
     return true;
 }
 
-static bool xx_elf_parse(Abstractformat *format, xx_elf_parsed *parsed, xx_pd_struct *pd)
+static bool xx_elf_parse(Abstractformat *format, xx_elf_parsed *parsed, xx_pd_struct *pd, bool *out_of_memory)
 {
     int64_t total;
     int64_t available;
@@ -325,7 +326,7 @@ static bool xx_elf_parse(Abstractformat *format, xx_elf_parsed *parsed, xx_pd_st
         table_end = parsed->program_header_offset + table_size;
         if (table_end > extent) extent = table_end;
     }
-    if (!xx_elf_parse_program_headers(format, parsed, available, big_endian, &extent, pd)) {
+    if (!xx_elf_parse_program_headers(format, parsed, available, big_endian, &extent, pd, out_of_memory)) {
         xx_elf_parsed_cleanup(parsed);
         return false;
     }
@@ -340,7 +341,7 @@ static bool xx_elf_parse(Abstractformat *format, xx_elf_parsed *parsed, xx_pd_st
         table_end = parsed->section_header_offset + table_size;
         if (table_end > extent) extent = table_end;
     }
-    if (!xx_elf_parse_section_headers(format, parsed, available, big_endian, &extent, pd) || extent > (uint64_t)available || extent > INT64_MAX) {
+    if (!xx_elf_parse_section_headers(format, parsed, available, big_endian, &extent, pd, out_of_memory) || extent > (uint64_t)available || extent > INT64_MAX) {
         xx_elf_parsed_cleanup(parsed);
         return false;
     }
@@ -446,18 +447,24 @@ void xx_elf_free(xx_elf *elf)
 bool xx_elf_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {
     xx_elf_parsed parsed;
-    bool result = xx_elf_parse(format, &parsed, pd);
+    bool result = xx_elf_parse(format, &parsed, pd, NULL);
     if (result) xx_elf_parsed_cleanup(&parsed);
     return result;
 }
 
 bool xx_elf_handle_base_info(Abstractformat *format, xx_pd_struct *pd)
 {
+    return xx_elf_handle_base_info_status(format, pd, NULL);
+}
+
+bool xx_elf_handle_base_info_status(Abstractformat *format, xx_pd_struct *pd, bool *out_of_memory)
+{
     xx_elf_parsed parsed;
     xx_elf *elf;
     int64_t total;
     xx_format_type_t format_type;
-    if (!format || !xx_elf_parse(format, &parsed, pd)) {
+    if (out_of_memory) *out_of_memory = false;
+    if (!format || !xx_elf_parse(format, &parsed, pd, out_of_memory)) {
         if (format) {
             format->is_valid = false;
             format->base_info_handled = false;

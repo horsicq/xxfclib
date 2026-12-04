@@ -96,7 +96,7 @@ static const char *option_next(const char *at, size_t *length)
 
 char *xfu_output_beside_archive(const char *archive_path)
 {
-    size_t length, name = 0, i;
+    size_t length, name = 0, stem, i;
     char *result;
     if (!archive_path) return NULL;
     length = strlen(archive_path);
@@ -107,10 +107,20 @@ char *xfu_output_beside_archive(const char *archive_path)
         if (archive_path[i] == '/') name = i + 1;
 #endif
     if (name >= length || !strcmp(archive_path + name, ".") || !strcmp(archive_path + name, "..")) return NULL;
-    result = (char *)malloc(length + 5);
+    /* Drop the last extension (setup.exe -> setup.unp); a leading dot is part
+     * of the name, and an archive already called *.unp keeps its full name so
+     * the folder never collides with the archive itself. */
+    stem = length;
+    for (i = length; i > name + 1; --i)
+        if (archive_path[i - 1] == '.') {
+            stem = i - 1;
+            break;
+        }
+    if (stem < length && length - stem == 4 && !strcmp(archive_path + stem, ".unp")) stem = length;
+    result = (char *)malloc(stem + 5);
     if (!result) return NULL;
-    memcpy(result, archive_path, length);
-    memcpy(result + length, ".unp", 5);
+    memcpy(result, archive_path, stem);
+    memcpy(result + stem, ".unp", 5);
     return result;
 }
 
