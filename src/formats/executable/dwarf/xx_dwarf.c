@@ -692,6 +692,13 @@ static bool dwarf_relocation_shape(uint16_t machine, uint64_t type, unsigned *wi
                 return true;
             }
             break;
+        case 8U: /* EM_MIPS */
+        case 10U: /* EM_MIPS_RS3_LE */
+            if (type == 2U || type == 18U) { /* R_MIPS_32 / R_MIPS_64 */
+                *width = type == 2U ? 4U : 8U;
+                return true;
+            }
+            break;
         case 20U: /* EM_PPC */
             if (type == 1U) {
                 *width = 4U;
@@ -852,6 +859,17 @@ static bool dwarf_elf_apply_relocations(const xx_elf *elf, uint64_t target_index
                 relocation_info = dwarf_u64(relocation_bytes + 8U, big_endian);
                 symbol_index = relocation_info >> 32;
                 relocation_type = relocation_info & UINT32_MAX;
+                if (elf->machine == 8U || elf->machine == 10U) {
+                    /* n64 stores r_sym, r_ssym, r_type3, r_type2, r_type
+                     * separately, including on little-endian targets. */
+                    symbol_index = dwarf_u32(relocation_bytes + 8U, big_endian);
+                    /* r_ssym is unused unless a secondary relocation consumes it. */
+                    if (relocation_bytes[13] || relocation_bytes[14]) {
+                        ++*unhandled;
+                        continue; /* compound relocations are not scalar */
+                    }
+                    relocation_type = relocation_bytes[15];
+                }
                 addend = relocations->type == ELF_SECTION_RELA ? dwarf_signed_uint(dwarf_u64(relocation_bytes + 16U, big_endian), 8U) : 0;
             } else {
                 relocation_offset = dwarf_u32(relocation_bytes, big_endian);

@@ -317,6 +317,80 @@ static const syms_reg_entry syms_regs_x86[294] = {
     {30012, "CMDLN"},
 };
 
+/* VS 2022 DIA SDK cvconst.h: CV_M4_* (lines 897-969). */
+static const syms_reg_entry syms_regs_mips[70] = {
+    {0, "NOREG"},
+    {10, "IntZERO"},
+    {11, "IntAT"},
+    {12, "IntV0"},
+    {13, "IntV1"},
+    {14, "IntA0"},
+    {15, "IntA1"},
+    {16, "IntA2"},
+    {17, "IntA3"},
+    {18, "IntT0"},
+    {19, "IntT1"},
+    {20, "IntT2"},
+    {21, "IntT3"},
+    {22, "IntT4"},
+    {23, "IntT5"},
+    {24, "IntT6"},
+    {25, "IntT7"},
+    {26, "IntS0"},
+    {27, "IntS1"},
+    {28, "IntS2"},
+    {29, "IntS3"},
+    {30, "IntS4"},
+    {31, "IntS5"},
+    {32, "IntS6"},
+    {33, "IntS7"},
+    {34, "IntT8"},
+    {35, "IntT9"},
+    {36, "IntKT0"},
+    {37, "IntKT1"},
+    {38, "IntGP"},
+    {39, "IntSP"},
+    {40, "IntS8"},
+    {41, "IntRA"},
+    {42, "IntLO"},
+    {43, "IntHI"},
+    {50, "Fir"},
+    {51, "Psr"},
+    {60, "FltF0"},
+    {61, "FltF1"},
+    {62, "FltF2"},
+    {63, "FltF3"},
+    {64, "FltF4"},
+    {65, "FltF5"},
+    {66, "FltF6"},
+    {67, "FltF7"},
+    {68, "FltF8"},
+    {69, "FltF9"},
+    {70, "FltF10"},
+    {71, "FltF11"},
+    {72, "FltF12"},
+    {73, "FltF13"},
+    {74, "FltF14"},
+    {75, "FltF15"},
+    {76, "FltF16"},
+    {77, "FltF17"},
+    {78, "FltF18"},
+    {79, "FltF19"},
+    {80, "FltF20"},
+    {81, "FltF21"},
+    {82, "FltF22"},
+    {83, "FltF23"},
+    {84, "FltF24"},
+    {85, "FltF25"},
+    {86, "FltF26"},
+    {87, "FltF27"},
+    {88, "FltF28"},
+    {89, "FltF29"},
+    {90, "FltF30"},
+    {91, "FltF31"},
+    {92, "FltFsr"},
+};
+
 /* ARM / Thumb (CV_CFL_ARM3..ARM7, THUMB, ARMNT): CV_HREG_e CV_ARM_* of cvconst.h */
 static const syms_reg_entry syms_regs_arm[173] = {
     {0, "NONE"},      {10, "R0"},       {11, "R1"},       {12, "R2"},       {13, "R3"},       {14, "R4"},       {15, "R5"},       {16, "R6"},     {17, "R7"},
@@ -600,6 +674,15 @@ const char *xx_ms_pdb_register_to_string(uint16_t cpu, uint16_t reg)
         for (size_t i = 0; i < count; i++) {
             if (syms_regs_arm[i].id == reg) {
                 return syms_regs_arm[i].name;
+            }
+        }
+    } else if ((cpu >= 0x10 && cpu <= 0x18) || cpu == 0x160 || cpu == 0x162 || cpu == 0x166 ||
+               cpu == 0x168 || cpu == 0x169 || cpu == 0x266 || cpu == 0x366 || cpu == 0x466) {
+        /* CV_CFL_MIPS through CV_CFL_MIPSV, or the DBI PE machine code. */
+        size_t count = sizeof(syms_regs_mips) / sizeof(syms_regs_mips[0]);
+        for (size_t i = 0; i < count; i++) {
+            if (syms_regs_mips[i].id == reg) {
+                return syms_regs_mips[i].name;
             }
         }
     } else {

@@ -875,10 +875,13 @@ static xx_qcfi_status qc_program(const xx_qcfi_index *idx, const xx_qcfi_cie *ci
                     break;
                 case 13:
                     row->cfa_register = qc_reg(&c);
-                    if (!row->has_cfa || row->cfa_expression)
+                    if ((!row->has_cfa && !initial) || row->cfa_expression)
                     {
                         c.bad = true;
                     }
+                    /* Permit a partial CFA definition only in CIE initial
+                     * instructions, with the other component initially zero. */
+                    row->has_cfa = true;
                     break;
                 case 14:
                 case 0x13:
@@ -899,10 +902,11 @@ static xx_qcfi_status qc_program(const xx_qcfi_index *idx, const xx_qcfi_cie *ci
                             c.bad = true;
                         }
                     }
-                    if (!row->has_cfa || row->cfa_expression)
+                    if ((!row->has_cfa && !initial) || row->cfa_expression)
                     {
                         c.bad = true;
                     }
+                    row->has_cfa = true;
                     row->cfa_offset = sv;
                     break;
                 case 15:
@@ -1116,6 +1120,7 @@ xx_qcfi_status xx_qcfi_elf_section(const xx_elf *e, const char *name, size_t max
     const xx_elf_section_header *target = NULL;
     uint64_t i;
     uint64_t ti = 0;
+    size_t unhandled = 0; /* This ABI has no diagnostic output parameter. */
     uint8_t *data = NULL;
     bool wide;
     bool big;
@@ -1279,6 +1284,17 @@ xx_qcfi_status xx_qcfi_elf_section(const xx_elf *e, const char *name, size_t max
                 info = qc_bytes(rb + (wide ? 8 : 4), wide ? 8 : 4, big);
                 sym = info >> (wide ? 32 : 8);
                 type = info & (wide ? UINT32_MAX : 255);
+                if (wide && (e->machine == 8 || e->machine == 10))
+                {
+                    sym = qc_bytes(rb + 8, 4, big);
+                    /* r_ssym is unused when type2/type3 are NONE. */
+                    if (rb[13] || rb[14])
+                    {
+                        ++unhandled;
+                        continue; /* compound relocations are not scalar */
+                    }
+                    type = rb[15];
+                }
                 if (!type)
                 {
                     continue;
@@ -1307,6 +1323,13 @@ xx_qcfi_status xx_qcfi_elf_section(const xx_elf *e, const char *name, size_t max
                         {
                             width = 4;
                             rel = e->machine == 3 ? type == 2 : type == 3;
+                        }
+                        break;
+                    case 8: /* EM_MIPS */
+                    case 10: /* EM_MIPS_RS3_LE */
+                        if (type == 2 || type == 18) /* R_MIPS_32 / R_MIPS_64 */
+                        {
+                            width = type == 2 ? 4 : 8;
                         }
                         break;
                     case 183:
@@ -1414,6 +1437,7 @@ xx_qcfi_status xx_qcfi_elf_section(const xx_elf *e, const char *name, size_t max
             }
         }
     }
+    (void)unhandled; /* No public count field in the existing CFI loader ABI. */
     *bytes = data;
     *size = (size_t)target->size;
     return XX_QCFI_OK;
