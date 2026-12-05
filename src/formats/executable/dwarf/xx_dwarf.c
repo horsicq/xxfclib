@@ -15,6 +15,7 @@
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/zstd/xx_zstd.h"
 #include "xxfclib/memory/xx_memory.h"
+#include "xx_dwarf_import_private.h"
 #include <limits.h>
 #include <string.h>
 
@@ -139,6 +140,7 @@
  * (the view the Qt XDWARF reader builds). */
 #define DWARF_OPEN_RELOCATIONS 1U
 #define DWARF_OPEN_FIRST_SECTION 2U
+#define DWARF_OPEN_SKIP_TYPES 4U
 
 /* Image-relative relocations understood inside debug sections. */
 #define DWARF_REL_AMD64_ADDR64 UINT16_C(0x0001)
@@ -185,7 +187,14 @@ typedef struct dwarf_cursor {
     bool big_endian;
 } dwarf_cursor;
 
+typedef struct dwarf_import_storage {
+    struct dwarf_import_storage *next;
+} dwarf_import_storage;
+
 struct xx_dwarf {
+    dwarf_import_storage *imports;
+    bool invalid_types;
+    uint64_t import_string_bytes;
     bool big_endian;
     bool out_of_memory; /* sticky, only this reader and its nested loaders */
     bool shared_lines;
@@ -986,7 +995,7 @@ static bool dwarf_load_elf_sections(const xx_elf *elf, xx_dwarf *dwarf, unsigned
         slot = dwarf_debug_section_slot(name, &zlib);
         if (slot < 0 || (dwarf->sections[slot].data && slot != DWARF_SLOT_TYPES && slot != DWARF_SLOT_INFO)) continue;
         if (header->type == XX_ELF_SECTION_NOBITS || header->size == 0U || header->size > DWARF_SECTION_LIMIT || header->size > SIZE_MAX) {
-            if (slot == DWARF_SLOT_TYPES) continue;
+            if (slot == DWARF_SLOT_TYPES) { dwarf->invalid_types = true; continue; }
             return false;
         }
         if (elf->format.base_address < 0 || !dwarf_device_span(elf->format.device, (uint64_t)elf->format.base_address, header->offset) ||
@@ -999,7 +1008,7 @@ static bool dwarf_load_elf_sections(const xx_elf *elf, xx_dwarf *dwarf, unsigned
         if ((header->flags & XX_ELF_SECTION_FLAG_COMPRESSED) != 0U) {
             if (!dwarf_elf_decode_compressed(dwarf, elf, raw, header->size, &decoded, &decoded_size)) {
                 xx_mem_free(raw);
-                if (slot == DWARF_SLOT_TYPES) continue;
+                if (slot == DWARF_SLOT_TYPES) { dwarf->invalid_types = true; continue; }
                 return false;
             }
             xx_mem_free(raw);
@@ -1007,7 +1016,7 @@ static bool dwarf_load_elf_sections(const xx_elf *elf, xx_dwarf *dwarf, unsigned
         } else if (zlib) {
             if (!dwarf_zlib_decode(dwarf, raw, header->size, &decoded, &decoded_size)) {
                 xx_mem_free(raw);
-                if (slot == DWARF_SLOT_TYPES) continue;
+                if (slot == DWARF_SLOT_TYPES) { dwarf->invalid_types = true; continue; }
                 return false;
             }
             xx_mem_free(raw);
@@ -1018,7 +1027,7 @@ static bool dwarf_load_elf_sections(const xx_elf *elf, xx_dwarf *dwarf, unsigned
         view.address = header->address;
         if ((open_flags & DWARF_OPEN_RELOCATIONS) && !dwarf_elf_apply_relocations(elf, index, &view, &dwarf->unhandled_relocations)) {
             xx_mem_free(raw);
-            if (slot == DWARF_SLOT_TYPES) continue;
+            if (slot == DWARF_SLOT_TYPES) { dwarf->invalid_types = true; continue; }
             return false;
         }
         if (!dwarf_store_section(dwarf, slot, raw, view.size, header->address)) return false;
@@ -1925,7 +1934,13 @@ static bool dwarf_parse_units(xx_dwarf *dwarf, int slot, uint8_t section_kind)
             while (tail < cursor.size && cursor.data[tail] == 0U) ++tail;
             if (tail == cursor.size) break;
         }
-        if (!dwarf_parse_unit_header(&cursor, &parsed, &unit_end, section_kind) || parsed.abbreviation_offset >= dwarf->sections[DWARF_SLOT_ABBREV].size ||
+        if (!dwarf_parse_unit_header(&cursor, &parsed, &unit_end, section_kind)) goto cleanup;
+        if ((dwarf->open_flags & DWARF_OPEN_SKIP_TYPES) &&
+            (parsed.unit_type == DW_UT_TYPE || parsed.unit_type == DW_UT_SPLIT_TYPE)) {
+            cursor.position = unit_end;
+            continue;
+        }
+        if (parsed.abbreviation_offset >= dwarf->sections[DWARF_SLOT_ABBREV].size ||
             !dwarf_grow(dwarf, (void **)&dwarf->units, &dwarf->unit_capacity, dwarf->unit_count + 1U, sizeof(*dwarf->units), DWARF_UNIT_LIMIT))
             goto cleanup;
         parsed.die_index = dwarf->die_count;
@@ -2032,6 +2047,7 @@ static bool dwarf_parse_types_section(xx_dwarf *dwarf)
     die_count = dwarf->die_count;
     attribute_count = dwarf->attribute_count;
     if (!dwarf_parse_units(dwarf, DWARF_SLOT_TYPES, XX_DWARF_SECTION_TYPES)) {
+        dwarf->invalid_types = true;
         dwarf->unit_count = unit_count;
         dwarf->die_count = die_count;
         dwarf->attribute_count = attribute_count;
@@ -2854,7 +2870,8 @@ static bool dwarf_parse_all(xx_dwarf *dwarf, xx_pd_struct *pd)
     dwarf->record_limit = (dwarf->sections[DWARF_SLOT_INFO].size + dwarf->sections[DWARF_SLOT_TYPES].size +
                            dwarf->sections[DWARF_SLOT_ABBREV].size) * 8U + 16U;
     if (!dwarf_parse_abbreviations(dwarf) || !dwarf_build_abbreviation_index(dwarf) ||
-        !dwarf_parse_units(dwarf, DWARF_SLOT_INFO, XX_DWARF_SECTION_INFO) || !dwarf_parse_types_section(dwarf) ||
+        !dwarf_parse_units(dwarf, DWARF_SLOT_INFO, XX_DWARF_SECTION_INFO) ||
+        (!(dwarf->open_flags & DWARF_OPEN_SKIP_TYPES) && !dwarf_parse_types_section(dwarf)) ||
         !dwarf_build_signatures(dwarf) || !dwarf_resolve_indexed_values(dwarf) || xx_pd_is_stopped(pd))
         return false;
     if (dwarf->shared_lines) return dwarf_build_source_files(dwarf);
@@ -3067,10 +3084,30 @@ xx_dwarf *xx_dwarf_open_fat_slice(xx_io_device *device, uint32_t slice_index, xx
     return dwarf_open_slice_ex(device, slice_index, pd, DWARF_OPEN_RELOCATIONS, NULL);
 }
 
+xx_dwarf *xx_dwarf_open_checked(xx_io_device *device, xx_pd_struct *pd, xx_dwarf_open_status *status)
+{
+    return dwarf_open_slice_ex(device, 0U, pd, DWARF_OPEN_RELOCATIONS, status);
+}
+
+xx_dwarf *xx_dwarf_open_unrelocated_checked(xx_io_device *device, xx_pd_struct *pd, xx_dwarf_open_status *status)
+{
+    return dwarf_open_slice_ex(device, 0U, pd, DWARF_OPEN_FIRST_SECTION, status);
+}
+
 xx_dwarf *xx_dwarf_open_fat_slice_checked(xx_io_device *device, uint32_t slice_index,
                                          xx_pd_struct *pd, xx_dwarf_open_status *status)
 {
     return dwarf_open_slice_ex(device, slice_index, pd, DWARF_OPEN_RELOCATIONS, status);
+}
+
+bool xx_dwarf_type_units_valid(const xx_dwarf *dwarf)
+{
+    return dwarf && !dwarf->invalid_types;
+}
+
+xx_dwarf *xx_dwarf_open_compile_units_checked(xx_io_device *device, xx_dwarf_open_status *status)
+{
+    return dwarf_open_slice_ex(device, 0U, NULL, DWARF_OPEN_RELOCATIONS | DWARF_OPEN_SKIP_TYPES, status);
 }
 
 void xx_dwarf_free(xx_dwarf *dwarf)
@@ -3098,6 +3135,11 @@ void xx_dwarf_free(xx_dwarf *dwarf)
     xx_mem_free(dwarf->units);
     for (index = 0U; index < DWARF_SLOT_COUNT; ++index)
         if (!(dwarf->shared_sections & (UINT32_C(1) << index))) xx_mem_free(dwarf->sections[index].data);
+    while (dwarf->imports) {
+        dwarf_import_storage *next = dwarf->imports->next;
+        xx_mem_free(dwarf->imports);
+        dwarf->imports = next;
+    }
     xx_mem_free(dwarf);
 }
 
@@ -3370,3 +3412,5 @@ const xx_dwarf_line_row *xx_dwarf_find_line_row(const xx_dwarf *dwarf, uint64_t 
     }
     return best;
 }
+
+#include "xx_dwarf_import_private.inc"

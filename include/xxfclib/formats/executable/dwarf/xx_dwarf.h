@@ -589,6 +589,11 @@ XXFC_API xx_dwarf *xx_dwarf_open_sections_shared(const xx_dwarf_section_set *sec
 XXFC_API xx_dwarf *xx_dwarf_open_sections_shared_lines(const xx_dwarf_section_set *sections, xx_pd_struct *pd,
                                                      uint32_t shared_sections, const xx_dwarf *lines,
                                                      xx_dwarf_open_status *status);
+/** Checked device opens with the same container behaviour as their legacy
+ * counterparts. A non-NULL status rejects all reader allocation failures,
+ * including optional line parsing; NULL retains the legacy open contract. */
+XXFC_API xx_dwarf *xx_dwarf_open_checked(xx_io_device *device, xx_pd_struct *pd, xx_dwarf_open_status *status);
+XXFC_API xx_dwarf *xx_dwarf_open_unrelocated_checked(xx_io_device *device, xx_pd_struct *pd, xx_dwarf_open_status *status);
 XXFC_API xx_dwarf *xx_dwarf_open_fat_slice_checked(xx_io_device *device, uint32_t slice_index,
                                                  xx_pd_struct *pd, xx_dwarf_open_status *status);
 /** Build a reader from an already opened ELF image (see xx_elf.h). */
