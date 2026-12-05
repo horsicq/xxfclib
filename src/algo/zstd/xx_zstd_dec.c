@@ -47,6 +47,7 @@ typedef struct xx_zstd_context {
     bool huffman_valid;
     size_t repeated[3];
     uint8_t *literals;
+    bool out_of_memory; /* sticky: decoder-owned allocation failure */
 } xx_zstd_context;
 
 static const uint32_t xx_zstd_ll_base[36] = {0,  1,  2,  3,  4,  5,  6,  7,  8,   9,   10,  11,   12,   13,   14,   15,    16,    18,
@@ -485,7 +486,7 @@ static bool xx_zstd_read_variable(const uint8_t **input, const uint8_t *end, uns
  * that frame checksums vouch for: the frames up to the first one without a
  * checksum, or without all of it. */
 static bool xx_zstd_decode_frames_internal(const void *source, size_t source_size, void *destination, size_t destination_size, size_t *out_written, bool require_exact,
-                                           bool *needs_more_output, bool *cut, size_t *checked)
+                                           bool *needs_more_output, bool *cut, size_t *checked, xx_zstd_decode_status *status)
 {
     const uint8_t *input = (const uint8_t *)source;
     const uint8_t *end;
@@ -494,7 +495,12 @@ static bool xx_zstd_decode_frames_internal(const void *source, size_t source_siz
     size_t output_position = 0U;
     bool saw_frame = false;
     xx_zstd_context context;
+    bool output_limit = false;
+    bool size_limit = false;
 
+    context.out_of_memory = false;
+    if (status) *status = XX_ZSTD_DECODE_BAD_DATA;
+    if (!needs_more_output) needs_more_output = &output_limit;
     if (out_written) *out_written = 0U;
     if (needs_more_output) *needs_more_output = false;
     if (cut) *cut = false;
@@ -505,7 +511,10 @@ static bool xx_zstd_decode_frames_internal(const void *source, size_t source_siz
     if (!output) output = &empty_output;
     end = input + source_size;
     context.literals = (uint8_t *)xx_mem_alloc(XX_ZSTD_BLOCK_MAX);
-    if (!context.literals) return false;
+    if (!context.literals) {
+        context.out_of_memory = true;
+        goto error;
+    }
 /* The input ends here, inside a frame. */
 #define XX_ZSTD_CUT_AT_END()       \
     do {                           \
@@ -573,7 +582,10 @@ static bool xx_zstd_decode_frames_internal(const void *source, size_t source_siz
         if (!xx_zstd_read_variable(&input, end, content_size_bytes, &frame_content_size)) goto error;
         if (content_size_bytes == 2U) frame_content_size += 256U;
         if (single_segment) window_size64 = frame_content_size;
-        if (window_size64 > SIZE_MAX) goto error;
+        if (window_size64 > SIZE_MAX) {
+            size_limit = true;
+            goto error;
+        }
         window_size = (size_t)window_size64;
         frame_start = output_position;
         context.literal_lengths_valid = false;
@@ -648,6 +660,7 @@ static bool xx_zstd_decode_frames_internal(const void *source, size_t source_siz
     xx_mem_free(context.literals);
     if (!saw_frame || (require_exact && output_position != destination_size)) return false;
     if (out_written) *out_written = output_position;
+    if (status) *status = XX_ZSTD_DECODE_OK;
     return true;
 
 input_ended:
@@ -657,29 +670,45 @@ input_ended:
     return false;
 
 error:
+    if (status) {
+        if (context.out_of_memory) *status = XX_ZSTD_DECODE_OUT_OF_MEMORY;
+        else if (size_limit || *needs_more_output) *status = XX_ZSTD_DECODE_LIMIT;
+    }
     xx_mem_free(context.literals);
     return false;
 }
 
 bool xx_zstd_decode_frames(const void *source, size_t source_size, void *destination, size_t destination_size, size_t *out_written)
 {
-    return xx_zstd_decode_frames_internal(source, source_size, destination, destination_size, out_written, true, NULL, NULL, NULL);
+    return xx_zstd_decode_frames_internal(source, source_size, destination, destination_size, out_written, true, NULL, NULL, NULL, NULL);
+}
+
+bool xx_zstd_decode_frames_ex(const void *source, size_t source_size, void *destination, size_t destination_size, size_t *out_written,
+                              xx_zstd_decode_status *status)
+{
+    /* Avoid forming an end pointer from a null source in this checked API. */
+    if (!source) {
+        if (out_written) *out_written = 0U;
+        if (status) *status = XX_ZSTD_DECODE_BAD_DATA;
+        return false;
+    }
+    return xx_zstd_decode_frames_internal(source, source_size, destination, destination_size, out_written, true, NULL, NULL, NULL, status);
 }
 
 bool xx_zstd_decode_frames_bounded(const void *source, size_t source_size, void *destination, size_t destination_capacity, size_t *out_written)
 {
-    return xx_zstd_decode_frames_internal(source, source_size, destination, destination_capacity, out_written, false, NULL, NULL, NULL);
+    return xx_zstd_decode_frames_internal(source, source_size, destination, destination_capacity, out_written, false, NULL, NULL, NULL, NULL);
 }
 
 bool xx_zstd_decode_frames_bounded_retry(const void *source, size_t source_size, void *destination, size_t destination_capacity, size_t *out_written,
                                          bool *needs_more_output)
 {
-    return xx_zstd_decode_frames_internal(source, source_size, destination, destination_capacity, out_written, false, needs_more_output, NULL, NULL);
+    return xx_zstd_decode_frames_internal(source, source_size, destination, destination_capacity, out_written, false, needs_more_output, NULL, NULL, NULL);
 }
 
 bool xx_zstd_decode_frames_prefix(const void *source, size_t source_size, void *destination, size_t destination_size, size_t *out_written, bool *cut, size_t *checked)
 {
-    return cut && xx_zstd_decode_frames_internal(source, source_size, destination, destination_size, out_written, false, NULL, cut, checked);
+    return cut && xx_zstd_decode_frames_internal(source, source_size, destination, destination_size, out_written, false, NULL, cut, checked, NULL);
 }
 
 /* ---- Streaming decoder ---------------------------------------------------

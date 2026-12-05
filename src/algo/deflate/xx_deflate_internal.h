@@ -66,6 +66,8 @@ typedef struct {
     bool eof;
     bool error;
     bool owns_buffer;
+    bool check_output_size; /* additive memory API: bound count-only output */
+    xx_deflate_decode_status decode_status; /* sticky, owned by this invocation */
     uint8_t inline_buffer[32768];
 } xx_bit_reader;
 

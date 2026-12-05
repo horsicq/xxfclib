@@ -1,3 +1,4 @@
+#include "../../common/xx_archive_index_name.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Squirrel.Windows Setup.exe (Squirrel and Clowd.Squirrel): the setup stub
@@ -154,7 +155,7 @@ static bool sq_options(xx_list_s *dst, const xx_list_s *src, size_t group)
                 xx_meta_cleanup(&copy);
                 return false;
             }
-            swprintf(prefix, 32, L"/%u", (unsigned)group);
+            xx_archive_index_name(prefix, (unsigned)group, true);
             joined = xx_str_wconcat(base, prefix);
             xx_str_wfree(base);
             ok = joined && xx_var_set_wstr(&copy.var, joined);
@@ -178,7 +179,7 @@ static bool sq_prefix(sq_cursor *c)
     bool ok;
     if (!c->nested || !c->nested->has_record) return false;
     if (c->bundle->count == 1) return true;
-    swprintf(prefix, 32, L"%u/", (unsigned)c->index + 1);
+    xx_archive_index_name(prefix, (unsigned)c->index + 1U, false);
     name = xx_archive_record_get_original_name_w(&c->nested->current_record);
     joined = name ? xx_str_wconcat(prefix, name) : NULL;
     ok = joined && xx_archive_record_set_original_name_w(&c->nested->current_record, joined);

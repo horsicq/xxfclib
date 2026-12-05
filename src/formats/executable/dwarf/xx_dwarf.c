@@ -574,12 +574,14 @@ static bool dwarf_zlib_decode(xx_dwarf *dwarf, const uint8_t *input, uint64_t in
     uint64_t decoded_size;
     uint8_t *decoded;
     size_t written = 0U;
+    xx_deflate_decode_status decode_status;
     if (!input || !output || !output_size || input_size < 12U || memcmp(input, "ZLIB", 4U) != 0) return false;
     decoded_size = dwarf_u64(input + 4U, true);
     if (!dwarf_decoded_size_valid(input_size, decoded_size)) return false;
     decoded = (uint8_t *)dwarf_alloc(dwarf, (size_t)decoded_size);
     if (!decoded) return false;
-    if (!xx_zlib_stream_decode_memory(input + 12U, (size_t)(input_size - 12U), decoded, (size_t)decoded_size, &written) || written != decoded_size) {
+    if (!xx_zlib_stream_decode_memory_ex(input + 12U, (size_t)(input_size - 12U), decoded, (size_t)decoded_size, &written, &decode_status) || written != decoded_size) {
+        if (decode_status == XX_DEFLATE_DECODE_OUT_OF_MEMORY) dwarf->out_of_memory = true;
         xx_mem_free(decoded);
         return false;
     }
@@ -944,10 +946,14 @@ static bool dwarf_elf_decode_compressed(xx_dwarf *dwarf, const xx_elf *elf, cons
     decoded = (uint8_t *)dwarf_alloc(dwarf, (size_t)decoded_size);
     if (!decoded) return false;
     if (type == ELF_COMPRESS_ZLIB) {
-        ok = xx_zlib_stream_decode_memory(raw + header_size, (size_t)(raw_size - header_size), decoded, (size_t)decoded_size, &written) && written == decoded_size;
+        xx_deflate_decode_status decode_status;
+        ok = xx_zlib_stream_decode_memory_ex(raw + header_size, (size_t)(raw_size - header_size), decoded, (size_t)decoded_size, &written, &decode_status) && written == decoded_size;
+        if (decode_status == XX_DEFLATE_DECODE_OUT_OF_MEMORY) dwarf->out_of_memory = true;
     } else if (type == ELF_COMPRESS_ZSTD) {
+        xx_zstd_decode_status decode_status;
         written = 0U;
-        ok = xx_zstd_decompress_memory(raw + header_size, (size_t)(raw_size - header_size), decoded, (size_t)decoded_size, &written) && written == decoded_size;
+        ok = xx_zstd_decompress_memory_ex(raw + header_size, (size_t)(raw_size - header_size), decoded, (size_t)decoded_size, &written, &decode_status) && written == decoded_size;
+        if (decode_status == XX_ZSTD_DECODE_OUT_OF_MEMORY) dwarf->out_of_memory = true;
     } else {
         ok = false;
     }

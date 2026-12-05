@@ -30,6 +30,20 @@
 extern "C" {
 #endif
 
+/** Per-call decoder result. LIMIT means output capacity or a representable
+ * size stopped decoding; later bytes may still be malformed. */
+typedef enum xx_zstd_decode_status {
+    XX_ZSTD_DECODE_OK = 0,
+    XX_ZSTD_DECODE_OUT_OF_MEMORY,
+    XX_ZSTD_DECODE_BAD_DATA,
+    XX_ZSTD_DECODE_LIMIT
+} xx_zstd_decode_status;
+
+/** Exact-size memory decoding with optional per-call status. out_written is
+ * zero on failure. Existing bool entry points retain their behavior. */
+XXFC_API bool xx_zstd_decompress_memory_ex(const void *source, size_t source_size, void *destination, size_t destination_size, size_t *out_written,
+                                          xx_zstd_decode_status *status);
+
 /** Common Zstandard compression levels. */
 #define XX_ZSTD_LEVEL_FASTEST 1
 #define XX_ZSTD_LEVEL_DEFAULT 3

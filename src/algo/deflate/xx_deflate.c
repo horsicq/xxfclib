@@ -218,8 +218,9 @@ bool xx_deflate_decompress_memory(const void *src_buf, size_t src_size, void *ds
 
 /* The body of the in-memory entry points. */
 static bool xx_deflate_decompress_memory_impl(const void *src_buf, size_t src_size, void *dst_buf, size_t dst_buf_size, size_t *out_written, const void *dictionary,
-                                              size_t dictionary_size, bool is_deflate64, unsigned flags)
+                                              size_t dictionary_size, bool is_deflate64, unsigned flags, bool check_output_size, xx_deflate_decode_status *status)
 {
+    if (status) *status = XX_DEFLATE_DECODE_BAD_DATA;
     if (!src_buf || (!dst_buf && dst_buf_size > 0)) {
         return false;
     }
@@ -229,7 +230,9 @@ static bool xx_deflate_decompress_memory_impl(const void *src_buf, size_t src_si
     if (src_size == 0) {
         if (out_written) *out_written = 0;
         /* No stream at all: zlib waits for input and never reports an end. */
-        return (flags & XX_DEFLATE_UNPACK_ZLIB_STRICT) == 0U;
+        bool empty_ok = (flags & XX_DEFLATE_UNPACK_ZLIB_STRICT) == 0U;
+        if (empty_ok && status) *status = XX_DEFLATE_DECODE_OK;
+        return empty_ok;
     }
 
     xx_bit_reader reader;
@@ -237,21 +240,34 @@ static bool xx_deflate_decompress_memory_impl(const void *src_buf, size_t src_si
         return false;
     }
 
+    reader.check_output_size = check_output_size;
     bool success = xx_deflate_decompress_stream_with_flags(&reader, NULL, (uint8_t *)dst_buf, dst_buf_size, out_written, is_deflate64, 0U, NULL,
                                                            (const uint8_t *)dictionary, dictionary_size, flags);
+    if (status) *status = success ? XX_DEFLATE_DECODE_OK : reader.decode_status;
     xx_br_free(&reader);
     return success;
+}
+
+bool xx_deflate_decompress_memory_ex(const void *src_buf, size_t src_size, void *dst_buf, size_t dst_buf_size, size_t *out_written,
+                                     bool is_deflate64, xx_deflate_decode_status *status)
+{
+    if (out_written) *out_written = 0U;
+    if (src_size > INT64_MAX) {
+        if (status) *status = XX_DEFLATE_DECODE_LIMIT;
+        return false;
+    }
+    return xx_deflate_decompress_memory_impl(src_buf, src_size, dst_buf, dst_buf_size, out_written, NULL, 0U, is_deflate64, 0U, true, status);
 }
 
 bool xx_deflate_decompress_memory_with_dictionary(const void *src_buf, size_t src_size, void *dst_buf, size_t dst_buf_size, size_t *out_written, const void *dictionary,
                                                   size_t dictionary_size, bool is_deflate64)
 {
-    return xx_deflate_decompress_memory_impl(src_buf, src_size, dst_buf, dst_buf_size, out_written, dictionary, dictionary_size, is_deflate64, 0U);
+    return xx_deflate_decompress_memory_impl(src_buf, src_size, dst_buf, dst_buf_size, out_written, dictionary, dictionary_size, is_deflate64, 0U, false, NULL);
 }
 
 bool xx_deflate_decompress_memory_flags(const void *src_buf, size_t src_size, void *dst_buf, size_t dst_buf_size, size_t *out_written, bool is_deflate64, unsigned flags)
 {
-    return xx_deflate_decompress_memory_impl(src_buf, src_size, dst_buf, dst_buf_size, out_written, NULL, 0U, is_deflate64, flags);
+    return xx_deflate_decompress_memory_impl(src_buf, src_size, dst_buf, dst_buf_size, out_written, NULL, 0U, is_deflate64, flags, false, NULL);
 }
 
 /* ========================================================================= */

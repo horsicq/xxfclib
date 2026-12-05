@@ -38,6 +38,9 @@
  * target and nowhere else. */
 #if defined(XXFC_BUILD_SHARED)
 #include "xxfclib/global/xx_global.h"
+#if defined(XXFC_NO_CRT)
+#include "../crt/platforms/xx_crt_windows_internal.h"
+#endif
 
 BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 {
@@ -46,6 +49,10 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
     /* Unloaded with FreeLibrary rather than at process exit: give the
      * process-wide per-thread slots back (xx_tls.h). */
     if ((fdwReason == DLL_PROCESS_DETACH) && (lpvReserved == NULL)) {
+#if defined(XXFC_NO_CRT)
+        xx_crt_stdio_shutdown();
+        xx_crt_env_shutdown();
+#endif
         xx_global_release_thread_slots();
     }
 
@@ -53,64 +60,13 @@ BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
 }
 #endif
 
-/* The compiler-support routines below exist only for a CRT-free link, where
- * nothing else supplies them. In a hosted build LIBCMT already defines all
- * four, so emitting them unconditionally makes any link that pulls this object
- * fail with LNK2005. XXFC_NO_CRT is defined by the build for the /NODEFAULTLIB
- * configuration and nowhere else. */
+/* A hosted CRT supplies its own floating-point marker. The freestanding
+ * DLL owns the marker here; its standard memory names come from our CRT core. */
 #if defined(_MSC_VER) && defined(XXFC_NO_CRT)
 
-/* Keep compiler from replacing explicit calls with intrinsics */
-#pragma function(memset, memcpy, memmove)
-
-/* Floating-point support marker required by MSVC */
+/* Standard memory names come from src/crt/platforms/xx_crt_windows.c.
+ * Keep only the compiler's floating-point marker here. */
 int _fltused = 0x9875;
-
-/* Turn off optimization to prevent compiler from rewriting loops into recursive calls to memset/memcpy */
-#pragma optimize("", off)
-
-void *memset(void *dst, int val, size_t n)
-{
-    unsigned char *d = (unsigned char *)dst;
-    unsigned char b = (unsigned char)val;
-    while (n--) {
-        *d++ = b;
-    }
-    return dst;
-}
-
-void *memcpy(void *dst, const void *src, size_t n)
-{
-    unsigned char *d = (unsigned char *)dst;
-    const unsigned char *s = (const unsigned char *)src;
-    while (n--) {
-        *d++ = *s++;
-    }
-    return dst;
-}
-
-void *memmove(void *dst, const void *src, size_t n)
-{
-    unsigned char *d = (unsigned char *)dst;
-    const unsigned char *s = (const unsigned char *)src;
-    if (d == s || n == 0) {
-        return dst;
-    }
-    if (d < s || d >= s + n) {
-        while (n--) {
-            *d++ = *s++;
-        }
-    } else {
-        d += n;
-        s += n;
-        while (n--) {
-            *--d = *--s;
-        }
-    }
-    return dst;
-}
-
-#pragma optimize("", on)
 
 #endif /* _MSC_VER && XXFC_NO_CRT */
 

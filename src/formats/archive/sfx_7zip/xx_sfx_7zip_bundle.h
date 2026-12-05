@@ -1,3 +1,4 @@
+#include "../../common/xx_archive_index_name.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
 /* SPDX-License-Identifier: MIT. Private native 7z resource collection. */
@@ -30,7 +31,7 @@ static bool sfx7_options(xx_list_s *dst,const xx_list_s *src,size_t group)
             if(m->var.type==XX_VAR_TYPE_STRING || m->var.type==XX_VAR_TYPE_STRING_VIEW) base=xx_str_utf8_to_unicode(xx_var_get_str(&m->var));
             else if(m->var.type==XX_VAR_TYPE_WSTRING || m->var.type==XX_VAR_TYPE_WSTRING_VIEW) base=xx_str_wdup(xx_var_get_wstr(&m->var));
             if(base) {
-                swprintf(prefix,32,L"/%u",(unsigned)group); joined=xx_str_wconcat(base,prefix); xx_str_wfree(base);
+                xx_archive_index_name(prefix, (unsigned)group, true); joined=xx_str_wconcat(base,prefix); xx_str_wfree(base);
                 bool ok=joined && xx_var_set_wstr(&copy.var,joined); xx_str_wfree(joined);
                 if(!ok) { xx_meta_cleanup(&copy); return false; }
             } else { xx_meta_cleanup(&copy); return false; }
@@ -43,7 +44,7 @@ static bool sfx7_prefix(sfx7_cursor *c)
 {
     if(!c->nested || !c->nested->has_record) return false;
     if(c->bundle->count==1) return true;
-    wchar_t prefix[32]; swprintf(prefix,32,L"%u/",(unsigned)c->index+1);
+    wchar_t prefix[32]; xx_archive_index_name(prefix, (unsigned)c->index + 1U, false);
     const wchar_t *name=xx_archive_record_get_original_name_w(&c->nested->current_record);
     wchar_t *joined=name?xx_str_wconcat(prefix,name):NULL;
     bool ok=joined && xx_archive_record_set_original_name_w(&c->nested->current_record,joined); xx_str_wfree(joined); return ok;

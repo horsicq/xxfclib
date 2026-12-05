@@ -36,6 +36,26 @@
 extern "C" {
 #endif
 
+/** Per-call decoder result. LIMIT means output capacity or size arithmetic
+ * stopped decoding; bytes after that point may still be malformed. No global
+ * or thread-local error state is used. Existing bool APIs retain their behavior. */
+typedef enum xx_deflate_decode_status {
+    XX_DEFLATE_DECODE_OK = 0,
+    XX_DEFLATE_DECODE_OUT_OF_MEMORY,
+    XX_DEFLATE_DECODE_BAD_DATA,
+    XX_DEFLATE_DECODE_LIMIT
+} xx_deflate_decode_status;
+
+/** Like the existing memory decoder, with an optional result status.
+ * out_written is initialized to zero; raw Deflate retains its empty-input policy. */
+XXFC_API bool xx_deflate_decompress_memory_ex(const void *src_buf, size_t src_size, void *dst_buf, size_t dst_buf_size, size_t *out_written,
+                                             bool is_deflate64, xx_deflate_decode_status *status);
+
+/** Like the existing zlib wrapper: the Adler-32 trailer remains optional and
+ * is not validated. Failure leaves written zero. status may be NULL. */
+XXFC_API bool xx_zlib_stream_decode_memory_ex(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written,
+                                             xx_deflate_decode_status *status);
+
 /* Compression levels */
 #define XX_DEFLATE_LEVEL_STORED 0
 #define XX_DEFLATE_LEVEL_FASTEST 1

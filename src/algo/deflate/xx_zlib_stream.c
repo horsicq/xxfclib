@@ -89,10 +89,23 @@ bool xx_zlib_stream_decode_memory(const uint8_t *input, size_t input_size, uint8
 
     if (written) *written = 0U;
     if (!xx_zlib_stream_header_is_valid(input, input_size)) return false;
+    if (!xx_deflate_decompress_memory(input + XX_ZLIB_HEADER_SIZE, input_size - XX_ZLIB_HEADER_SIZE, output, output_size, &produced, false)) return false;
+    if (written) *written = produced;
+    return true;
+}
+
+bool xx_zlib_stream_decode_memory_ex(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written,
+                                     xx_deflate_decode_status *status)
+{
+    size_t produced = 0U;
+
+    if (status) *status = XX_DEFLATE_DECODE_BAD_DATA;
+    if (written) *written = 0U;
+    if (!xx_zlib_stream_header_is_valid(input, input_size)) return false;
     /* The Adler-32 trailer is not required to be present: a container that
      * stores the member's compressed length exactly may cut the stream at the
      * last Deflate byte. Only the header is subtracted here. */
-    if (!xx_deflate_decompress_memory(input + XX_ZLIB_HEADER_SIZE, input_size - XX_ZLIB_HEADER_SIZE, output, output_size, &produced, false)) {
+    if (!xx_deflate_decompress_memory_ex(input + XX_ZLIB_HEADER_SIZE, input_size - XX_ZLIB_HEADER_SIZE, output, output_size, &produced, false, status)) {
         return false;
     }
     if (written) *written = produced;

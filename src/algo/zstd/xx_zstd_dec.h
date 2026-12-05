@@ -5,11 +5,15 @@
 #ifndef XX_ZSTD_DEC_H
 #define XX_ZSTD_DEC_H
 
+#include "xxfclib/algo/zstd/xx_zstd.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 bool xx_zstd_decode_frames(const void *source, size_t source_size, void *destination, size_t destination_size, size_t *out_written);
+
+bool xx_zstd_decode_frames_ex(const void *source, size_t source_size, void *destination, size_t destination_size, size_t *out_written,
+                              xx_zstd_decode_status *status);
 
 bool xx_zstd_decode_frames_bounded(const void *source, size_t source_size, void *destination, size_t destination_capacity, size_t *out_written);
 

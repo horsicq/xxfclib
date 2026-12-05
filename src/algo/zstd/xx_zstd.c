@@ -150,6 +150,12 @@ bool xx_zstd_decompress_memory(const void *source, size_t source_size, void *des
     return xx_zstd_decode_frames(source, source_size, destination, destination_size, out_written);
 }
 
+bool xx_zstd_decompress_memory_ex(const void *source, size_t source_size, void *destination, size_t destination_size, size_t *out_written,
+                                  xx_zstd_decode_status *status)
+{
+    return xx_zstd_decode_frames_ex(source, source_size, destination, destination_size, out_written, status);
+}
+
 bool xx_zstd_decompress_memory_bounded(const void *source, size_t source_size, void *destination, size_t destination_capacity, size_t *out_written)
 {
     return xx_zstd_decompress_memory_bounded_ex(source, source_size, destination, destination_capacity, out_written, NULL);

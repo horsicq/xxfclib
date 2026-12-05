@@ -21,27 +21,8 @@
 #include "xxfclib/threads/xx_threads.h"
 #include "../../../algo/lzx/xx_lzx_gated.h"
 
-/* CAB-private decoder instance: retain the codec and its allocation sizes,
- * while exposing allocation failure separately from malformed compressed data.
- * The decoder sources are included rather than changed outside this lane.
- * Only a failed allocation touches the thread-local flag; independent decodes
- * on other threads cannot overwrite this call's status. */
-#if defined(_MSC_VER)
-static __declspec(thread) bool cab_deflate_oom;
-#else
-static _Thread_local bool cab_deflate_oom;
-#endif
-
-static void *cab_deflate_alloc(size_t size)
-{
-    void *p = xx_mem_alloc(size);
-    if (!p) cab_deflate_oom = true;
-    return p;
-}
-
-#pragma push_macro("xx_mem_alloc")
-#undef xx_mem_alloc
-#define xx_mem_alloc cab_deflate_alloc
+/* CAB-private decoder instance. Allocation failure is read from the bit
+ * reader's per-invocation decode status; no compiler or OS TLS is required. */
 #define xx_br_init cab_deflate_br_init
 #define xx_br_free cab_deflate_br_free
 #define xx_deflate_decompress_stream cab_deflate_stream
@@ -55,7 +36,6 @@ static void *cab_deflate_alloc(size_t size)
 #undef xx_deflate_decompress_stream
 #undef xx_br_free
 #undef xx_br_init
-#pragma pop_macro("xx_mem_alloc")
 
 /* Status extension of the memory-with-dictionary interface. The Boolean and
  * written-byte semantics match xx_deflate_decompress_memory_with_dictionary;
@@ -64,23 +44,20 @@ static bool cab_mszip_decode(const void *src, size_t src_size, void *dst, size_t
                               const void *dictionary, size_t dictionary_size, bool *out_of_memory)
 {
     xx_bit_reader reader;
-    bool ok, previous;
+    bool ok;
     *out_of_memory = false;
     if (!src || (!dst && dst_size > 0U) || (dictionary_size != 0U && !dictionary)) return false;
     if (!src_size) {
         if (written) *written = 0;
         return true;
     }
-    previous = cab_deflate_oom;
-    cab_deflate_oom = false;
     ok = cab_deflate_br_init(&reader, NULL, (const uint8_t *)src, src_size, (int64_t)src_size);
     if (ok) {
         ok = cab_deflate_stream_flags(&reader, NULL, (uint8_t *)dst, dst_size, written, false, 0U, NULL,
-                                       (const uint8_t *)dictionary, dictionary_size, 0U);
+                                      (const uint8_t *)dictionary, dictionary_size, 0U);
+        if (!ok && reader.decode_status == XX_DEFLATE_DECODE_OUT_OF_MEMORY) *out_of_memory = true;
         cab_deflate_br_free(&reader);
     }
-    *out_of_memory = cab_deflate_oom;
-    cab_deflate_oom = previous;
     return ok;
 }
 

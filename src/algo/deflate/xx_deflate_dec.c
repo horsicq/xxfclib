@@ -587,12 +587,14 @@ typedef struct {
     uint8_t *buf_end;
     uint8_t *emit;   /* first byte not yet handed to the sink */
     int64_t emitted; /* bytes handed to the sink */
+    uint64_t count_limit; /* zero for legacy/device/bounded-memory output */
     size_t win_size;
     size_t dict_size;
     bool direct;
     bool capped; /* buffered mode with a memory sink */
     bool prefix; /* stop at the capacity of a direct memory sink */
     bool error;
+    bool output_limit; /* sticky: first output-capacity failure */
 } xx_out_lin;
 
 static void xx_out_set_limit(xx_out_lin *out)
@@ -602,9 +604,16 @@ static void xx_out_set_limit(xx_out_lin *out)
         size_t room = out->mem_cap - out->mem_written;
         if (room < (size_t)(out->buf_end - out->emit)) out->limit = out->emit + room;
     }
+    if (out->count_limit != 0U) {
+        /* Clip the buffer before any fast/checked loop can advance pos.
+         * This bounds both emitted + pending and the public size_t count. */
+        uint64_t room = out->count_limit - (uint64_t)out->emitted;
+        if (room < (uint64_t)(out->limit - out->emit)) out->limit = out->emit + (size_t)room;
+    }
 }
 
-static bool xx_out_lin_init(xx_out_lin *out, xx_io_device *dev, uint8_t *mem_dst, size_t mem_cap, size_t win_size, const uint8_t *dictionary, size_t dictionary_size)
+static bool xx_out_lin_init(xx_out_lin *out, xx_io_device *dev, uint8_t *mem_dst, size_t mem_cap, size_t win_size, const uint8_t *dictionary, size_t dictionary_size,
+                            bool check_output_size, xx_deflate_decode_status *status)
 {
     xx_rt_memset(out, 0, sizeof(*out));
     out->dev = dev;
@@ -612,6 +621,9 @@ static bool xx_out_lin_init(xx_out_lin *out, xx_io_device *dev, uint8_t *mem_dst
     out->mem_cap = mem_cap;
     out->win_size = win_size;
     out->dict_size = dictionary_size;
+    if (check_output_size && !dev && !mem_dst) {
+        out->count_limit = (uint64_t)SIZE_MAX < (uint64_t)INT64_MAX ? (uint64_t)SIZE_MAX : (uint64_t)INT64_MAX;
+    }
     if (!dev && mem_dst && dictionary_size == 0U) {
         /* A capacity beyond the address space (an "unbounded" caller) is
          * clamped so the end pointer stays representable. */
@@ -622,7 +634,10 @@ static bool xx_out_lin_init(xx_out_lin *out, xx_io_device *dev, uint8_t *mem_dst
         return true;
     }
     out->base = (uint8_t *)xx_mem_alloc(win_size + XX_DEC_OUT_CHUNK);
-    if (!out->base) return false;
+    if (!out->base) {
+        *status = XX_DEFLATE_DECODE_OUT_OF_MEMORY;
+        return false;
+    }
     if (dictionary_size != 0U) xx_rt_memcpy(out->base, dictionary, dictionary_size);
     out->pos = out->emit = out->base + dictionary_size;
     out->buf_end = out->base + win_size + XX_DEC_OUT_CHUNK;
@@ -667,8 +682,12 @@ static bool xx_out_make_room(xx_out_lin *out, size_t need)
 {
     size_t keep;
     if ((size_t)(out->limit - out->pos) >= need) return true;
-    if (out->direct || out->error) return false;
-    if (out->capped && (out->mem_cap - out->mem_written) - (size_t)(out->pos - out->emit) < need) return false;
+    if (out->error) return false;
+    if (out->direct || (out->capped && (out->mem_cap - out->mem_written) - (size_t)(out->pos - out->emit) < need) ||
+        (out->count_limit != 0U && (uint64_t)need > out->count_limit - (uint64_t)xx_out_total(out))) {
+        out->output_limit = true;
+        return false;
+    }
     if (!xx_out_emit(out)) return false;
     keep = (size_t)(out->pos - out->base);
     if (keep > out->win_size) keep = out->win_size;
@@ -1236,13 +1255,15 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
     bool bfinal = false;
     bool stopped;
 
+    if (reader) reader->decode_status = XX_DEFLATE_DECODE_BAD_DATA;
     if (!reader || win_size == 0U || (dictionary_size != 0U && !dictionary) || dictionary_size > win_size) return false;
     if ((flags & ~(XX_DEFLATE_UNPACK_ZLIB_STRICT | XX_DEFLATE_UNPACK_PREFIX)) != 0U ||
         (prefix && (dst_dev || !mem_dst || !reader->mem_src || dictionary_size != 0U))) return false;
-    if (!xx_out_lin_init(&out, dst_dev, mem_dst, mem_cap, win_size, dictionary, dictionary_size)) return false;
+    if (!xx_out_lin_init(&out, dst_dev, mem_dst, mem_cap, win_size, dictionary, dictionary_size, reader->check_output_size, &reader->decode_status)) return false;
     out.prefix = prefix;
     st = (xx_dec_state *)xx_mem_alloc(sizeof(*st));
     if (!st) {
+        reader->decode_status = XX_DEFLATE_DECODE_OUT_OF_MEMORY;
         xx_out_lin_free(&out);
         return false;
     }
@@ -1450,6 +1471,8 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
         xx_pd_leave_level(pd, pd_level);
     }
 
+    if (success) reader->decode_status = XX_DEFLATE_DECODE_OK;
+    else if (!reader->error && out.output_limit) reader->decode_status = XX_DEFLATE_DECODE_LIMIT;
     xx_mem_free(st);
     xx_out_lin_free(&out);
     return success;

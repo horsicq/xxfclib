@@ -89,11 +89,10 @@ option(XXFC_BUILD_SAMPLES "Build xxfclib sample programs" OFF)
 # well; keeping the atomic fallbacks outside the archive lets the same archive
 # remain usable by hosted targets in a mixed build.
 #
-# XXFC_NO_CRT is deliberately NOT defined here: that macro makes
-# src/platforms/xx_entry_windows.c define memset/memcpy/memmove/_fltused, and
-# a CRT-free EXE consumer (cdie) already defines those in its own entry object.
-# Defining both is LNK2005. The consumer owns the compiler-support routines;
-# this option only removes the archive's CRT dependency.
+# XXFC_NO_CRT selects the DLL's floating-point compiler marker. The
+# standard-name CRT layer is exclusive to that DLL: a freestanding static
+# consumer supplies its own standard C names and compiler-support routines.
+# This option only removes the archive's compiler CRT dependency.
 option(XXFC_STATIC_NO_CRT "Build the static archive so it can be linked with /NODEFAULTLIB (MSVC x64 or ARM64)" OFF)
 option(XXFC_SHARED_NO_CRT "Build the MSVC x64 shared library without the C runtime" ON)
 option(XXFC_BUILD_DIE_ENGINE "Also build die_engine, a static library holding only the DIE signature engine" ON)
@@ -5683,10 +5682,9 @@ function(xxfclib_configure_target target is_shared)
         endif()
 
         if(is_shared AND XXFC_MSVC_X64 AND XXFC_SHARED_NO_CRT)
-            # This configuration links without the CRT, so xx_entry_windows.c
-            # must supply memset/memcpy/memmove/_fltused itself. The static
-            # target keeps the CRT and must NOT get them, or the link fails
-            # with LNK2005 against LIBCMT.
+            # Our kernel32-backed CRT layer supplies the standard C names.
+            # Keep the floating-point marker in xx_entry_windows.c private
+            # to this DLL; static consumers own their compiler support.
             target_compile_definitions(${target} PRIVATE XXFC_NO_CRT)
             target_compile_options(${target} PRIVATE
                 $<$<COMPILE_LANGUAGE:C>:/GS->
@@ -5703,7 +5701,12 @@ function(xxfclib_configure_target target is_shared)
                 set_property(TARGET ${target} PROPERTY MSVC_RUNTIME_CHECKS "")
             endif()
 
-            target_sources(${target} PRIVATE src/platforms/xx_chkstk_windows_x64.asm)
+            # The full source set also uses standard C names. Reuse our
+            # Win32-backed CRT layer only in this freestanding DLL; hosted
+            # and static targets keep their existing symbol ownership.
+            include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_no_crt.cmake")
+            target_sources(${target} PRIVATE ${XXFC_NO_CRT_SOURCES}
+                src/platforms/xx_chkstk_windows_x64.asm)
 
             target_link_options(${target} PRIVATE
                 /NODEFAULTLIB
