@@ -996,10 +996,9 @@ void xx_tarma_installer_free(xx_tarma_installer *archive)
 bool xx_tarma_installer_check_is_valid(Abstractformat *format, xx_pd_struct *pd)
 {
     tz_layout layout;
-    if (tl_selected(format)) {
-        int64_t offset;
-        return !(pd && xx_pd_is_stopped(pd)) && tl_locate(format, &offset);
-    }
+    /* The header-only locator selects the legacy reader; validity requires
+     * the complete framed stream, records and checksum, just like base info. */
+    if (tl_selected(format)) return pm_valid(format, pd);
     (void)pd;
     return tz_locate(format, &layout, NULL);
 }
