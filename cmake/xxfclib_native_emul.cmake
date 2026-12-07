@@ -34,7 +34,12 @@ if(XXFC_EMUL_DEBUGSCRIPT)
         src/formats/archive/gz/xx_gz.c)
 endif()
 if(NOT DEFINED XXFC_EMUL_READERS OR "windows" IN_LIST XXFC_EMUL_READERS)
-    list(APPEND XXFC_EMUL_FORMAT_SOURCES src/formats/executable/pe/xx_pe_make.c)
+    list(APPEND XXFC_EMUL_FORMAT_SOURCES
+        src/formats/executable/pe/xx_pe_make.c
+        src/formats/archive/cab/xx_cab.c
+        src/algo/store/xx_store.c
+        src/algo/lzx/xx_lzx.c
+        src/algo/quantum/xx_quantum.c)
 endif()
 if("win16" IN_LIST XXFC_EMUL_READERS)
     list(APPEND XXFC_EMUL_FORMAT_SOURCES src/algo/mscompress/xx_mscompress.c)
