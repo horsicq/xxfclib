@@ -4957,6 +4957,7 @@ set(XXFCLIB_SOURCES
     src/formats/image/xx_image_props.c
     src/formats/xx_visualization.c
     src/formats/image/bmp/xx_bmp_codec.c
+    src/formats/image/bmp/xx_bmp_rle.c
     src/formats/image/dds/xx_dds_codec.c
     src/formats/image/farbfeld/xx_farbfeld_codec.c
     src/formats/image/gif/xx_gif_codec.c

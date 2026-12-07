@@ -1,6 +1,7 @@
 # Hosted runtime and image readers needed by a selected native emulator.
 option(XXFC_EMUL_WIDGETS "Include process I/O and thread services for hosted emulator widgets" OFF)
 option(XXFC_EMUL_DEBUGSCRIPT "Include the interpreter and file helpers for emulator debugger scripts" OFF)
+option(XXFC_EMUL_DIE "Include the Detect It Easy signature scanner" OFF)
 if(XXFC_EMUL_WIDGETS)
     list(APPEND XXFC_EMUL_WIDGET_SOURCES src/io/xx_io_process.c)
 endif()
@@ -36,6 +37,7 @@ endif()
 if(NOT DEFINED XXFC_EMUL_READERS OR "windows" IN_LIST XXFC_EMUL_READERS)
     list(APPEND XXFC_EMUL_FORMAT_SOURCES
         src/formats/executable/pe/xx_pe_make.c
+        src/formats/image/bmp/xx_bmp_rle.c
         src/formats/archive/cab/xx_cab.c
         src/algo/store/xx_store.c
         src/algo/lzx/xx_lzx.c
@@ -45,6 +47,14 @@ if("win16" IN_LIST XXFC_EMUL_READERS)
     list(APPEND XXFC_EMUL_FORMAT_SOURCES src/algo/mscompress/xx_mscompress.c)
 endif()
 include("${CMAKE_CURRENT_LIST_DIR}/xxfclib_emul_common.cmake")
+
+if(XXFC_EMUL_DIE)
+    target_include_directories(xxfclib PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/algo/bzip2")
+    target_link_libraries(xxfclib PRIVATE cdisasm::cdisasm)
+    if(APPLE)
+        target_link_libraries(xxfclib PUBLIC "-framework CoreFoundation")
+    endif()
+endif()
 
 if(XXFC_EMUL_DEBUGSCRIPT)
     # The gzip translation unit shares a writer with bzip2 and XZ.

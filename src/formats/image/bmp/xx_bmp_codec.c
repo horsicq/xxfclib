@@ -11,6 +11,7 @@
  */
 
 #include "xxfclib/formats/image/xx_image_codec.h"
+#include "xxfclib/formats/image/bmp/xx_bmp_rle.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,45 +54,6 @@ static uint8_t bmp_scale(uint32_t v, unsigned bits)
     if (!bits) return 0;
     if (bits >= 8) return (uint8_t)(v >> (bits - 8));
     return (uint8_t)((v * 255U + ((1U << bits) - 1) / 2) / ((1U << bits) - 1));
-}
-
-static xx_image_status bmp_rle(const uint8_t *src, size_t n, bool rle4, uint32_t w, uint32_t h, uint8_t *idx, uint8_t *defined)
-{
-    size_t p = 0;
-    uint32_t x = 0, y = 0; /* y counts stored rows (bottom-up) */
-    while (p + 1 < n && y < h) {
-        uint8_t a = src[p], b = src[p + 1];
-        p += 2;
-        if (a) {
-            for (uint32_t i = 0; i < a && x < w; ++i, ++x) {
-                uint8_t v = rle4 ? ((i & 1) ? (b & 15) : (b >> 4)) : b;
-                idx[(size_t)y * w + x] = v;
-                defined[(size_t)y * w + x] = 1;
-            }
-        } else if (b == 0) {
-            x = 0;
-            ++y;
-        } else if (b == 1) {
-            return XX_IMAGE_OK;
-        } else if (b == 2) {
-            if (p + 1 >= n) break;
-            x += src[p];
-            y += src[p + 1];
-            p += 2;
-        } else {
-            size_t bytes = rle4 ? (b + 1U) / 2 : b;
-            if (!xx_image_in_range(n, p, bytes)) return XX_IMAGE_ERR_CORRUPT;
-            for (uint32_t i = 0; i < b; ++i, ++x) {
-                uint8_t v = rle4 ? ((i & 1) ? (src[p + i / 2] & 15) : (src[p + i / 2] >> 4)) : src[p + i];
-                if (x < w) {
-                    idx[(size_t)y * w + x] = v;
-                    defined[(size_t)y * w + x] = 1;
-                }
-            }
-            p += (bytes + 1) & ~(size_t)1;
-        }
-    }
-    return XX_IMAGE_OK; /* a missing end marker is common; keep what was decoded */
 }
 
 static xx_image_status bmp_load(const uint8_t *d, size_t n, const xx_image_load_options *o, xx_image *img)
@@ -215,7 +177,7 @@ static xx_image_status bmp_load(const uint8_t *d, size_t n, const xx_image_load_
             free(def);
             return XX_IMAGE_ERR_MEMORY;
         }
-        st = bmp_rle(d + off, n - off, comp == 2, w, h, idx, def);
+        st = xx_bmp_decode_rle(d + off, n - off, comp == 2, w, h, idx, def) ? XX_IMAGE_OK : XX_IMAGE_ERR_CORRUPT;
         for (uint32_t y = 0; y < h && st == XX_IMAGE_OK; ++y) {
             uint32_t ry = top_down ? y : h - 1 - y;
             for (uint32_t x = 0; x < w; ++x) {
