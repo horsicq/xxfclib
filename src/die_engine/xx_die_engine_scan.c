@@ -31,6 +31,7 @@
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/formats/executable/le/xx_le.h"
 #include "xxfclib/formats/executable/lx/xx_lx.h"
+#include "xxfclib/formats/executable/amigahunk/xx_amigahunk.h"
 #include "../io/xx_io_buffer.h"
 #include <limits.h>
 
@@ -900,6 +901,18 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
                 xx_memory_map_cleanup(&binaryMap);
                 xx_memory_map_init(&binaryMap);
             }
+        } else if (pEngine->fileType == XFT_AMIGAHUNK) {
+            xx_amigahunk amiga;
+            xx_amigahunk_init(&amiga, pEngine->device, 0);
+            if (xx_amigahunk_handle_base_info(&amiga.format, pd) &&
+                xx_amigahunk_get_memory_map(&amiga.format, XX_MEMORY_MAP_MODE_SEGMENTS, &binaryMap, pd)) {
+                script_map = 1;
+            }
+            xx_amigahunk_destroy(&amiga);
+            if (!script_map) {
+                xx_memory_map_cleanup(&binaryMap);
+                xx_memory_map_init(&binaryMap);
+            }
         }
         if (script_map < 0) {
             xx_memory_map_cleanup(&binaryMap);
@@ -909,7 +922,7 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
             if (!xx_pd_is_stopped(pd)) xx_pd_set_error(pd, XXFC_ERR_IO, "Cannot initialize executable signature map");
             return 0;
         }
-        pEngine->nBits = (script_map && pEngine->fileType != XFT_LE && pEngine->fileType != XFT_LX) ? 16 : 32;
+        pEngine->nBits = (script_map && pEngine->fileType != XFT_LE && pEngine->fileType != XFT_LX && pEngine->fileType != XFT_AMIGAHUNK) ? 16 : 32;
         /* XELF::getMode / XMACH::getMode: a 64-bit class or magic is MODE_64,
          * which is what Binary_Script::is64() and the disassembler mode read. */
         if ((pEngine->bHasElf && pEngine->elf.bIs64) || (pEngine->bHasMach && pEngine->mach.bIs64)) pEngine->nBits = 64;

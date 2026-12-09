@@ -265,6 +265,13 @@ cd_i64 die_engine_api_script_entry_point_offset(DieEngine *pEngine)
         return 0;
     }
 
+    if (pEngine->pMap->file_type == XX_FILE_TYPE_AMIGAHUNK) {
+        /* XAmigaHunk::getEntryPointOffset: the first byte of the first
+         * loadable CODE hunk body, at virtual address 0 in the segment map. */
+        if (pEngine->pMap->entry_point_address == XX_INVALID_ADDRESS) return -1;
+        return xx_memory_map_address_to_offset(pEngine->pMap, pEngine->pMap->entry_point_address);
+    }
+
     if (has_legacy_script_map(pEngine->pMap)) {
         /* XBinary::getEntryPointOffset: the map's entry address through the
          * map. The DOS script map already holds 0x10000000 + CS:IP, the
