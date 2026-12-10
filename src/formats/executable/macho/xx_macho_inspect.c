@@ -38,6 +38,8 @@
 #define MACH_LC_LOAD_DYLIB 0xC
 #define MACH_LC_SEGMENT_64 0x19
 #define MACH_LC_MAIN 0x80000028u
+#define MACH_LC_THREAD 0x4
+#define MACH_LC_UNIXTHREAD 0x5
 #define MACH_LC_VERSION_MIN_MACOSX 0x24
 #define MACH_LC_VERSION_MIN_IPHONEOS 0x25
 #define MACH_LC_VERSION_MIN_TVOS 0x2F
@@ -626,6 +628,55 @@ static char *mach_basename(const char *pPath)
     return xx_str_create(pLast);
 }
 
+/* The program counter of an LC_THREAD/LC_UNIXTHREAD command, as XMACH reads
+ * it: i386 eip, x86-64 rip, ARM r15, ARM64 pc, PPC/PPC64 srr0. */
+static int mach_thread_pc(xx_executable_input *pFile, int64_t nOffset, uint32_t nCmdSize, uint32_t nCpuType, int bBE, uint64_t *pPC)
+{
+    int64_t nPos = nOffset + 8, nEnd = nOffset + (int64_t)nCmdSize;
+    while (nPos + 8 <= nEnd) {
+        uint32_t nFlavor = xx_exec_u32(pFile, nPos, bBE != 0);
+        uint32_t nCount = xx_exec_u32(pFile, nPos + 4, bBE != 0);
+        int64_t nState = nPos + 8;
+        int64_t nPCOffset = -1;
+        unsigned nWidth = 4;
+        if ((uint64_t)nCount * 4U > (uint64_t)(nEnd - nState)) return 0;
+        if (nCpuType == 7U && nFlavor == 1U && nCount >= 16U) nPCOffset = 40;
+        else if (nCpuType == 0x01000007U && nFlavor == 4U && nCount >= 42U) nPCOffset = 128, nWidth = 8;
+        else if (nCpuType == 12U && nFlavor == 1U && nCount >= 17U) nPCOffset = 60;
+        else if (nCpuType == 0x0100000cU && nFlavor == 6U && nCount >= 68U) nPCOffset = 256, nWidth = 8;
+        else if (nCpuType == 18U && nFlavor == 1U && nCount >= 1U) nPCOffset = 0;
+        else if (nCpuType == 0x01000012U && nFlavor == 5U && nCount >= 2U) nPCOffset = 0, nWidth = 8;
+        if (nPCOffset >= 0) {
+            *pPC = nWidth == 8 ? xx_exec_u64(pFile, nState + nPCOffset, bBE != 0) : xx_exec_u32(pFile, nState + nPCOffset, bBE != 0);
+            return 1;
+        }
+        nPos = nState + (int64_t)nCount * 4;
+    }
+    return 0;
+}
+
+/* Map a VM address through the file-backed parts of the segments. */
+static int64_t mach_address_to_offset(xx_executable_input *pFile, uint32_t nCmds, int64_t nHeaderSize, int64_t commands_end, int bBE, uint64_t nAddress)
+{
+    int64_t nOffset = nHeaderSize;
+    for (uint32_t i = 0; i < nCmds && nOffset + 8 <= commands_end; i++) {
+        uint32_t nCmd = xx_exec_u32(pFile, nOffset, bBE != 0);
+        uint32_t nCmdSize = xx_exec_u32(pFile, nOffset + 4, bBE != 0);
+        if (nCmdSize < 8 || nOffset + nCmdSize > commands_end) break;
+        if ((nCmd == MACH_LC_SEGMENT && nCmdSize >= 56) || (nCmd == MACH_LC_SEGMENT_64 && nCmdSize >= 72)) {
+            int bSeg64 = nCmd == MACH_LC_SEGMENT_64;
+            uint64_t nVm = bSeg64 ? xx_exec_u64(pFile, nOffset + 24, bBE != 0) : xx_exec_u32(pFile, nOffset + 24, bBE != 0);
+            uint64_t nFileOffset = bSeg64 ? xx_exec_u64(pFile, nOffset + 40, bBE != 0) : xx_exec_u32(pFile, nOffset + 32, bBE != 0);
+            uint64_t nFileSize = bSeg64 ? xx_exec_u64(pFile, nOffset + 48, bBE != 0) : xx_exec_u32(pFile, nOffset + 36, bBE != 0);
+            if (nAddress >= nVm && nAddress - nVm < nFileSize && nFileOffset <= (uint64_t)pFile->size &&
+                nAddress - nVm < (uint64_t)pFile->size - nFileOffset)
+                return (int64_t)(nFileOffset + (nAddress - nVm));
+        }
+        nOffset += nCmdSize;
+    }
+    return -1;
+}
+
 static int inspect_parse_input(xx_executable_input *pFile, xx_macho_inspection *pMach)
 {
     uint32_t nMagic = 0;
@@ -646,6 +697,8 @@ static int inspect_parse_input(xx_executable_input *pFile, xx_macho_inspection *
     uint32_t nVersionMinValue = 0;
     uint32_t nSymOffset = 0, nSymCount = 0, nStrOffset = 0, nStrSize = 0;
     uint32_t nExportOffset = 0, nExportSize = 0;
+    int bMain = 0, bThread = 0;
+    uint64_t nThreadPC = 0;
 
     xx_rt_memset(pMach, 0, sizeof(xx_macho_inspection));
     pMach->pInput = pFile;
@@ -788,6 +841,10 @@ static int inspect_parse_input(xx_executable_input *pFile, xx_macho_inspection *
         } else if (nCmd == MACH_LC_MAIN && nCmdSize >= 24) {
             /* entry_point_command: entryoff is a file offset. */
             pMach->nEntryPointOffset = (int64_t)xx_exec_u64(pFile, nOffset + 8, bBE ? true : false);
+            bMain = 1;
+        } else if ((nCmd == MACH_LC_UNIXTHREAD || nCmd == MACH_LC_THREAD) && !bThread) {
+            /* Images without LC_MAIN (UPX, static, pre-10.8) start at the thread PC. */
+            bThread = mach_thread_pc(pFile, nOffset, nCmdSize, pMach->nCpuType, bBE, &nThreadPC);
         } else if (nCmd == MACH_LC_BUILD_VERSION && nCmdSize >= 24) {
             if (!bBuildVer) {
                 bBuildVer = 1;
@@ -805,6 +862,8 @@ static int inspect_parse_input(xx_executable_input *pFile, xx_macho_inspection *
 
         nOffset += nCmdSize;
     }
+
+    if (!bMain && bThread && !pFile->failed) pMach->nEntryPointOffset = mach_address_to_offset(pFile, nCmds, nHeaderSize, commands_end, bBE, nThreadPC);
 
     mach_compute_os(pMach, bBuildVer, nPlatform, nMinos, bVersionMin, nVersionMinCmd, nVersionMinValue);
 
