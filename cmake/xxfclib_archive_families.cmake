@@ -19,6 +19,7 @@ set(XXFCLIB_ARCHIVE_FAMILIES
     artipack
     arx
     asar
+    xdf_ebt
     ascend
     ascendbackup
     ash0
@@ -426,6 +427,14 @@ set(XXFCLIB_ARCHIVE_FAMILY_asar_SORT OFF)
 set(XXFCLIB_ARCHIVE_FAMILY_asar_SOURCES
     src/formats/archive/asar/xx_asar.c
     src/formats/archive/asar/xx_asar_extractor.c
+)
+set(XXFCLIB_ARCHIVE_FAMILY_xdf_ebt_FLAG XDF_EBT)
+set(XXFCLIB_ARCHIVE_FAMILY_xdf_ebt_LABEL "XDF EBT")
+set(XXFCLIB_ARCHIVE_FAMILY_xdf_ebt_SORT OFF)
+set(XXFCLIB_ARCHIVE_FAMILY_xdf_ebt_CODECS adler32 deflate lzma sha)
+set(XXFCLIB_ARCHIVE_FAMILY_xdf_ebt_SOURCES
+    src/formats/archive/xdf_ebt/xx_xdf_ebt.c
+    src/formats/archive/xdf_ebt/xx_xdf_ebt_extractor.c
 )
 set(XXFCLIB_ARCHIVE_FAMILY_ascend_FLAG ASCEND)
 set(XXFCLIB_ARCHIVE_FAMILY_ascend_LABEL "ASCEND")
@@ -3264,5 +3273,6 @@ function(xxfclib_add_archive_family name)
     endif()
     xxfclib_add_family_console(${name}
         FORMATS ${XXFCLIB_ARCHIVE_FAMILY_${name}_FLAG}
+        CODECS ${XXFCLIB_ARCHIVE_FAMILY_${name}_CODECS}
         SOURCES ${XXFCLIB_ARCHIVE_FAMILY_${name}_SOURCES} ${_sort})
 endfunction()

@@ -128,6 +128,7 @@
     { "artipack", XX_FILE_TYPE_ARTIPACK },
     { "arx", XX_FILE_TYPE_ARX },
     { "asar", XX_FILE_TYPE_ASAR },
+    { "xdf_ebt", XX_FILE_TYPE_XDF_EBT },
     { "ascend", XX_FILE_TYPE_ASCEND },
     { "ascendbackup", XX_FILE_TYPE_ASCENDBACKUP },
     { "asd", XX_FILE_TYPE_ASD },

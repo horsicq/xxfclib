@@ -689,6 +689,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/artipack
     src/formats/archive/arx
     src/formats/archive/asar
+    src/formats/archive/xdf_ebt
     src/formats/archive/ascend
     src/formats/archive/ascendbackup
     src/formats/archive/asd
@@ -1989,6 +1990,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_arx
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_asar
     src/formats/archive/asar/xx_asar.c
     src/formats/archive/asar/xx_asar_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_xdf_ebt
+    src/formats/archive/xdf_ebt/xx_xdf_ebt.c
+    src/formats/archive/xdf_ebt/xx_xdf_ebt_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_ascend
     src/formats/archive/ascend/xx_ascend.c

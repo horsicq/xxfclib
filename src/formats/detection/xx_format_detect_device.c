@@ -285,6 +285,7 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
 #include "xxfclib/formats/game/rvz/xx_rvz.h"
 #include "xxfclib/formats/archive/ascend/xx_ascend.h"
 #include "xxfclib/formats/archive/asar/xx_asar.h"
+#include "xxfclib/formats/archive/xdf_ebt/xx_xdf_ebt.h"
 #include "xxfclib/formats/archive/arq/xx_arq.h"
 #include "xxfclib/formats/audio/ap4/xx_ap4.h"
 #include "xxfclib/formats/archive/freearc/xx_freearc.h"
@@ -1682,6 +1683,7 @@ XX_FORMAT_READER_ADAPTER(XX_FORMAT_INLINE_ALLOWED, xx_format_is_ap4_device, xx_a
 XX_FORMAT_READER_ADAPTER(XX_FORMAT_INLINE_ALLOWED, xx_format_is_arq_device, xx_arq, device, value, result, XX_FORMAT_ALLOW_NULL, handle_base_info)
 
 XX_FORMAT_READER_ADAPTER(XX_FORMAT_INLINE_ALLOWED, xx_format_is_asar_device, xx_asar, device, value, result, XX_FORMAT_ALLOW_NULL, handle_base_info)
+XX_FORMAT_READER_ADAPTER(XX_FORMAT_INLINE_ALLOWED, xx_format_is_xdf_ebt_device, xx_xdf_ebt, device, value, result, XX_FORMAT_ALLOW_NULL, handle_base_info)
 
 /*
  * Ascend has no magic: its first twelve bytes are a date. A full decode is
@@ -3684,6 +3686,7 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
     bool is_bigf = magic_size >= 4 && magic[0] == 'B' && magic[1] == 'I' && magic[2] == 'G' && (magic[3] == 'F' || magic[3] == '4');
     bool is_ascend = xx_format_ascend_prefilter(magic, magic_size);
     bool is_asar = magic_size >= 16 && magic[0] == 0x04U && magic[1] == 0x00U && magic[2] == 0x00U && magic[3] == 0x00U;
+    bool is_xdf_ebt = magic_size >= 8 && xx_rt_memcmp(magic, "xdf5ebt\0", 8) == 0;
     /* 67 57 04 01 (member) or 67 57 04 02 (wrapping prelude), LE. */
     bool is_arq = magic_size >= 4 && magic[0] == 0x67U && magic[1] == 0x57U && magic[2] == 0x04U && (magic[3] == 0x01U || magic[3] == 0x02U);
     bool is_freearc = magic_size >= 12 && magic[0] == 'A' && magic[1] == 'r' && magic[2] == 'C' && magic[3] == 0x01U && magic[8] == 'A' && magic[9] == 'r' &&
@@ -5140,6 +5143,13 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
         if (xx_format_is_asar_device(dev)) {
             (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
             return XX_FILE_TYPE_ASAR;
+        }
+        (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
+    }
+    if (is_xdf_ebt) {
+        if (xx_format_is_xdf_ebt_device(dev)) {
+            (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
+            return XX_FILE_TYPE_XDF_EBT;
         }
         (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
     }

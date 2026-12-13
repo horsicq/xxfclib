@@ -40,6 +40,7 @@
     defined(XFU_SUPPORT_FORMAT_ARTIPACK) || \
     defined(XFU_SUPPORT_FORMAT_ARX) || \
     defined(XFU_SUPPORT_FORMAT_ASAR) || \
+    defined(XFU_SUPPORT_FORMAT_XDF_EBT) || \
     defined(XFU_SUPPORT_FORMAT_ASCEND) || \
     defined(XFU_SUPPORT_FORMAT_ASCENDBACKUP) || \
     defined(XFU_SUPPORT_FORMAT_ASD) || \

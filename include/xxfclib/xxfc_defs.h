@@ -1717,6 +1717,7 @@ typedef enum xx_file_type_e {
     XX_FILE_TYPE_SECURA = 3001,
     XX_FILE_TYPE_PATCHWISE = 3000,
     XX_FILE_TYPE_INSTALLJAMMER = 2999,
+    XX_FILE_TYPE_XDF_EBT = 3053,
 } xx_file_type_t;
 
 #define FILE_TYPE_PEF XX_FILE_TYPE_PEF

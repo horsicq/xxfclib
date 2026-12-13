@@ -517,6 +517,7 @@ const char *xx_format_file_type_to_string(xx_file_type_t type)
         case XX_FILE_TYPE_BIGF: return "BIGF";
         case XX_FILE_TYPE_ASCEND: return "ASCEND";
         case XX_FILE_TYPE_ASAR: return "ASAR";
+        case XX_FILE_TYPE_XDF_EBT: return "XDF EBT";
         case XX_FILE_TYPE_ARQ: return "ARQ";
         case XX_FILE_TYPE_AP4: return "AP4";
         case XX_FILE_TYPE_FREEARC: return "FREEARC";

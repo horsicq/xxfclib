@@ -21654,6 +21654,30 @@
     "src/formats/game/impressions_res/xx_impressions_res.c",
     "src/formats/game/impressions_res/xx_impressions_res_extractor.c"
    ]
+  },
+  "xdf_ebt": {
+   "flag": "XDF_EBT",
+   "types": [
+    "XDF_EBT"
+   ],
+   "label": "XDF EBT",
+   "directory": "archive/xdf_ebt",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "adler32",
+    "deflate",
+    "lzma",
+    "sha"
+   ],
+   "formats": [
+    "archive/xdf_ebt"
+   ],
+   "sources": [
+    "src/formats/archive/xdf_ebt/xx_xdf_ebt.c",
+    "src/formats/archive/xdf_ebt/xx_xdf_ebt_extractor.c"
+   ]
   }
  }
 }

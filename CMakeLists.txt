@@ -2769,6 +2769,8 @@ set(XXFCLIB_SOURCES
     src/formats/archive/ascend/xx_ascend_extractor.c
     src/formats/archive/asar/xx_asar.c
     src/formats/archive/asar/xx_asar_extractor.c
+    src/formats/archive/xdf_ebt/xx_xdf_ebt.c
+    src/formats/archive/xdf_ebt/xx_xdf_ebt_extractor.c
     src/formats/archive/arq/xx_arq.c
     src/formats/archive/arq/xx_arq_extractor.c
     src/formats/audio/ap4/xx_ap4.c
