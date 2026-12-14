@@ -58,6 +58,67 @@ XXFC_API char *xx_apk_manifest_record(const xx_apk *apk, const char *key);
  * their targetActivity. Relative names are expanded against the package. */
 XXFC_API const char *xx_apk_get_package_name(const xx_apk *apk);
 XXFC_API const char *xx_apk_get_launcher_activity(const xx_apk *apk);
+/* Retrieve the selected launcher Activity's theme, with application theme
+ * fallback. Returns false if manifest metadata cannot be resolved; theme 0
+ * means no app-declared theme. */
+XXFC_API bool xx_apk_get_launcher_theme(xx_apk *apk, uint32_t *theme_id);
+/* Bounded resource lookup and binary XML traversal. Strings passed to the
+ * visitor are borrowed and valid only until the callback returns. */
+typedef struct xx_apk_xml_attribute {
+    const char *name;
+    const char *namespace_uri;
+    uint8_t type;
+    uint32_t data;
+    const char *text;
+} xx_apk_xml_attribute;
+typedef bool (*xx_apk_xml_visitor)(void *context, bool start, const char *name,
+                                   const xx_apk_xml_attribute *attributes, size_t count);
+XXFC_API bool xx_apk_visit_binary_xml(const uint8_t *bytes, size_t size, xx_apk_xml_visitor visitor, void *context);
+/* Resource selection supports an optional two-letter language/region, an
+ * exact density, and an SDK level. Unsupported qualifiers are excluded;
+ * among matching candidates the most specific locale, then exact density,
+ * then highest compatible SDK are selected. Zero fields use defaults. */
+typedef struct xx_apk_resource_config {
+    char language[3];
+    char region[3];
+    uint16_t density;
+    uint16_t sdk_version;
+} xx_apk_resource_config;
+XXFC_API bool xx_apk_resolve_resource_string_for_config(xx_apk *apk, uint32_t id, const xx_apk_resource_config *config,
+                                                         char *out, size_t capacity);
+XXFC_API bool xx_apk_resolve_resource_string(xx_apk *apk, uint32_t id, char *out, size_t capacity);
+/* A resolved Android Res_value. For type 3 (string), data is its global
+ * string-pool index and text receives UTF-8. Reference values are followed;
+ * attribute references (type 2) remain typed and can be resolved against an
+ * explicit theme using the style lookup. Numeric values remain unmodified. */
+typedef struct xx_apk_resource_value {
+    uint8_t type;
+    uint32_t data;
+} xx_apk_resource_value;
+/* Decode a TYPE_DIMENSION packed value in px, dp or sp to fractional pixels.
+ * density and scaled_density are positive finite pixel multipliers for dp and
+ * sp; both must be supplied even when the value uses px. Negative dimensions
+ * are preserved. Other units and malformed values are rejected. */
+XXFC_API bool xx_apk_dimension_to_pixels(const xx_apk_resource_value *value, double density,
+                                          double scaled_density, double *pixels);
+/* Convert a positive density multiplier to nearest resource-selection DPI;
+ * zero and Android's reserved density constants are never returned. */
+XXFC_API bool xx_apk_density_to_dpi(double density, uint16_t *dpi);
+
+
+XXFC_API bool xx_apk_resolve_resource_value_for_config(xx_apk *apk, uint32_t id, const xx_apk_resource_config *config,
+                                                        xx_apk_resource_value *value, char *text, size_t capacity);
+XXFC_API bool xx_apk_resolve_style_attribute_for_config(xx_apk *apk, uint32_t style_id, uint32_t attribute_id,
+                                                         const xx_apk_resource_config *config,
+                                                         xx_apk_resource_value *value, char *text, size_t capacity);
+/* Resolve a color or a compiled XML state-list whose item colors/drawables
+ * are colors, references, or theme attributes. The first matching item wins.
+ * Unsupported item shapes, state attributes or resource types fail explicitly. */
+#define XX_APK_COLOR_STATE_ENABLED UINT32_C(1)
+#define XX_APK_COLOR_STATE_PRESSED UINT32_C(2)
+#define XX_APK_COLOR_STATE_CHECKED UINT32_C(4)
+XXFC_API bool xx_apk_resolve_color_for_state(xx_apk *apk, uint32_t resource_id, const xx_apk_resource_config *config,
+                                              uint32_t theme_id, uint32_t states, uint32_t *argb);
 /* Cache up to 128 root classes.dex/classesN.dex names in numeric order.
  * N is >=2 without leading zeroes. Duplicate numbers fail atomically.
  * Resource-only APKs and archives missing classes.dex may have an inventory;
