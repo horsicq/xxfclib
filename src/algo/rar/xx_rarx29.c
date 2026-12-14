@@ -32,8 +32,8 @@
  *   - all six standard RAR3 filters selected by bytecode fingerprints.
  *
  * PPMd-H blocks with model orders through 64 are decoded with the existing
- * public-domain PPMd-H model core.  Non-standard RARVM bytecode is deliberately
- * refused with an explicit unsupported status.  Encryption and volume joining
+ * public-domain PPMd-H model core. Custom RARVM filters run with private
+ * memory and a per-member instruction budget.  Encryption and volume joining
  * belong to the archive/container layer and are not part of this decoder.
  */
 
@@ -134,10 +134,14 @@ typedef enum xx_rar29_filter_type_e {
     XX_RAR29_FILTER_ITANIUM,
     XX_RAR29_FILTER_DELTA,
     XX_RAR29_FILTER_RGB,
-    XX_RAR29_FILTER_AUDIO
+    XX_RAR29_FILTER_AUDIO,
+    XX_RAR29_FILTER_VM
 } xx_rar29_filter_type;
 
+typedef struct xx_rar29_vm_program xx_rar29_vm_program;
+
 typedef struct xx_rar29_program_s {
+    xx_rar29_vm_program *vm;
     xx_rar29_filter_type type;
     uint32_t previous_length;
     uint32_t executions;
@@ -148,6 +152,9 @@ typedef struct xx_rar29_filter_s {
     size_t length;
     xx_rar29_filter_type type;
     uint32_t registers[7];
+    xx_rar29_vm_program *vm;
+    uint8_t *globals;
+    size_t globals_size;
 } xx_rar29_filter;
 
 typedef struct xx_rar29_filter_list_s {
@@ -186,6 +193,7 @@ struct xx_rarx29_state {
     uint32_t low_distance_repeats;
 
     xx_rar29_program *programs;
+    size_t vm_storage;
     size_t program_count;
     size_t program_capacity;
     size_t last_program;
@@ -856,6 +864,10 @@ static bool xx_rar29_vm_number(xx_rar29_bits *bits, uint32_t *number)
     }
 }
 
+#include "xx_rar29_vm_parse.inc"
+#include "xx_rar29_vm_exec.inc"
+#include "xx_rar29_vm_filter.inc"
+
 static bool xx_rar29_identify_filter(const uint8_t *code, size_t size, xx_rar29_filter_type *type)
 {
     uint32_t crc;
@@ -912,7 +924,19 @@ static xx_rarx_status_t xx_rar29_append_filter(xx_rar29_filter_list *list, const
     return XX_RARX_STATUS_OK;
 }
 
-static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bits *stream, size_t produced, size_t output_size, xx_rar29_filter_list *filters)
+/* PPMd escape 3 encodes each byte of the same filter record as a model
+ * symbol. Only the envelope uses this reader; the payload is a bit stream. */
+static xx_rarx_status_t xx_rar29_filter_byte(xx_rarx29_state *state, xx_rar29_bits *stream, xx_rar29_ppm_range *ppm, uint8_t *out)
+{
+    uint32_t value;
+    if (ppm) return xx_rar29_ppm_decode_symbol(state, ppm, out);
+    if (!xx_rar29_read_bits(stream, 8, &value)) return stream->error;
+    *out = (uint8_t)value;
+    return XX_RARX_STATUS_OK;
+}
+
+static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bits *stream, xx_rar29_ppm_range *ppm,
+                                               size_t produced, size_t output_size, xx_rar29_filter_list *filters)
 {
     uint8_t *payload = NULL;
     uint8_t *program_bytes = NULL;
@@ -921,7 +945,7 @@ static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bi
     xx_rar29_program *program;
     xx_rarx_status_t status = XX_RARX_STATUS_CORRUPT;
     uint32_t value;
-    uint32_t first;
+    uint8_t first, hi, lo;
     size_t payload_size;
     size_t code_size = 0;
     size_t selected;
@@ -929,25 +953,28 @@ static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bi
     size_t i;
 
     xx_rt_memset(&filter, 0, sizeof(filter));
-    if (!xx_rar29_read_bits(stream, 8, &first)) return stream->error;
+    status = xx_rar29_filter_byte(state, stream, ppm, &first);
+    if (status != XX_RARX_STATUS_OK) return status;
     payload_size = (size_t)(first & 7u) + 1u;
-    if (payload_size == 7u) {
-        if (!xx_rar29_read_bits(stream, 8, &value)) return stream->error;
-        payload_size = (size_t)value + 7u;
-    } else if (payload_size == 8u) {
-        if (!xx_rar29_read_bits(stream, 16, &value)) return stream->error;
-        payload_size = (size_t)value;
+    if (payload_size >= 7u) {
+        status = xx_rar29_filter_byte(state, stream, ppm, &hi);
+        if (status != XX_RARX_STATUS_OK) return status;
+        if (payload_size == 7u) {
+            payload_size = (size_t)hi + 7u;
+        } else {
+            status = xx_rar29_filter_byte(state, stream, ppm, &lo);
+            if (status != XX_RARX_STATUS_OK) return status;
+            payload_size = ((size_t)hi << 8) | lo;
+        }
     }
-    if (payload_size == 0 || payload_size > 65535u) return XX_RARX_STATUS_CORRUPT;
+    if (!payload_size) return XX_RARX_STATUS_CORRUPT;
     payload = (uint8_t *)xx_mem_alloc(payload_size);
     if (!payload) return XX_RARX_STATUS_NO_MEMORY;
     for (i = 0; i < payload_size; ++i) {
-        if (!xx_rar29_read_bits(stream, 8, &value)) {
-            status = stream->error;
-            goto done;
-        }
-        payload[i] = (uint8_t)value;
+        status = xx_rar29_filter_byte(state, stream, ppm, &payload[i]);
+        if (status != XX_RARX_STATUS_OK) goto done;
     }
+    status = XX_RARX_STATUS_CORRUPT;
     xx_rt_memset(&vm, 0, sizeof(vm));
     vm.data = payload;
     vm.size = payload_size;
@@ -959,7 +986,7 @@ static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bi
             goto done;
         }
         if (value == 0) {
-            state->program_count = 0;
+            xx_rar29_clear_programs(state);
             state->last_program_valid = false;
             selected = 0;
         } else {
@@ -1002,6 +1029,9 @@ static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bi
         goto done;
     }
 
+    filter.registers[3] = XX_RAR29_VM_WORK_SIZE;
+    filter.registers[4] = (uint32_t)filter.length;
+    filter.registers[5] = new_program ? 0 : state->programs[selected].executions;
     if ((first & 0x10u) != 0) {
         uint32_t mask;
         if (!xx_rar29_read_bits(&vm, 7, &mask)) {
@@ -1038,18 +1068,21 @@ static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bi
             }
             program_bytes[i] = (uint8_t)value;
         }
-        if (!xx_rar29_identify_filter(program_bytes, code_size, &type)) {
-            status = XX_RARX_STATUS_UNSUPPORTED_FILTER;
-            goto done;
-        }
         status = xx_rar29_reserve_program(state);
         if (status != XX_RARX_STATUS_OK) goto done;
-        xx_rt_memset(&state->programs[selected], 0, sizeof(state->programs[selected]));
-        state->programs[selected].type = type;
+        program = &state->programs[selected];
+        xx_mem_zero(program, sizeof(*program));
+        if (!xx_rar29_identify_filter(program_bytes, code_size, &type)) {
+            status = xx_rar29_vm_create(state, program_bytes, code_size, &program->vm);
+            if (status != XX_RARX_STATUS_OK) goto done;
+            type = XX_RAR29_FILTER_VM;
+        }
+        program->type = type;
         ++state->program_count;
     }
     program = &state->programs[selected];
     filter.type = program->type;
+    filter.vm = program->vm;
 
     if ((first & 0x08u) != 0) {
         uint32_t global_size;
@@ -1061,15 +1094,24 @@ static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bi
             status = XX_RARX_STATUS_LIMIT;
             goto done;
         }
-        for (i = 0; i < (size_t)global_size; ++i) {
-            if (!xx_rar29_read_bits(&vm, 8, &value)) {
-                status = vm.error;
+        if (global_size) {
+            if (!filter.vm || global_size > XX_RAR29_VM_STORAGE_LIMIT - state->vm_storage) {
+                status = XX_RARX_STATUS_LIMIT;
                 goto done;
             }
-        }
-        if (global_size != 0) {
-            status = XX_RARX_STATUS_UNSUPPORTED_FILTER;
-            goto done;
+            filter.globals = (uint8_t *)xx_mem_alloc(global_size);
+            if (!filter.globals) {
+                status = XX_RARX_STATUS_NO_MEMORY;
+                goto done;
+            }
+            filter.globals_size = global_size;
+            for (i = 0; i < global_size; ++i) {
+                if (!xx_rar29_read_bits(&vm, 8, &value)) {
+                    status = vm.error;
+                    goto done;
+                }
+                filter.globals[i] = (uint8_t)value;
+            }
         }
     }
 
@@ -1078,8 +1120,14 @@ static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bi
     state->last_program = selected;
     state->last_program_valid = true;
     status = xx_rar29_append_filter(filters, &filter, output_size);
+    if (status == XX_RARX_STATUS_OK) {
+        if (filter.vm) ++filter.vm->refs;
+        state->vm_storage += filter.globals_size;
+        filter.globals = NULL;
+    }
 
 done:
+    xx_rarx_clear_free(filter.globals, filter.globals_size);
     xx_rarx_clear_free(program_bytes, code_size);
     xx_rarx_clear_free(payload, payload_size);
     xx_mem_zero(&filter, sizeof(filter));
@@ -1333,8 +1381,9 @@ static xx_rarx_status_t xx_rar29_filter_audio(uint8_t *data, size_t size, uint32
     return XX_RARX_STATUS_OK;
 }
 
-static xx_rarx_status_t xx_rar29_apply_filters(uint8_t *destination, size_t destination_size, const xx_rar29_filter_list *filters)
+static xx_rarx_status_t xx_rar29_apply_filters(uint8_t *destination, size_t destination_size, const xx_rar29_filter_list *filters, xx_pd_struct *progress)
 {
+    uint64_t budget = 250000000u;
     size_t i;
     for (i = 0; i < filters->count; ++i) {
         const xx_rar29_filter *filter = &filters->items[i];
@@ -1342,6 +1391,11 @@ static xx_rarx_status_t xx_rar29_apply_filters(uint8_t *destination, size_t dest
         if (filter->start > destination_size || filter->length > destination_size - filter->start) return XX_RARX_STATUS_CORRUPT;
         data = destination + filter->start;
         switch (filter->type) {
+            case XX_RAR29_FILTER_VM: {
+                xx_rarx_status_t status = xx_rar29_vm_filter(filter, data, &budget, progress);
+                if (status != XX_RARX_STATUS_OK) return status;
+                break;
+            }
             case XX_RAR29_FILTER_E8: xx_rar29_filter_e8(data, filter->length, filter->start, false); break;
             case XX_RAR29_FILTER_E8E9: xx_rar29_filter_e8(data, filter->length, filter->start, true); break;
             case XX_RAR29_FILTER_ITANIUM: xx_rar29_filter_itanium(data, filter->length, filter->start); break;
@@ -1890,6 +1944,7 @@ void xx_rarx29_reset(xx_rarx29_state *state)
     xx_rar29_clear_ppm_storage(&state->ppm_model);
     Ppmd7_Free(&state->ppm_model);
     xx_rarx_clear_free(state->window, state->window_size);
+    xx_rar29_clear_programs(state);
     xx_rarx_clear_free(state->programs, state->program_capacity * sizeof(*state->programs));
     xx_mem_zero(state, sizeof(*state));
     Ppmd7_Construct(&state->ppm_model);
@@ -2001,10 +2056,9 @@ xx_rarx_status_t xx_rarx29_decode(xx_rarx29_state *state, const uint8_t *source,
                 continue;
             }
             if (byte == 3u) {
-                /* Standard filters are supported in LZ blocks.  PPMd embeds
-                 * the entire filter record in the model-coded byte stream. */
-                status = XX_RARX_STATUS_UNSUPPORTED_FILTER;
-                goto done;
+                status = xx_rar29_read_filter(state, &bits, &ppm_coder, produced, destination_size, &filters);
+                if (status != XX_RARX_STATUS_OK) goto done;
+                continue;
             }
             if (byte == 4u) {
                 uint8_t fields[4];
@@ -2070,7 +2124,7 @@ xx_rarx_status_t xx_rarx29_decode(xx_rarx29_state *state, const uint8_t *source,
             continue;
         }
         if (symbol == 257u) {
-            status = xx_rar29_read_filter(state, &bits, produced, destination_size, &filters);
+            status = xx_rar29_read_filter(state, &bits, NULL, produced, destination_size, &filters);
             if (status != XX_RARX_STATUS_OK) goto done;
             continue;
         }
@@ -2127,7 +2181,7 @@ xx_rarx_status_t xx_rarx29_decode(xx_rarx29_state *state, const uint8_t *source,
      * run. */
     xx_rar29_sync_window(state, destination, produced);
     window_prepared = false;
-    status = xx_rar29_apply_filters(destination, destination_size, &filters);
+    status = xx_rar29_apply_filters(destination, destination_size, &filters, progress);
 
 done:
     /* Every other way out (errors, cancellation): keep the dictionary state
@@ -2137,6 +2191,12 @@ done:
         size_t bytes = bits.bit / 8u + ((bits.bit & 7u) != 0 ? 1u : 0u);
         if (bytes > source_size) bytes = source_size;
         *source_used = bytes;
+    }
+    while (filters.count) {
+        xx_rar29_filter *filter = &filters.items[--filters.count];
+        xx_rar29_vm_release(state, filter->vm);
+        state->vm_storage -= filter->globals_size;
+        xx_rarx_clear_free(filter->globals, filter->globals_size);
     }
     xx_rarx_clear_free(filters.items, filters.capacity * sizeof(*filters.items));
     xx_mem_zero(&ppm_coder, sizeof(ppm_coder));

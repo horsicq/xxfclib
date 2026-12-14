@@ -1193,9 +1193,9 @@ bool xx_rar_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
         offset = block.next_offset;
     }
 
-    /* RAR 1.5/2.0 commonly terminates exactly at EOF without ENDARC. */
+    /* Some RAR 2.9 writers also omit ENDARC. Require an exact block boundary at EOF. */
     if (!found_end && !headers_encrypted && version != XX_RAR_VERSION_5 && (count != 0 || version == XX_RAR_VERSION_14) && offset == device_size &&
-        last_unpack_version <= 20U) {
+        (last_unpack_version <= 20U || last_unpack_version == 29U)) {
         found_end = true;
         format_end = device_size;
     }
