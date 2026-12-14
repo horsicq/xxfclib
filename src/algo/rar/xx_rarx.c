@@ -143,12 +143,12 @@ static xx_rarx_status_t xx_rarx_decode_memory(xx_rarx_decoder *decoder, const ui
             status = xx_rarx29_decode(decoder->rar29, source, source_size, destination, destination_size, window_size, (size_t)decoder->max_window_size, solid,
                                       source_used, progress);
             break;
+        case XX_RARX_METHOD_70:
         case XX_RARX_METHOD_50:
             if (!decoder->rar50) decoder->rar50 = xx_rarx50_create();
             if (!decoder->rar50) return XX_RARX_STATUS_NO_MEMORY;
             xx_rarx50_set_chunk_callback(decoder->rar50, decoder->chunk_cb, decoder->chunk_user_data);
-            return xx_rarx50_decode(decoder->rar50, source, source_size, destination, destination_size, window_size, solid, source_used, progress);
-        case XX_RARX_METHOD_70:
+            return xx_rarx50_decode(decoder->rar50, source, source_size, destination, destination_size, window_size, solid, method == XX_RARX_METHOD_70, source_used, progress);
         default: return XX_RARX_STATUS_UNSUPPORTED_VERSION;
     }
     /* The callback observes decoded output (as for RAR5, which streams it
@@ -184,7 +184,8 @@ bool xx_rarx_decoder_unpack_memory(xx_rarx_decoder *decoder, const void *source,
         xx_rarx_set_status(decoder, result, XX_RARX_STATUS_POISONED);
         return false;
     }
-    if (solid_continuation && (!decoder->chain_started || decoder->active_method != method || decoder->active_window_size != window_size)) {
+    if (solid_continuation && (!decoder->chain_started || decoder->active_window_size != window_size ||
+        (decoder->active_method != method && !(decoder->active_method == XX_RARX_METHOD_50 && method == XX_RARX_METHOD_70)))) {
         xx_rarx_set_status(decoder, result, XX_RARX_STATUS_CORRUPT);
         return false;
     }

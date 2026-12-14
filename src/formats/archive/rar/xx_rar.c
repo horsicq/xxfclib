@@ -116,9 +116,15 @@ static bool xx_rar_normalize_codec(xx_rar_file_info *info)
     }
     exponent = (info->compression_info >> XX_RAR5_COMP_DICTIONARY_SHIFT) & XX_RAR5_COMP_DICTIONARY_MASK;
     info->window_size = 0x20000ULL << exponent;
-    if (info->rarx_method == XX_RARX_METHOD_70 && (info->compression_info & 0x8000U) != 0) {
-        if (exponent == 0) return false;
-        info->window_size = 3ULL * (0x20000ULL << (exponent - 1));
+    if (info->rarx_method == XX_RARX_METHOD_70) {
+        /* RAR 7 encodes the fractional dictionary in units of 1/32.
+         * An updated solid archive can retain RAR 5 compressed data. */
+        uint64_t fraction = (info->compression_info >> 15) & 0x1fU;
+        info->window_size += (info->window_size >> 5) * fraction;
+        /* Keep only bounded history. A match beyond retained data fails
+         * in the decoder, even if a small file advertises a huge dictionary. */
+        if (info->window_size > XX_RARX_DEFAULT_MAX_WINDOW) info->window_size = XX_RARX_DEFAULT_MAX_WINDOW;
+        if ((info->compression_info & 0x100000U) != 0) info->rarx_method = XX_RARX_METHOD_50;
     }
     return true;
 }
@@ -221,6 +227,17 @@ static bool xx_rar_read_vint(xx_io_device *device, int64_t *position, int64_t li
     return false;
 }
 
+/* Old COMM_HEAD checksums cover the fixed fields only. */
+static bool xx_rar_comment_header_valid(xx_io_device *device, int64_t offset, int64_t size)
+{
+    uint8_t comment[13];
+    if (size < 13 || !xx_rar_read_exact_at(device, offset, comment, sizeof(comment))) return false;
+    return comment[2] == 0x75U && xx_data_get_u16(comment + 3, 2, 0, false) == 0 &&
+           xx_data_get_u16(comment + 5, 2, 0, false) == size &&
+           (comment[9] == 15U || comment[9] == 20U) && comment[10] >= 0x30U && comment[10] <= 0x35U &&
+           (uint16_t)xx_crc32_calc(0, comment + 2, 11) == xx_data_get_u16(comment, 2, 0, false);
+}
+
 static bool xx_rar_verify_header_crc(xx_io_device *device, const xx_rar_block *block)
 {
     uint64_t calculated = 0;
@@ -237,19 +254,20 @@ static bool xx_rar_verify_header_crc(xx_io_device *device, const xx_rar_block *b
             return false;
         }
         if (expected == (uint16_t)calculated) return true;
-        /* RAR2 main headers can contain an old compressed-comment record.
-         * Both CRCs cover their own fixed 13-byte prefixes. Require a complete
-         * nested comment occupying exactly the remainder of the main header. */
-        if (block->type == XX_RAR4_HEADER_MAIN && (block->flags & 0x0002U) && !(block->flags & XX_RAR4_FLAG_LONG_BLOCK) && block->header_size >= 26) {
-            uint8_t comment[13];
-            uint16_t nested;
-            if (!xx_rar_read_exact_at(device, block->offset + 13, comment, sizeof(comment))) return false;
-            nested = xx_data_get_u16(comment + 5, 2, 0, false);
-            if (comment[2] != 0x75U || xx_data_get_u16(comment + 3, 2, 0, false) != 0 || nested < 13U || (int64_t)nested + 13 != block->header_size ||
-                (comment[9] != 15U && comment[9] != 20U) || comment[10] < 0x30U || comment[10] > 0x35U ||
-                (uint16_t)xx_crc32_calc(0, comment + 2, 11) != xx_data_get_u16(comment, 2, 0, false))
-                return false;
-            if (!xx_crc_calculate_device_by_type(device, block->offset + 2, 11, XX_CRC_TYPE_CRC32, NULL, &calculated)) return false;
+        if (block->type == 0x75U) return xx_rar_comment_header_valid(device, block->offset, block->header_size);
+        /* RAR2 embeds a separately checksummed comment after the main
+         * prefix or file name. Neither outer CRC includes the comment. */
+        if ((block->type == XX_RAR4_HEADER_MAIN && (block->flags & 2U) && !(block->flags & XX_RAR4_FLAG_LONG_BLOCK)) ||
+            (block->type == XX_RAR4_HEADER_FILE && (block->flags & 8U))) {
+            int64_t prefix = 13;
+            if (block->type == XX_RAR4_HEADER_FILE) {
+                prefix = (block->flags & XX_RAR4_FILE_FLAG_LARGE) ? 40 : 32;
+                if (block->header_size < prefix) return false;
+                prefix += xx_io_get_u16(device, block->offset + 26, false);
+            }
+            if (block->header_size < prefix + 13 ||
+                !xx_rar_comment_header_valid(device, block->offset + prefix, block->header_size - prefix)) return false;
+            if (!xx_crc_calculate_device_by_type(device, block->offset + 2, prefix - 2, XX_CRC_TYPE_CRC32, NULL, &calculated)) return false;
             return expected == (uint16_t)calculated;
         }
         /* Another old AV form is an opaque 16-byte authentication body.

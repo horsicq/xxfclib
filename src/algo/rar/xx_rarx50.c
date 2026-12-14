@@ -464,10 +464,11 @@ XX_FORCE_INLINE xx_rarx_status_t xx_rarx50_decode_huffman(const xx_rarx50_huffma
 }
 
 /* Reads a table record into `tables`.  After a failure `tables` is unusable. */
-static xx_rarx_status_t xx_rarx50_read_tables(xx_rarx50_tables *tables, xx_rarx50_bits *bits)
+static xx_rarx_status_t xx_rarx50_read_tables(xx_rarx50_tables *tables, xx_rarx50_bits *bits, unsigned distance_symbols)
 {
     uint8_t level_lengths[XX_RARX50_LEVEL_SYMBOLS];
-    uint8_t lengths[XX_RARX50_TOTAL_LENGTHS];
+    const size_t total_lengths = XX_RARX50_TOTAL_LENGTHS + distance_symbols - XX_RARX50_DISTANCE_SYMBOLS;
+    uint8_t lengths[XX_RARX50_TOTAL_LENGTHS + 16u];
     xx_rarx50_huffman level_table;
     size_t position = 0;
     size_t i;
@@ -532,7 +533,7 @@ static xx_rarx_status_t xx_rarx50_read_tables(xx_rarx50_tables *tables, xx_rarx5
     } while (0)
 
         position = 0;
-        while (position < XX_RARX50_TOTAL_LENGTHS) {
+        while (position < total_lengths) {
             const uint32_t entry = level_fast[bit_buf >> (64u - XX_RARX50_FAST_BITS)];
             unsigned symbol;
             unsigned extra_bits;
@@ -566,8 +567,8 @@ static xx_rarx_status_t xx_rarx50_read_tables(xx_rarx50_tables *tables, xx_rarx5
             extra = (uint32_t)(bit_buf >> (64u - extra_bits));
             XX_RARX50_L_TAKE(extra_bits);
             count = ((symbol & 1u) != 0 ? 11u : 3u) + (size_t)extra;
-            if (count > XX_RARX50_TOTAL_LENGTHS - position) {
-                count = XX_RARX50_TOTAL_LENGTHS - position;
+            if (count > total_lengths - position) {
+                count = total_lengths - position;
             }
             if (symbol <= 17u) {
                 memset(lengths + position, lengths[position - 1u], count);
@@ -586,15 +587,15 @@ static xx_rarx_status_t xx_rarx50_read_tables(xx_rarx50_tables *tables, xx_rarx5
 
     status = xx_rarx50_build_huffman(&tables->main_table, lengths, XX_RARX50_MAIN_SYMBOLS);
     if (status != XX_RARX_STATUS_OK) return status;
-    status = xx_rarx50_build_huffman(&tables->distance_table, lengths + XX_RARX50_MAIN_SYMBOLS, XX_RARX50_DISTANCE_SYMBOLS);
+    status = xx_rarx50_build_huffman(&tables->distance_table, lengths + XX_RARX50_MAIN_SYMBOLS, distance_symbols);
     if (status != XX_RARX_STATUS_OK) return status;
-    status = xx_rarx50_build_huffman(&tables->align_table, lengths + XX_RARX50_MAIN_SYMBOLS + XX_RARX50_DISTANCE_SYMBOLS, XX_RARX50_ALIGN_SYMBOLS);
+    status = xx_rarx50_build_huffman(&tables->align_table, lengths + XX_RARX50_MAIN_SYMBOLS + distance_symbols, XX_RARX50_ALIGN_SYMBOLS);
     if (status != XX_RARX_STATUS_OK) return status;
-    status = xx_rarx50_build_huffman(&tables->length_table, lengths + XX_RARX50_MAIN_SYMBOLS + XX_RARX50_DISTANCE_SYMBOLS + XX_RARX50_ALIGN_SYMBOLS, XX_RARX50_LENGTH_SYMBOLS);
+    status = xx_rarx50_build_huffman(&tables->length_table, lengths + XX_RARX50_MAIN_SYMBOLS + distance_symbols + XX_RARX50_ALIGN_SYMBOLS, XX_RARX50_LENGTH_SYMBOLS);
     if (status != XX_RARX_STATUS_OK) return status;
 
     tables->align_mode = false;
-    for (i = XX_RARX50_MAIN_SYMBOLS + XX_RARX50_DISTANCE_SYMBOLS; i < XX_RARX50_MAIN_SYMBOLS + XX_RARX50_DISTANCE_SYMBOLS + XX_RARX50_ALIGN_SYMBOLS; ++i) {
+    for (i = XX_RARX50_MAIN_SYMBOLS + distance_symbols; i < XX_RARX50_MAIN_SYMBOLS + distance_symbols + XX_RARX50_ALIGN_SYMBOLS; ++i) {
         if (lengths[i] != 0 && lengths[i] != 4) {
             tables->align_mode = true;
             break;
@@ -1522,6 +1523,10 @@ XX_NOINLINE xx_rarx_status_t xx_rarx50_decode_block(const xx_rarx50_state *state
                 if (status != XX_RARX_STATUS_OK) goto done;
                 XX_RARX50_RESYNC_BITS();
             }
+            if (distance_slot >= XX_RARX50_DISTANCE_SYMBOLS) {
+                status = XX_RARX_STATUS_LIMIT;
+                goto done;
+            }
             if (distance_slot < 4u) {
                 distance = (size_t)distance_slot + 1u;
             } else {
@@ -1698,6 +1703,10 @@ XX_NOINLINE xx_rarx_status_t xx_rarx50_decode_block(const xx_rarx50_state *state
                 bits_left = bits->bits_left;
                 bit_pos = bits->bit_position;
                 bit_src = bits->src;
+            }
+            if (distance_slot >= XX_RARX50_DISTANCE_SYMBOLS) {
+                status = XX_RARX_STATUS_LIMIT;
+                goto done;
             }
             if (distance_slot < 4u) {
                 distance = (size_t)distance_slot + 1u;
@@ -2769,13 +2778,13 @@ static bool xx_rarx50_mt_tokenize_payload(xx_rarx50_mt_worker *worker, xx_rarx50
     if ((slot->flags & 0x80u) != 0) {
         worker->table_payload = NULL;
         xx_rarx50_bits_init(&bits, slot->payload, slot->payload_size, slot->payload_bits);
-        if (xx_rarx50_read_tables(worker->tables, &bits) != XX_RARX_STATUS_OK) return false;
+        if (xx_rarx50_read_tables(worker->tables, &bits, XX_RARX50_DISTANCE_SYMBOLS) != XX_RARX_STATUS_OK) return false;
         worker->table_payload = slot->payload;
     } else {
         if (worker->table_payload != slot->table_payload) {
             worker->table_payload = NULL;
             xx_rarx50_bits_init(&bits, slot->table_payload, slot->table_payload_size, slot->table_payload_bits);
-            if (xx_rarx50_read_tables(worker->tables, &bits) != XX_RARX_STATUS_OK) return false;
+            if (xx_rarx50_read_tables(worker->tables, &bits, XX_RARX50_DISTANCE_SYMBOLS) != XX_RARX_STATUS_OK) return false;
             worker->table_payload = slot->table_payload;
         }
         xx_rarx50_bits_init(&bits, slot->payload, slot->payload_size, slot->payload_bits);
@@ -3096,10 +3105,7 @@ static xx_rarx_status_t xx_rarx50_mt_run(xx_rarx50_mt *mt, xx_rarx50_state *stat
             *saw_last_block = true;
             break;
         }
-        if (lz->position >= lz->destination_size) {
-            status = XX_RARX_STATUS_CORRUPT;
-            break;
-        }
+        /* A final tables-only block can follow the last output byte. */
     }
 
     /* Take back the blocks nobody started and wait for the busy workers. */
@@ -3118,7 +3124,7 @@ static xx_rarx_status_t xx_rarx50_mt_run(xx_rarx50_mt *mt, xx_rarx50_state *stat
         xx_rarx50_bits bits;
         xx_rarx_status_t table_status;
         xx_rarx50_bits_init(&bits, applied_table_payload, applied_table_payload_size, applied_table_payload_bits);
-        table_status = xx_rarx50_read_tables(spare, &bits);
+        table_status = xx_rarx50_read_tables(spare, &bits, XX_RARX50_DISTANCE_SYMBOLS);
         if (table_status != XX_RARX_STATUS_OK) {
             /* Not reachable: a worker read the same record successfully. */
             state->tables_valid = false;
@@ -3185,7 +3191,7 @@ static xx_rarx_status_t xx_rarx50_mt_apply_filters(xx_rarx50_mt *mt, uint8_t *de
 #endif /* XX_RARX50_MT */
 
 xx_rarx_status_t xx_rarx50_decode(xx_rarx50_state *state, const uint8_t *source, size_t source_size, uint8_t *destination, size_t destination_size, size_t window_size,
-                                  bool solid, size_t *source_used, xx_pd_struct *progress)
+                                  bool solid, bool rar7, size_t *source_used, xx_pd_struct *progress)
 {
     xx_rarx50_lz lz;
     size_t source_position = 0;
@@ -3195,7 +3201,7 @@ xx_rarx_status_t xx_rarx50_decode(xx_rarx50_state *state, const uint8_t *source,
     xx_rarx_status_t status = XX_RARX_STATUS_OK;
 #if XX_RARX50_MT
     xx_rarx50_mt *mt = NULL;
-    bool mt_usable = true;
+    bool mt_usable = !rar7;
     bool mt_skip = false;
     unsigned mt_runs = 0;
 #endif
@@ -3225,7 +3231,8 @@ xx_rarx_status_t xx_rarx50_decode(xx_rarx50_state *state, const uint8_t *source,
     lz.filters = NULL;
     lz.filter_count = 0;
     lz.filter_capacity = 0;
-    token_path = xx_rarx50_token_scratch(state);
+    /* RAR 7 has 80 distance codes. The token paths assume 64. */
+    token_path = !rar7 && xx_rarx50_token_scratch(state);
 
     while (!saw_last_block) {
         xx_rarx50_block_header header;
@@ -3263,7 +3270,7 @@ xx_rarx_status_t xx_rarx50_decode(xx_rarx50_state *state, const uint8_t *source,
         block_count++;
 
         if ((header.flags & 0x80u) != 0) {
-            status = xx_rarx50_read_tables(&state->tables[state->table_current ^ 1u], &bits);
+            status = xx_rarx50_read_tables(&state->tables[state->table_current ^ 1u], &bits, rar7 ? 80u : XX_RARX50_DISTANCE_SYMBOLS);
             if (status != XX_RARX_STATUS_OK) goto cleanup;
             state->table_current ^= 1u;
             state->tables_valid = true;
@@ -3292,10 +3299,7 @@ xx_rarx_status_t xx_rarx50_decode(xx_rarx50_state *state, const uint8_t *source,
             goto cleanup;
         }
         saw_last_block = (header.flags & 0x40u) != 0;
-        if (!saw_last_block && lz.position >= destination_size) {
-            status = XX_RARX_STATUS_CORRUPT;
-            goto cleanup;
-        }
+        /* A final tables-only block can follow the last output byte. */
         if (!saw_last_block && source_position >= source_size) {
             status = XX_RARX_STATUS_TRUNCATED;
             goto cleanup;

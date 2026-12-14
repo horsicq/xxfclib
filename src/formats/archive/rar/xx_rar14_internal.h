@@ -12,7 +12,13 @@ static bool xx_rar14_parse_block(xx_io_device *d,int64_t total,int64_t at,xx_rar
  else{
   if(!xx_rar_range_valid(total,at,21)||!xx_rar_read_exact_at(d,at,h,21))return false;
   hs=xx_data_get_u16(h+10,2,0,false);packed=xx_data_get_u32(h,4,0,false);
-  if(h[19]==0||hs!=21U+h[19]||(h[17]&15U)||(h[18]!=1U&&h[18]!=2U)||h[20]>5U)return false;
+  if(h[19]==0||hs<21U+h[19]||(h[17]&7U)||(h[18]!=1U&&h[18]!=2U)||h[20]>5U)return false;
+  /* A file comment follows the name as a little-endian length and bytes. */
+  if (h[17] & 8U) {
+   unsigned prefix = 21U + h[19];
+   if (hs < prefix + 2U || !xx_rar_range_valid(total, at, hs) ||
+       xx_io_get_u16(d, at + prefix, false) != hs - prefix - 2U) return false;
+  } else if (hs != 21U + h[19]) return false;
   if((h[16]&16U)&&(packed||xx_data_get_u32(h+4,4,0,false)))return false;
  }
  if(!xx_rar_range_valid(total,at,hs)||packed>(uint64_t)(total-at-hs))return false;
