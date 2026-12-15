@@ -1674,6 +1674,9 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzmat
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_aplib
     src/algo/aplib/xx_aplib.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_andpakk_cm
+    src/algo/andpakk_cm/xx_andpakk_cm.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzo
     src/algo/lzo/xx_lzo.c
 )

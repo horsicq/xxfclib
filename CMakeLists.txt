@@ -421,6 +421,7 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/algo/crc/xx_crc.h
     include/xxfclib/algo/md5/xx_md5.h
     include/xxfclib/algo/aplib/xx_aplib.h
+    include/xxfclib/algo/andpakk_cm/xx_andpakk_cm.h
     include/xxfclib/algo/sha/xx_sha.h
     include/xxfclib/algo/literal/xx_literal.h
     include/xxfclib/algo/literal_nocase/xx_literal_nocase.h
@@ -2410,6 +2411,7 @@ set(XXFCLIB_SOURCES
     src/algo/lzma_alone/xx_lzma_alone.c
     src/algo/lzmat/xx_lzmat.c
     src/algo/aplib/xx_aplib.c
+    src/algo/andpakk_cm/xx_andpakk_cm.c
     src/algo/lzo/xx_lzo.c
     src/algo/lzop/xx_lzop.c
     src/algo/tarx/xx_tarx.c

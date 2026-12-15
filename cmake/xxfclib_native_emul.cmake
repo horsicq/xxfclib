@@ -33,6 +33,7 @@ if(XXFC_EMUL_DEBUGSCRIPT)
         ${XXFCLIB_FAMILY_DIRECTORY_src_algo_lzma} ${XXFCLIB_FAMILY_DIRECTORY_src_algo_lzma_platforms}
         ${XXFCLIB_FAMILY_DIRECTORY_src_algo_lzip} ${XXFCLIB_FAMILY_DIRECTORY_src_algo_lzmat}
         ${XXFCLIB_FAMILY_DIRECTORY_src_algo_aplib}
+        ${XXFCLIB_FAMILY_DIRECTORY_src_algo_andpakk_cm}
         src/formats/archive/gz/xx_gz.c)
 endif()
 if(NOT DEFINED XXFC_EMUL_READERS OR "windows" IN_LIST XXFC_EMUL_READERS)
