@@ -16,9 +16,13 @@ set(XXFC_DIE_ENGINE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_amiga.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_apk.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_xml.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/xml/xx_xml.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_archive.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_atarist.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_binary.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_famistudio.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_jazz2.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_cfbf.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_com.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_dex.c

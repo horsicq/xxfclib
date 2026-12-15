@@ -17,6 +17,10 @@ typedef enum {
     A_NONE = 0,
 
     /* ---- generic binary ---- */
+    A_getJazz2Fields,
+    A_getFamiStudioFields,
+    A_getXmlFields,
+    A_getArchiveXmlFields,
     A_getSize,
     A_compare,
     A_compareEP,
@@ -369,6 +373,9 @@ void die_engine_api_fix_offset_size(DieEngine *pEngine, cd_i64 *pnOffset, cd_i64
 void die_engine_api_register_entries(JSCtx *pCtx, JSVal object, const ApiEntry *pEntries);
 void die_engine_api_register_amiga(JSCtx *pCtx, JSVal object);
 void die_engine_api_register_apk(JSCtx *pCtx, JSVal object);
+JSVal die_engine_famistudio_fields(DieEngine *engine, JSCtx *ctx);
+JSVal die_engine_jazz2_fields(DieEngine *engine, JSCtx *ctx);
+JSVal die_engine_xml_fields(DieEngine *engine, JSCtx *ctx, int argc, JSVal *argv, bool archive);
 void die_engine_api_register_archive(JSCtx *pCtx, JSVal object);
 void die_engine_api_register_atarist(JSCtx *pCtx, JSVal object);
 void die_engine_api_register_binary(JSCtx *pCtx, JSVal object);

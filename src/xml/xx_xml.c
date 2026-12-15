@@ -185,6 +185,9 @@ static bool xx_xml_append_codepoint(char **buffer, size_t *length, size_t *capac
     uint8_t encoded[4];
     size_t encoded_length;
 
+    /* XML 1.0 Char: reject controls and invalid Unicode scalar values. */
+    if ((code < 0x20U && code != 9U && code != 10U && code != 13U) ||
+        (code >= 0xD800U && code <= 0xDFFFU) || code == 0xFFFEU || code == 0xFFFFU) return false;
     if (code < 0x80U) {
         encoded[0] = (uint8_t)code;
         encoded_length = 1U;
@@ -288,6 +291,7 @@ static char *xx_xml_read_text(xx_xml *xml, char stop)
 
     if (!xx_xml_append(&buffer, &length, &capacity, "", 0U)) return NULL;
     while (xml->position < xml->size && xml->data[xml->position] != (uint8_t)stop) {
+        if (stop != '<' && xml->data[xml->position] == '<') goto fail;
         if (xml->data[xml->position] == '&') {
             if (!xx_xml_entity(xml, &buffer, &length, &capacity)) goto fail;
             continue;
@@ -331,12 +335,14 @@ static bool xx_xml_read_attributes(xx_xml *xml)
         char *name;
         char *value;
         char quote;
+        size_t before_space = xml->position;
 
         xx_xml_skip_space(xml);
         if (xml->position >= xml->size) return false;
         if (xml->data[xml->position] == '>' || xml->data[xml->position] == '/') {
             return true;
         }
+        if (xml->position == before_space) return false;
         if (!xx_xml_reserve_attribute(xml)) return false;
 
         name = xx_xml_read_name(xml);

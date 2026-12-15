@@ -849,7 +849,7 @@ static const char *apk_get_os_version(xx_apk *apk, char *buf, size_t buf_size)
     return buf;
 }
 
-static const ApiEntry g_binary_api_table[] = {{"getSize", A_getSize, 0},
+static const ApiEntry g_binary_api_table[] = {{"getJazz2Fields", A_getJazz2Fields, 0}, {"getFamiStudioFields", A_getFamiStudioFields, 0}, {"getXmlFields", A_getXmlFields, 3}, {"getSize", A_getSize, 0},
                                               {"Sz", A_getSize, 0},
                                               {"compare", A_compare, 2},
                                               {"c", A_compare, 2},
@@ -1022,6 +1022,9 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
     cd_u64 nRvaBase = (pMap->file_type == XX_FILE_TYPE_NE || has_legacy_script_map(pMap)) ? 0 : pMap->module_address;
 
     switch (id) {
+        case A_getJazz2Fields: *pResult = die_engine_jazz2_fields(pEngine, pCtx); return true;
+        case A_getFamiStudioFields: *pResult = die_engine_famistudio_fields(pEngine, pCtx); return true;
+        case A_getXmlFields: *pResult = die_engine_xml_fields(pEngine, pCtx, nArgc, pArgv, false); return true;
         case A_getSize: *pResult = js_num((double)xx_io_total_size(pFile)); return true;
 
         case A_compare: {
