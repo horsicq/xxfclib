@@ -29,6 +29,7 @@
 #include "xxfclib/algo/kpa/xx_kpa.h"
 #include "xxfclib/fs/xx_fs.h"
 #include "xxfclib/strings/xx_string.h"
+#include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/formats/other/javascript/xx_javascript.h"
 #include "xxfclib/formats/filesystem/iso9660/xx_iso9660.h"
 #include "xx_die_engine_xdisasm.h"
@@ -39,6 +40,46 @@
 
 #include <limits.h>
 #include <string.h>
+
+/* Match XBinary::read_codePageString: decode bounded bytes and stop at
+ * the first NUL or decoding error. Unknown codec names produce no text. */
+static char *read_script_codepage(xx_io_device *file, int64_t offset, int64_t size, const char *name)
+{
+    const xx_codepage *cp = NULL, *utf8 = xx_codepage_find("UTF-8");
+    const int64_t total = xx_io_total_size(file);
+    unsigned char *input = NULL, *output = NULL;
+    size_t n, pos = 0, out = 0;
+    if (!name || !*name || xx_str_iequals(name, "System")) return xx_str_read_ansi(file, offset, size);
+    if (xx_str_iequals(name, "Shift_JIS") || xx_str_iequals(name, "Shift-JIS") || xx_str_iequals(name, "SJIS") || xx_str_iequals(name, "MS_Kanji"))
+        cp = xx_codepage_by_number(932);
+    else if ((name[0] == 'C' || name[0] == 'c') && (name[1] == 'P' || name[1] == 'p')) {
+        unsigned int number = 0; const char *p = name + 2;
+        if (*p) { while (*p >= '0' && *p <= '9' && number <= 100000U) number = number * 10U + (unsigned)(*p++ - '0'); if (!*p) cp = xx_codepage_by_number(number); }
+    } else cp = xx_codepage_find(name);
+    if (xx_str_iequals(name, "UTF-16")) cp = xx_codepage_find("UTF-16LE");
+    if (!cp || !utf8 || offset < 0 || size == 0 || total < 0 || offset >= total) return xx_str_create("");
+    if (size < 0 || size > total - offset) size = total - offset;
+    if (size > 4 * 1024 * 1024) size = 4 * 1024 * 1024;
+    n = (size_t)size;
+    input = (unsigned char *)xx_mem_alloc(n);
+    output = (unsigned char *)xx_mem_alloc(n * 4U + 1U);
+    if (!input || !output || !xx_io_read_at(file, offset, input, n)) goto done;
+    if (xx_str_iequals(name, "UTF-16") && n >= 2 && input[0] == 0xfe && input[1] == 0xff) cp = xx_codepage_find("UTF-16BE");
+    while (pos < n) {
+        size_t used = 0, written = 0; uint32_t scalar = 0;
+        if (!cp || xx_codepage_decode(cp, input + pos, n - pos, &used, &scalar) != XX_CODEPAGE_OK || !used || scalar == 0 || scalar == 0xfffd) break;
+        pos += used;
+        if (pos == used && scalar == 0xfeff && (xx_str_iequals(name, "UTF-16") || xx_str_iequals(name, "UTF-16LE") || xx_str_iequals(name, "UTF-16BE") || xx_str_iequals(name, "UTF8") || xx_str_iequals(name, "UTF-8"))) continue;
+        if (xx_codepage_encode(utf8, scalar, output + out, n * 4U - out, &written) != XX_CODEPAGE_OK) break;
+        out += written;
+    }
+    output[out] = 0;
+done:
+    xx_mem_free(input);
+    if (!output) return xx_str_create("");
+    if (!out) output[0] = 0;
+    return (char *)output;
+}
 
 static const char *machofat_cpu_to_arch(uint32_t cpu)
 {
@@ -1241,9 +1282,13 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             *pResult = str_take_native(pCtx, xx_str_read_utf8(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_i64(pCtx, nArgc, pArgv, 1, 50)));
             return true;
 
-        case A_read_codePageString:
-            *pResult = str_take_native(pCtx, xx_str_read_ansi(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_i64(pCtx, nArgc, pArgv, 1, 256)));
+        case A_read_codePageString: {
+            char *pName = arg_string(pCtx, nArgc, pArgv, 2);
+            char *pText = read_script_codepage(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_i64(pCtx, nArgc, pArgv, 1, 256), pName);
+            cd_free(pName);
+            *pResult = str_take_native(pCtx, pText);
             return true;
+        }
 
         case A_findSignature: {
             cd_i64 nOffset = arg_i64(pCtx, nArgc, pArgv, 0, 0);
