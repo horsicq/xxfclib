@@ -1,12 +1,14 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
- * xdf5ebt: directory records followed by stored or raw-LZMA members.
+ * xdf5ebt: directory records followed by stored or LZMA/BCJ members.
  */
 #include "../../xx_archive_reader_common.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
 #include "../../common/xx_format_options.h"
+#include "../7zip/xx_7zip_branch.h"
+#include "../7zip/xx_7zip_defs.h"
 #include "xxfclib/formats/archive/xdf_ebt/xx_xdf_ebt.h"
 #include "xxfclib/algo/lzma/xx_lzma.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
@@ -24,7 +26,7 @@
 #define XDF_MAX_MEMBER (256U * 1024U * 1024U)
 
 typedef struct xx_xdf_ebt_member_s {
-    char *name;
+    char *name, *source_name;
     int64_t header, offset;
     uint32_t header_size, packed_size, size, crc;
     uint8_t method;
@@ -53,13 +55,82 @@ static bool xdf_read(Abstractformat *self, int64_t off, void *out, size_t size)
     return true;
 }
 static void xx_xdf_ebt_stream_free(void *pointer)
-XX_ARCHIVE_STREAM_FREE_BODY(xx_xdf_ebt_stream)
+{
+    xx_xdf_ebt_stream *stream = (xx_xdf_ebt_stream *)pointer;
+    size_t i;
+    if (!stream) return;
+    if (stream->items) {
+        for (i = 0; i < stream->count; ++i) {
+            xx_mem_free(stream->items[i].name);
+            xx_mem_free(stream->items[i].source_name);
+        }
+    }
+    xx_mem_free(stream->items);
+    xx_mem_free(stream);
+}
 
 static int xdf_header_compare(const void *a, const void *b)
 {
     const xx_xdf_ebt_member *const *left = (const xx_xdf_ebt_member *const *)a;
     const xx_xdf_ebt_member *const *right = (const xx_xdf_ebt_member *const *)b;
     return strcmp((*left)->name, (*right)->name);
+}
+static unsigned xdf_path_char(unsigned char c)
+{
+#ifdef _WIN32
+    if (c >= 'A' && c <= 'Z') c = (unsigned char)(c + ('a' - 'A'));
+#endif
+    /* Sort descendants immediately after their parent, before siblings
+     * such as ebt.txt, so an adjacent check also finds file/directory clashes. */
+    return c == '/' ? 1U : c;
+}
+static int xdf_output_compare(const void *a, const void *b)
+{
+    const xx_xdf_ebt_member *const *left = (const xx_xdf_ebt_member *const *)a;
+    const xx_xdf_ebt_member *const *right = (const xx_xdf_ebt_member *const *)b;
+    const unsigned char *l = (const unsigned char *)(*left)->name, *r = (const unsigned char *)(*right)->name;
+    while (*l && xdf_path_char(*l) == xdf_path_char(*r)) { ++l; ++r; }
+    return (int)xdf_path_char(*l) - (int)xdf_path_char(*r);
+}
+static bool xdf_names_unique(xx_xdf_ebt_stream *stream, xx_xdf_ebt_member **names)
+{
+    size_t i;
+    for (i = 0; i < stream->count; ++i) names[i] = &stream->items[i];
+    qsort(names, stream->count, sizeof(*names), xdf_output_compare);
+    for (i = 1; i < stream->count; ++i) {
+        const unsigned char *l = (const unsigned char *)names[i - 1U]->name, *r = (const unsigned char *)names[i]->name;
+        while (*l && xdf_path_char(*l) == xdf_path_char(*r)) { ++l; ++r; }
+        if (!*l && (!*r || *r == '/')) return false;
+    }
+    return true;
+}
+/* EBT pages use numeric basenames. Keep at least four digits, and put the
+ * book's single "1/" namespace directly below ebt/ or swf/. Other namespaces
+ * retain their path so that pages from different groups remain distinct. */
+static char *xdf_output_name(const char *name, bool swf)
+{
+    const char *base = strrchr(name, '/');
+    const char *digits;
+    size_t prefix, length, padding;
+    char *result;
+    base = base ? base + 1 : name;
+    digits = base;
+    while (*digits >= '0' && *digits <= '9') ++digits;
+    if (digits == base || strcmp(digits, ".ebt") != 0) {
+        if (swf || strcmp(base, "h.ebt") != 0) return xx_str_dup(name);
+    }
+    prefix = (size_t)(base - name);
+    if (prefix == 2U && name[0] == '1' && name[1] == '/') prefix = 0;
+    length = (size_t)(digits - base);
+    padding = length && length < 4U ? 4U - length : 0U;
+    result = (char *)xx_mem_alloc(4U + prefix + padding + strlen(base) + 1U);
+    if (!result) return NULL;
+    memcpy(result, swf ? "swf/" : "ebt/", 4U);
+    if (prefix) memcpy(result + 4U, name, prefix);
+    memset(result + 4U + prefix, '0', padding);
+    strcpy(result + 4U + prefix + padding, base);
+    if (swf) memcpy(result + strlen(result) - 3U, "swf", 3U);
+    return result;
 }
 static xx_xdf_ebt_stream *xx_xdf_ebt_parse(Abstractformat *self, xx_pd_struct *pd)
 {
@@ -110,7 +181,7 @@ static xx_xdf_ebt_stream *xx_xdf_ebt_parse(Abstractformat *self, xx_pd_struct *p
     for (i = 0; i < count; ++i) {
         xx_xdf_ebt_member *m = &stream->items[i];
         if ((int64_t)m->packed_size > span - data || !xdf_read(self, self->base_address + data, &method, 1)) goto fail;
-        if ((method == 0xff && m->packed_size - 1U != m->size) || (method == 1 && m->packed_size < 6U) || (method != 0xff && method != 1)) goto fail;
+        if ((method == 0xff && m->packed_size - 1U != m->size) || (method <= 1 && m->packed_size < 6U) || (method != 0xff && method > 1)) goto fail;
         m->method = method;
         m->offset = self->base_address + data;
         data += m->packed_size;
@@ -118,7 +189,7 @@ static xx_xdf_ebt_stream *xx_xdf_ebt_parse(Abstractformat *self, xx_pd_struct *p
     stream->archive_size = data;
     /* Search a sorted set of header names so even many pages without a
      * matching header cannot trigger a quadratic scan. */
-    headers = (xx_xdf_ebt_member **)xx_mem_alloc((size_t)count * sizeof(*headers));
+    headers = (xx_xdf_ebt_member **)xx_mem_alloc((size_t)count * 2U * sizeof(*headers));
     if (!headers) goto fail;
     for (i = 0; i < count; ++i) {
         const char *name = stream->items[i].name;
@@ -147,16 +218,43 @@ static xx_xdf_ebt_stream *xx_xdf_ebt_parse(Abstractformat *self, xx_pd_struct *p
         key.name = key_name;
         found = (xx_xdf_ebt_member **)bsearch(&key_ptr, headers, header_count, sizeof(*headers), xdf_header_compare);
         if (!found) continue;
-        new_name = (char *)xx_mem_alloc(strlen(name) + 5U);
+        new_name = xdf_output_name(name, true);
         if (!new_name) goto fail;
-        memcpy(new_name, "swf/", 4);
-        memcpy(new_name + 4, name, strlen(name) + 1U);
-        memcpy(new_name + 4 + strlen(name) - 3U, "swf", 3);
         m = &stream->items[stream->count++];
         m->name = new_name;
         m->synthetic = true;
         m->page_index = i;
         m->header_index = (size_t)(*found - stream->items);
+    }
+    /* Resolve header/page associations against the original archive names
+     * before changing the paths exposed to list and extraction callers. */
+    for (i = 0; i < count; ++i) {
+        char *new_name = xdf_output_name(stream->items[i].name, false);
+        if (!new_name) goto fail;
+        stream->items[i].source_name = stream->items[i].name;
+        stream->items[i].name = new_name;
+    }
+    /* Padding must not merge distinct archive entries such as 1.ebt and
+     * 0001.ebt. Ambiguous books retain their original paths instead. */
+    if (!xdf_names_unique(stream, headers)) {
+        for (i = 0; i < count; ++i) {
+            xx_mem_free(stream->items[i].name);
+            stream->items[i].name = stream->items[i].source_name;
+            stream->items[i].source_name = NULL;
+        }
+        for (i = count; i < stream->count; ++i) {
+            xx_xdf_ebt_member *m = &stream->items[i];
+            char *new_name = xx_str_concat3("swf/", stream->items[m->page_index].name, "");
+            if (!new_name) goto fail;
+            memcpy(new_name + strlen(new_name) - 3U, "swf", 3U);
+            xx_mem_free(m->name);
+            m->name = new_name;
+        }
+        if (!xdf_names_unique(stream, headers)) goto fail;
+    }
+    for (i = 0; i < count; ++i) {
+        xx_mem_free(stream->items[i].source_name);
+        stream->items[i].source_name = NULL;
     }
     xx_mem_free(headers);
     return stream;
@@ -221,8 +319,14 @@ static bool xdf_member_plain(Abstractformat *self, const xx_xdf_ebt_member *m, x
     if (m->method == 0xff) {
         if (!xdf_read(self, m->offset + 1, plain, m->size)) goto fail;
     } else {
+        xx_7zip_branch_state filter;
         if (!xdf_read(self, m->offset + 1, props, sizeof(props)) ||
             !xx_lzma_unpack_device_to_memory(self->device, m->offset + 6, m->packed_size - 6, props, sizeof(props), m->size, plain, m->size, &written, pd) || written != m->size) goto fail;
+        /* This is the LZMA86 filter flag, not a compression method id.
+         * Each member resets the x86 BCJ state and starts at address zero.
+         * The directory CRC describes the bytes after reversing the filter. */
+        if (m->method == 1 && (!xx_7zip_branch_state_init(&filter, XX_7ZIP_METHOD_BCJ, NULL, 0) ||
+            xx_7zip_branch_process(&filter, plain, m->size, true) != m->size)) goto fail;
     }
     if (xx_crc32(XX_CRC_TYPE_CRC32, plain, m->size) != m->crc) goto fail;
     *out = plain;

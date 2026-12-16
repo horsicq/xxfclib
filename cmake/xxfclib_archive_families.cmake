@@ -433,6 +433,7 @@ set(XXFCLIB_ARCHIVE_FAMILY_xdf_ebt_LABEL "XDF EBT")
 set(XXFCLIB_ARCHIVE_FAMILY_xdf_ebt_SORT OFF)
 set(XXFCLIB_ARCHIVE_FAMILY_xdf_ebt_CODECS adler32 deflate lzma sha)
 set(XXFCLIB_ARCHIVE_FAMILY_xdf_ebt_SOURCES
+    src/formats/archive/7zip/xx_7zip_branch.c
     src/formats/archive/xdf_ebt/xx_xdf_ebt.c
     src/formats/archive/xdf_ebt/xx_xdf_ebt_extractor.c
 )

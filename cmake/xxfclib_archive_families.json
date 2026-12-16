@@ -21672,9 +21672,11 @@
     "sha"
    ],
    "formats": [
+    "archive/7zip",
     "archive/xdf_ebt"
    ],
    "sources": [
+    "src/formats/archive/7zip/xx_7zip_branch.c",
     "src/formats/archive/xdf_ebt/xx_xdf_ebt.c",
     "src/formats/archive/xdf_ebt/xx_xdf_ebt_extractor.c"
    ]

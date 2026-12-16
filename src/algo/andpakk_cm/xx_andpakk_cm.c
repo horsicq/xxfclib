@@ -197,6 +197,18 @@ static uint32_t cm_squash(const xx_andpakk_cm *c, int32_t x)
     return cm_r32(c, CM_SQUASH + (uint32_t)(x + 0x7ff) * 4);
 }
 
+/* nearbyint() in the default rounding mode (half to even), without the CRT:
+ * the no-CRT build has no nearbyint. |v| < 2^31 here, so v - floor is exact. */
+static int32_t cm_round_half_even(double v)
+{
+    int32_t r = (int32_t)v; /* truncates toward zero */
+    double d;
+    if ((double)r > v) --r; /* floor for negative v */
+    d = v - (double)r;
+    if (d > 0.5 || (d == 0.5 && (r & 1))) ++r;
+    return r;
+}
+
 static void cm_build_tables(xx_andpakk_cm *c)
 {
     uint32_t ebx = 0, i;
@@ -206,7 +218,7 @@ static void cm_build_tables(xx_andpakk_cm *c)
         else {
             double p = (double)i / 4096.0;
             double v = 255.0 * log(p / (1.0 - p));
-            f = (int32_t)nearbyint(v);
+            f = cm_round_half_even(v);
             if (f > 0x7ff) f = 0x7ff;
             if (f < -0x7ff) f = -0x7ff;
         }
