@@ -24,6 +24,8 @@
 #define XDF_MAX_ITEMS 100000U
 #define XDF_MAX_NAME 4096U
 #define XDF_MAX_MEMBER (256U * 1024U * 1024U)
+#define XDF_DOCUMENT_CODE_OFFSET 0x0CU
+#define XDF_DOCUMENT_CODE_SIZE (0x1FU - XDF_DOCUMENT_CODE_OFFSET)
 
 typedef struct xx_xdf_ebt_member_s {
     char *name, *source_name;
@@ -42,6 +44,17 @@ typedef struct xx_xdf_ebt_stream_s {
 static uint32_t xdf_u32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+static bool xdf_document_code(const uint8_t *header, char *code)
+{
+    const uint8_t *start = header + XDF_DOCUMENT_CODE_OFFSET;
+    const uint8_t *end = (const uint8_t *)memchr(start, 0, XDF_DOCUMENT_CODE_SIZE);
+    size_t i, length = end ? (size_t)(end - start) : 0U;
+    if (!length) return false;
+    for (i = 0; i < length; ++i) if (start[i] < '0' || start[i] > '9') return false;
+    memcpy(code, start, length);
+    code[length] = 0;
+    return true;
 }
 static bool xdf_read(Abstractformat *self, int64_t off, void *out, size_t size)
 {
@@ -135,6 +148,7 @@ static char *xdf_output_name(const char *name, bool swf)
 static xx_xdf_ebt_stream *xx_xdf_ebt_parse(Abstractformat *self, xx_pd_struct *pd)
 {
     uint8_t h[0x58], record[24], method;
+    char document_code[XDF_DOCUMENT_CODE_SIZE + 1U];
     int64_t total, span, pos, data;
     uint32_t count, i;
     xx_xdf_ebt_stream *stream = NULL;
@@ -255,6 +269,17 @@ static xx_xdf_ebt_stream *xx_xdf_ebt_parse(Abstractformat *self, xx_pd_struct *p
     for (i = 0; i < count; ++i) {
         xx_mem_free(stream->items[i].source_name);
         stream->items[i].source_name = NULL;
+    }
+    /* The decimal document code is an ASCII string, not an integer: retain
+     * leading zeroes. Apply it after resolving name collisions so every file,
+     * including XML and any original-path fallback, stays inside this book. */
+    if (xdf_document_code(h, document_code)) {
+        for (i = 0; i < stream->count; ++i) {
+            char *new_name = xx_str_concat3(document_code, "/", stream->items[i].name);
+            if (!new_name) goto fail;
+            xx_mem_free(stream->items[i].name);
+            stream->items[i].name = new_name;
+        }
     }
     xx_mem_free(headers);
     return stream;
