@@ -451,6 +451,7 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/algo/deflate/xx_deflate.h
     include/xxfclib/algo/bzip2/xx_bzip2.h
     include/xxfclib/algo/lzma/xx_lzma.h
+    include/xxfclib/algo/quicklz/xx_quicklz.h
     include/xxfclib/algo/ppmd7/xx_ppmd7.h
     include/xxfclib/algo/ppmd8/xx_ppmd8.h
     include/xxfclib/algo/shrink/xx_shrink.h
@@ -2275,6 +2276,7 @@ set(XXFCLIB_SOURCES
     src/algo/bzip2/xx_bzip2_huffman.c
     src/algo/bzip2/xx_bzip2_mtf.c
     src/algo/lzma/xx_lzma.c
+    src/algo/quicklz/xx_quicklz.c
     src/algo/lzma/xx_lzma_dec.c
     src/algo/lzma/xx_lzma_stream.c
     src/algo/lzma/xx_lzma2_filters.c
@@ -6280,6 +6282,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_rnca_order_tests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_rtpatch_metadata_tests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_sfx7zip_resource_tests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_lzma_context_tests.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_quicklz_tests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_sfxarj_resource_tests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_arq_advisory_tests.cmake")

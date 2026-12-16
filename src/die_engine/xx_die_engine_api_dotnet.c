@@ -11,44 +11,187 @@
 #include "../formats/xx_executable_inspect_internal.h"
 #include "xxfclib/formats/executable/dotnet/xx_dotnet_yx.h"
 #include "xxfclib/algo/lzma/xx_lzma.h"
+#include "xxfclib/algo/quicklz/xx_quicklz.h"
+#include "xxfclib/algo/deflate/xx_deflate.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include <stdlib.h>
 #include <string.h>
 
-/* Inspect only embedded CLR resources and cap all allocations and dictionary sizes. */
+/* Inspect only embedded CLR resources and cap all allocations and dictionary
+ * sizes. */
 static uint64_t bat_u64(const unsigned char *p) {
-    uint64_t v=0; unsigned i; for(i=0;i<8;i++) v|=(uint64_t)p[i]<<(8*i); return v;
+  uint64_t v = 0;
+  unsigned i;
+  for (i = 0; i < 8; i++)
+    v |= (uint64_t)p[i] << (8 * i);
+  return v;
 }
-static int bat_inner(const unsigned char *data,size_t size) {
-    static const char name[]="official_bat2exe_github";
-    static const char url[]="https://github.com/dehoisted/Bat2Exe";
-    xx_dotnet_yx_result net; size_t i,j; int found_name=0,found_url=0;
-    if(!xx_dotnet_yx_parse(data,size,&net)||!net.is_dotnet) return 0;
-    for(i=1;i+sizeof(name)<=net.strings_heap_size;i++)
-        if(net.strings_heap[i-1]==0 && !memcmp(net.strings_heap+i,name,sizeof(name))) { found_name=1; break; }
-    for(i=0;i<net.user_string_count;i++) {
-        const uint8_t *v; size_t n;
-        if(!xx_dotnet_yx_user_string_at(data,size,&net,i,&v,&n) || n!=(sizeof(url)-1)*2) continue;
-        for(j=0;j<sizeof(url)-1 && v[j*2]==(unsigned char)url[j] && v[j*2+1]==0;j++) {}
-        if(j==sizeof(url)-1) { found_url=1; break; }
+static int bat_inner(const unsigned char *data, size_t size) {
+  static const char name[] = "official_bat2exe_github";
+  static const char url[] = "https://github.com/dehoisted/Bat2Exe";
+  xx_dotnet_yx_result net;
+  size_t i, j;
+  int found_name = 0, found_url = 0;
+  if (!xx_dotnet_yx_parse(data, size, &net) || !net.is_dotnet)
+    return 0;
+  for (i = 1; i + sizeof(name) <= net.strings_heap_size; i++)
+    if (net.strings_heap[i - 1] == 0 &&
+        !memcmp(net.strings_heap + i, name, sizeof(name))) {
+      found_name = 1;
+      break;
     }
-    return found_name && found_url;
+  for (i = 0; i < net.user_string_count; i++) {
+    const uint8_t *v;
+    size_t n;
+    if (!xx_dotnet_yx_user_string_at(data, size, &net, i, &v, &n) ||
+        n != (sizeof(url) - 1) * 2)
+      continue;
+    for (j = 0; j < sizeof(url) - 1 && v[j * 2] == (unsigned char)url[j] &&
+                v[j * 2 + 1] == 0;
+         j++) {
+    }
+    if (j == sizeof(url) - 1) {
+      found_url = 1;
+      break;
+    }
+  }
+  return found_name && found_url;
 }
+static uint32_t bat_u32(const uint8_t *p) {
+  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 |
+         (uint32_t)p[3] << 24;
+}
+
+static int bat_gzip(const uint8_t *p, size_t n) {
+  size_t off = 10, output_size;
+  int64_t consumed = 0;
+  uint8_t flags, *output = NULL;
+  xx_io_device *src = NULL, *dst = NULL;
+  int result = 0;
+  if (n < 18 || p[0] != 0x1f || p[1] != 0x8b || p[2] != 8 || (p[3] & 0xe0))
+    return 0;
+  flags = p[3];
+  if (flags & 4) {
+    size_t extra;
+    if (off + 2 > n - 8)
+      return 0;
+    extra = (size_t)p[off] | (size_t)p[off + 1] << 8;
+    off += 2;
+    if (extra > n - 8 - off)
+      return 0;
+    off += extra;
+  }
+  if (flags & 8) {
+    while (off < n - 8 && p[off])
+      off++;
+    if (off >= n - 8)
+      return 0;
+    off++;
+  }
+  if (flags & 16) {
+    while (off < n - 8 && p[off])
+      off++;
+    if (off >= n - 8)
+      return 0;
+    off++;
+  }
+  if (flags & 2) {
+    if (off + 2 > n - 8 || (xx_crc32(XX_CRC_TYPE_CRC32, p, off) & 0xffffu) !=
+                               ((unsigned)p[off] | (unsigned)p[off + 1] << 8))
+      return 0;
+    off += 2;
+  }
+  output_size = bat_u32(p + n - 4);
+  if (!output_size || output_size > 4u * 1024u * 1024u || off >= n - 8)
+    return 0;
+  output = xx_mem_alloc(output_size);
+  if (!output)
+    return 0;
+  src = xx_io_mem_open_ro(p + off, n - 8 - off);
+  dst = xx_io_mem_open(output, output_size);
+  if (src && dst &&
+      xx_deflate_unpack_device_ex(src, 0, (int64_t)(n - 8 - off), dst, false, 0,
+                                  NULL, 0, &consumed, NULL) &&
+      consumed == (int64_t)(n - 8 - off) &&
+      xx_io_tell(dst) == (int64_t)output_size &&
+      xx_crc32(XX_CRC_TYPE_CRC32, output, output_size) == bat_u32(p + n - 8))
+    result = bat_inner(output, output_size);
+  if (src)
+    xx_io_close(src);
+  if (dst)
+    xx_io_close(dst);
+  xx_mem_free(output);
+  return result;
+}
+
 static int bat_compressed(DieEngine *e) {
-    const size_t limit=4u*1024u*1024u; int64_t n=xx_io_size(e->device); unsigned char *file=NULL,*out=NULL;
-    xx_dotnet_yx_result net; size_t i,count=0,written=0; xx_dotnet_yx_resource res,selected = {0}; int result=0;
-    uint64_t unpacked,packed; uint32_t dict;
-    if(!e->bHasDotNet || n<=0 || (uint64_t)n>limit) return 0;
-    file=(unsigned char *)xx_mem_alloc((size_t)n); if(!file || !xx_exec_read(e->dotnet.pe.pInput,0,file,(size_t)n)) goto done;
-    if(!xx_dotnet_yx_parse(file,(size_t)n,&net)||!net.is_dotnet) goto done;
-    for(i=0;i<net.resource_count;i++) if(xx_dotnet_yx_resource_at(&net,i,&res) && res.name_length==4 && res.name && !memcmp(res.name,"data",4)) { selected=res; count++; }
-    if(count!=1 || !selected.has_offset || !selected.has_length || selected.length<21 || selected.offset>(size_t)n || selected.length>(size_t)n-selected.offset) goto done;
-    { const unsigned char *p=file+selected.offset; dict=(uint32_t)p[1]|(uint32_t)p[2]<<8|(uint32_t)p[3]<<16|(uint32_t)p[4]<<24;
-      unpacked=bat_u64(p+5); packed=bat_u64(p+13);
-      if(p[0]>=225 || dict>8u*1024u*1024u || !unpacked || unpacked>limit || packed!=selected.length-21) goto done;
-      out=(unsigned char *)xx_mem_alloc((size_t)unpacked); if(!out) goto done;
-      if(xx_lzma_decompress_memory(p+21,(size_t)packed,p,5,(int64_t)unpacked,out,(size_t)unpacked,&written) && written==unpacked) result=bat_inner(out,written);
+  const size_t limit = 4u * 1024u * 1024u;
+  int64_t n = xx_io_size(e->device);
+  unsigned char *file = NULL, *out = NULL;
+  xx_dotnet_yx_result net;
+  size_t i, count = 0, written = 0;
+  xx_dotnet_yx_resource res, selected = {0};
+  int result = 0;
+  uint64_t unpacked, packed;
+  uint32_t dict;
+  if (!e->bHasDotNet || n <= 0 || (uint64_t)n > 64u * 1024u * 1024u)
+    return 0;
+  file = (unsigned char *)xx_mem_alloc((size_t)n);
+  if (!file || !xx_exec_read(e->dotnet.pe.pInput, 0, file, (size_t)n))
+    goto done;
+  if (!xx_dotnet_yx_parse(file, (size_t)n, &net) || !net.is_dotnet)
+    goto done;
+  for (i = 0; i < net.resource_count; i++)
+    if (xx_dotnet_yx_resource_at(&net, i, &res) && res.name_length == 4 &&
+        res.name && !memcmp(res.name, "data", 4)) {
+      const uint8_t *row = net.resource_rows + i * net.resource_row_size;
+      size_t implementation_offset = 8 + net.string_index_size;
+      size_t j;
+      count++;
+      /* An embedded resource has a null Implementation coded index. */
+      if (implementation_offset >= net.resource_row_size) goto done;
+      for (j = implementation_offset; j < net.resource_row_size; ++j)
+        if (row[j] != 0) goto done;
+      selected = res;
     }
- done: xx_mem_free(out); xx_mem_free(file); return result;
+  if (count != 1 || !selected.has_offset || !selected.has_length ||
+      selected.length < 21 || selected.length > limit ||
+      selected.offset > (size_t)n ||
+      selected.length > (size_t)n - selected.offset)
+    goto done;
+  {
+    const unsigned char *p = file + selected.offset;
+    dict = (uint32_t)p[1] | (uint32_t)p[2] << 8 | (uint32_t)p[3] << 16 |
+           (uint32_t)p[4] << 24;
+    unpacked = bat_u64(p + 5);
+    packed = bat_u64(p + 13);
+    { size_t size=0;
+      if (xx_quicklz_size(p, selected.length, &size) && size && size<=limit) {
+        out=xx_mem_alloc(size);
+        if(out && xx_quicklz_decompress(p,selected.length,out,size,&written) && written==size) result=bat_inner(out,size);
+        goto done;
+      }
+    }
+    if (p[0] == 0x1f && p[1] == 0x8b) {
+      result = bat_gzip(p, selected.length);
+      goto done;
+    }
+    if (p[0] >= 225 || dict > 8u * 1024u * 1024u || !unpacked ||
+        unpacked > limit || packed != selected.length - 21)
+      goto done;
+    out = (unsigned char *)xx_mem_alloc((size_t)unpacked);
+    if (!out)
+      goto done;
+    if (xx_lzma_decompress_memory(p + 21, (size_t)packed, p, 5,
+                                  (int64_t)unpacked, out, (size_t)unpacked,
+                                  &written) &&
+        written == unpacked)
+      result = bat_inner(out, written);
+  }
+done:
+  xx_mem_free(out);
+  xx_mem_free(file);
+  return result;
 }
 
 /* Bounded metadata views for signatures. Format decoding stays native. */

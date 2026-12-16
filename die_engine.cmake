@@ -29,6 +29,7 @@ set(XXFC_DIE_ENGINE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_dos16m.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_dos4g.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_dotnet.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/algo/quicklz/xx_quicklz.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_elf.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_image.c
     ${CMAKE_CURRENT_LIST_DIR}/src/die_engine/xx_die_engine_api_ipa.c
