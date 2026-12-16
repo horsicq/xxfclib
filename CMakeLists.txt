@@ -6286,6 +6286,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_rtpatch_metadata_tests.cmake"
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_sfx7zip_resource_tests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_lzma_context_tests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_quicklz_tests.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_pdf_document_info_tests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_sfxarj_resource_tests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_arq_advisory_tests.cmake")

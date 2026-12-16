@@ -282,6 +282,7 @@ typedef enum {
     A_getSigningBlockIDs,
 
     /* ---- PDF ---- */
+    A_getDocumentInfo,
     A_getHeaderCommentAsHex,
     A_getStringValuesByKey,
     A_getValuesByKey,

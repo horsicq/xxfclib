@@ -60,8 +60,8 @@ XXFC_API bool xx_pdf_unpack_current_archive_record_to_device(Abstractformat *for
  * at part_limit, and names are found by comparing whole tokens. Indirect
  * values are not followed. xx_pdf_get_filters lists the sorted unique names
  * of the first /Filter of every object (100 tokens per object);
- * xx_pdf_get_info joins, with "; ", the filters, the metadata values
- * (omitted when encrypted), "Linearized" and the trigger names, from 256
+ * xx_pdf_get_info joins, with "; ", the filters, security information,
+ * "Linearized" and the trigger names, from 256
  * tokens per object and from the decoded object streams. The value queries
  * return the distinct values that follow `key`, which is compared with its
  * slash ("/Creator"); a literal string is read as the reference reads it
@@ -84,6 +84,10 @@ XXFC_API char *xx_pdf_get_filters(xx_pdf *pdf, xx_pd_struct *pd);
  * header, an I/O error or a stopped operation. */
 XXFC_API bool xx_pdf_get_overlay(xx_pdf *pdf, int64_t *offset, int64_t *size, xx_pd_struct *pd);
 XXFC_API char *xx_pdf_get_info(xx_pdf *pdf, xx_pd_struct *pd);
+/* Active trailer /Info string, decoded to UTF-8. Key has no leading slash.
+ * Returns NULL when absent, malformed, encrypted, or cancelled. XMP is not
+ * read. Caller frees the result with xx_str_free. */
+XXFC_API char *xx_pdf_get_document_info(xx_pdf *pdf, const char *key, xx_pd_struct *pd);
 XXFC_API char *xx_pdf_get_header_comment_hex(xx_pdf *pdf, xx_pd_struct *pd);
 XXFC_API char *xx_pdf_get_encryption(xx_pdf *pdf, xx_pd_struct *pd);
 XXFC_API char *xx_pdf_get_permissions(xx_pdf *pdf, xx_pd_struct *pd);

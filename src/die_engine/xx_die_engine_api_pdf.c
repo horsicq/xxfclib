@@ -8,7 +8,7 @@
 #include "xxfclib/list/xx_list.h"
 #include "xxfclib/strings/xx_string.h"
 
-static const ApiEntry g_pdf_api_table[] = {{"getHeaderCommentAsHex", A_getHeaderCommentAsHex, 0},
+static const ApiEntry g_pdf_api_table[] = {{"getDocumentInfo", A_getDocumentInfo, 1}, {"getHeaderCommentAsHex", A_getHeaderCommentAsHex, 0},
                                            {"getStringValuesByKey", A_getStringValuesByKey, 1},
                                            {"getValuesByKey", A_getValuesByKey, 1},
                                            {"isValuesHexByKey", A_isValuesHexByKey, 1},
@@ -24,6 +24,13 @@ void die_engine_api_register_pdf(JSCtx *pCtx, JSVal object)
 bool die_engine_api_dispatch_pdf(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int nArgc, JSVal *pArgv, JSVal *pResult)
 {
     switch (id) {
+        case A_getDocumentInfo: {
+            char *key=arg_string(pCtx,nArgc,pArgv,0);
+            char *value=pEngine->bHasPdf ? xx_pdf_get_document_info(&pEngine->pdf,key,pEngine->pd) : NULL;
+            *pResult=js_str(pCtx,value ? value : "");
+            xx_str_free(value); cd_free(key); return true;
+        }
+
         case A_getHeaderCommentAsHex: {
             char *pHex = pEngine->bHasPdf ? xx_pdf_get_header_comment_hex(&pEngine->pdf, NULL) : NULL;
             JSVal res = js_str(pCtx, pHex ? pHex : "");

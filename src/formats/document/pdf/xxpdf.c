@@ -320,6 +320,21 @@ static pdf_value *pdf_parse_value(pdf_cursor *c, unsigned depth)
             if (ch == '\\') {
                 ch = pdf_at(c, c->pos++);
                 if (ch < 0) goto fail;
+                if (ch == '\r' || ch == '\n') {
+                    if (ch == '\r' && pdf_at(c, c->pos) == '\n') ++c->pos;
+                    continue;
+                }
+                if (ch >= '0' && ch <= '7') {
+                    int digit, count = 1, value = ch - '0';
+                    while (count < 3 && (digit = pdf_at(c, c->pos)) >= '0' && digit <= '7') {
+                        value = (value << 3) | (digit - '0'); ++c->pos; ++count;
+                    }
+                    ch = value & 255;
+                } else if (ch == 'n') ch = '\n';
+                else if (ch == 'r') ch = '\r';
+                else if (ch == 't') ch = '\t';
+                else if (ch == 'b') ch = '\b';
+                else if (ch == 'f') ch = '\f';
             } else if (ch == '(') {
                 if (++nesting > PDF_MAX_DEPTH) goto fail;
             } else if (ch == ')') {
@@ -1615,21 +1630,6 @@ static pdf_document *pdf_recover(Abstractformat *f, xx_pd_struct *pd)
         }
     }
     if (xx_pd_is_stopped(pd) || !pdf_compact(d)) goto fail;
-    if (!d->encryption_known) {
-        for (i = 0; i < d->count; ++i) {
-            pdf_entry *e = &d->entries[i];
-            if (pdf_name(pdf_key(e->value, "Filter"), "Standard")) {
-                d->encryption = (pdf_value *)pdf_alloc(d, sizeof(*d->encryption));
-                if (!d->encryption) goto fail;
-                ++d->nodes;
-                d->encryption->type = PV_REF;
-                d->encryption->integer = e->id;
-                d->encryption->generation = e->generation;
-                d->encrypted = true;
-                break;
-            }
-        }
-    }
     if (!d->encrypted) {
         for (i = 0; i < d->count; ++i) {
             uint32_t id = d->entries[i].id;
@@ -1703,6 +1703,41 @@ const char *xx_pdf_get_version(const xx_pdf *pdf)
 bool xx_pdf_is_encrypted(const xx_pdf *pdf)
 {
     return pdf && pdf->encrypted;
+}
+
+/* ISO 32000 PDFDocEncoding, used only for the active trailer's Info. */
+static const uint16_t pdf_doc_encoding[256] = {0x0000,0x0001,0x0002,0x0003,0x0004,0x0005,0x0006,0x0007,0x0008,0x0009,0x000a,0x000b,0x000c,0x000d,0x000e,0x000f,0x0010,0x0011,0x0012,0x0013,0x0014,0x0015,0x0000,0x0017,0x02d8,0x02c7,0x02c6,0x02d9,0x02dd,0x02db,0x02da,0x02dc,0x0020,0x0021,0x0022,0x0023,0x0024,0x0025,0x0026,0x0027,0x0028,0x0029,0x002a,0x002b,0x002c,0x002d,0x002e,0x002f,0x0030,0x0031,0x0032,0x0033,0x0034,0x0035,0x0036,0x0037,0x0038,0x0039,0x003a,0x003b,0x003c,0x003d,0x003e,0x003f,0x0040,0x0041,0x0042,0x0043,0x0044,0x0045,0x0046,0x0047,0x0048,0x0049,0x004a,0x004b,0x004c,0x004d,0x004e,0x004f,0x0050,0x0051,0x0052,0x0053,0x0054,0x0055,0x0056,0x0057,0x0058,0x0059,0x005a,0x005b,0x005c,0x005d,0x005e,0x005f,0x0060,0x0061,0x0062,0x0063,0x0064,0x0065,0x0066,0x0067,0x0068,0x0069,0x006a,0x006b,0x006c,0x006d,0x006e,0x006f,0x0070,0x0071,0x0072,0x0073,0x0074,0x0075,0x0076,0x0077,0x0078,0x0079,0x007a,0x007b,0x007c,0x007d,0x007e,0x0000,0x2022,0x2020,0x2021,0x2026,0x2014,0x2013,0x0192,0x2044,0x2039,0x203a,0x2212,0x2030,0x201e,0x201c,0x201d,0x2018,0x2019,0x201a,0x2122,0xfb01,0xfb02,0x0141,0x0152,0x0160,0x0178,0x017d,0x0131,0x0142,0x0153,0x0161,0x017e,0x0000,0x20ac,0x00a1,0x00a2,0x00a3,0x00a4,0x00a5,0x00a6,0x00a7,0x00a8,0x00a9,0x00aa,0x00ab,0x00ac,0x0000,0x00ae,0x00af,0x00b0,0x00b1,0x00b2,0x00b3,0x00b4,0x00b5,0x00b6,0x00b7,0x00b8,0x00b9,0x00ba,0x00bb,0x00bc,0x00bd,0x00be,0x00bf,0x00c0,0x00c1,0x00c2,0x00c3,0x00c4,0x00c5,0x00c6,0x00c7,0x00c8,0x00c9,0x00ca,0x00cb,0x00cc,0x00cd,0x00ce,0x00cf,0x00d0,0x00d1,0x00d2,0x00d3,0x00d4,0x00d5,0x00d6,0x00d7,0x00d8,0x00d9,0x00da,0x00db,0x00dc,0x00dd,0x00de,0x00df,0x00e0,0x00e1,0x00e2,0x00e3,0x00e4,0x00e5,0x00e6,0x00e7,0x00e8,0x00e9,0x00ea,0x00eb,0x00ec,0x00ed,0x00ee,0x00ef,0x00f0,0x00f1,0x00f2,0x00f3,0x00f4,0x00f5,0x00f6,0x00f7,0x00f8,0x00f9,0x00fa,0x00fb,0x00fc,0x00fd,0x00fe,0x00ff};
+char *xx_pdf_get_document_info(xx_pdf *pdf, const char *key, xx_pd_struct *pd)
+{
+    pdf_document *d; pdf_entry *entry; pdf_value *dict, *v; char *out;
+    size_t i=0, n=0, cap; bool wide=false, little=false, utf8=false;
+    if (!pdf || !key || !xx_pdf_analyze(pdf,pd) || !(d=(pdf_document *)pdf->document) || d->encrypted || !d->has_info) return NULL;
+    entry=pdf_lookup(d,d->info_id);
+    if (!entry || !entry->kind || entry->generation!=d->info_generation || !pdf_load(d,entry)) return NULL;
+    dict=entry->value; if (!dict || dict->type!=PV_DICT) return NULL;
+    v=pdf_resolve(d,pdf_key(dict,key));
+    if (!v || v->type!=PV_STRING || !v->text || v->size>65536u) return NULL;
+    cap=v->size*4u+1u; out=(char *)xx_mem_alloc(cap); if(!out) return NULL;
+    if(v->size>=2 && ((v->text[0]==0xfe && v->text[1]==0xff)||(v->text[0]==0xff && v->text[1]==0xfe))) {
+        wide=true;little=v->text[0]==0xff;i=2;if((v->size-2)%2) goto invalid;
+    } else if(v->size>=3 && !xx_rt_memcmp(v->text,"\xef\xbb\xbf",3)) { utf8=true;i=3; }
+    while(i<v->size) {
+        uint32_t cp;
+        if(wide) {
+            cp=little ? v->text[i]|((uint32_t)v->text[i+1]<<8) : ((uint32_t)v->text[i]<<8)|v->text[i+1];i+=2;
+            if(cp>=0xd800 && cp<=0xdbff) { uint32_t low; if(i+1>=v->size) goto invalid; low=little ? v->text[i]|((uint32_t)v->text[i+1]<<8) : ((uint32_t)v->text[i]<<8)|v->text[i+1]; i+=2; if(low<0xdc00||low>0xdfff)goto invalid;cp=0x10000+((cp-0xd800)<<10)+low-0xdc00; }
+            else if(cp>=0xdc00 && cp<=0xdfff) goto invalid;
+        } else if(utf8) {
+            unsigned char b=v->text[i++]; unsigned more,j;
+            if(b<0x80) { cp=b;more=0; } else if(b>=0xc2&&b<=0xdf) {cp=b&31;more=1;} else if(b>=0xe0&&b<=0xef){cp=b&15;more=2;} else if(b>=0xf0&&b<=0xf4){cp=b&7;more=3;} else goto invalid;
+            if(more>v->size-i)goto invalid;
+            for(j=0;j<more;j++) { b=v->text[i++];if((b&0xc0)!=0x80)goto invalid;cp=(cp<<6)|(b&63); }
+            if((more==2 && cp<0x800)||(more==3 && cp<0x10000)||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff))goto invalid;
+        } else cp=pdf_doc_encoding[v->text[i++]];
+        if(!cp || !pdf_utf8_add(out,cap,&n,cp))goto invalid;
+    }
+    out[n]=0;return out;
+invalid: xx_mem_free(out);return NULL;
 }
 
 /* PDF_Script::getValuesByKey / getStringValuesByKey: the values come from the
@@ -1800,6 +1835,9 @@ char *xx_pdf_get_encryption(xx_pdf *pdf, xx_pd_struct *pd)
     revision = pdf_signed(d, dict, "R");
     length = pdf_signed(d, dict, "Length");
     permissions = pdf_signed(d, dict, "P");
+    /* /P is a signed 32-bit bitfield; some writers serialize its
+     * equivalent unsigned value. Preserve the bits when reporting it. */
+    if (permissions > INT32_MAX && permissions <= UINT32_MAX) permissions -= INT64_C(4294967296);
     if (!version) version = revision >= 5 ? 5 : revision == 4 ? 4 : revision == 3 ? 2 : revision == 2 ? 1 : 0;
     if (length > 0 && length < 40) length *= 8;
     if (length > 0) (void)xx_rt_snprintf(bit_text, sizeof(bit_text), " %lld-bit", (long long)length);
@@ -1867,7 +1905,7 @@ char *xx_pdf_get_info(xx_pdf *pdf, xx_pd_struct *pd)
     char *out = NULL;
     size_t i;
     if (!xx_pdf_analyze(pdf, pd)) return NULL;
-    /* The filter, metadata, linearization and trigger lines follow
+    /* The filter, linearization and trigger lines follow
      * XPDF::getInfo: they are read from the token lists of the objects found
      * by its structure scan, with 256 tokens per object. */
     if (!xx_pdf_qscan_get_info(pdf_qscan(pdf, pd), 256, pdf->encrypted, &scan, pd)) return NULL;
@@ -1882,9 +1920,6 @@ char *xx_pdf_get_info(xx_pdf *pdf, xx_pd_struct *pd)
         (void)pdf_labeled_info(&out, "Metadata", "encrypted");
         xx_str_free(enc);
         xx_str_free(perm);
-    } else {
-        for (i = 0; i < XX_PDF_QSCAN_META_COUNT; ++i)
-            if (!pdf_labeled_info(&out, xx_pdf_qscan_meta_keys[i] + 1, scan.meta[i])) goto fail;
     }
     if (!pdf_join(&out, scan.linearized, "; ") || !pdf_labeled_info(&out, "Suspicious", scan.suspicious)) goto fail;
     xx_pdf_qscan_info_free(&scan);
