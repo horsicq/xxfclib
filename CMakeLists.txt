@@ -2079,6 +2079,9 @@ set(XXFCLIB_SOURCES
     src/die_engine/xx_die_engine_api_archive.c
     src/die_engine/xx_die_engine_api_atarist.c
     src/die_engine/xx_die_engine_api_binary.c
+    src/die_engine/xx_die_engine_famistudio.c
+    src/die_engine/xx_die_engine_jazz2.c
+    src/die_engine/xx_die_engine_xml.c
     src/die_engine/xx_die_engine_api_cfbf.c
     src/die_engine/xx_die_engine_api_com.c
     src/die_engine/xx_die_engine_api_dex.c
