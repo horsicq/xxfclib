@@ -9,6 +9,47 @@
 #include "xxfclib/formats/executable/dotnet/xx_dotnet_reader.h"
 #include "xxfclib/formats/executable/dotnet/xx_dotnet_cil.h"
 #include "../formats/xx_executable_inspect_internal.h"
+#include "xxfclib/formats/executable/dotnet/xx_dotnet_yx.h"
+#include "xxfclib/algo/lzma/xx_lzma.h"
+#include <stdlib.h>
+#include <string.h>
+
+/* Inspect only embedded CLR resources and cap all allocations and dictionary sizes. */
+static uint64_t bat_u64(const unsigned char *p) {
+    uint64_t v=0; unsigned i; for(i=0;i<8;i++) v|=(uint64_t)p[i]<<(8*i); return v;
+}
+static int bat_inner(const unsigned char *data,size_t size) {
+    static const char name[]="official_bat2exe_github";
+    static const char url[]="https://github.com/dehoisted/Bat2Exe";
+    xx_dotnet_yx_result net; size_t i,j; int found_name=0,found_url=0;
+    if(!xx_dotnet_yx_parse(data,size,&net)||!net.is_dotnet) return 0;
+    for(i=1;i+sizeof(name)<=net.strings_heap_size;i++)
+        if(net.strings_heap[i-1]==0 && !memcmp(net.strings_heap+i,name,sizeof(name))) { found_name=1; break; }
+    for(i=0;i<net.user_string_count;i++) {
+        const uint8_t *v; size_t n;
+        if(!xx_dotnet_yx_user_string_at(data,size,&net,i,&v,&n) || n!=(sizeof(url)-1)*2) continue;
+        for(j=0;j<sizeof(url)-1 && v[j*2]==(unsigned char)url[j] && v[j*2+1]==0;j++) {}
+        if(j==sizeof(url)-1) { found_url=1; break; }
+    }
+    return found_name && found_url;
+}
+static int bat_compressed(DieEngine *e) {
+    const size_t limit=4u*1024u*1024u; int64_t n=xx_io_size(e->device); unsigned char *file=NULL,*out=NULL;
+    xx_dotnet_yx_result net; size_t i,count=0,written=0; xx_dotnet_yx_resource res,selected = {0}; int result=0;
+    uint64_t unpacked,packed; uint32_t dict;
+    if(!e->bHasDotNet || n<=0 || (uint64_t)n>limit) return 0;
+    file=(unsigned char *)xx_mem_alloc((size_t)n); if(!file || !xx_exec_read(e->dotnet.pe.pInput,0,file,(size_t)n)) goto done;
+    if(!xx_dotnet_yx_parse(file,(size_t)n,&net)||!net.is_dotnet) goto done;
+    for(i=0;i<net.resource_count;i++) if(xx_dotnet_yx_resource_at(&net,i,&res) && res.name_length==4 && res.name && !memcmp(res.name,"data",4)) { selected=res; count++; }
+    if(count!=1 || !selected.has_offset || !selected.has_length || selected.length<21 || selected.offset>(size_t)n || selected.length>(size_t)n-selected.offset) goto done;
+    { const unsigned char *p=file+selected.offset; dict=(uint32_t)p[1]|(uint32_t)p[2]<<8|(uint32_t)p[3]<<16|(uint32_t)p[4]<<24;
+      unpacked=bat_u64(p+5); packed=bat_u64(p+13);
+      if(p[0]>=225 || dict>8u*1024u*1024u || !unpacked || unpacked>limit || packed!=selected.length-21) goto done;
+      out=(unsigned char *)xx_mem_alloc((size_t)unpacked); if(!out) goto done;
+      if(xx_lzma_decompress_memory(p+21,(size_t)packed,p,5,(int64_t)unpacked,out,(size_t)unpacked,&written) && written==unpacked) result=bat_inner(out,written);
+    }
+ done: xx_mem_free(out); xx_mem_free(file); return result;
+}
 
 /* Bounded metadata views for signatures. Format decoding stays native. */
 static int net_arg_rid(int argc, JSVal *args, int index, uint32_t limit, uint32_t *rid)
@@ -229,7 +270,7 @@ static int net_called_by(DieEngine *engine, uint32_t callee, uint32_t caller)
     return found;
 }
 
-static const ApiEntry g_dotnet_api_table[] = {{"isNETStringPresent", A_isNetObjectPresent, 1},
+static const ApiEntry g_dotnet_api_table[] = {{"isCompressedBat2Exe", A_isCompressedBat2Exe, 0}, {"isNETStringPresent", A_isNetObjectPresent, 1},
                                               {"isNetObjectPresent", A_isNetObjectPresent, 1},
                                               {"isNetStringPresent", A_isNetObjectPresent, 1},
                                               {"isNETUnicodeStringPresent", A_isNetUStringPresent, 1},
@@ -262,6 +303,7 @@ bool die_engine_api_dispatch_dotnet(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
     xx_memory_map *pMap = pEngine->pMap;
 
     switch (id) {
+        case A_isCompressedBat2Exe: *pResult = js_bool(bat_compressed(pEngine)); return true;
         case A_isNetObjectPresent: {
             char *pString = arg_string(pCtx, nArgc, pArgv, 0);
             int i = 0;

@@ -197,6 +197,7 @@ typedef enum {
     A_getResourceSizeByNumber,
     A_getResourceTypeByNumber,
     A_isNetObjectPresent,
+    A_isCompressedBat2Exe,
     A_isNetUStringPresent,
     A_isNetGlobalCctorPresent,
     A_isNetTypePresent,

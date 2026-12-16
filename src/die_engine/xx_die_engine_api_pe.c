@@ -265,7 +265,7 @@ static const ApiEntry g_pe_api_table[] = {{"getNumberOfSections", A_getNumberOfS
                                           {"isNetObjectPresent", A_isNetObjectPresent, 1},
                                           {"isNetStringPresent", A_isNetObjectPresent, 1},
                                           {"isNETUnicodeStringPresent", A_isNetUStringPresent, 1},
-                                          {"isNetUStringPresent", A_isNetUStringPresent, 1},
+                                          {"isCompressedBat2Exe", A_isCompressedBat2Exe, 0}, {"isNetUStringPresent", A_isNetUStringPresent, 1},
                                           {"isNetUnicodeStringPresent", A_isNetUStringPresent, 1},
                                           {"isNetGlobalCctorPresent", A_isNetGlobalCctorPresent, 0},
                                           {"isNetTypePresent", A_isNetTypePresent, 2},
