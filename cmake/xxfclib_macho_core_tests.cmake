@@ -1,0 +1,20 @@
+option(XXFC_BUILD_MACHO_CORE_TESTS "Build bounded Mach-O typed core-reader tests" OFF)
+if(XXFC_BUILD_TESTS OR XXFC_BUILD_MACHO_CORE_TESTS)
+    enable_testing()
+    add_executable(test_macho_core_readers tests/test_macho_core_readers.c)
+    target_link_libraries(test_macho_core_readers PRIVATE xxfclib::xxfclib)
+    if(MSVC)
+        target_compile_options(test_macho_core_readers PRIVATE /W4 /WX)
+        target_compile_definitions(test_macho_core_readers PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_test(NAME xxfc.macho_core_readers COMMAND test_macho_core_readers)
+    set(XXFC_MACHO_TEST_CORPUS_DIR "F:/ownCloud_build/CXMachOViewer/testfiles/bin" CACHE PATH "Optional real Mach-O core-reader oracle corpus")
+    set(XXFC_MACHO_FALSE_POSITIVE_DIR "F:/out_iso/out_tmp2/Mach-O32" CACHE PATH "Optional Palm PAK false-positive corpus")
+    find_package(Python3 COMPONENTS Interpreter QUIET)
+    if(Python3_Interpreter_FOUND AND EXISTS "${XXFC_MACHO_TEST_CORPUS_DIR}")
+        add_test(NAME xxfc.macho_core_oracle
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_macho_core_oracle.py"
+                "$<TARGET_FILE:test_macho_core_readers>" "${XXFC_MACHO_TEST_CORPUS_DIR}"
+                "${CMAKE_CURRENT_BINARY_DIR}/macho_core_oracle" "${XXFC_MACHO_FALSE_POSITIVE_DIR}")
+    endif()
+endif()
