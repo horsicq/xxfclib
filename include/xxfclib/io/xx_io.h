@@ -219,9 +219,21 @@ XXFC_API xx_io_device *xx_io_file_open_w(const wchar_t *path, const char *mode);
 /** Seekable 64-bit temporary stream, removed automatically on close. While a
  * memory-only scope is active it is RAM-backed and never spills to disk. */
 XXFC_API xx_io_device *xx_io_temp_open(void);
+
+/** Standard-stdio bridge for binary staging. The native temporary directory
+ * honors TMP/TEMP on Windows and TMPDIR, TMP, then TEMP on POSIX. The stream
+ * supports reading, writing and seeking, and is deleted on fclose. Caller owns
+ * the FILE*. NULL reports errno; filesystem policy scopes are respected. */
+XXFC_API FILE *xx_io_stdio_temp_open(void);
+
+/** Atomically create a new binary output stream; an existing path is never
+ * replaced (NULL with errno EEXIST). Windows paths are strictly UTF-8 and do
+ * not fall back to the ANSI codepage. Caller owns fclose and output cleanup.
+ * Other failures report errno, including EINVAL/EILSEQ for invalid input. */
+XXFC_API FILE *xx_io_stdio_file_open_exclusive(const char *utf8_path);
 /** Bytes the caller may still write on the volume that holds xx_io_temp_open's
  * disk files: GetDiskFreeSpaceExW on the temporary folder (quotas included),
- * or statvfs f_bavail on TMPDIR when it is a writable folder, else /tmp
+ * or statvfs f_bavail on the configured temporary folder when it is writable, else /tmp
  * (quotas not included). False, *bytes unchanged, when it
  * cannot be read. A memory-only scope's RAM streams are not counted here; see
  * xx_io_memory_only_available(). */

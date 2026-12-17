@@ -7,7 +7,7 @@
 #ifndef XX_UNITY_TEXTURE_DDS_H
 #define XX_UNITY_TEXTURE_DDS_H
 
-#include "../../../io/xx_io_policy.h"
+#include "unity_stream.h"
 
 typedef struct unity_dds_format {
     uint32_t id, bytes_per_unit, flags, fourcc, dxgi;
@@ -73,60 +73,14 @@ static bool unity_dds_skip_array(unity_dds_reader *r, uint32_t max)
     return unity_dds_get(r, &length) && length <= max && unity_dds_skip(r, length) && unity_dds_align(r);
 }
 
-static xx_io_device *unity_dds_open_stream(Abstractformat *f, uint64_t offset, uint32_t bytes)
-{
-    const char *path = f->base_address == 0 ? xx_io_source_path(f->device) : NULL;
-    char *sibling;
-    xx_io_device *input;
-    int64_t size;
-    if (!path || offset > INT64_MAX) return NULL;
-    sibling = xx_str_concat3(path, ".resS", "");
-    if (!sibling) return NULL;
-    input = xx_io_file_open_regular_ro(sibling);
-    xx_str_free(sibling);
-    if (!input) return NULL;
-    size = xx_io_size(input);
-    if (size >= 0 && offset <= (uint64_t)size && bytes <= (uint64_t)size - offset &&
-        xx_io_seek64(input, (int64_t)offset, SEEK_SET) == 0) return input;
-    xx_io_close(input);
-    return NULL;
-}
-
-/* A StreamingInfo reference can name the selected file's predictable sidecar.
- * Its characters are only compared, so an archive-supplied path never reaches
- * the filesystem. Permit the plain leaf or the Unity archive URI spelling. */
 static bool unity_dds_stream(unity_dds_reader *r, unsigned major, uint32_t bytes, uint64_t *offset)
 {
-    static const char prefix[] = "archive:/";
-    const char *file = r->format->base_address == 0 ? xx_io_source_path(r->format->device) : NULL;
-    const char *leaf = file, *p, *name;
     uint32_t lower, upper = 0, size, length;
-    char reference[1024];
-    size_t leaf_size, name_size;
-    if (!file || !unity_dds_get(r, &lower) || (major >= 2020U && !unity_dds_get(r, &upper)) ||
+    uint8_t reference[UNITY_STREAM_MAX_NAME];
+    if (!unity_dds_get(r, &lower) || (major >= 2020U && !unity_dds_get(r, &upper)) ||
         !unity_dds_get(r, &size) || size != bytes || !unity_dds_get(r, &length) || !length || length > sizeof(reference) ||
         !unity_dds_skip(r, length) || !pm_read(r->format, (int64_t)(r->base + r->pos - length), reference, length) ||
-        !unity_dds_align(r) || r->pos != r->size) return false;
-    for (p = file; *p; ++p) {
-        if (*p == '/' || *p == '\\') leaf = p + 1U;
-    }
-    leaf_size = (size_t)(p - leaf);
-    if (!leaf_size || leaf_size > sizeof(reference) - 5U) return false;
-    for (p = leaf; *p; ++p) {
-        if ((unsigned char)*p < 32U || *p == ':') return false;
-    }
-    name = reference;
-    name_size = length;
-    if (length >= sizeof(prefix) - 1U && !xx_rt_memcmp(reference, prefix, sizeof(prefix) - 1U)) {
-        name += sizeof(prefix) - 1U;
-        name_size -= sizeof(prefix) - 1U;
-        if (name_size == leaf_size * 2U + 6U && name[leaf_size] == '/' && !xx_rt_memcmp(name, leaf, leaf_size)) {
-            name += leaf_size + 1U;
-            name_size -= leaf_size + 1U;
-        }
-    }
-    if (name_size != leaf_size + 5U || xx_rt_memcmp(name, leaf, leaf_size) || xx_rt_memcmp(name + leaf_size, ".resS", 5U))
-        return false;
+        !unity_dds_align(r) || r->pos != r->size || !unity_stream_matches(r->format, reference, length)) return false;
     *offset = ((uint64_t)upper << 32U) | lower;
     return true;
 }
@@ -245,7 +199,7 @@ static bool unity_dds_read_all(Abstractformat *f, pm_member *item, xx_io_device 
     uint8_t buffer[8192];
     uint32_t done = 0;
     bool result = false;
-    xx_io_device *input = m->streamed ? unity_dds_open_stream(f, m->pixels, m->pixel_bytes) : NULL;
+    xx_io_device *input = m->streamed ? unity_stream_open(f, m->pixels, m->pixel_bytes) : NULL;
     if ((m->streamed && !input) || !unity_dds_write(output, m->header, m->header_bytes, pd)) goto done;
     while (done < m->pixel_bytes) {
         size_t n = m->pixel_bytes - done;
@@ -278,7 +232,7 @@ static bool unity_dds_attach(Abstractformat *f, pm_member *m, uint64_t object_of
     size_t length;
     if (be || !unity_dds_layout(&reader, engine_major, engine_minor, &candidate)) return false;
     if (candidate.streamed) {
-        xx_io_device *input = unity_dds_open_stream(f, candidate.pixels, candidate.pixel_bytes);
+        xx_io_device *input = unity_stream_open(f, candidate.pixels, candidate.pixel_bytes);
         if (!input) return false;
         xx_io_close(input);
     }

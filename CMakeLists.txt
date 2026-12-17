@@ -901,6 +901,7 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/formats/executable/nintendo_rel/xx_nintendo_rel.h
     include/xxfclib/formats/executable/xcoff/xx_xcoff.h
     include/xxfclib/formats/executable/macho/xx_macho_inspect.h
+    include/xxfclib/formats/executable/macho/xx_macho_records.h
     include/xxfclib/formats/executable/macho/xx_macho.h
     include/xxfclib/formats/executable/macho/xx_macho_yx.h
     include/xxfclib/formats/executable/ne/xx_ne.h
@@ -6421,3 +6422,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_freearc_tor_tests.cmake")
 
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_elf_import_export_tests.cmake")
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_macho_core_tests.cmake")
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_macho_records_tests.cmake")

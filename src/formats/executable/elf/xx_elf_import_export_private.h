@@ -133,6 +133,7 @@ static bool elf_ie_map(elf_ie_cursor *c, uint64_t address, elf_ie_range *r)
     return false;
 }
 
+#ifndef ELF_IE_METADATA_ONLY
 static int64_t elf_ie_target_offset(elf_ie_cursor *c, uint64_t address, uint64_t size)
 {
     elf_ie_range r;
@@ -152,10 +153,37 @@ static int64_t elf_ie_target_offset(elf_ie_cursor *c, uint64_t address, uint64_t
     return -1;
 }
 
+#endif /* ELF_IE_METADATA_ONLY */
+
+#ifdef ELF_IE_METADATA_ONLY
+static char *elf_ie_string(elf_ie_cursor *c, elf_ie_range strings, uint64_t index, xx_pd_struct *pd)
+#else
 static char *elf_ie_string(elf_ie_cursor *c, elf_ie_range strings, uint32_t index, xx_pd_struct *pd)
+#endif /* ELF_IE_METADATA_ONLY */
 {
     char *result = NULL;
     uint64_t used = 0U;
+#ifdef ELF_IE_METADATA_ONLY
+    /* Index zero denotes no name even when the string table is empty. */
+    if (!strings.size && !index) {
+        if (!elf_ie_range_valid(c, strings)) {
+            elf_ie_error(pd, "Invalid ELF import/export string offset");
+            return NULL;
+        }
+        if (c->name_bytes >= ELF_IE_NAMES_LIMIT) {
+            elf_ie_error(pd, "ELF import/export string budget exceeded");
+            return NULL;
+        }
+        result = (char *)xx_mem_alloc(1U);
+        if (!result) {
+            xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate ELF import/export name");
+            return NULL;
+        }
+        result[0] = '\0';
+        ++c->name_bytes;
+        return result;
+    }
+#endif /* ELF_IE_METADATA_ONLY */
     if (!elf_ie_range_valid(c, strings) || index >= strings.size) {
         elf_ie_error(pd, "Invalid ELF import/export string offset");
         return NULL;
@@ -247,6 +275,7 @@ static bool elf_ie_versions(elf_ie_cursor *c, elf_ie_range r, elf_ie_range strin
     return !expected || nodes == expected || elf_ie_error(pd, "ELF version node count mismatch");
 }
 
+#ifndef ELF_IE_METADATA_ONLY
 static bool elf_ie_slot_type(const elf_ie_cursor *c, uint32_t type)
 {
     switch (c->elf->machine) {
@@ -289,12 +318,19 @@ static bool elf_ie_relocations(elf_ie_cursor *c, elf_ie_range r, uint64_t stride
     return true;
 }
 
+#endif /* ELF_IE_METADATA_ONLY */
+
 static bool elf_ie_table(elf_ie_cursor *c, xx_pd_struct *pd)
 {
     uint64_t canonical = c->wide ? 24U : 16U;
     uint64_t i;
+#ifdef ELF_IE_METADATA_ONLY
+    if (!elf_ie_range_valid(c, c->symbols) || !elf_ie_range_valid(c, c->strings) ||
+        c->stride < canonical || c->symbols.size % c->stride)
+#else
     if (!elf_ie_range_valid(c, c->symbols) || !elf_ie_range_valid(c, c->strings) || !c->strings.size ||
         c->stride < canonical || c->symbols.size % c->stride)
+#endif /* ELF_IE_METADATA_ONLY */
         return elf_ie_error(pd, "Invalid ELF dynamic symbol table layout");
     c->symbol_count = c->symbols.size / c->stride;
     if (c->symbol_count > ELF_IE_LIMIT - c->visited) return elf_ie_error(pd, "ELF dynamic symbol budget exceeded");
@@ -347,9 +383,11 @@ static bool elf_ie_section_table(elf_ie_cursor *c, uint64_t index, xx_pd_struct 
     for (i = 0U; i < c->elf->section_header_count; ++i) {
         const xx_elf_section_header *v = &c->elf->section_headers[i];
         if (!elf_ie_work(c, pd)) return false;
+#ifndef ELF_IE_METADATA_ONLY
         if ((v->type == XX_ELF_SECTION_REL || v->type == XX_ELF_SECTION_RELA) && v->link == index) {
             if (!elf_ie_relocations(c, elf_ie_section(v), v->entry_size, v->type == XX_ELF_SECTION_RELA, pd)) return false;
         }
+#endif /* ELF_IE_METADATA_ONLY */
         if (c->versions && (v->type == XX_ELF_SECTION_GNU_VERNEED || v->type == XX_ELF_SECTION_GNU_VERDEF) && v->link == s->link) {
             if (!elf_ie_versions(c, elf_ie_section(v), c->strings, v->type == XX_ELF_SECTION_GNU_VERNEED, v->info, pd)) return false;
         }
@@ -359,6 +397,11 @@ static bool elf_ie_section_table(elf_ie_cursor *c, uint64_t index, xx_pd_struct 
 
 typedef struct elf_ie_dynamic {
     uint64_t symtab, syment, strtab, strsz, hash, gnu_hash, xindex;
+#ifdef ELF_IE_METADATA_ONLY
+    /* METADATA_ONLY pointer-presence: VA zero is file-backed too. */
+    bool have_symtab, have_strtab, have_strsz, have_hash, have_gnu_hash;
+    bool have_versym, have_xindex, have_verneed, have_verdef;
+#endif /* ELF_IE_METADATA_ONLY */
     uint64_t versym, verneed, verneednum, verdef, verdefnum;
     uint64_t rel, relsz, relent, rela, relasz, relaent, jmprel, pltrelsz, pltrel;
 } elf_ie_dynamic;
@@ -367,7 +410,11 @@ static bool elf_ie_hash_count(elf_ie_cursor *c, const elf_ie_dynamic *d, uint64_
 {
     elf_ie_range r;
     uint8_t b[16];
+#ifdef ELF_IE_METADATA_ONLY
+    if (d->have_hash) {
+#else
     if (d->hash) {
+#endif /* ELF_IE_METADATA_ONLY */
         uint64_t buckets, chains;
         if (!elf_ie_map(c, d->hash, &r) || !elf_ie_read(c, r, 0U, b, 8U, pd)) return elf_ie_error(pd, "Invalid ELF SysV hash table");
         buckets = elf_ie_u32(c, b);
@@ -377,7 +424,11 @@ static bool elf_ie_hash_count(elf_ie_cursor *c, const elf_ie_dynamic *d, uint64_
         *count = chains;
         return true;
     }
+#ifdef ELF_IE_METADATA_ONLY
+    if (d->have_gnu_hash) {
+#else
     if (d->gnu_hash) {
+#endif /* ELF_IE_METADATA_ONLY */
         uint64_t buckets, first, bloom, bucket_at, chain_at, i, maximum = 0U, steps = 0U;
         if (!elf_ie_map(c, d->gnu_hash, &r) || !elf_ie_read(c, r, 0U, b, 16U, pd)) return elf_ie_error(pd, "Invalid ELF GNU hash table");
         buckets = elf_ie_u32(c, b);
@@ -468,30 +519,67 @@ static bool elf_ie_dynamic_table(elf_ie_cursor *c, xx_pd_struct *pd)
             case UINT64_C(0x6fffffff): d.verneednum = value; break;
             default: break;
         }
+#ifdef ELF_IE_METADATA_ONLY
+        switch (tag) {
+            case 4U: d.have_hash = true; break;
+            case 5U: d.have_strtab = true; break;
+            case 6U: d.have_symtab = true; break;
+            case 10U: d.have_strsz = true; break;
+            case 34U: d.have_xindex = true; break;
+            case UINT64_C(0x6ffffef5): d.have_gnu_hash = true; break;
+            case UINT64_C(0x6ffffff0): d.have_versym = true; break;
+            case UINT64_C(0x6ffffffc): d.have_verdef = true; break;
+            case UINT64_C(0x6ffffffe): d.have_verneed = true; break;
+            default: break;
+        }
+#endif /* ELF_IE_METADATA_ONLY */
     }
     if (!terminated) return elf_ie_error(pd, "Unterminated ELF dynamic segment");
+#ifdef ELF_IE_METADATA_ONLY
+    if (!d.have_symtab && !d.syment) { c->done = true; return true; }
+    if (!d.have_symtab || !d.have_strtab || !d.have_strsz || d.syment < (c->wide ? 24U : 16U))
+        return elf_ie_error(pd, "Incomplete ELF dynamic symbol table");
+#else
     if (!d.symtab && !d.syment) { c->done = true; return true; }
     if (!d.symtab || !d.strtab || !d.strsz || d.syment < (c->wide ? 24U : 16U))
         return elf_ie_error(pd, "Incomplete ELF dynamic symbol table");
+#endif /* ELF_IE_METADATA_ONLY */
     if (!elf_ie_hash_count(c, &d, &count, pd)) return false;
     if (d.syment > UINT64_MAX / (count ? count : 1U)) return elf_ie_error(pd, "ELF dynamic symbol table size overflow");
     c->stride = d.syment;
     if (!elf_ie_dynamic_range(c, d.symtab, count * d.syment, &c->symbols, pd) ||
         !elf_ie_dynamic_range(c, d.strtab, d.strsz, &c->strings, pd)) return false;
+#ifdef ELF_IE_METADATA_ONLY
+    if (d.have_versym && !elf_ie_dynamic_range(c, d.versym, count * 2U, &c->versym, pd)) return false;
+#else
     if (d.versym && !elf_ie_dynamic_range(c, d.versym, count * 2U, &c->versym, pd)) return false;
+#endif /* ELF_IE_METADATA_ONLY */
+#ifdef ELF_IE_METADATA_ONLY
+    if (d.have_xindex) {
+#else
     if (d.xindex) {
+#endif /* ELF_IE_METADATA_ONLY */
         if (!elf_ie_dynamic_range(c, d.xindex, count * 4U, &c->xindex, pd)) return false;
         c->xindex_stride = 4U;
     }
     if (!elf_ie_table(c, pd)) return false;
+#ifdef ELF_IE_METADATA_ONLY
+    if (c->versions && d.have_verneed) {
+#else
     if (c->versions && d.verneed) {
+#endif /* ELF_IE_METADATA_ONLY */
         if (!d.verneednum || !elf_ie_map(c, d.verneed, &r) || !elf_ie_versions(c, r, c->strings, true, d.verneednum, pd))
             return elf_ie_error(pd, "Invalid ELF dynamic version requirements");
     }
+#ifdef ELF_IE_METADATA_ONLY
+    if (c->versions && d.have_verdef) {
+#else
     if (c->versions && d.verdef) {
+#endif /* ELF_IE_METADATA_ONLY */
         if (!d.verdefnum || !elf_ie_map(c, d.verdef, &r) || !elf_ie_versions(c, r, c->strings, false, d.verdefnum, pd))
             return elf_ie_error(pd, "Invalid ELF dynamic version definitions");
     }
+#ifndef ELF_IE_METADATA_ONLY
     if (d.rel || d.relsz) {
         if (!d.rel || !elf_ie_dynamic_range(c, d.rel, d.relsz, &r, pd) || !elf_ie_relocations(c, r, d.relent, false, pd)) return false;
     }
@@ -504,6 +592,7 @@ static bool elf_ie_dynamic_table(elf_ie_cursor *c, xx_pd_struct *pd)
             return elf_ie_error(pd, "Invalid ELF PLT relocation table");
         if (!elf_ie_relocations(c, r, c->wide ? (rela ? 24U : 16U) : (rela ? 12U : 8U), rela, pd)) return false;
     }
+#endif /* ELF_IE_METADATA_ONLY */
     return true;
 }
 
@@ -522,6 +611,7 @@ static void elf_ie_clear_table(elf_ie_cursor *c)
     c->symbol_index = 0U;
 }
 
+#ifndef ELF_IE_METADATA_ONLY
 static void elf_ie_free(void *ptr)
 {
     elf_ie_cursor *c = (elf_ie_cursor *)ptr;
@@ -740,3 +830,5 @@ const StreamExport *xx_elf_get_stream_export(void)
     return &stream;
 }
 #endif
+
+#endif /* ELF_IE_METADATA_ONLY */

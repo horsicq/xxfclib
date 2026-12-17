@@ -273,6 +273,9 @@ static inline const Abstractformat *xx_elf_to_format_const(const xx_elf *elf)
     return elf ? &elf->format : NULL;
 }
 
+#include "xxfclib/formats/executable/elf/xx_elf_tables.h"
+#include "xxfclib/formats/executable/elf/xx_elf_notes.h"
+
 #include "xxfclib/formats/executable/elf/xx_elf_inspect.h"
 #include "xxfclib/formats/executable/elf/xx_elf_dwarf.h"
 

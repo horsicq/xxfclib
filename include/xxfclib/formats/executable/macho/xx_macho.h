@@ -247,6 +247,130 @@ typedef struct xx_macho {
 typedef xx_macho xx_macho_t;
 typedef xx_macho XMACHO;
 
+/* BEGIN MACHO CORE API */
+/** Fixed Mach-O header decoded without requiring intact load commands or payloads.
+ * Magic is normalized to XX_MACHO_MAGIC_32/64; offsets use the reader base. */
+typedef struct xx_macho_header_s {
+    uint32_t magic, cpu_type, cpu_subtype, file_type, ncmds, sizeofcmds, flags, reserved;
+    bool is_64, big_endian;
+} xx_macho_header;
+
+/** One tool/version pair in an LC_BUILD_VERSION command. */
+typedef struct xx_macho_build_tool_s {
+    uint32_t tool, version;
+} xx_macho_build_tool;
+
+/** One load command. Offset is relative to the reader base. The union is
+ * selected by cmd when typed is true. String pointers belong to the cursor
+ * and remain valid until its next advance or release. Unknown commands retain
+ * their index, cmd, cmdsize and offset with typed false. */
+typedef struct xx_macho_load_command_s {
+    uint32_t index, cmd, cmdsize;
+    int64_t offset;
+    bool typed;
+    union {
+        /** Segment file offsets are reader-relative bytes; virtual addresses are preferred VM addresses. */
+        xx_macho_segment segment;
+        /** Dylib name_offset is command-relative bytes; name belongs to the current cursor. */
+        struct { const char *name; uint32_t name_offset, timestamp, current_version, compatibility_version; } dylib;
+        /** String offset is command-relative bytes; value belongs to the current cursor. */
+        struct { const char *value; uint32_t string_offset; } string;
+        /** UUID bytes retain their original file order. */
+        struct { uint8_t bytes[16]; } uuid;
+        /** Build platform, packed versions and tool-pair count; tools use the bounded accessor. */
+        struct { uint32_t platform, minos, sdk, ntools; } build_version;
+        /** Native packed minimum OS and SDK versions. */
+        struct { uint32_t version, sdk; } version_min;
+        /** Main entryoff is reader-relative file bytes; stacksize is bytes. */
+        struct { uint64_t entryoff, stacksize; } main;
+        /** First flavor/count (32-bit words), plus first recognized preferred VM PC; has_entry distinguishes absence. */
+        struct { uint32_t flavor, count; bool has_entry; uint64_t entry_address; } thread;
+        /** Symbol/string offsets are reader-relative file bytes; nsyms is a count and strsize is bytes. */
+        struct { uint32_t symoff, nsyms, stroff, strsize; } symtab;
+        /** Native dynamic-symbol indexes/counts; all table offsets are reader-relative file bytes. */
+        struct {
+            uint32_t ilocalsym, nlocalsym, iextdefsym, nextdefsym, iundefsym, nundefsym;
+            uint32_t tocoff, ntoc, modtaboff, nmodtab, extrefsymoff, nextrefsyms;
+            uint32_t indirectsymoff, nindirectsyms, extreloff, nextrel, locreloff, nlocrel;
+        } dysymtab;
+        /** Linkedit dataoff is reader-relative file bytes; datasize is bytes. */
+        struct { uint32_t dataoff, datasize; } linkedit;
+        /** Encryption cryptoff is reader-relative file bytes; cryptsize is bytes; other fields are native values. */
+        struct { uint32_t cryptoff, cryptsize, cryptid, pad; } encryption;
+        /** Native packed 64-bit source version. */
+        struct { uint64_t version; } source_version;
+        /** Dyld stream offsets are reader-relative file bytes; corresponding sizes are bytes. */
+        struct {
+            uint32_t rebase_off, rebase_size, bind_off, bind_size, weak_bind_off, weak_bind_size;
+            uint32_t lazy_bind_off, lazy_bind_size, export_off, export_size;
+        } dyld_info;
+    } data;
+} xx_macho_load_command;
+
+/** Bounded load-command cursor, initially positioned at its first record.
+ * total_records is -1 until exhausted. A malformed tail sets failed and clears
+ * has_record; complete earlier records may already have been consumed. */
+typedef struct xx_macho_load_command_state_s {
+    Abstractformat *format;
+    xx_macho_load_command current_record;
+    bool has_record, failed;
+    int64_t current_index, total_records;
+    void *internal_state;
+    void (*free_internal)(void *);
+} xx_macho_load_command_state;
+
+/** One section in file/segment order. header_offset is relative to the reader
+ * base; offset and relocation fields retain their on-disk values. All indexes
+ * are zero based. Names are terminated; reserved3 is zero for 32-bit sections. */
+typedef struct xx_macho_section_s {
+    uint32_t index, command_index, segment_index, section_index;
+    int64_t header_offset;
+    char segname[17], sectname[17];
+    uint64_t addr, size;
+    uint32_t offset, align, reloff, nreloc, flags, reserved1, reserved2, reserved3;
+    bool is_64;
+} xx_macho_section;
+
+/** Bounded section cursor over every segment; initial/current/end semantics
+ * match xx_macho_load_command_state. No section payload is read. */
+typedef struct xx_macho_section_state_s {
+    Abstractformat *format;
+    xx_macho_section current_record;
+    bool has_record, failed;
+    int64_t current_index, total_records;
+    void *internal_state;
+    void (*free_internal)(void *);
+} xx_macho_section_state;
+
+/** Read the complete fixed header, with bounded count/size consistency checks.
+ * This does not require the declared command table or file tail to be intact. */
+XXFC_API bool xx_macho_get_header(Abstractformat *self, xx_macho_header *header, xx_pd_struct *pd);
+/** Count complete load commands before the first malformed record. */
+XXFC_API uint64_t xx_macho_get_number_of_load_commands(Abstractformat *self, xx_pd_struct *pd);
+/** Create and prime a cursor; invalid input returns a failed cursor or NULL. */
+XXFC_API xx_macho_load_command_state *xx_macho_create_load_commands_reading(Abstractformat *self, xx_pd_struct *pd);
+/** Borrow the current command, or NULL after end/error. */
+XXFC_API const xx_macho_load_command *xx_macho_get_current_load_command(Abstractformat *self, xx_macho_load_command_state *state);
+/** Advance to the next complete command; false means end or state->failed. */
+XXFC_API bool xx_macho_load_command_move_to_next(Abstractformat *self, xx_macho_load_command_state *state, xx_pd_struct *pd);
+/** Release a cursor and its borrowed-current strings; NULL is accepted. */
+XXFC_API void xx_macho_free_load_commands_reading(Abstractformat *self, xx_macho_load_command_state *state);
+/** Decode one bounded LC_BUILD_VERSION tool pair, using the command's offset. */
+XXFC_API bool xx_macho_load_command_get_build_tool(Abstractformat *self, const xx_macho_load_command *command, uint32_t index, xx_macho_build_tool *tool, xx_pd_struct *pd);
+/** Count complete sections before the first malformed record. */
+XXFC_API uint64_t xx_macho_get_number_of_sections(Abstractformat *self, xx_pd_struct *pd);
+/** Create and prime a section cursor without requiring intact segment data. */
+XXFC_API xx_macho_section_state *xx_macho_create_sections_reading(Abstractformat *self, xx_pd_struct *pd);
+/** Borrow the current section, or NULL after end/error. */
+XXFC_API const xx_macho_section *xx_macho_get_current_section(Abstractformat *self, xx_macho_section_state *state);
+/** Advance to the next complete section; false means end or state->failed. */
+XXFC_API bool xx_macho_section_move_to_next(Abstractformat *self, xx_macho_section_state *state, xx_pd_struct *pd);
+/** Release a section cursor; NULL is accepted. */
+XXFC_API void xx_macho_free_sections_reading(Abstractformat *self, xx_macho_section_state *state);
+
+
+/* END MACHO CORE API */
+
 /** Semantic exception-region kind decoded from Mach-O compact unwind data. */
 typedef enum xx_macho_exception_kind_e {
     XX_MACHO_EXCEPTION_UNSPECIFIED = 0,
@@ -313,6 +437,7 @@ static inline const Abstractformat *xx_macho_to_format_const(const xx_macho *mac
     return macho ? &macho->format : NULL;
 }
 
+#include "xxfclib/formats/executable/macho/xx_macho_records.h"
 #include "xxfclib/formats/executable/macho/xx_macho_inspect.h"
 
 #ifdef __cplusplus

@@ -49,6 +49,8 @@
 #endif
 #include <windows.h>
 #include <errno.h>
+#include <io.h>
+#include <fcntl.h>
 #else
 #include <errno.h>
 #include <stdio.h>
@@ -561,16 +563,18 @@ static wchar_t *xx_io_stage_win_api_path(const wchar_t *path, wchar_t *stack, si
     return result;
 }
 
-static void *xx_io_stage_open_handle(const char *path)
+static int xx_io_stdio_windows_errno(DWORD error);
+
+static void *xx_io_stage_open_handle_ex(const char *path, bool utf8_only)
 {
     wchar_t text_stack[MAX_PATH], api_stack[MAX_PATH];
     HANDLE handle = INVALID_HANDLE_VALUE;
     DWORD error = ERROR_SUCCESS;
     unsigned int attempt;
     if (!xx_io_policy_file_open_allowed("wbx") || !path) return NULL;
-    /* Retain the UTF-8 then CP_ACP open order of xx_io_platform_file_open,
-     * requesting DELETE access so alias cleanup deletes via this handle. */
-    for (attempt = 0U; attempt < 2U; ++attempt) {
+    /* Legacy stages retain their UTF-8 then ANSI retry. Strict UTF-8 stdio
+     * opens use one pass. DELETE access permits handle-based error cleanup. */
+    for (attempt = 0U; attempt < (utf8_only ? 1U : 2U); ++attempt) {
         wchar_t *text = xx_io_stage_win_codepage_path(path, attempt ? CP_ACP : CP_UTF8, text_stack, MAX_PATH);
         wchar_t *api;
         if (!text) continue;
@@ -586,10 +590,19 @@ static void *xx_io_stage_open_handle(const char *path)
     }
     if (handle == INVALID_HANDLE_VALUE) {
         if (error != ERROR_SUCCESS) xx_io_extract_fail(xx_io_stage_win_errno(error));
+        if (utf8_only) {
+            DWORD native_error = error != ERROR_SUCCESS ? error : GetLastError();
+            errno = xx_io_stdio_windows_errno(native_error);
+        }
         return NULL;
     }
     xx_io_extract_opened();
     return (void *)handle;
+}
+
+static void *xx_io_stage_open_handle(const char *path)
+{
+    return xx_io_stage_open_handle_ex(path, false);
 }
 
 static bool xx_io_stage_win_delete(void *handle, DWORD *error_out)
@@ -771,4 +784,108 @@ bool xx_io_apply_dos_time_and_attrs_w(const wchar_t *path, uint16_t dos_date, ui
 bool xx_io_apply_dos_time_and_attrs_a(const char *path, uint16_t dos_date, uint16_t dos_time, uint32_t attrs)
 {
     return xx_io_platform_apply_dos_time_and_attrs_a(path, dos_date, dos_time, attrs);
+}
+
+#if defined(_WIN32)
+/* Translate native failures for callers that report standard stdio errno. */
+static int xx_io_stdio_windows_errno(DWORD error)
+{
+    switch (error) {
+        case ERROR_INVALID_PARAMETER: return EINVAL;
+        case ERROR_NO_UNICODE_TRANSLATION: return EILSEQ;
+        case ERROR_NOT_ENOUGH_MEMORY:
+        case ERROR_OUTOFMEMORY: return ENOMEM;
+        case ERROR_TOO_MANY_OPEN_FILES: return EMFILE;
+        default: return xx_io_stage_win_errno(error);
+    }
+}
+
+/* _open_osfhandle transfers ownership only on success. A descriptor then owns
+ * the handle, and _fdopen transfers that descriptor to the returned stream. */
+static FILE *xx_io_stdio_windows_stream(void *handle, int flags, const char *mode, bool discard)
+{
+    int descriptor = _open_osfhandle((intptr_t)handle, flags);
+    FILE *stream;
+    int saved;
+    DWORD ignored = ERROR_SUCCESS;
+    if (descriptor < 0) {
+        saved = errno ? errno : EIO;
+        if (discard) (void)xx_io_stage_win_delete(handle, &ignored);
+        (void)xx_io_platform_file_close(handle);
+        errno = saved;
+        return NULL;
+    }
+    stream = _fdopen(descriptor, mode);
+    if (!stream) {
+        saved = errno ? errno : EIO;
+        if (discard) (void)xx_io_stage_win_delete(handle, &ignored);
+        (void)_close(descriptor);
+        errno = saved;
+    }
+    return stream;
+}
+#endif
+
+FILE *xx_io_stdio_temp_open(void)
+{
+    void *handle;
+    if (!xx_io_policy_mutation_allowed()) {
+        errno = EACCES;
+        return NULL;
+    }
+    errno = 0;
+#if defined(_WIN32)
+    SetLastError(ERROR_SUCCESS);
+#endif
+    handle = xx_io_platform_temp_open();
+    if (!handle) {
+#if defined(_WIN32)
+        if (!errno) errno = xx_io_stdio_windows_errno(GetLastError());
+#else
+        if (!errno) errno = EIO;
+#endif
+        return NULL;
+    }
+#if defined(_WIN32)
+    return xx_io_stdio_windows_stream(handle, _O_BINARY | _O_RDWR, "w+b", false);
+#else
+    return (FILE *)handle;
+#endif
+}
+
+FILE *xx_io_stdio_file_open_exclusive(const char *utf8_path)
+{
+    if (!utf8_path || !utf8_path[0]) {
+        errno = EINVAL;
+        return NULL;
+    }
+    if (!xx_io_policy_file_open_allowed("wbx")) {
+        errno = EACCES;
+        return NULL;
+    }
+#if defined(_WIN32)
+    {
+        int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8_path, -1, NULL, 0);
+        void *handle;
+        if (count <= 0) {
+            errno = EILSEQ;
+            return NULL;
+        }
+        if ((size_t)count > XX_IO_STAGE_WIN_PATH_LIMIT) {
+            errno = ENAMETOOLONG;
+            return NULL;
+        }
+        errno = 0;
+        SetLastError(ERROR_SUCCESS);
+        /* A UTF-8 output must never retry the name using the ANSI codepage. */
+        handle = xx_io_stage_open_handle_ex(utf8_path, true);
+        if (!handle) {
+            if (!errno) errno = xx_io_stdio_windows_errno(GetLastError());
+            return NULL;
+        }
+        return xx_io_stdio_windows_stream(handle, _O_BINARY | _O_WRONLY, "wb", true);
+    }
+#else
+    return (FILE *)xx_io_platform_file_open(utf8_path, "wbx");
+#endif
 }

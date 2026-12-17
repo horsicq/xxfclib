@@ -74,16 +74,47 @@ static bool xfu_ps3_iso_parse_title_id(const unsigned char *data, size_t size, c
     return false;
 }
 
-static bool xfu_ps3_iso_read_title_id(const xfu_request *request, const xfu_native_member *members, char title_id[11], xx_pd_struct *pd)
+/* Keep explicitly rooted game trees. If every source instead shares a
+ * single outer directory containing the game tree, move its children to
+ * the ISO root. Only the archive names change, never the source paths. */
+static bool xfu_ps3_iso_strip_wrapper(const xfu_request *request, extra_source *sources, xx_pd_struct *pd)
+{
+    const char *top, *separator;
+    size_t i, length;
+    bool has_game = false;
+    if (!request->file_count) return true;
+    top = sources[0].name;
+    separator = strchr(top, '/');
+    length = separator ? (size_t)(separator - top) : strlen(top);
+    if (length == sizeof("PS3_GAME") - 1U && !xx_str_nicmp(top, "PS3_GAME", length)) return true;
+    for (i = 0; i < request->file_count; ++i) {
+        const char *name = sources[i].name;
+        if (extra_cancelled(request, pd)) return false;
+        if (strncmp(top, name, length)) return true;
+        if (!name[length] && sources[i].directory) continue;
+        if (name[length] != '/') return true;
+        if (!sources[i].directory && !xx_str_icmp(name + length + 1U, "PS3_GAME/PARAM.SFO")) has_game = true;
+    }
+    if (has_game) {
+        for (i = 0; i < request->file_count; ++i) {
+            char *name = sources[i].name;
+            if (name[length]) memmove(name, name + length + 1U, strlen(name + length + 1U) + 1U);
+            else name[0] = '\0';
+        }
+    }
+    return true;
+}
+
+static bool xfu_ps3_iso_read_title_id(const xfu_request *request, const extra_source *sources, char title_id[11], xx_pd_struct *pd)
 {
     size_t i;
     for (i = 0; i < request->file_count; ++i) {
-        const xfu_native_member *member = &members[i];
+        const xfu_native_member *member = sources[i].member;
         unsigned char *data;
         xx_io_device *input;
         bool okay;
         if (extra_cancelled(request, pd)) return false;
-        if (member->directory || xx_str_icmp(member->name, "PS3_GAME/PARAM.SFO") != 0) continue;
+        if (member->directory || xx_str_icmp(sources[i].name, "PS3_GAME/PARAM.SFO") != 0) continue;
         if (member->size < 20 || member->size > 4 * 1024 * 1024) break;
         input = xfu_native_open_member(member);
         if (!input) {

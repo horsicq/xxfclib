@@ -1760,6 +1760,9 @@ bool xfu_native_extra_write(const xfu_request *request, const char *format, cons
     /* Each failure logs its reason once, where it arises; the caller adds one
      * generic line for a failure that logged none. */
     if (!request || !output || kind == EXTRA_NONE || !extra_sources(request, members, format ? format : "archive", &sources)) return false;
+#if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_ISO9660)
+    if (kind == EXTRA_PS3_ISO && !xfu_ps3_iso_strip_wrapper(request, sources, pd)) goto done;
+#endif
     /* Sorted, equal names are neighbours: no quadratic scan of a big tree. */
     if (!(order = extra_member_order(request, sources))) goto done;
     for (i = 1U; i < request->file_count; ++i) {
@@ -1790,7 +1793,7 @@ bool xfu_native_extra_write(const xfu_request *request, const char *format, cons
         case EXTRA_ISO9660: okay = extra_iso_write(request, sources, output, pd, NULL); break;
         case EXTRA_PS3_ISO: {
             char title_id[11];
-            if (xfu_ps3_iso_read_title_id(request, members, title_id, pd) && extra_ps3_join_parts(request, order))
+            if (xfu_ps3_iso_read_title_id(request, sources, title_id, pd) && extra_ps3_join_parts(request, order))
                 okay = extra_iso_write(request, sources, output, pd, title_id);
             break;
         }

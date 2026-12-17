@@ -3862,11 +3862,7 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
     }
 
     if (is_macho) {
-        xx_macho macho;
-        xx_file_type_t type = XX_FILE_TYPE_UNKNOWN;
-        xx_macho_init(&macho, dev, 0);
-        if (xx_macho_handle_base_info(&macho.format, NULL)) type = macho.format.file_type;
-        xx_macho_destroy(&macho);
+        xx_file_type_t type = xx_macho_file_type(dev, 0, false);
         (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
         if (type == XX_FILE_TYPE_MACHO32 || type == XX_FILE_TYPE_MACHO64) return type;
     }

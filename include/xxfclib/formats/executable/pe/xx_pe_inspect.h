@@ -195,6 +195,23 @@ XXFC_API const char *xx_pe_inspect_debug_type_name(uint32_t nType);
 XXFC_API int xx_pe_inspect_section_number_by_rva(xx_pe_inspection *pPE, uint32_t nRVA);
 XXFC_API int64_t xx_pe_inspect_rva_to_offset(xx_pe_inspection *pPE, uint32_t nRVA);
 
+
+/* Look up the exact half-open range containing rva in the sorted exception
+ * directory. Supports AMD64 RUNTIME_FUNCTION and ARM64 packed/xdata records.
+ * device is the borrowed device used to create pe. Reads bounded records,
+ * without allocating the image. Returns 1 on success. Returns 0 and clears
+ * outputs for an absent, unsupported, malformed, or unbacked range. */
+XXFC_API int xx_pe_inspect_native_function_range(const xx_pe_inspection *pe, xx_io_device *device, uint32_t rva,
+                                                uint32_t *begin_rva, uint32_t *end_rva);
+
+
+/* Return the contiguous raw-backed executable bytes starting at rva under
+ * LAST_PHYSICAL mapping precedence. The span ends at its section/file/view
+ * boundary or the first overriding physical record. Offsets are relative to
+ * the inspection's input view. No allocation or file read is performed.
+ * Returns 1 on success; returns 0 with offset=-1 and size=0 otherwise. */
+XXFC_API int xx_pe_inspect_executable_span(const xx_pe_inspection *pe, uint32_t rva, int64_t *offset, int64_t *size);
+
 #ifdef __cplusplus
 }
 #endif

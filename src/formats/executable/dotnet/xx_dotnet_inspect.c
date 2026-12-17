@@ -771,7 +771,9 @@ static void parse_heaps(xx_dotnet_inspection *state)
             input->failed = true;
             break;
         }
-        if (!*item) {
+        /* A nonempty #US payload can begin with U+0000. Its decoded buffer
+         * still represents an entry when its first UTF-8 byte is zero. */
+        if (payload_size == 0) {
             xx_mem_free(item);
         } else if (!xx_list_append(&strings, &item)) {
             xx_mem_free(item);

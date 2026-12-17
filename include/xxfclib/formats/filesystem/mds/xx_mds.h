@@ -7,7 +7,8 @@
  * ISO 9660 tracks also expose a cooked .iso member. Supports 2352-byte sectors
  * and compatible 2048-, 2324- and 2336-byte data-track sectors, with optional
  * 96-byte subchannels. Stored postgaps are included in raw members. Handles up to 32 CD-ROM
- * sessions and 99 tracks. The declared companion filename is resolved next to
+ * sessions and 99 tracks. A single cooked 2048-byte DVD-ROM or DVD-R track is
+ * emitted as an .iso member. The declared companion filename is resolved next to
  * the descriptor, with matching-basename .mdf for the *.mdf placeholder.
  * A caller may also attach a borrowed MDF device explicitly.
  * MEMORY_LIMIT accounts for retained parse view, iterator and 64 KiB copy

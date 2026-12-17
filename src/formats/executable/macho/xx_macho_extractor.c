@@ -48,5 +48,57 @@ xx_format_extractor xx_macho_extractor = XX_FORMAT_SEARCH_CALLBACKS(xx_macho_cre
 
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #include "../../xx_format_abstract_extractor_adapter.h"
-XX_FORMAT_DEFINE_ABSTRACT_EXTRACTOR(macho, k_desc)
+/* Header detection remains available when later command/payload bytes are
+ * damaged; extraction probes and size measurement still validate strictly. */
+int64_t xx_macho_size(xx_io_device *device, int64_t base_address, bool is_mapped)
+{
+    return xx_format_search_size(&k_desc, device, base_address, is_mapped);
+}
+static char *xx_macho_abstract_get_version(xx_io_device *device, int64_t base_address, bool is_mapped)
+{
+    return xx_format_search_get_version(&k_desc, device, base_address, is_mapped);
+}
+static xx_format_search_state *xx_macho_abstract_create_format_search(Abstractextractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
+{
+    (void)self;
+    return xx_format_search_create(&k_desc, device, options, pd);
+}
+static Abstractformat *xx_macho_abstract_create_reader(xx_io_device *device)
+{
+    return k_desc.open(device);
+}
+static void xx_macho_abstract_free_reader(Abstractformat *format)
+{
+    k_desc.close(format);
+}
+static size_t xx_macho_abstract_anchors(const xx_format_anchor **anchors)
+{
+    if (anchors) *anchors = k_desc.anchors;
+    return k_desc.anchor_count;
+}
+static bool xx_macho_abstract_probe(xx_io_device *device, int64_t base_address, bool is_mapped, xx_pd_struct *pd, xx_file_type_t *type, int64_t *size)
+{
+    return xx_format_search_probe_at(&k_desc, device, base_address, is_mapped, pd, type, size);
+}
+static int xx_macho_abstract_signature(xx_io_device *device, int64_t base_address, bool is_mapped)
+{
+    return xx_format_search_signature(&k_desc, device, base_address, is_mapped);
+}
+static Abstractextractor xx_macho_abstract_extractor = {
+    .file_type = xx_macho_file_type, .fast_detect = xx_macho_fast_detect, .size = xx_macho_size,
+    .get_version = xx_macho_abstract_get_version, .create_format_search = xx_macho_abstract_create_format_search,
+    .get_current_format_info = xx_abstract_search_current, .format_search_find_next = xx_abstract_search_next,
+    .free_format_search = xx_abstract_search_free, .create_reader = xx_macho_abstract_create_reader,
+    .free_reader = xx_macho_abstract_free_reader, .signature = xx_macho_abstract_signature,
+    .anchors = xx_macho_abstract_anchors, .probe = xx_macho_abstract_probe
+};
+Abstractextractor *xx_macho_get_abstract_extractor(void)
+{
+    return &xx_macho_abstract_extractor;
+}
+static Abstractdetector xx_macho_abstract_detector = { .fast_detect = xx_macho_fast_detect, .file_type = xx_macho_file_type };
+Abstractdetector *xx_macho_get_abstract_detector(void)
+{
+    return &xx_macho_abstract_detector;
+}
 /* END GENERATED ABSTRACT EXTRACTOR */

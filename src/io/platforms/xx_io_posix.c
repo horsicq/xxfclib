@@ -145,15 +145,16 @@ void *xx_io_platform_file_open_regular_ro(const char *path)
     return NULL;
 }
 
-/* An anonymous temporary file in the folder TMPDIR names, as tmpfile()
- * itself picks on most systems (glibc's always uses /tmp), else tmpfile()'s.
- */
+/* Prefer TMPDIR, TMP, then TEMP for anonymous temporary files; keep the
+ * existing system tmpfile fallback when no configured folder can be used. */
 void *xx_io_platform_temp_open(void)
 {
     static const char name[] = "/xxfcXXXXXX";
     const char *folder;
     if (!xx_io_policy_mutation_allowed()) return NULL;
     folder = getenv("TMPDIR");
+    if (!folder || !folder[0]) folder = getenv("TMP");
+    if (!folder || !folder[0]) folder = getenv("TEMP");
     if (folder && folder[0]) {
         size_t length = strlen(folder);
         char *path = length <= SIZE_MAX - sizeof(name) ? (char *)xx_rt_malloc(length + sizeof(name)) : NULL;
@@ -164,7 +165,13 @@ void *xx_io_platform_temp_open(void)
             descriptor = mkstemp(path);
             if (descriptor >= 0) {
                 FILE *file;
-                (void)unlink(path);
+                if (unlink(path) != 0) {
+                    int saved_errno = errno;
+                    (void)close(descriptor);
+                    xx_rt_free(path);
+                    errno = saved_errno;
+                    return NULL;
+                }
                 file = fdopen(descriptor, "w+b");
                 if (file) {
                     xx_rt_free(path);
@@ -178,7 +185,7 @@ void *xx_io_platform_temp_open(void)
     return (void *)tmpfile();
 }
 
-/* The volume of the folder xx_io_platform_temp_open uses: TMPDIR when it is a
+/* The volume of the folder xx_io_platform_temp_open uses: the configured
  * folder this process can create files in, else /tmp (where glibc's tmpfile()
  * falls back to, and the BSD/macOS folder when TMPDIR is unset; their
  * tmpfile() opens nothing in an unusable TMPDIR). f_bavail does not see disk
@@ -186,6 +193,8 @@ void *xx_io_platform_temp_open(void)
 bool xx_io_platform_temp_free_space(uint64_t *bytes)
 {
     const char *folder = getenv("TMPDIR");
+    if (!folder || !folder[0]) folder = getenv("TMP");
+    if (!folder || !folder[0]) folder = getenv("TEMP");
     struct statvfs info;
     struct stat entry;
     uint64_t unit, blocks;

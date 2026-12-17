@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/Perfare/AssetStudio/master/AssetStudio/SerializedFile.cs
  * Read SerializedFile versions 17–22, including both byte orders and optional
- * blob type trees. Export supported textures and meshes and preserve the
- * original bytes of other objects.
+ * blob type trees. Export supported textures, meshes, fonts, sounds, and text
+ * asset payloads. Preserve the original bytes of other objects.
  */
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/game/unity_serialized/xx_unity_serialized.h"
@@ -27,6 +27,18 @@ static bool take(Abstractformat *f, uint64_t *at, uint64_t end, void *p, size_t 
     *at += n;
     return true;
 }
+#include "unity_audio_font.h"
+
+static void unity_text_asset(Abstractformat *f, pm_member *member, bool be, xx_pd_struct *pd)
+{
+    uint64_t at = (uint64_t)(member->offset - f->base_address), end = at + (uint64_t)member->size;
+    uint32_t bytes;
+    if (!unity_media_name(f, &at, end, be, pd) || !unity_media_word(f, &at, end, &bytes, be, pd) ||
+        !span(at, bytes, end) || end - at - bytes > 3U || !unity_media_rename(member, ".txt")) return;
+    member->offset = f->base_address + (int64_t)at;
+    member->size = member->packed_size = bytes;
+}
+
 static bool emit(Abstractformat *f, pm_stream *s, const char *name, uint64_t at, uint64_t n, uint64_t total)
 {
     return pm_add_disjoint(f, s, name, at, n, total, 4096);
@@ -89,7 +101,9 @@ static bool unity_type(Abstractformat *f, uint64_t *at, uint64_t end, uint32_t v
     uint8_t fields[7], hash[16];
     if (!take(f, at, end, fields, sizeof(fields), pd) || fields[4] > 1U) return false;
     *class_id = xx_data_get_u32(fields, 4U, 0, be);
-    if ((int32_t)*class_id <= 0) return false;
+    /* Managed reference type records can use ClassID -1. Ordinary object
+     * types still need a positive ClassID to select a concrete converter. */
+    if ((int32_t)*class_id <= 0 && !(reference && *class_id == UINT32_MAX)) return false;
     if ((*class_id == 114U || (reference && (int16_t)xx_data_get_u16(fields, sizeof(fields), 5, be) >= 0)) &&
         !take(f, at, end, hash, sizeof(hash), pd)) return false;
     return take(f, at, end, hash, sizeof(hash), pd) && (!trees || unity_skip_tree(f, at, end, version, be, reference, pd));
@@ -184,6 +198,18 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         if (object_types[i] == 28U)
             (void)unity_dds_attach(f, member, (uint64_t)(member->offset - f->base_address), (uint64_t)member->size, be, major, minor, pd);
         else if (object_types[i] == 43U && unity_obj_attach(f, member, be, major, minor, obj_budget, pd))
+            obj_budget -= (size_t)member->size;
+        else if (object_types[i] == 49U)
+            unity_text_asset(f, member, be, pd);
+        else if (major >= 2019U && major <= 2023U && object_types[i] == 83U)
+            unity_audio_attach(f, member, be, pd);
+        else if (major >= 2019U && major <= 2023U && object_types[i] == 128U)
+            unity_font_attach(f, member, be, pd);
+    }
+    for (i = 0; i < objects && major >= 2019U && major <= 2023U && obj_budget; ++i) {
+        pm_member *member = &s->items[i];
+        if (stop(pd)) return false;
+        if (object_types[i] == 33U && unity_obj_filter(f, s, ids, object_types, member, be, obj_budget))
             obj_budget -= (size_t)member->size;
     }
     s->size = (int64_t)total;

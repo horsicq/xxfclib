@@ -6,6 +6,8 @@
 #ifndef XX_UNITY_MESH_OBJ_H
 #define XX_UNITY_MESH_OBJ_H
 
+#include "unity_stream.h"
+
 #define UNITY_OBJ_LIMIT ((size_t)32U * 1024U * 1024U)
 #define UNITY_OBJ_MAX_VERTICES 262144U
 #define UNITY_OBJ_MAX_CHANNELS 32U
@@ -34,6 +36,7 @@ typedef struct unity_obj_mesh {
     unsigned index_width, channel_count;
     unsigned uv_dimensions;
     bool be, compressed;
+    uint64_t stream_offset;
     unity_obj_packed points, uvs, normals, signs, triangles;
     unity_obj_channel channels[UNITY_OBJ_MAX_CHANNELS];
     uint64_t stride[UNITY_OBJ_MAX_STREAMS], start[UNITY_OBJ_MAX_STREAMS];
@@ -107,16 +110,21 @@ static bool unity_obj_packed_vector(unity_obj_reader *r, bool floating, unity_ob
     return true;
 }
 
+static bool unity_obj_packed_mesh(unity_obj_reader *r, unity_obj_mesh *m, uint32_t *uv_info)
+{
+    return unity_obj_packed_vector(r, true, &m->points) && unity_obj_packed_vector(r, true, &m->uvs) &&
+           unity_obj_packed_vector(r, true, &m->normals) && unity_obj_packed_vector(r, true, NULL) && /* tangents */
+           unity_obj_packed_vector(r, false, NULL) && /* bone weights */
+           unity_obj_packed_vector(r, false, &m->signs) && unity_obj_packed_vector(r, false, NULL) && /* tangent signs */
+           unity_obj_packed_vector(r, true, NULL) && unity_obj_packed_vector(r, false, NULL) && /* colors, bone indices */
+           unity_obj_packed_vector(r, false, &m->triangles) && unity_obj_word(r, uv_info);
+}
+
 static bool unity_obj_compressed(unity_obj_reader *r, unity_obj_mesh *m)
 {
     uint32_t uv_info, channel;
     uint64_t uv_values = 0;
-    if (!unity_obj_packed_vector(r, true, &m->points) || !unity_obj_packed_vector(r, true, &m->uvs) ||
-        !unity_obj_packed_vector(r, true, &m->normals) || !unity_obj_packed_vector(r, true, NULL) || /* tangents */
-        !unity_obj_packed_vector(r, false, NULL) || /* bone weights */
-        !unity_obj_packed_vector(r, false, &m->signs) || !unity_obj_packed_vector(r, false, NULL) || /* tangent signs */
-        !unity_obj_packed_vector(r, true, NULL) || !unity_obj_packed_vector(r, false, NULL) || /* colors, bone indices */
-        !unity_obj_packed_vector(r, false, &m->triangles) || !unity_obj_word(r, &uv_info)) return false;
+    if (!unity_obj_packed_mesh(r, m, &uv_info)) return false;
     if (m->points.count % 3U || !m->points.count || m->points.count / 3U > UNITY_OBJ_MAX_VERTICES || !m->triangles.count ||
         m->triangles.count > UNITY_OBJ_LIMIT / m->index_width) return false;
     m->vertex_count = m->points.count / 3U;
@@ -143,7 +151,27 @@ static bool unity_obj_compressed(unity_obj_reader *r, unity_obj_mesh *m)
     return true;
 }
 
-static bool unity_obj_parse(unity_obj_reader *r, unity_obj_mesh *m, xx_pd_struct *pd)
+static bool unity_obj_stream(Abstractformat *f, unity_obj_reader *r, unity_obj_mesh *m, unsigned major, unsigned minor)
+{
+    uint32_t uv_info, length;
+    size_t offset_bytes = major >= 2020U ? 8U : 4U;
+    bool cooking_options = major > 2022U || (major == 2022U && minor >= 1U);
+    const uint8_t *offset, *name;
+    if (!unity_obj_align(r) || !unity_obj_packed_mesh(r, m, &uv_info) ||
+        m->points.count || m->uvs.count || m->normals.count || m->triangles.count ||
+        !unity_obj_take(r, cooking_options ? 32U : 28U) || /* AABB, usage flags and cooking options */
+        !unity_obj_array(r, 1U) || !unity_obj_align(r) || /* convex collision data */
+        !unity_obj_array(r, 1U) || !unity_obj_align(r) || /* triangle collision data */
+        !unity_obj_take(r, 8U) || !(offset = unity_obj_take(r, offset_bytes)) || /* mesh metrics and stream offset */
+        !unity_obj_word(r, &m->vertex_bytes) || !m->vertex_bytes || m->vertex_bytes > UNITY_OBJ_LIMIT - r->size ||
+        !unity_obj_word(r, &length) || length > UNITY_STREAM_MAX_NAME || !(name = unity_obj_take(r, length)) ||
+        !unity_obj_align(r) || r->pos != r->size || !unity_stream_matches(f, name, length)) return false;
+    m->stream_offset = offset_bytes == 8U ? xx_data_get_u64(offset, offset_bytes, 0, r->be) :
+                                           xx_data_get_u32(offset, offset_bytes, 0, r->be);
+    return true;
+}
+
+static bool unity_obj_parse(Abstractformat *f, unity_obj_reader *r, unity_obj_mesh *m, unsigned major, unsigned minor, xx_pd_struct *pd)
 {
     static const uint8_t widths[] = {4, 2, 1, 1, 2, 2, 1, 1, 2, 2, 4, 4};
     const uint8_t *p;
@@ -184,15 +212,20 @@ static bool unity_obj_parse(unity_obj_reader *r, unity_obj_mesh *m, xx_pd_struct
         ch->width = widths[p[2]];
         m->stride[ch->stream] += ch->width * ch->dimensions;
     }
-    if (!unity_obj_word(r, &m->vertex_bytes) || !m->vertex_bytes) return false; /* external .resS */
-    m->vertices = unity_obj_take(r, m->vertex_bytes);
-    if (!m->vertices) return false;
+    if (!unity_obj_word(r, &m->vertex_bytes)) return false;
+    if (m->vertex_bytes) {
+        m->vertices = unity_obj_take(r, m->vertex_bytes);
+        if (!m->vertices) return false;
+    } else if (!unity_obj_stream(f, r, m, major, minor)) {
+        return false;
+    }
     for (i = 0; i < UNITY_OBJ_MAX_STREAMS; ++i) {
         uint64_t length = m->stride[i] * m->vertex_count;
         if (length && (offset > m->vertex_bytes || length > m->vertex_bytes - offset)) return false;
         m->start[i] = offset;
         offset += (length + 15U) & ~(uint64_t)15U;
     }
+    if (!m->vertices && m->vertex_bytes > offset) return false;
     for (i = 0; i < channels; ++i) {
         const unity_obj_channel *ch = &m->channels[i];
         unsigned j, end;
@@ -206,6 +239,29 @@ static bool unity_obj_parse(unity_obj_reader *r, unity_obj_mesh *m, xx_pd_struct
         }
     }
     return true;
+}
+
+static uint8_t *unity_obj_load_vertices(Abstractformat *f, const unity_obj_mesh *mesh, xx_pd_struct *pd)
+{
+    xx_io_device *input = unity_stream_open(f, mesh->stream_offset, mesh->vertex_bytes);
+    uint8_t *vertices = NULL;
+    size_t done = 0;
+    if (!input) return NULL;
+    vertices = (uint8_t *)xx_mem_alloc(mesh->vertex_bytes);
+    if (vertices) {
+        while (done < mesh->vertex_bytes && !stop(pd)) {
+            size_t n = mesh->vertex_bytes - done;
+            ssize_t got;
+            if (n > 8192U) n = 8192U;
+            got = xx_io_read(input, vertices + done, n);
+            if (got <= 0 || (size_t)got > n) break;
+            done += (size_t)got;
+        }
+    }
+    xx_io_close(input);
+    if (done == mesh->vertex_bytes) return vertices;
+    xx_mem_free(vertices);
+    return NULL;
 }
 
 static bool unity_obj_component(const uint8_t *p, unsigned format, bool be, double *value)
@@ -367,12 +423,11 @@ static bool unity_obj_attach(Abstractformat *f, pm_member *member, bool be, unsi
     unity_obj_reader r;
     unity_obj_mesh mesh;
     unity_obj_text out = {0};
-    uint8_t *object = NULL;
+    uint8_t *object = NULL, *vertices = NULL;
     char *name = NULL;
     size_t length, before;
     unsigned i;
     bool normals, uv, ok = false;
-    (void)engine_minor;
     if (engine_major < 2019U || engine_major > 2023U || member->size <= 0 || member->size > (int64_t)UNITY_OBJ_LIMIT ||
         !remaining_output_budget || stop(pd)) return false;
     length = xx_rt_strlen(member->name);
@@ -384,7 +439,12 @@ static bool unity_obj_attach(Abstractformat *f, pm_member *member, bool be, unsi
     r.pos = 0;
     r.be = be;
     xx_mem_zero(&mesh, sizeof(mesh));
-    if (!unity_obj_parse(&r, &mesh, pd)) goto done;
+    if (!unity_obj_parse(f, &r, &mesh, engine_major, engine_minor, pd)) goto done;
+    if (!mesh.compressed && !mesh.vertices) {
+        vertices = unity_obj_load_vertices(f, &mesh, pd);
+        if (!vertices) goto done;
+        mesh.vertices = vertices;
+    }
     normals = mesh.channel_count >= 2U && mesh.channels[1].dimensions;
     uv = mesh.channel_count >= 5U && mesh.channels[4].dimensions;
     out.budget = remaining_output_budget < UNITY_OBJ_LIMIT ? remaining_output_budget : UNITY_OBJ_LIMIT;
@@ -409,8 +469,43 @@ static bool unity_obj_attach(Abstractformat *f, pm_member *member, bool be, unsi
     ok = true;
 done:
     if (!ok) xx_mem_free(out.bytes);
+    xx_mem_free(vertices);
     xx_mem_free(object);
     return ok;
+}
+
+/* A runtime MeshFilter consists of its GameObject and Mesh PPtrs. A local
+ * Mesh reference can reuse an OBJ that was generated for the original object. */
+static bool unity_obj_filter(Abstractformat *f, pm_stream *stream, const uint64_t *ids, const uint32_t *classes,
+                             pm_member *member, bool be, size_t budget)
+{
+    uint8_t refs[24];
+    uint64_t mesh_id;
+    size_t i, length;
+    const pm_member *mesh;
+    uint8_t *copy;
+    char *name;
+    if (member->size != (int64_t)sizeof(refs) || !pm_read(f, member->offset - f->base_address, refs, sizeof(refs)) ||
+        xx_data_get_u32(refs + 12U, 4U, 0, be) || !(mesh_id = xx_data_get_u64(refs + 16U, 8U, 0, be))) return false;
+    for (i = 0; i < stream->count; ++i)
+        if (ids[i] == mesh_id) break;
+    if (i == stream->count || classes[i] != 43U) return false;
+    mesh = &stream->items[i];
+    if (!mesh->memory || !mesh->display_name || mesh->size <= 0 || (uint64_t)mesh->size > budget) return false;
+    name = xx_str_dup(member->name);
+    copy = (uint8_t *)xx_mem_alloc((size_t)mesh->size);
+    if (!name || !copy) {
+        xx_mem_free(name);
+        xx_mem_free(copy);
+        return false;
+    }
+    length = xx_rt_strlen(name);
+    xx_rt_memcpy(name + length - 4U, ".obj", 4U);
+    xx_rt_memcpy(copy, mesh->memory, (size_t)mesh->size);
+    member->display_name = name;
+    member->memory = copy;
+    member->size = mesh->size;
+    return true;
 }
 
 #endif /* XX_UNITY_MESH_OBJ_H */

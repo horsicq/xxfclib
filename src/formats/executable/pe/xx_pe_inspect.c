@@ -1,4 +1,5 @@
 #include "xxfclib/formats/executable/pe/xx_pe_inspect.h"
+#include "xxfclib/data/xx_data.h"
 #include "../../xx_executable_inspect_internal.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  *
@@ -1109,4 +1110,243 @@ int xx_pe_inspect_analyze_from_device(xx_pe_inspection *state, xx_io_device *dev
     result = xx_pe_inspect_parse(state, &reader, pd);
     xx_pe_destroy(&reader);
     return result;
+}
+
+/* Check complete raw backing instead of accepting virtual section tails. */
+static int inspect_native_offset_matches(const xx_pe_inspection *pe, uint64_t rva, uint64_t offset)
+{
+    uint64_t address = inspect_rva_address(pe, rva);
+    return address != XX_INVALID_ADDRESS &&
+           xx_memory_map_address_to_offset_ex(&pe->map, address, XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) == (int64_t)offset;
+}
+
+static int64_t inspect_native_file_offset(const xx_pe_inspection *pe, uint64_t file_size, uint32_t rva, uint64_t size)
+{
+    uint64_t end = (uint64_t)rva + size;
+    uint64_t address = inspect_rva_address(pe, rva);
+    int i;
+    if (size == 0 || end > UINT64_C(0x100000000) || address == XX_INVALID_ADDRESS) return -1;
+    for (i = 0; i < pe->nSectionCount; ++i) {
+        const xx_pe_inspect_section *section = pe->pSections + i;
+        uint64_t relative;
+        uint64_t offset;
+        size_t j;
+        if (rva < section->nVirtualAddress) continue;
+        relative = (uint64_t)rva - section->nVirtualAddress;
+        if (relative > section->nSizeOfRawData || size > (uint64_t)section->nSizeOfRawData - relative) continue;
+        offset = (uint64_t)section->nPointerToRawData + relative;
+        if (offset > file_size || size > file_size - offset) continue;
+        if (!inspect_native_offset_matches(pe, rva, offset) || !inspect_native_offset_matches(pe, end - 1, offset + size - 1)) continue;
+        /* Use actual map boundaries, including refined physical records,
+         * rather than assuming every mapping has the raw section's size. */
+        for (j = 0; j < pe->map.record_count; ++j) {
+            const xx_memory_record *record = pe->map.records + j;
+            uint64_t boundary = record->address;
+            uint64_t delta;
+            if (record->is_virtual || record->offset < 0 || record->size <= 0 || boundary == XX_INVALID_ADDRESS) continue;
+            if (boundary > address && boundary - address < size) {
+                delta = boundary - address;
+                if (!inspect_native_offset_matches(pe, (uint64_t)rva + delta, offset + delta)) break;
+            }
+            if ((uint64_t)record->size > UINT64_MAX - boundary) continue;
+            boundary += (uint64_t)record->size;
+            if (boundary > address && boundary - address < size) {
+                delta = boundary - address;
+                if (!inspect_native_offset_matches(pe, (uint64_t)rva + delta - 1, offset + delta - 1) ||
+                    !inspect_native_offset_matches(pe, (uint64_t)rva + delta, offset + delta)) break;
+            }
+        }
+        if (j == pe->map.record_count) return (int64_t)offset;
+    }
+    return -1;
+}
+
+static int inspect_native_read_entry(xx_io_device *device, int64_t table_offset, uint32_t entry_size, uint32_t count,
+                                     uint32_t index, uint32_t words[3])
+{
+    unsigned char bytes[12];
+    if (index >= count || (entry_size != 8 && entry_size != 12)) return 0;
+    if (!xx_io_read_at(device, table_offset + (int64_t)((uint64_t)index * entry_size), bytes, entry_size)) return 0;
+    words[0] = xx_data_get_le32(bytes);
+    words[1] = xx_data_get_le32(bytes + 4);
+    words[2] = entry_size == 12 ? xx_data_get_le32(bytes + 8) : 0;
+    return 1;
+}
+
+static int inspect_native_find_range(const xx_pe_inspection *pe, xx_io_device *device, uint64_t file_size, uint32_t rva,
+                                      uint32_t *begin_rva, uint32_t *end_rva)
+{
+    uint32_t entry_size = pe->nMachine == UINT16_C(0x8664) ? 12 : pe->nMachine == UINT16_C(0xaa64) ? 8 : 0;
+    uint32_t directory_rva = pe->pDirRVA[XX_PE_INSPECT_DIR_EXCEPTION];
+    uint32_t directory_size = pe->pDirSize[XX_PE_INSPECT_DIR_EXCEPTION];
+    uint32_t count;
+    uint32_t lower = 0;
+    uint32_t upper;
+    uint32_t minimum = 0;
+    uint32_t maximum = UINT32_MAX;
+    uint32_t words[3];
+    uint32_t adjacent[3];
+    uint32_t begin;
+    uint32_t end;
+    int64_t table_offset;
+    if (entry_size == 0 || directory_rva == 0 || directory_size < entry_size || directory_size % entry_size != 0) return 0;
+    table_offset = inspect_native_file_offset(pe, file_size, directory_rva, directory_size);
+    if (table_offset < 0) return 0;
+    count = directory_size / entry_size;
+    upper = count;
+    /* PE exception entries are sorted by BeginAddress. This bounded binary
+     * search treats all-zero trailing entries as padding. Decode only the
+     * selected record; never guess its end from a neighboring function. */
+    while (lower < upper) {
+        uint32_t middle = lower + (upper - lower) / 2;
+        if (!inspect_native_read_entry(device, table_offset, entry_size, count, middle, words)) return 0;
+        if (words[0] == 0 && words[1] == 0 && words[2] == 0) {
+            upper = middle;
+        } else {
+            if (words[0] < minimum || words[0] > maximum) return 0;
+            if (words[0] <= rva) {
+                minimum = words[0];
+                lower = middle + 1;
+            } else {
+                maximum = words[0];
+                upper = middle;
+            }
+        }
+    }
+    if (lower == 0 || !inspect_native_read_entry(device, table_offset, entry_size, count, lower - 1, words)) return 0;
+    begin = words[0];
+    if (begin == 0 || begin > rva) return 0;
+    if (lower > 1) {
+        if (!inspect_native_read_entry(device, table_offset, entry_size, count, lower - 2, adjacent) || adjacent[0] >= begin) return 0;
+    }
+    if (lower < count) {
+        if (!inspect_native_read_entry(device, table_offset, entry_size, count, lower, adjacent)) return 0;
+        if ((adjacent[0] != 0 || adjacent[1] != 0 || adjacent[2] != 0) && adjacent[0] <= begin) return 0;
+    }
+    if (entry_size == 12) {
+        end = words[1];
+    } else {
+        uint32_t unwind = words[1];
+        uint32_t flag = unwind & 3u;
+        uint32_t length;
+        if ((begin & 3u) != 0 || flag == 3u) return 0;
+        if (flag != 0) {
+            length = ((unwind >> 2) & UINT32_C(0x7ff)) * 4u;
+        } else {
+            unsigned char bytes[4];
+            uint32_t header;
+            int64_t offset;
+            if (unwind == 0) return 0;
+            offset = inspect_native_file_offset(pe, file_size, unwind, sizeof(bytes));
+            if (offset < 0 || !xx_io_read_at(device, offset, bytes, sizeof(bytes))) return 0;
+            header = xx_data_get_le32(bytes);
+            /* The ARM64 xdata format defines only version zero. */
+            if (((header >> 18) & 3u) != 0) return 0;
+            length = (header & UINT32_C(0x3ffff)) * 4u;
+        }
+        if (length == 0 || length > UINT32_MAX - begin) return 0;
+        end = begin + length;
+    }
+    if (end <= begin || rva >= end || inspect_native_file_offset(pe, file_size, begin, (uint64_t)end - begin) < 0) return 0;
+    *begin_rva = begin;
+    *end_rva = end;
+    return 1;
+}
+
+int xx_pe_inspect_native_function_range(const xx_pe_inspection *pe, xx_io_device *device, uint32_t rva,
+                                        uint32_t *begin_rva, uint32_t *end_rva)
+{
+    xx_io_device *view;
+    int64_t file_size;
+    int64_t saved;
+    uint32_t begin = 0;
+    uint32_t end = 0;
+    int result;
+    if (begin_rva) *begin_rva = 0;
+    if (end_rva) *end_rva = 0;
+    if (!pe || !device || !begin_rva || !end_rva || begin_rva == end_rva || !pe->bValid ||
+        pe->nNumberOfRvaAndSizes <= XX_PE_INSPECT_DIR_EXCEPTION || pe->nSectionCount <= 0 || pe->nSectionCount > 4096 || !pe->pSections ||
+        (pe->map.record_count != 0 && !pe->map.records)) return 0;
+    view = device;
+    if (pe->pInput) {
+        xx_io_device *parent = NULL;
+        view = pe->pInput->device;
+        if (!view || pe->pInput->failed || pe->pInput->size < 0) return 0;
+        if (view != device && (!xx_io_sub_get_range(view, &parent, NULL, NULL) || parent != device)) return 0;
+    }
+    file_size = xx_io_get_size(view);
+    if (file_size < 0) return 0;
+    if (pe->pInput && file_size > pe->pInput->size) file_size = pe->pInput->size;
+    saved = xx_io_tell(device);
+    result = inspect_native_find_range(pe, view, (uint64_t)file_size, rva, &begin, &end);
+    if (saved >= 0 && xx_io_seek64(device, saved, XX_RT_SEEK_SET) != 0) result = 0;
+    if (!result) return 0;
+    *begin_rva = begin;
+    *end_rva = end;
+    return 1;
+}
+
+/* A span follows the same last-physical-record policy as native range
+ * validation. Stop when a later physical record would take precedence. */
+int xx_pe_inspect_executable_span(const xx_pe_inspection *pe, uint32_t rva, int64_t *offset, int64_t *size)
+{
+    const xx_memory_record *record = NULL;
+    const xx_pe_inspect_section *section;
+    uint64_t address;
+    uint64_t delta;
+    uint64_t section_delta;
+    uint64_t file_offset;
+    uint64_t extent;
+    uint64_t raw_extent;
+    int64_t file_size;
+    size_t selected = 0;
+    size_t i;
+    if (offset) *offset = -1;
+    if (size) *size = 0;
+    if (!pe || !offset || !size || offset == size || !pe->bValid || !pe->pSections ||
+        pe->nSectionCount <= 0 || pe->nSectionCount > 4096 ||
+        !pe->map.records || pe->map.record_count == 0) return 0;
+    if (pe->pInput) {
+        if (!pe->pInput->device || pe->pInput->failed) return 0;
+        file_size = pe->pInput->size;
+    } else {
+        file_size = pe->map.binary_size;
+    }
+    if (file_size < 0) return 0;
+    address = inspect_rva_address(pe, rva);
+    if (address == XX_INVALID_ADDRESS) return 0;
+    for (i = pe->map.record_count; i != 0; --i) {
+        const xx_memory_record *candidate = pe->map.records + i - 1;
+        if (candidate->is_virtual || candidate->offset < 0 || candidate->size <= 0 || candidate->address == XX_INVALID_ADDRESS) continue;
+        if (address >= candidate->address && address - candidate->address < (uint64_t)candidate->size) {
+            record = candidate;
+            selected = i - 1;
+            break;
+        }
+    }
+    if (!record || (record->file_part & XX_FILE_PART_SECTION) == 0 ||
+        record->file_part_number <= 0 || record->file_part_number > pe->nSectionCount) return 0;
+    section = pe->pSections + record->file_part_number - 1;
+    if ((section->nCharacteristics & UINT32_C(0x20000000)) == 0 || rva < section->nVirtualAddress) return 0;
+    section_delta = (uint64_t)rva - section->nVirtualAddress;
+    if (section_delta >= section->nSizeOfRawData) return 0;
+    delta = address - record->address;
+    if (record->offset > file_size || delta > (uint64_t)(file_size - record->offset)) return 0;
+    file_offset = (uint64_t)record->offset + delta;
+    if (file_offset != (uint64_t)section->nPointerToRawData + section_delta ||
+        !inspect_native_offset_matches(pe, rva, file_offset)) return 0;
+    extent = (uint64_t)record->size - delta;
+    raw_extent = (uint64_t)section->nSizeOfRawData - section_delta;
+    if (extent > raw_extent) extent = raw_extent;
+    if (extent > (uint64_t)file_size - file_offset) extent = (uint64_t)file_size - file_offset;
+    if (extent > UINT64_C(0x100000000) - rva) extent = UINT64_C(0x100000000) - rva;
+    for (i = selected + 1; i < pe->map.record_count; ++i) {
+        const xx_memory_record *next = pe->map.records + i;
+        if (next->is_virtual || next->offset < 0 || next->size <= 0 || next->address == XX_INVALID_ADDRESS || next->address <= address) continue;
+        if (next->address - address < extent) extent = next->address - address;
+    }
+    if (extent == 0 || inspect_native_file_offset(pe, (uint64_t)file_size, rva, extent) != (int64_t)file_offset) return 0;
+    *offset = (int64_t)file_offset;
+    *size = (int64_t)extent;
+    return 1;
 }
