@@ -291,6 +291,12 @@ XXFC_API bool xx_macho_get_memory_map(Abstractformat *format, xx_memory_map_mode
 XXFC_API bool xx_macho_is_64(const xx_macho *macho);
 XXFC_API uint32_t xx_macho_get_cpu_type(const xx_macho *macho);
 XXFC_API uint32_t xx_macho_get_file_type(const xx_macho *macho);
+/* XMACH::_getArch: the CPU-type name, refined by the sub-type for the MC680x0
+ * and ARM families ("ARM64E"). Never NULL. */
+XXFC_API const char *xx_macho_arch_name(uint32_t cpu_type, uint32_t cpu_subtype);
+/* XMACH::typeIdToString: the mach_header filetype ("EXECUTE", "DYLIB"...),
+ * "Unknown" for others. */
+XXFC_API const char *xx_macho_type_name(uint32_t file_type);
 XXFC_API uint32_t xx_macho_get_number_of_segments(const xx_macho *macho);
 XXFC_API const xx_macho_segment *xx_macho_get_segment(const xx_macho *macho, uint32_t index);
 

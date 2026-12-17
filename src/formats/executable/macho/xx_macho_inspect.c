@@ -1,4 +1,5 @@
 #include "xxfclib/formats/executable/macho/xx_macho_inspect.h"
+#include "xxfclib/formats/executable/macho/xx_macho.h"
 #include "../../xx_executable_inspect_internal.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  *
@@ -1079,4 +1080,31 @@ int xx_macho_inspect_analyze_from_device(xx_macho_inspection *state, xx_io_devic
     reader.format.device = device;
     reader.format.base_address = base;
     return xx_macho_inspect_parse(&reader, state, pd);
+}
+
+const char *xx_macho_arch_name(uint32_t cpu_type, uint32_t cpu_subtype)
+{
+    const char *name = mach_arch_name(cpu_type, cpu_subtype);
+    return name ? name : "Unknown";
+}
+
+const char *xx_macho_type_name(uint32_t file_type)
+{
+    switch (file_type) {
+        case 0x1: return "OBJECT";
+        case 0x2: return "EXECUTE";
+        case 0x3: return "FVMLIB";
+        case 0x4: return "CORE";
+        case 0x5: return "PRELOAD";
+        case 0x6: return "DYLIB";
+        case 0x7: return "DYLINKER";
+        case 0x8: return "BUNDLE";
+        case 0x9: return "DYLIB_STUB";
+        case 0xA: return "DSYM";
+        case 0xB: return "KEXT_BUNDLE";
+        case 0xC: return "FILESET";
+        case 0xD: return "GPU_EXECUTE";
+        case 0xE: return "GPU_DYLIB";
+        default: return "Unknown";
+    }
 }
