@@ -284,6 +284,7 @@ typedef enum {
     /* ---- PDF ---- */
     A_getDocumentInfo,
     A_getHeaderCommentAsHex,
+    A_getRTSNSecureMarkerStatus,
     A_getStringValuesByKey,
     A_getValuesByKey,
     A_isValuesHexByKey,

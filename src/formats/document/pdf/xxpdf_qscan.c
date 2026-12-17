@@ -79,6 +79,10 @@ struct xx_pdf_qscan {
     int64_t cache_start;
     size_t cache_size;
     bool failed; /* I/O error or out of memory */
+    int64_t rtsn_covered;
+    size_t rtsn_tail_size;
+    uint8_t rtsn_tail[64];
+    bool rtsn_found;
     qs_href *href;
     size_t href_count, href_capacity;
     qs_objects objects;
@@ -113,7 +117,49 @@ static bool qs_fill(xx_pdf_qscan *q, int64_t at)
         done += (size_t)got;
     }
     q->cache_size = want;
+    /* Random xref reads cannot prove absence: track a contiguous prefix. */
+    if (!q->rtsn_found && q->cache_start <= q->rtsn_covered &&
+        q->cache_start + (int64_t)want > q->rtsn_covered) {
+        static const uint8_t marker[] = "obj\r<< \r/Filter /RTSN_secure \r/V 1 \r/pw (BLUEMOON)\r>> \rendobj";
+        const size_t length = sizeof(marker) - 1;
+        const size_t offset = (size_t)(q->rtsn_covered - q->cache_start);
+        const uint8_t *data = q->cache + offset;
+        const size_t size = want - offset;
+        size_t k, available = q->rtsn_tail_size;
+        for (k = 1; k < length && k <= available; ++k) {
+            if (length - k <= size && !xx_rt_memcmp(q->rtsn_tail + available - k, marker, k) &&
+                !xx_rt_memcmp(data, marker + k, length - k)) { q->rtsn_found = true; break; }
+        }
+        if (!q->rtsn_found && size >= length) {
+            xx_maskscan_probe probes[2] = {{0, 0xff, marker[0]}, {length - 1, 0xff, marker[length - 1]}};
+            size_t pos = 0;
+            while (pos <= size - length) {
+                size_t found = xx_maskscan_find(data, size, pos, size - length, probes, 2);
+                if (found == SIZE_MAX) break;
+                if (!xx_rt_memcmp(data + found, marker, length)) { q->rtsn_found = true; break; }
+                pos = found + 1;
+            }
+        }
+        if (size >= length - 1) {
+            q->rtsn_tail_size = length - 1;
+            xx_rt_memcpy(q->rtsn_tail, data + size - q->rtsn_tail_size, q->rtsn_tail_size);
+        } else {
+            size_t keep = available;
+            if (keep > length - 1 - size) keep = length - 1 - size;
+            xx_rt_memmove(q->rtsn_tail, q->rtsn_tail + available - keep, keep);
+            xx_rt_memcpy(q->rtsn_tail + keep, data, size);
+            q->rtsn_tail_size = keep + size;
+        }
+        q->rtsn_covered += (int64_t)size;
+    }
     return true;
+}
+
+int xx_pdf_qscan_rtsn_status(const xx_pdf_qscan *q)
+{
+    if (!q || q->failed) return -1;
+    if (q->rtsn_found) return 1;
+    return q->rtsn_covered == q->size ? 0 : -1;
 }
 /* read_uint8: -1 outside the file. */
 static int qs_byte(xx_pdf_qscan *q, int64_t at)

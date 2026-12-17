@@ -40,6 +40,8 @@ typedef struct xx_pdf_qscan_info {
  * out of memory. */
 xx_pdf_qscan *xx_pdf_qscan_create(xx_io_device *device, int64_t base_address, xx_pd_struct *pd);
 void xx_pdf_qscan_free(xx_pdf_qscan *scan);
+/* 1: found, 0: complete scan without marker, -1: coverage incomplete. */
+int xx_pdf_qscan_rtsn_status(const xx_pdf_qscan *scan);
 
 /* XPDF::getVersion: at most three Latin-1 characters after "%PDF-", as UTF-8. */
 void xx_pdf_qscan_version(const xx_pdf_qscan *scan, char version[8]);

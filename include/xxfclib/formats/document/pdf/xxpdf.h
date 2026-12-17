@@ -91,6 +91,8 @@ XXFC_API char *xx_pdf_get_info(xx_pdf *pdf, xx_pd_struct *pd);
  * the result with xx_str_free. */
 XXFC_API char *xx_pdf_get_document_info(xx_pdf *pdf, const char *key, xx_pd_struct *pd);
 XXFC_API char *xx_pdf_get_header_comment_hex(xx_pdf *pdf, xx_pd_struct *pd);
+/* Return 1 for a match, 0 for a fully covered negative, -1 when unknown. */
+XXFC_API int xx_pdf_get_rtsn_marker_status(xx_pdf *pdf, xx_pd_struct *pd);
 XXFC_API char *xx_pdf_get_encryption(xx_pdf *pdf, xx_pd_struct *pd);
 XXFC_API char *xx_pdf_get_permissions(xx_pdf *pdf, xx_pd_struct *pd);
 XXFC_API bool xx_pdf_get_values_by_key(xx_pdf *pdf, const char *key, bool strings_only, size_t part_limit, xx_list_s *out, xx_pd_struct *pd);

@@ -2420,6 +2420,11 @@ char *xx_pdf_get_permissions(xx_pdf *pdf, xx_pd_struct *pd)
         }
     return out ? out : xx_str_create("none");
 }
+int xx_pdf_get_rtsn_marker_status(xx_pdf *pdf, xx_pd_struct *pd)
+{
+    if (!pdf || xx_pd_is_stopped(pd)) return -1;
+    return xx_pdf_qscan_rtsn_status(pdf_qscan(pdf, pd));
+}
 char *xx_pdf_get_header_comment_hex(xx_pdf *pdf, xx_pd_struct *pd)
 {
     char *text;

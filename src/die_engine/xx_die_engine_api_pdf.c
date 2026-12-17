@@ -9,6 +9,7 @@
 #include "xxfclib/strings/xx_string.h"
 
 static const ApiEntry g_pdf_api_table[] = {{"getDocumentInfo", A_getDocumentInfo, 1}, {"getHeaderCommentAsHex", A_getHeaderCommentAsHex, 0},
+                                           {"getRTSNSecureMarkerStatus", A_getRTSNSecureMarkerStatus, 0},
                                            {"getStringValuesByKey", A_getStringValuesByKey, 1},
                                            {"getValuesByKey", A_getValuesByKey, 1},
                                            {"isValuesHexByKey", A_isValuesHexByKey, 1},
@@ -24,6 +25,9 @@ void die_engine_api_register_pdf(JSCtx *pCtx, JSVal object)
 bool die_engine_api_dispatch_pdf(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int nArgc, JSVal *pArgv, JSVal *pResult)
 {
     switch (id) {
+        case A_getRTSNSecureMarkerStatus:
+            *pResult = js_num((double)(pEngine->bHasPdf ? xx_pdf_get_rtsn_marker_status(&pEngine->pdf, pEngine->pd) : -1));
+            return true;
         case A_getDocumentInfo: {
             char *key=arg_string(pCtx,nArgc,pArgv,0);
             char *value=pEngine->bHasPdf ? xx_pdf_get_document_info(&pEngine->pdf,key,pEngine->pd) : NULL;
