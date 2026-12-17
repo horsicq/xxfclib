@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/SciresM/hactool/blob/master/pfs0.h
- * Stored partition files with bounded string/range tables and numeric names.
+ * Stored partition files from Switch NSP packages and standalone PFS0.
  */
 #ifndef XX_NINTENDO_PFS0_H
 #define XX_NINTENDO_PFS0_H

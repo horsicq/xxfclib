@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://github.com/SciresM/hactool/blob/master/hfs0.h
- * Stored partition files with bounded string/range tables and numeric names. SHA-256 hashed prefix verified; suffix-dependent gamecard variants are rejected.
+ * Stored partition files with bounded string/range tables and SHA-256 prefix checks.
  */
 #ifndef XX_NINTENDO_HFS0_H
 #define XX_NINTENDO_HFS0_H

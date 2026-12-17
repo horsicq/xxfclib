@@ -4,6 +4,7 @@
 
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/executable/nintendo_nro/xx_nintendo_nro.h"
+#include "../../xx_payload_members.h"
 
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -30,6 +31,47 @@ static bool nro_span(uint32_t offset, uint32_t size, uint32_t limit)
     return offset <= limit && size <= limit - offset;
 }
 
+static bool nro_add_member(Abstractformat *format, pm_stream *stream, const char *name, uint64_t offset, uint64_t size, uint64_t total)
+{
+    pm_member *member;
+    if (!pm_add_disjoint(format, stream, name, offset, size, total, 6U)) return false;
+    member = &stream->items[stream->count - 1U];
+    member->display_name = xx_str_dup(name);
+    return member->display_name != NULL;
+}
+
+static bool pm_parse(Abstractformat *format, pm_stream *stream, xx_pd_struct *pd)
+{
+    static const char *const segment_names[3] = {"text.bin", "rodata.bin", "data.bin"};
+    static const char *const asset_names[3] = {"icon.jpg", "control.nacp", "romfs.bin"};
+    xx_nintendo_nro *reader = (xx_nintendo_nro *)format;
+    uint8_t asset[0x38U];
+    uint64_t total;
+    unsigned index;
+
+    if (!reader || !stream || (pd && xx_pd_is_stopped(pd)) || !xx_nintendo_nro_handle_base_info(format, pd)) return false;
+    total = (uint64_t)reader->format.format_size;
+    stream->size = reader->format.format_size;
+    for (index = 0U; index < 3U; ++index) {
+        const xx_nro_segment *segment = &reader->segments[index];
+        if (!nro_add_member(format, stream, segment_names[index], segment->file_offset, segment->file_size, total)) return false;
+    }
+    if (!reader->has_asset_header) return true;
+    if (reader->asset_offset > total || !pm_read(format, reader->asset_offset, asset, sizeof(asset)) || memcmp(asset, "ASET", 4U) != 0 ||
+        xx_data_get_u32(asset, sizeof(asset), 4U, false) != 0U)
+        return false;
+    for (index = 0U; index < 3U; ++index) {
+        uint64_t offset = xx_data_get_u64(asset, sizeof(asset), 8U + (size_t)index * 16U, false);
+        uint64_t size = xx_data_get_u64(asset, sizeof(asset), 16U + (size_t)index * 16U, false);
+        uint64_t absolute;
+        if (size && (offset < 0x38U || offset > total - reader->asset_offset || size > total - reader->asset_offset - offset)) return false;
+        if (offset > total - reader->asset_offset) return false;
+        absolute = (uint64_t)reader->asset_offset + offset;
+        if (!nro_add_member(format, stream, asset_names[index], absolute, size, total)) return false;
+    }
+    return !nro_stopped(pd);
+}
+
 void xx_nintendo_nro_init(xx_nintendo_nro *reader, xx_io_device *device, int64_t base_address)
 {
     if (!reader) return;
@@ -40,6 +82,13 @@ void xx_nintendo_nro_init(xx_nintendo_nro *reader, xx_io_device *device, int64_t
     reader->format.handle_base_info = xx_nintendo_nro_handle_base_info;
     reader->format.get_format_size = xx_nintendo_nro_get_format_size;
     reader->format.get_memory_map = xx_nintendo_nro_get_memory_map;
+    reader->format.is_archive = true;
+    reader->format.get_number_of_archive_records = pm_count;
+    reader->format.create_archive_records_reading = pm_create_records;
+    reader->format.get_current_archive_record = pm_current;
+    reader->format.archive_record_move_to_next = pm_next;
+    reader->format.unpack_current_archive_record = pm_unpack;
+    reader->format.free_archive_records_reading = pm_free_records;
     reader->format.endian = XX_ENDIAN_LITTLE;
     reader->format.arch = XX_ARCH_ARM64;
     reader->format.os = XX_OS_NINTENDO_SWITCH;
@@ -71,7 +120,7 @@ bool xx_nintendo_nro_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
     (void)pd;
     if (!nro_read_header(self, header)) return false;
     image_size = xx_data_get_u32(header, sizeof(header), 0x18U, false);
-    return image_size >= XX_NRO_ENTRY_OFFSET;
+    return image_size >= XX_NRO_ENTRY_OFFSET && pm_valid(self, pd);
 }
 
 bool xx_nintendo_nro_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
