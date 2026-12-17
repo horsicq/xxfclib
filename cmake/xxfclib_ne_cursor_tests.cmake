@@ -1,0 +1,12 @@
+option(XXFC_BUILD_NE_CURSOR_TESTS "Build focused NE import/export/resource cursor tests" OFF)
+if(XXFC_BUILD_TESTS OR XXFC_BUILD_NE_CURSOR_TESTS)
+    enable_testing()
+    add_executable(test_ne_cursors tests/test_ne_cursors.c)
+    target_link_libraries(test_ne_cursors PRIVATE xxfclib::xxfclib)
+    if(MSVC)
+        target_compile_options(test_ne_cursors PRIVATE /W4 /WX)
+        target_compile_definitions(test_ne_cursors PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_test(NAME xxfc.ne_cursors COMMAND test_ne_cursors)
+endif()
+
