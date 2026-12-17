@@ -85,7 +85,7 @@
     (XXFC_ENABLE_STREAM_IMPORT || XXFC_ENABLE_STREAM_EXPORT || XXFC_ENABLE_STREAM_RESOURCES || XXFC_ENABLE_STREAM_METADATA || XXFC_ENABLE_STREAM_SYMBOLS)
 extern bool xx_pe_handle_base_info(Abstractformat *format, xx_pd_struct *pd);
 #endif
-#if XXFC_STREAM_HAS_ELF && (XXFC_ENABLE_STREAM_RESOURCES || XXFC_ENABLE_STREAM_SYMBOLS)
+#if XXFC_STREAM_HAS_ELF && (XXFC_ENABLE_STREAM_IMPORT || XXFC_ENABLE_STREAM_EXPORT || XXFC_ENABLE_STREAM_RESOURCES || XXFC_ENABLE_STREAM_SYMBOLS)
 extern bool xx_elf_handle_base_info(Abstractformat *format, xx_pd_struct *pd);
 #endif
 
@@ -102,8 +102,14 @@ extern const StreamImport *xx_ne_get_stream_import(void);
 #if XXFC_STREAM_HAS_PE
 extern const StreamImport *xx_pe_get_stream_import(void);
 #endif
+#if XXFC_STREAM_HAS_ELF
+extern const StreamImport *xx_elf_get_stream_import(void);
+#endif
 #if XXFC_STREAM_HAS_PEF
 extern const StreamImport *xx_pef_get_stream_import(void);
+#endif
+#if XXFC_STREAM_HAS_MACHO
+extern const StreamImport *xx_macho_get_stream_import(void);
 #endif
 #endif
 
@@ -119,6 +125,12 @@ extern const StreamExport *xx_ne_get_stream_export(void);
 #endif
 #if XXFC_STREAM_HAS_PE
 extern const StreamExport *xx_pe_get_stream_export(void);
+#endif
+#if XXFC_STREAM_HAS_ELF
+extern const StreamExport *xx_elf_get_stream_export(void);
+#endif
+#if XXFC_STREAM_HAS_MACHO
+extern const StreamExport *xx_macho_get_stream_export(void);
 #endif
 #endif
 
@@ -221,6 +233,9 @@ const StreamImport *xx_format_get_stream_import(Abstractformat *format)
 #if XXFC_STREAM_HAS_PE
     if (format->handle_base_info == xx_pe_handle_base_info) return xx_pe_get_stream_import();
 #endif
+#if XXFC_STREAM_HAS_ELF
+    if (format->handle_base_info == xx_elf_handle_base_info) return xx_elf_get_stream_import();
+#endif
     switch (format->file_type) {
 #if XXFC_STREAM_HAS_LE
         case XX_FILE_TYPE_LE: return xx_le_get_stream_import();
@@ -236,8 +251,16 @@ const StreamImport *xx_format_get_stream_import(Abstractformat *format)
         case XX_FILE_TYPE_PE64:
         case XX_FILE_TYPE_DOTNET: return xx_pe_get_stream_import();
 #endif
+#if XXFC_STREAM_HAS_ELF
+        case XX_FILE_TYPE_ELF32:
+        case XX_FILE_TYPE_ELF64: return xx_elf_get_stream_import();
+#endif
 #if XXFC_STREAM_HAS_PEF
         case XX_FILE_TYPE_PEF: return xx_pef_get_stream_import();
+#endif
+#if XXFC_STREAM_HAS_MACHO
+        case XX_FILE_TYPE_MACHO32:
+        case XX_FILE_TYPE_MACHO64: return xx_macho_get_stream_import();
 #endif
         default: break;
     }
@@ -255,6 +278,9 @@ const StreamExport *xx_format_get_stream_export(Abstractformat *format)
 #if XXFC_STREAM_HAS_PE
     if (format->handle_base_info == xx_pe_handle_base_info) return xx_pe_get_stream_export();
 #endif
+#if XXFC_STREAM_HAS_ELF
+    if (format->handle_base_info == xx_elf_handle_base_info) return xx_elf_get_stream_export();
+#endif
     switch (format->file_type) {
 #if XXFC_STREAM_HAS_LE
         case XX_FILE_TYPE_LE: return xx_le_get_stream_export();
@@ -269,6 +295,14 @@ const StreamExport *xx_format_get_stream_export(Abstractformat *format)
         case XX_FILE_TYPE_PE32:
         case XX_FILE_TYPE_PE64:
         case XX_FILE_TYPE_DOTNET: return xx_pe_get_stream_export();
+#endif
+#if XXFC_STREAM_HAS_ELF
+        case XX_FILE_TYPE_ELF32:
+        case XX_FILE_TYPE_ELF64: return xx_elf_get_stream_export();
+#endif
+#if XXFC_STREAM_HAS_MACHO
+        case XX_FILE_TYPE_MACHO32:
+        case XX_FILE_TYPE_MACHO64: return xx_macho_get_stream_export();
 #endif
         default: break;
     }

@@ -18,6 +18,7 @@ void xx_import_record_cleanup(xx_import_record *r)
     if (!r) return;
     xx_mem_free(r->library_name);
     xx_mem_free(r->name);
+    xx_mem_free(r->version_name);
     xx_import_record_init(r);
 }
 

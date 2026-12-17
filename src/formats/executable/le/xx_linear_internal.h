@@ -6,6 +6,20 @@
 #define XXFCLIB_LINEAR_INTERNAL_H
 
 #include "xxfclib/formats/executable/le/xx_le.h"
+#include "xxfclib/formats/xx_format_streams.h"
+
+xx_import_state *xx_linear_create_imports(Abstractformat *format, xx_pd_struct *pd);
+const xx_import_record *xx_linear_current_import(Abstractformat *format, xx_import_state *state);
+bool xx_linear_import_next(Abstractformat *format, xx_import_state *state, xx_pd_struct *pd);
+void xx_linear_free_imports(Abstractformat *format, xx_import_state *state);
+xx_export_state *xx_linear_create_exports(Abstractformat *format, xx_pd_struct *pd);
+const xx_export_record *xx_linear_current_export(Abstractformat *format, xx_export_state *state);
+bool xx_linear_export_next(Abstractformat *format, xx_export_state *state, xx_pd_struct *pd);
+void xx_linear_free_exports(Abstractformat *format, xx_export_state *state);
+xx_resource_state *xx_linear_create_resources(Abstractformat *format, xx_pd_struct *pd);
+const xx_resource_record *xx_linear_current_resource(Abstractformat *format, xx_resource_state *state);
+bool xx_linear_resource_next(Abstractformat *format, xx_resource_state *state, xx_pd_struct *pd);
+void xx_linear_free_resources(Abstractformat *format, xx_resource_state *state);
 
 void xx_linear_init_impl(xx_linear_executable *linear, xx_io_device *device, int64_t base_address, uint16_t signature);
 void xx_linear_destroy_impl(xx_linear_executable *linear);

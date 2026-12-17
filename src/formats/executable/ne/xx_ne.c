@@ -86,7 +86,7 @@ static bool xx_ne_entry_offset(const xx_ne *parsed, uint16_t segment_index, uint
     return xx_ne_add_u64(base, segment_offset, offset);
 }
 
-static bool xx_ne_parse_entries(Abstractformat *format, xx_ne *parsed, uint64_t available, uint64_t *format_end)
+static bool xx_ne_parse_entries(Abstractformat *format, xx_ne *parsed, uint64_t available, uint64_t *format_end, uint64_t *export_count)
 {
     uint64_t table_relative;
     uint64_t table_size;
@@ -98,7 +98,7 @@ static bool xx_ne_parse_entries(Abstractformat *format, xx_ne *parsed, uint64_t 
     uint16_t initial_offset;
 
     if (!format || !parsed || !format_end || !xx_ne_add_u64(parsed->ne_offset, parsed->entry_table_offset, &table_relative) || table_relative > available) return true;
-    table_size = parsed->entry_table_size;
+    table_size = parsed->entry_table_offset ? parsed->entry_table_size : 0U;
     if (table_size > available - table_relative) table_size = available - table_relative;
     parsed->parsed_entry_table_size = (uint32_t)table_size;
     if (table_relative + table_size > *format_end) *format_end = table_relative + table_size;
@@ -150,6 +150,7 @@ static bool xx_ne_parse_entries(Abstractformat *format, xx_ne *parsed, uint64_t 
             entry->segment_index = segment_index;
             entry->segment_offset = segment_offset;
             entry->is_movable = bundle_type == 0xffU;
+            if (xx_io_get_u8(format->device, absolute + (int64_t)current) & 1U) ++*export_count;
             entry->offset = 0U;
             (void)xx_ne_entry_offset(parsed, segment_index, segment_offset, &entry->offset);
             current += record_size;
@@ -217,7 +218,8 @@ static bool xx_ne_parse(Abstractformat *format, xx_ne *parsed, xx_pd_struct *pd)
     parsed->target_os = xx_io_get_u8(format->device, absolute + 0x36);
     parsed->other_flags = xx_io_get_u8(format->device, absolute + 0x37);
     parsed->expected_version = xx_io_get_u16(format->device, absolute + 0x3e, false);
-    parsed->effective_alignment_shift = parsed->alignment_shift > XX_NE_MAX_ALIGNMENT_SHIFT ? XX_NE_MAX_ALIGNMENT_SHIFT : parsed->alignment_shift;
+    parsed->effective_alignment_shift = parsed->alignment_shift == 0U ? 9U :
+        (parsed->alignment_shift > XX_NE_MAX_ALIGNMENT_SHIFT ? XX_NE_MAX_ALIGNMENT_SHIFT : parsed->alignment_shift);
 
     table_relative = ne_offset + parsed->segment_table_offset;
     table_size = (uint64_t)parsed->segment_count * XX_NE_SEGMENT_RECORD_SIZE;
@@ -278,9 +280,7 @@ static bool xx_ne_parse(Abstractformat *format, xx_ne *parsed, xx_pd_struct *pd)
         }
     }
 
-    if (!xx_ne_parse_entries(format, parsed, available, &format_end)) return false;
-    export_count = parsed->entry_count;
-    if (export_count != 0U && parsed->entries[0].is_initial) --export_count;
+    if (!xx_ne_parse_entries(format, parsed, available, &format_end, &export_count)) return false;
 
     if (parsed->resource_table_offset != 0U && parsed->resident_name_table_offset > parsed->resource_table_offset &&
         xx_ne_add_u64(ne_offset, parsed->resource_table_offset, &table_relative) && table_relative < available) {
@@ -290,7 +290,8 @@ static bool xx_ne_parse(Abstractformat *format, xx_ne *parsed, xx_pd_struct *pd)
         if (table_relative + bounded_span > format_end) format_end = table_relative + bounded_span;
     }
 
-    if (xx_ne_add_u64(ne_offset, parsed->resource_table_offset, &table_relative) && xx_ne_range(format, table_relative, 2U, &absolute)) {
+    if (parsed->resource_table_offset != 0U && parsed->resource_table_offset != parsed->resident_name_table_offset &&
+        xx_ne_add_u64(ne_offset, parsed->resource_table_offset, &table_relative) && xx_ne_range(format, table_relative, 2U, &absolute)) {
         uint16_t resource_shift = xx_io_get_u16(format->device, absolute, false);
         uint64_t current = table_relative + 2U;
         if (resource_shift <= 47U) {
@@ -336,7 +337,8 @@ static bool xx_ne_parse(Abstractformat *format, xx_ne *parsed, xx_pd_struct *pd)
     parsed->format.format_size = (int64_t)format_end;
     parsed->format.overlay_offset = format_end < available ? format->base_address + (int64_t)format_end : -1;
     parsed->format.overlay_size = format_end < available ? (int64_t)(available - format_end) : 0;
-    parsed->format.number_of_imports = import_count != 0U ? import_count : parsed->module_reference_count;
+    parsed->format.number_of_imports = parsed->module_reference_count && parsed->module_reference_table_offset &&
+        parsed->imported_name_table_offset && parsed->segment_table_offset ? import_count : 0U;
     parsed->format.number_of_exports = export_count;
     parsed->format.number_of_resources = resource_count;
     return !xx_pd_is_stopped(pd);
@@ -405,6 +407,8 @@ bool xx_ne_handle_base_info(Abstractformat *format, xx_pd_struct *pd)
     parsed_ok = xx_ne_parse(format, &parsed, pd);
     if (!parsed_ok) {
         xx_ne_parsed_cleanup(&parsed);
+        xx_pd_set_error(pd, xx_pd_is_stopped(pd) ? XXFC_ERR_GENERIC : XXFC_ERR_IO,
+                        xx_pd_is_stopped(pd) ? "NE reading cancelled" : "Invalid or truncated NE executable");
         if (format) {
             format->is_valid = false;
             format->base_info_handled = false;
@@ -434,6 +438,37 @@ bool xx_ne_handle_base_info(Abstractformat *format, xx_pd_struct *pd)
     ne->format.number_of_resources = parsed.format.number_of_resources;
     ne->format.is_valid = true;
     ne->format.base_info_handled = true;
+    /* Keep the forgiving header parse: a damaged stream contributes only the
+     * records yielded before failure. Reuse cursor validation (including names
+     * and payload bounds), with bounded cursor storage and cancellation polls.
+     * Preserve the caller diagnostic so table damage does not change header success. */
+    {
+        xx_pd_struct counts_pd = xx_pd_init();
+        xx_pd_struct *scan_pd = pd ? pd : &counts_pd;
+        int saved_error = scan_pd->last_error;
+        char saved_message[sizeof(scan_pd->error_string)];
+        memcpy(saved_message, scan_pd->error_string, sizeof(saved_message));
+#if XXFC_ENABLE_STREAM_IMPORT
+        ne->format.number_of_imports = xx_ne_get_number_of_imports(format, scan_pd);
+#endif
+#if XXFC_ENABLE_STREAM_EXPORT
+        ne->format.number_of_exports = xx_ne_get_number_of_exports(format, scan_pd);
+#endif
+#if XXFC_ENABLE_STREAM_RESOURCES
+        ne->format.number_of_resources = xx_ne_get_number_of_resources(format, scan_pd);
+#endif
+        if (xx_pd_is_stopped(scan_pd)) {
+            ne->format.number_of_imports = saved.number_of_imports;
+            ne->format.number_of_exports = saved.number_of_exports;
+            ne->format.number_of_resources = saved.number_of_resources;
+            ne->format.base_info_handled = false;
+            xx_pd_set_error(pd, XXFC_ERR_GENERIC, "NE reading cancelled");
+            xx_format_invalidate_memory_map(&ne->format);
+            return false;
+        }
+        scan_pd->last_error = saved_error;
+        memcpy(scan_pd->error_string, saved_message, sizeof(saved_message));
+    }
     xx_format_invalidate_memory_map(&ne->format);
     return true;
 }

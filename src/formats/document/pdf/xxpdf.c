@@ -17,6 +17,7 @@
 #include "xxpdf_date.h"
 #include "xxpdf_qscan.h"
 #include "xxfclib/memory/xx_memory.h"
+#include "xxfclib/xml/xx_xml.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "../../../io/platforms/xx_io_platform.h"
@@ -67,7 +68,7 @@ typedef struct pdf_document {
     xx_pd_struct *pd;
     size_t limit, used, nodes;
     unsigned loading_depth;
-    int64_t span, end, cache_start, latest_xref_end, header_offset;
+    int64_t span, end, cache_start, latest_xref_end, last_xref_end, header_offset;
     size_t cache_size;
     uint8_t cache[8192];
     pdf_entry *entries;
@@ -79,6 +80,8 @@ typedef struct pdf_document {
     uint32_t root_id, root_generation;
     uint32_t info_id, info_generation;
     pdf_value *encryption;
+    bool xmp_done;
+    char *xmp[8];
     bool has_info, recovered;
     bool has_root, encrypted, encryption_known;
 } pdf_document;
@@ -683,6 +686,7 @@ static bool pdf_xref(pdf_document *d, int64_t offset, unsigned revision, bool hy
         }
         dict = pdf_parse_value(&c, 0);
         if (!revision) d->latest_xref_end = c.pos;
+        if (c.pos > d->last_xref_end) d->last_xref_end = c.pos;
         ok = pdf_trailer(d, dict, revision, false);
     } else {
         pdf_entry e;
@@ -697,6 +701,7 @@ static bool pdf_xref(pdf_document *d, int64_t offset, unsigned revision, bool hy
         }
         dict = e.value;
         if (!revision && !hybrid) d->latest_xref_end = e.object_end;
+        if (e.object_end > d->last_xref_end) d->last_xref_end = e.object_end;
         if (!pdf_name(pdf_key(dict, "Type"), "XRef") || e.stream_offset < 0 || !pdf_integer(pdf_key(dict, "Size"), &total) || !total || total > (uint64_t)INT32_MAX + 1U)
             goto done;
         w = pdf_key(dict, "W");
@@ -910,9 +915,24 @@ static void pdf_document_free(pdf_document *d)
         pdf_release(d, d->entries[i].attachment);
     }
     pdf_value_free(d, d->encryption);
+    for (i = 0; i < 8; ++i) xx_str_free(d->xmp[i]);
     pdf_release(d, d->entries);
     pdf_release(d, d->members);
     xx_mem_free(d);
+}
+/* Linearized PDFs can point startxref to a leading xref whose /Prev
+ * points forward to a trailing xref. Check the first object's marker and
+ * declared complete length before accepting that distinct layout. */
+static bool pdf_linearized_header(pdf_document *d)
+{
+    pdf_cursor c = {d, d->header_offset + 8, d->end, NULL};
+    pdf_value *dict; uint64_t id, generation, length; bool ok;
+    if (!pdf_uint(&c, &id) || !id || !pdf_uint(&c, &generation) || !pdf_word(&c, "obj")) return false;
+    dict = pdf_parse_value(&c, 0);
+    ok = dict && dict->type == PV_DICT && pdf_key(dict, "Linearized") &&
+         pdf_integer(pdf_key(dict, "L"), &length) && length == (uint64_t)d->end && pdf_word(&c, "endobj");
+    pdf_value_free(d, dict);
+    return ok;
 }
 static bool pdf_footer(pdf_document *d, int64_t marker, int64_t *xref, int64_t *end, int64_t *startxref)
 {
@@ -1112,6 +1132,7 @@ static pdf_document *pdf_parse(Abstractformat *f, xx_pd_struct *pd)
         if (++attempts > 128U) goto fail;
         d->end = end;
         d->latest_xref_end = 0;
+        d->last_xref_end = 0;
         xref_ok = pdf_xref(d, xref, 0, false);
         if (d->latest_xref_end > 0) {
             pdf_entry *root;
@@ -1121,6 +1142,10 @@ static pdf_document *pdf_parse(Abstractformat *f, xx_pd_struct *pd)
             c.pos = d->latest_xref_end;
             c.end = d->end;
             pdf_skip(&c);
+            if (c.pos != startxref && d->last_xref_end > d->latest_xref_end && pdf_linearized_header(d)) {
+                c.pos = d->last_xref_end;
+                pdf_skip(&c);
+            }
             if (c.pos == startxref) {
                 if (!xref_ok || !d->has_root || !pdf_compact(d)) goto fail;
                 root = pdf_lookup(d, d->root_id);
@@ -1544,7 +1569,7 @@ static pdf_document *pdf_recover(Abstractformat *f, xx_pd_struct *pd)
         if (pdf_word(&c, "trailer")) {
             value = pdf_parse_value(&c, 0);
             if (value && value->type == PV_DICT) {
-                pdf_value *v = pdf_key(value, "Encrypt"), *info = pdf_key(value, "Info");
+                pdf_value *v = pdf_key(value, "Encrypt"), *info = pdf_key(value, "Info"), *root = pdf_key(value, "Root");
                 /* A physically later trailer is the active revision. */
                 if (v) {
                     pdf_value_free(d, d->encryption);
@@ -1561,6 +1586,10 @@ static pdf_document *pdf_recover(Abstractformat *f, xx_pd_struct *pd)
                     d->encryption_known = true;
                     v->text = v->raw = NULL;
                     v->child = NULL;
+                }
+                if (root) {
+                    d->has_root = root->type == PV_REF && root->integer > 0 && root->integer <= UINT32_MAX;
+                    if (d->has_root) { d->root_id = (uint32_t)root->integer; d->root_generation = root->generation; }
                 }
                 if (info && info->type == PV_REF) {
                     d->has_info = true;
@@ -1696,48 +1725,562 @@ bool xx_pdf_analyze(xx_pdf *pdf, xx_pd_struct *pd)
         if (d->entries[i].stream_offset >= 0) ++pdf->stream_count;
     return true;
 }
-const char *xx_pdf_get_version(const xx_pdf *pdf)
-{
-    return pdf ? pdf->version : "";
-}
-bool xx_pdf_is_encrypted(const xx_pdf *pdf)
-{
-    return pdf && pdf->encrypted;
-}
+const char *xx_pdf_get_version(const xx_pdf *pdf) { return pdf ? pdf->version : ""; }
+bool xx_pdf_is_encrypted(const xx_pdf *pdf) { return pdf && pdf->encrypted; }
 
 /* ISO 32000 PDFDocEncoding, used only for the active trailer's Info. */
-static const uint16_t pdf_doc_encoding[256] = {0x0000,0x0001,0x0002,0x0003,0x0004,0x0005,0x0006,0x0007,0x0008,0x0009,0x000a,0x000b,0x000c,0x000d,0x000e,0x000f,0x0010,0x0011,0x0012,0x0013,0x0014,0x0015,0x0000,0x0017,0x02d8,0x02c7,0x02c6,0x02d9,0x02dd,0x02db,0x02da,0x02dc,0x0020,0x0021,0x0022,0x0023,0x0024,0x0025,0x0026,0x0027,0x0028,0x0029,0x002a,0x002b,0x002c,0x002d,0x002e,0x002f,0x0030,0x0031,0x0032,0x0033,0x0034,0x0035,0x0036,0x0037,0x0038,0x0039,0x003a,0x003b,0x003c,0x003d,0x003e,0x003f,0x0040,0x0041,0x0042,0x0043,0x0044,0x0045,0x0046,0x0047,0x0048,0x0049,0x004a,0x004b,0x004c,0x004d,0x004e,0x004f,0x0050,0x0051,0x0052,0x0053,0x0054,0x0055,0x0056,0x0057,0x0058,0x0059,0x005a,0x005b,0x005c,0x005d,0x005e,0x005f,0x0060,0x0061,0x0062,0x0063,0x0064,0x0065,0x0066,0x0067,0x0068,0x0069,0x006a,0x006b,0x006c,0x006d,0x006e,0x006f,0x0070,0x0071,0x0072,0x0073,0x0074,0x0075,0x0076,0x0077,0x0078,0x0079,0x007a,0x007b,0x007c,0x007d,0x007e,0x0000,0x2022,0x2020,0x2021,0x2026,0x2014,0x2013,0x0192,0x2044,0x2039,0x203a,0x2212,0x2030,0x201e,0x201c,0x201d,0x2018,0x2019,0x201a,0x2122,0xfb01,0xfb02,0x0141,0x0152,0x0160,0x0178,0x017d,0x0131,0x0142,0x0153,0x0161,0x017e,0x0000,0x20ac,0x00a1,0x00a2,0x00a3,0x00a4,0x00a5,0x00a6,0x00a7,0x00a8,0x00a9,0x00aa,0x00ab,0x00ac,0x0000,0x00ae,0x00af,0x00b0,0x00b1,0x00b2,0x00b3,0x00b4,0x00b5,0x00b6,0x00b7,0x00b8,0x00b9,0x00ba,0x00bb,0x00bc,0x00bd,0x00be,0x00bf,0x00c0,0x00c1,0x00c2,0x00c3,0x00c4,0x00c5,0x00c6,0x00c7,0x00c8,0x00c9,0x00ca,0x00cb,0x00cc,0x00cd,0x00ce,0x00cf,0x00d0,0x00d1,0x00d2,0x00d3,0x00d4,0x00d5,0x00d6,0x00d7,0x00d8,0x00d9,0x00da,0x00db,0x00dc,0x00dd,0x00de,0x00df,0x00e0,0x00e1,0x00e2,0x00e3,0x00e4,0x00e5,0x00e6,0x00e7,0x00e8,0x00e9,0x00ea,0x00eb,0x00ec,0x00ed,0x00ee,0x00ef,0x00f0,0x00f1,0x00f2,0x00f3,0x00f4,0x00f5,0x00f6,0x00f7,0x00f8,0x00f9,0x00fa,0x00fb,0x00fc,0x00fd,0x00fe,0x00ff};
+static const uint16_t pdf_doc_encoding[256] = {
+    0x0000, 0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006, 0x0007, 0x0008, 0x0009, 0x000a, 0x000b, 0x000c, 0x000d, 0x000e, 0x000f, 0x0010, 0x0011, 0x0012,
+    0x0013, 0x0014, 0x0015, 0x0000, 0x0017, 0x02d8, 0x02c7, 0x02c6, 0x02d9, 0x02dd, 0x02db, 0x02da, 0x02dc, 0x0020, 0x0021, 0x0022, 0x0023, 0x0024, 0x0025,
+    0x0026, 0x0027, 0x0028, 0x0029, 0x002a, 0x002b, 0x002c, 0x002d, 0x002e, 0x002f, 0x0030, 0x0031, 0x0032, 0x0033, 0x0034, 0x0035, 0x0036, 0x0037, 0x0038,
+    0x0039, 0x003a, 0x003b, 0x003c, 0x003d, 0x003e, 0x003f, 0x0040, 0x0041, 0x0042, 0x0043, 0x0044, 0x0045, 0x0046, 0x0047, 0x0048, 0x0049, 0x004a, 0x004b,
+    0x004c, 0x004d, 0x004e, 0x004f, 0x0050, 0x0051, 0x0052, 0x0053, 0x0054, 0x0055, 0x0056, 0x0057, 0x0058, 0x0059, 0x005a, 0x005b, 0x005c, 0x005d, 0x005e,
+    0x005f, 0x0060, 0x0061, 0x0062, 0x0063, 0x0064, 0x0065, 0x0066, 0x0067, 0x0068, 0x0069, 0x006a, 0x006b, 0x006c, 0x006d, 0x006e, 0x006f, 0x0070, 0x0071,
+    0x0072, 0x0073, 0x0074, 0x0075, 0x0076, 0x0077, 0x0078, 0x0079, 0x007a, 0x007b, 0x007c, 0x007d, 0x007e, 0x0000, 0x2022, 0x2020, 0x2021, 0x2026, 0x2014,
+    0x2013, 0x0192, 0x2044, 0x2039, 0x203a, 0x2212, 0x2030, 0x201e, 0x201c, 0x201d, 0x2018, 0x2019, 0x201a, 0x2122, 0xfb01, 0xfb02, 0x0141, 0x0152, 0x0160,
+    0x0178, 0x017d, 0x0131, 0x0142, 0x0153, 0x0161, 0x017e, 0x0000, 0x20ac, 0x00a1, 0x00a2, 0x00a3, 0x00a4, 0x00a5, 0x00a6, 0x00a7, 0x00a8, 0x00a9, 0x00aa,
+    0x00ab, 0x00ac, 0x0000, 0x00ae, 0x00af, 0x00b0, 0x00b1, 0x00b2, 0x00b3, 0x00b4, 0x00b5, 0x00b6, 0x00b7, 0x00b8, 0x00b9, 0x00ba, 0x00bb, 0x00bc, 0x00bd,
+    0x00be, 0x00bf, 0x00c0, 0x00c1, 0x00c2, 0x00c3, 0x00c4, 0x00c5, 0x00c6, 0x00c7, 0x00c8, 0x00c9, 0x00ca, 0x00cb, 0x00cc, 0x00cd, 0x00ce, 0x00cf, 0x00d0,
+    0x00d1, 0x00d2, 0x00d3, 0x00d4, 0x00d5, 0x00d6, 0x00d7, 0x00d8, 0x00d9, 0x00da, 0x00db, 0x00dc, 0x00dd, 0x00de, 0x00df, 0x00e0, 0x00e1, 0x00e2, 0x00e3,
+    0x00e4, 0x00e5, 0x00e6, 0x00e7, 0x00e8, 0x00e9, 0x00ea, 0x00eb, 0x00ec, 0x00ed, 0x00ee, 0x00ef, 0x00f0, 0x00f1, 0x00f2, 0x00f3, 0x00f4, 0x00f5, 0x00f6,
+    0x00f7, 0x00f8, 0x00f9, 0x00fa, 0x00fb, 0x00fc, 0x00fd, 0x00fe, 0x00ff};
+static char *pdf_document_info_only(xx_pdf *pdf, const char *key, xx_pd_struct *pd)
+{
+    pdf_document *d;
+    pdf_entry *entry;
+    pdf_value *dict, *v;
+    char *out;
+    size_t i = 0, n = 0, cap;
+    bool wide = false, little = false, utf8 = false;
+    if (!pdf || !key || !xx_pdf_analyze(pdf, pd) || !(d = (pdf_document *)pdf->document) || d->encrypted || !d->has_info)
+        return NULL;
+    entry = pdf_lookup(d, d->info_id);
+    if (!entry || !entry->kind || entry->generation != d->info_generation || !pdf_load(d, entry))
+        return NULL;
+    dict = entry->value;
+    if (!dict || dict->type != PV_DICT)
+        return NULL;
+    v = pdf_resolve(d, pdf_key(dict, key));
+    if (!v || v->type != PV_STRING || v->size > 65536u)
+        return NULL;
+    if (!v->size)
+        return xx_str_create("");
+    if (!v->text)
+        return NULL;
+    cap = v->size * 4u + 1u;
+    out = (char *)xx_mem_alloc(cap);
+    if (!out)
+        return NULL;
+    if (v->size >= 2 && ((v->text[0] == 0xfe && v->text[1] == 0xff) || (v->text[0] == 0xff && v->text[1] == 0xfe)))
+    {
+        wide = true;
+        little = v->text[0] == 0xff;
+        i = 2;
+        if ((v->size - 2) % 2)
+            goto invalid;
+    }
+    else if (v->size >= 3 && !xx_rt_memcmp(v->text, "\xef\xbb\xbf", 3))
+    {
+        utf8 = true;
+        i = 3;
+    }
+    while (i < v->size)
+    {
+        uint32_t cp;
+        if (wide)
+        {
+            cp = little ? v->text[i] | ((uint32_t)v->text[i + 1] << 8) : ((uint32_t)v->text[i] << 8) | v->text[i + 1];
+            i += 2;
+            if (cp >= 0xd800 && cp <= 0xdbff)
+            {
+                uint32_t low;
+                if (i + 1 >= v->size)
+                    goto invalid;
+                low = little ? v->text[i] | ((uint32_t)v->text[i + 1] << 8) : ((uint32_t)v->text[i] << 8) | v->text[i + 1];
+                i += 2;
+                if (low < 0xdc00 || low > 0xdfff)
+                    goto invalid;
+                cp = 0x10000 + ((cp - 0xd800) << 10) + low - 0xdc00;
+            }
+            else if (cp >= 0xdc00 && cp <= 0xdfff)
+                goto invalid;
+        }
+        else if (utf8)
+        {
+            unsigned char b = v->text[i++];
+            unsigned more, j;
+            if (b < 0x80)
+            {
+                cp = b;
+                more = 0;
+            }
+            else if (b >= 0xc2 && b <= 0xdf)
+            {
+                cp = b & 31;
+                more = 1;
+            }
+            else if (b >= 0xe0 && b <= 0xef)
+            {
+                cp = b & 15;
+                more = 2;
+            }
+            else if (b >= 0xf0 && b <= 0xf4)
+            {
+                cp = b & 7;
+                more = 3;
+            }
+            else
+                goto invalid;
+            if (more > v->size - i)
+                goto invalid;
+            for (j = 0; j < more; j++)
+            {
+                b = v->text[i++];
+                if ((b & 0xc0) != 0x80)
+                    goto invalid;
+                cp = (cp << 6) | (b & 63);
+            }
+            if ((more == 2 && cp < 0x800) || (more == 3 && cp < 0x10000) || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff))
+                goto invalid;
+        }
+        else
+            cp = pdf_doc_encoding[v->text[i++]];
+        if (!cp || !pdf_utf8_add(out, cap, &n, cp))
+            goto invalid;
+    }
+    out[n] = 0;
+    return out;
+invalid:
+    xx_mem_free(out);
+    return NULL;
+}
+
+/* XMP uses RDF namespace URIs, not fixed prefixes. Limits are intentionally
+ * smaller than the general PDF stream limits: metadata is optional. */
+#define PDF_XMP_LIMIT (4U * 1024U * 1024U)
+#define PDF_XMP_VALUE 4096U
+#define PDF_XMP_BINDINGS 128U
+typedef struct
+{
+    char prefix[128], uri[512];
+    int depth;
+} pdf_xmp_binding;
+static const char *const pdf_xmp_keys[8] = {"Title", "Author", "Subject", "Keywords", "Creator", "Producer", "CreationDate", "ModDate"};
+static const char *pdf_xmp_uri(pdf_xmp_binding *b, size_t count, const char *prefix)
+{
+    while (count)
+    {
+        --count;
+        if (!xx_rt_strcmp(b[count].prefix, prefix))
+            return b[count].uri;
+    }
+    return *prefix ? NULL : "";
+}
+static bool pdf_xmp_name(pdf_xmp_binding *b, size_t count, const char *name, bool attribute, const char **uri, const char **local)
+{
+    const char *colon = xx_rt_strchr(name, ':');
+    char prefix[128];
+    size_t n;
+    if (!colon)
+    {
+        *local = name;
+        *uri = attribute ? "" : pdf_xmp_uri(b, count, "");
+        return *name && *uri;
+    }
+    n = (size_t)(colon - name);
+    if (!n || n >= sizeof(prefix) || !colon[1] || xx_rt_strchr(colon + 1, ':'))
+        return false;
+    xx_rt_memcpy(prefix, name, n);
+    prefix[n] = 0;
+    *local = colon + 1;
+    *uri = !xx_rt_strcmp(prefix, "xml") ? "http://www.w3.org/XML/1998/namespace" : pdf_xmp_uri(b, count, prefix);
+    return *uri != NULL;
+}
+static int pdf_xmp_field(const char *uri, const char *local)
+{
+    if (!xx_rt_strcmp(uri, "http://purl.org/dc/elements/1.1/"))
+    {
+        if (!xx_rt_strcmp(local, "title"))
+            return 0;
+        if (!xx_rt_strcmp(local, "creator"))
+            return 1;
+        if (!xx_rt_strcmp(local, "description"))
+            return 2;
+    }
+    else if (!xx_rt_strcmp(uri, "http://ns.adobe.com/pdf/1.3/"))
+    {
+        if (!xx_rt_strcmp(local, "Keywords"))
+            return 3;
+        if (!xx_rt_strcmp(local, "Producer"))
+            return 5;
+    }
+    else if (!xx_rt_strcmp(uri, "http://ns.adobe.com/xap/1.0/"))
+    {
+        if (!xx_rt_strcmp(local, "CreatorTool"))
+            return 4;
+        if (!xx_rt_strcmp(local, "CreateDate"))
+            return 6;
+        if (!xx_rt_strcmp(local, "ModifyDate"))
+            return 7;
+    }
+    return -1;
+}
+static bool pdf_xmp_valid_utf8(const uint8_t *p, size_t n)
+{
+    size_t i = 0;
+    while (i < n)
+    {
+        uint32_t c = p[i++], v, min;
+        unsigned count, j;
+        if (c < 128)
+        {
+            if (!c || (c < 32 && c != 9 && c != 10 && c != 13))
+                return false;
+            continue;
+        }
+        if (c >= 0xc2 && c <= 0xdf)
+        {
+            v = c & 31;
+            count = 1;
+            min = 0x80;
+        }
+        else if (c >= 0xe0 && c <= 0xef)
+        {
+            v = c & 15;
+            count = 2;
+            min = 0x800;
+        }
+        else if (c >= 0xf0 && c <= 0xf4)
+        {
+            v = c & 7;
+            count = 3;
+            min = 0x10000;
+        }
+        else
+            return false;
+        if (count > n - i)
+            return false;
+        for (j = 0; j < count; j++)
+        {
+            c = p[i++];
+            if ((c & 0xc0) != 0x80)
+                return false;
+            v = (v << 6) | (c & 63);
+        }
+        if (v < min || v > 0x10ffff || (v >= 0xd800 && v <= 0xdfff) || v == 0xfffe || v == 0xffff)
+            return false;
+    }
+    return true;
+}
+static bool pdf_xmp_parse(pdf_document *d, const uint8_t *data, size_t size)
+{
+    static const char rdf[] = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+    xx_xml x;
+    pdf_xmp_binding *bindings;
+    size_t nb = 0, nodes = 0;
+    int depth = 0, rdfdepth = 0, descdepth = 0, prop = -1, propdepth = 0, leafdepth = 0, roots = 0;
+    bool rdf_seen = false;
+    char value[PDF_XMP_VALUE + 1];
+    size_t used = 0;
+    bool prefer = false, best[8] = {false}, fieldseen[8] = {false}, ok = false;
+    char *result[8] = {NULL};
+    size_t i;
+    if (!pdf_xmp_valid_utf8(data, size))
+        return false;
+    bindings = (pdf_xmp_binding *)xx_mem_alloc(sizeof(*bindings) * PDF_XMP_BINDINGS);
+    if (!bindings)
+        return false;
+    xx_xml_init(&x, data, size);
+    while (xx_xml_next(&x))
+    {
+        xx_xml_type_t type = xx_xml_type(&x);
+        if (++nodes > 100000 || xx_pd_is_stopped(d->pd) || type == XX_XML_DOCTYPE)
+            goto done;
+        if (type == XX_XML_START)
+        {
+            const char *uri, *local;
+            bool self = x.self_closing;
+            size_t a;
+            if (++depth > 128 || (depth == 1 && ++roots != 1))
+                goto done;
+            for (a = 0; a < xx_xml_attribute_count(&x); a++)
+            {
+                const xx_xml_attribute *v = xx_xml_attribute_at(&x, a);
+                const char *prefix = NULL;
+                size_t n;
+                if (!xx_rt_strcmp(v->name, "xmlns"))
+                    prefix = "";
+                else if (!xx_rt_strncmp(v->name, "xmlns:", 6))
+                    prefix = v->name + 6;
+                if (!prefix)
+                    continue;
+                n = xx_rt_strlen(prefix);
+                if (nb == PDF_XMP_BINDINGS || n >= sizeof(bindings[0].prefix) || xx_rt_strlen(v->value) >= sizeof(bindings[0].uri))
+                    goto done;
+                xx_rt_memcpy(bindings[nb].prefix, prefix, n + 1);
+                xx_rt_memcpy(bindings[nb].uri, v->value, xx_rt_strlen(v->value) + 1);
+                bindings[nb++].depth = depth;
+            }
+            if (!pdf_xmp_name(bindings, nb, xx_xml_name(&x), false, &uri, &local))
+                goto done;
+            if (!xx_rt_strcmp(uri, rdf) && !xx_rt_strcmp(local, "RDF"))
+            {
+                if (rdfdepth || rdf_seen)
+                    goto done;
+                rdf_seen = true;
+                rdfdepth = depth;
+            }
+            else if (rdfdepth && depth == rdfdepth + 1 && !xx_rt_strcmp(uri, rdf) && !xx_rt_strcmp(local, "Description"))
+            {
+                descdepth = depth;
+                for (a = 0; a < xx_xml_attribute_count(&x); a++)
+                {
+                    const xx_xml_attribute *v = xx_xml_attribute_at(&x, a);
+                    int f;
+                    if (!xx_rt_strcmp(v->name, "xmlns") || !xx_rt_strncmp(v->name, "xmlns:", 6))
+                        continue;
+                    if (!pdf_xmp_name(bindings, nb, v->name, true, &uri, &local))
+                        goto done;
+                    f = pdf_xmp_field(uri, local);
+                    if (f >= 0)
+                    {
+                        if (fieldseen[f] || xx_rt_strlen(v->value) > PDF_XMP_VALUE)
+                            goto done;
+                        fieldseen[f] = true;
+                        result[f] = xx_str_create(v->value);
+                        if (!result[f])
+                            goto done;
+                    }
+                }
+            }
+            else if (descdepth && depth == descdepth + 1 && (i = (size_t)(pdf_xmp_field(uri, local) + 1)) != 0)
+            {
+                prop = (int)i - 1;
+                if (fieldseen[prop])
+                    goto done;
+                fieldseen[prop] = true;
+                propdepth = depth;
+                leafdepth = 0;
+                used = 0;
+                value[0] = 0;
+                prefer = false;
+                leafdepth = depth;
+            }
+            else if (prop >= 0 && prop < 3 && depth == propdepth + 1 && !xx_rt_strcmp(uri, rdf) &&
+                     (!xx_rt_strcmp(local, "Alt") || !xx_rt_strcmp(local, "Seq") || !xx_rt_strcmp(local, "Bag")))
+            {
+                leafdepth = 0;
+            }
+            else if (prop >= 0 && depth == propdepth + 2 && !xx_rt_strcmp(uri, rdf) && !xx_rt_strcmp(local, "li"))
+            {
+                const char *lang = xx_xml_attribute_value(&x, "xml:lang");
+                prefer = lang && !xx_rt_strcmp(lang, "x-default");
+                if (!result[prop] || ((prop == 0 || prop == 2) && prefer && !best[prop]))
+                {
+                    leafdepth = depth;
+                    used = 0;
+                    value[0] = 0;
+                }
+                else
+                    leafdepth = 0;
+            }
+            else if (leafdepth && depth > leafdepth)
+                goto done;
+            if (self)
+            {
+                if (leafdepth == depth)
+                {
+                    if (!result[prop])
+                        result[prop] = xx_str_create("");
+                    leafdepth = 0;
+                }
+                if (propdepth == depth)
+                {
+                    prop = -1;
+                    propdepth = 0;
+                }
+                if (descdepth == depth)
+                    descdepth = 0;
+                if (rdfdepth == depth)
+                    rdfdepth = 0;
+                while (nb && bindings[nb - 1].depth == depth)
+                    --nb;
+                --depth;
+            }
+        }
+        else if (type == XX_XML_TEXT && !depth)
+        {
+            const char *t = xx_xml_text(&x);
+            while (*t)
+            {
+                if (*t != ' ' && *t != '\t' && *t != '\r' && *t != '\n')
+                    goto done;
+                ++t;
+            }
+        }
+        else if (type == XX_XML_TEXT && leafdepth == depth)
+        {
+            const char *t = xx_xml_text(&x);
+            size_t n = xx_rt_strlen(t);
+            if (n > PDF_XMP_VALUE - used)
+                goto done;
+            xx_rt_memcpy(value + used, t, n);
+            used += n;
+            value[used] = 0;
+        }
+        else if (type == XX_XML_END)
+        {
+            if (leafdepth == depth)
+            {
+                if (!result[prop] || ((prop == 0 || prop == 2) && prefer && !best[prop]))
+                {
+                    xx_str_free(result[prop]);
+                    result[prop] = xx_str_create(value);
+                    if (!result[prop])
+                        goto done;
+                    best[prop] = prefer;
+                }
+                leafdepth = 0;
+            }
+            if (propdepth == depth)
+            {
+                prop = -1;
+                propdepth = 0;
+            }
+            if (descdepth == depth)
+                descdepth = 0;
+            if (rdfdepth == depth)
+                rdfdepth = 0;
+            while (nb && bindings[nb - 1].depth == depth)
+                --nb;
+            if (--depth < 0)
+                goto done;
+        }
+    }
+    if (xx_xml_failed(&x) || depth || roots != 1 || !rdf_seen || xx_pd_is_stopped(d->pd))
+        goto done;
+    for (i = 0; i < 8; i++)
+    {
+        d->xmp[i] = result[i];
+        result[i] = NULL;
+    }
+    ok = true;
+done:
+    for (i = 0; i < 8; i++)
+        xx_str_free(result[i]);
+    xx_xml_cleanup(&x);
+    xx_mem_free(bindings);
+    return ok;
+}
+/* XML permits UTF-16 with BOM or an initial UTF-16 XML declaration. */
+static uint8_t *pdf_xmp_utf16(const uint8_t *in, size_t size, int little, size_t *written)
+{
+    size_t i = 0, n = 0, cap;
+    char *out;
+    if (!size || (size & 1))
+        return NULL;
+    cap = size > (PDF_XMP_LIMIT - 1) / 2 ? PDF_XMP_LIMIT : size * 2 + 1;
+    out = (char *)xx_mem_alloc(cap);
+    if (!out)
+        return NULL;
+    if ((in[0] == 0xfe && in[1] == 0xff) || (in[0] == 0xff && in[1] == 0xfe))
+        i = 2;
+    while (i < size)
+    {
+        uint32_t cp = little ? in[i] | ((uint32_t)in[i + 1] << 8) : ((uint32_t)in[i] << 8) | in[i + 1];
+        i += 2;
+        if (cp >= 0xd800 && cp <= 0xdbff)
+        {
+            uint32_t low;
+            if (i + 1 >= size)
+                goto fail;
+            low = little ? in[i] | ((uint32_t)in[i + 1] << 8) : ((uint32_t)in[i] << 8) | in[i + 1];
+            i += 2;
+            if (low < 0xdc00 || low > 0xdfff)
+                goto fail;
+            cp = 0x10000 + ((cp - 0xd800) << 10) + low - 0xdc00;
+        }
+        else if (cp >= 0xdc00 && cp <= 0xdfff)
+            goto fail;
+        if (!cp || (cp < 32 && cp != 9 && cp != 10 && cp != 13) || cp == 0xfffe || cp == 0xffff || !pdf_utf8_add(out, cap, &n, cp))
+            goto fail;
+    }
+    *written = n;
+    return (uint8_t *)out;
+fail:
+    xx_mem_free(out);
+    return NULL;
+}
+static void pdf_xmp_load(pdf_document *d)
+{
+    pdf_entry *root, *stream;
+    pdf_value *ref;
+    uint8_t *bytes = NULL;
+    size_t size = 0, cap = 0;
+    if (d->xmp_done)
+        return;
+    d->xmp_done = true;
+    if (d->encrypted || !d->has_root)
+        return;
+    root = pdf_lookup(d, d->root_id);
+    if (!root || !root->kind || root->generation != d->root_generation || !pdf_load(d, root) || !pdf_name(pdf_key(root->value, "Type"), "Catalog"))
+        return;
+    ref = pdf_key(root->value, "Metadata");
+    if (!ref || ref->type != PV_REF || ref->integer < 1 || ref->integer > UINT32_MAX)
+        return;
+    stream = pdf_lookup(d, (uint32_t)ref->integer);
+    if (!stream || !stream->kind || stream->generation != ref->generation || !pdf_load(d, stream) || !pdf_name(pdf_key(stream->value, "Type"), "Metadata") ||
+        !pdf_name(pdf_key(stream->value, "Subtype"), "XML"))
+        return;
+    if (pdf_decode(d, stream, PDF_XMP_LIMIT, d->limit, &bytes, &size, &cap))
+    {
+        int order = 0;
+        if (size >= 2 && bytes[0] == 0xff && bytes[1] == 0xfe)
+            order = 1;
+        else if (size >= 2 && bytes[0] == 0xfe && bytes[1] == 0xff)
+            order = 2;
+        else if (size >= 4 && bytes[0] == '<' && !bytes[1] && !bytes[3])
+            order = 1;
+        else if (size >= 4 && !bytes[0] && bytes[1] == '<' && !bytes[2])
+            order = 2;
+        if (order)
+        {
+            size_t n = 0;
+            uint8_t *utf8 = pdf_xmp_utf16(bytes, size, order == 1, &n);
+            if (utf8)
+            {
+                (void)pdf_xmp_parse(d, utf8, n);
+                xx_mem_free(utf8);
+            }
+        }
+        else if (size >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf)
+            (void)pdf_xmp_parse(d, bytes + 3, size - 3);
+        else
+            (void)pdf_xmp_parse(d, bytes, size);
+    }
+    xx_mem_free(bytes);
+}
 char *xx_pdf_get_document_info(xx_pdf *pdf, const char *key, xx_pd_struct *pd)
 {
-    pdf_document *d; pdf_entry *entry; pdf_value *dict, *v; char *out;
-    size_t i=0, n=0, cap; bool wide=false, little=false, utf8=false;
-    if (!pdf || !key || !xx_pdf_analyze(pdf,pd) || !(d=(pdf_document *)pdf->document) || d->encrypted || !d->has_info) return NULL;
-    entry=pdf_lookup(d,d->info_id);
-    if (!entry || !entry->kind || entry->generation!=d->info_generation || !pdf_load(d,entry)) return NULL;
-    dict=entry->value; if (!dict || dict->type!=PV_DICT) return NULL;
-    v=pdf_resolve(d,pdf_key(dict,key));
-    if (!v || v->type!=PV_STRING || !v->text || v->size>65536u) return NULL;
-    cap=v->size*4u+1u; out=(char *)xx_mem_alloc(cap); if(!out) return NULL;
-    if(v->size>=2 && ((v->text[0]==0xfe && v->text[1]==0xff)||(v->text[0]==0xff && v->text[1]==0xfe))) {
-        wide=true;little=v->text[0]==0xff;i=2;if((v->size-2)%2) goto invalid;
-    } else if(v->size>=3 && !xx_rt_memcmp(v->text,"\xef\xbb\xbf",3)) { utf8=true;i=3; }
-    while(i<v->size) {
-        uint32_t cp;
-        if(wide) {
-            cp=little ? v->text[i]|((uint32_t)v->text[i+1]<<8) : ((uint32_t)v->text[i]<<8)|v->text[i+1];i+=2;
-            if(cp>=0xd800 && cp<=0xdbff) { uint32_t low; if(i+1>=v->size) goto invalid; low=little ? v->text[i]|((uint32_t)v->text[i+1]<<8) : ((uint32_t)v->text[i]<<8)|v->text[i+1]; i+=2; if(low<0xdc00||low>0xdfff)goto invalid;cp=0x10000+((cp-0xd800)<<10)+low-0xdc00; }
-            else if(cp>=0xdc00 && cp<=0xdfff) goto invalid;
-        } else if(utf8) {
-            unsigned char b=v->text[i++]; unsigned more,j;
-            if(b<0x80) { cp=b;more=0; } else if(b>=0xc2&&b<=0xdf) {cp=b&31;more=1;} else if(b>=0xe0&&b<=0xef){cp=b&15;more=2;} else if(b>=0xf0&&b<=0xf4){cp=b&7;more=3;} else goto invalid;
-            if(more>v->size-i)goto invalid;
-            for(j=0;j<more;j++) { b=v->text[i++];if((b&0xc0)!=0x80)goto invalid;cp=(cp<<6)|(b&63); }
-            if((more==2 && cp<0x800)||(more==3 && cp<0x10000)||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff))goto invalid;
-        } else cp=pdf_doc_encoding[v->text[i++]];
-        if(!cp || !pdf_utf8_add(out,cap,&n,cp))goto invalid;
+    char *out = pdf_document_info_only(pdf, key, pd);
+    pdf_document *d;
+    size_t i;
+    if (out || !pdf || !key || !(d = (pdf_document *)pdf->document) || d->encrypted)
+        return out;
+    if (d->has_info)
+    {
+        pdf_entry *entry = pdf_lookup(d, d->info_id);
+        if (entry && entry->kind && entry->generation == d->info_generation && pdf_load(d, entry) && entry->value && entry->value->type == PV_DICT &&
+            pdf_key(entry->value, key))
+            return NULL;
     }
-    out[n]=0;return out;
-invalid: xx_mem_free(out);return NULL;
+    for (i = 0; i < 8; i++)
+        if (!xx_rt_strcmp(key, pdf_xmp_keys[i]))
+        {
+            pdf_xmp_load(d);
+            return d->xmp[i] ? xx_str_create(d->xmp[i]) : NULL;
+        }
+    return NULL;
 }
 
 /* PDF_Script::getValuesByKey / getStringValuesByKey: the values come from the

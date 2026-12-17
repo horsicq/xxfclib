@@ -370,6 +370,7 @@ bool xx_linear_handle_impl(Abstractformat *format, xx_pd_struct *pd, uint16_t si
         xx_linear_parsed_cleanup(&parsed);
         format->is_valid = false;
         format->base_info_handled = false;
+        xx_pd_set_error(pd, xx_pd_is_stopped(pd) ? XXFC_ERR_GENERIC : XXFC_ERR_IO, xx_pd_is_stopped(pd) ? "LE/LX parsing cancelled" : "Invalid LE/LX header, object, page or resource bounds");
         xx_format_invalidate_memory_map(format);
         return false;
     }
@@ -395,6 +396,35 @@ bool xx_linear_handle_impl(Abstractformat *format, xx_pd_struct *pd, uint16_t si
     linear->format.number_of_resources = parsed.format.number_of_resources;
     linear->format.is_valid = true;
     linear->format.base_info_handled = true;
+    /* Base-info counts intentionally include the yielded prefix on table damage.
+     * Public count queries cache only successful scans; cancellation commits none. */
+    {
+    int saved_error = pd ? pd->last_error : 0;
+    char saved_message[sizeof(pd->error_string)];
+    if (pd) memcpy(saved_message, pd->error_string, sizeof(saved_message));
+#if XXFC_ENABLE_STREAM_IMPORT
+    linear->format.number_of_imports = xx_linear_get_import_count_impl(format, pd, signature);
+#endif
+#if XXFC_ENABLE_STREAM_EXPORT
+    linear->format.number_of_exports = xx_linear_get_export_count_impl(format, pd, signature);
+#endif
+#if XXFC_ENABLE_STREAM_RESOURCES
+    linear->format.number_of_resources = xx_linear_get_resource_count_impl(format, pd, signature);
+#endif
+    if (xx_pd_is_stopped(pd)) {
+        linear->format.number_of_imports = saved.number_of_imports;
+        linear->format.number_of_exports = saved.number_of_exports;
+        linear->format.number_of_resources = saved.number_of_resources;
+        linear->format.base_info_handled = false;
+        xx_pd_set_error(pd, XXFC_ERR_GENERIC, "LE/LX parsing cancelled");
+        xx_format_invalidate_memory_map(&linear->format);
+        return false;
+    }
+    if (pd) {
+        pd->last_error = saved_error;
+        memcpy(pd->error_string, saved_message, sizeof(saved_message));
+    }
+    }
     xx_format_invalidate_memory_map(&linear->format);
     return true;
 }

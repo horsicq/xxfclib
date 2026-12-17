@@ -28,6 +28,16 @@ extern "C" {
  */
 XXFC_API bool xx_andpakk_cm_decompress(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_capacity, size_t *written);
 
+/** Decode one ANDpakk2 0.18 stage-2 context-mixing stream.
+ *
+ * Same 12-byte stream header as the 0.06 layout, but the stage-2 blob is a
+ * different compiler build: it owns a 0xE944B0-byte arena with 25 context
+ * models, a four-row sub-mixer and a final mixer with MMX-equivalent dot
+ * training. The decoded stage-3 image is returned in output; *written
+ * receives its size on success.
+ */
+XXFC_API bool xx_andpakk18_cm_decompress(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_capacity, size_t *written);
+
 #ifdef __cplusplus
 }
 #endif

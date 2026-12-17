@@ -18,6 +18,7 @@ void xx_export_record_cleanup(xx_export_record *r)
     if (!r) return;
     xx_mem_free(r->name);
     xx_mem_free(r->forwarder);
+    xx_mem_free(r->version_name);
     xx_export_record_init(r);
 }
 

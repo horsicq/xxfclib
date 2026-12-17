@@ -40,6 +40,7 @@ if(DEFINED CACHE{XXFC_BUILD_PROFILE})
 endif()
 if(XXFC_BUILD_PROFILE STREQUAL "native_emul")
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_native_emul.cmake")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_elf_import_export_tests.cmake")
     return()
 endif()
 if(XXFC_BUILD_PROFILE STREQUAL "formats")
@@ -3351,6 +3352,8 @@ set(XXFCLIB_SOURCES
     src/formats/executable/elf/xx_elf_yx.c
     src/formats/executable/elf/xx_elf_symbols.c
     src/formats/executable/elf/xx_elf_resources.c
+    src/formats/executable/elf/xx_elf_import.c
+    src/formats/executable/elf/xx_elf_export.c
     src/formats/executable/elf/xx_elf_extractor.c
     src/formats/executable/elf/xx_elf_dwarf.c
     src/formats/executable/elf/xx_elf_dwarf_analysis.c
@@ -3367,6 +3370,8 @@ set(XXFCLIB_SOURCES
     src/formats/executable/macho/xx_macho_yx.c
     src/formats/executable/macho/xx_macho_exception.c
     src/formats/executable/macho/xx_macho_extractor.c
+    src/formats/executable/macho/xx_macho_import.c
+    src/formats/executable/macho/xx_macho_export.c
     src/formats/executable/ne/xx_ne.c
     src/formats/executable/ne/xx_ne_extractor.c
     src/formats/executable/le/xx_le.c
@@ -6070,6 +6075,17 @@ endif()
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_dotnet_primitive_tests.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_visualization_tests.cmake")
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_ne_cursor_tests.cmake")
+
+if(XXFC_BUILD_TESTS)
+    add_executable(test_linear_streams tests/test_linear_streams.c)
+    target_link_libraries(test_linear_streams PRIVATE xxfclib::xxfclib)
+    if(MSVC)
+        target_compile_definitions(test_linear_streams PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_test(NAME xxfc.linear.streams COMMAND test_linear_streams)
+endif()
+
 if(XXFC_BUILD_TESTS)
     enable_testing()
     add_executable(test_io_resize tests/io_resize/test_io_resize.c)
@@ -6093,6 +6109,10 @@ if(XXFC_BUILD_TESTS)
     add_test(NAME settings COMMAND test_settings)
     add_test(NAME settings_native COMMAND test_settings --native)
     set_tests_properties(settings_native PROPERTIES SKIP_RETURN_CODE 77)
+
+    add_executable(test_macho_import_export tests/test_macho_import_export.c)
+    target_link_libraries(test_macho_import_export PRIVATE xxfclib::xxfclib)
+    add_test(NAME xxfc.macho.import_export COMMAND test_macho_import_export)
 endif()
 
 # -------------------------------------------------------------------- CPack Packaging
@@ -6381,3 +6401,5 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_freearc_4x4_tests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_freearc_tor_tests.cmake")
 
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_elf_import_export_tests.cmake")

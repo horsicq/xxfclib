@@ -85,8 +85,10 @@ XXFC_API char *xx_pdf_get_filters(xx_pdf *pdf, xx_pd_struct *pd);
 XXFC_API bool xx_pdf_get_overlay(xx_pdf *pdf, int64_t *offset, int64_t *size, xx_pd_struct *pd);
 XXFC_API char *xx_pdf_get_info(xx_pdf *pdf, xx_pd_struct *pd);
 /* Active trailer /Info string, decoded to UTF-8. Key has no leading slash.
- * Returns NULL when absent, malformed, encrypted, or cancelled. XMP is not
- * read. Caller frees the result with xx_str_free. */
+ * If a key is absent, bounded catalog XMP metadata is used as a fallback.
+ * Returns NULL when absent, malformed, encrypted, or cancelled. XMP supports
+ * UTF-8/UTF-16 and common Dublin Core, PDF and XMP properties. Caller frees
+ * the result with xx_str_free. */
 XXFC_API char *xx_pdf_get_document_info(xx_pdf *pdf, const char *key, xx_pd_struct *pd);
 XXFC_API char *xx_pdf_get_header_comment_hex(xx_pdf *pdf, xx_pd_struct *pd);
 XXFC_API char *xx_pdf_get_encryption(xx_pdf *pdf, xx_pd_struct *pd);

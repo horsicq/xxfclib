@@ -71,6 +71,10 @@ typedef struct xx_import_record {
     bool is_delay;
     int64_t offset;
     uint64_t address;
+    /* ELF metadata; zero/NULL when unavailable (including PE). */
+    char *version_name;
+    xx_symbol_binding_t binding;
+    uint32_t native_type;
 } xx_import_record;
 
 /** One exported function slot. name is NULL/empty for ordinal-only exports;
@@ -82,6 +86,11 @@ typedef struct xx_export_record {
     uint64_t ordinal;
     int64_t offset;
     uint64_t address;
+    /* ELF metadata; zero/NULL when unavailable (including PE). */
+    char *version_name;
+    xx_symbol_binding_t binding;
+    uint32_t native_type;
+    uint64_t size;
 } xx_export_record;
 
 /** One resource leaf. Named IDs use UINT32_MAX and the corresponding UTF-8

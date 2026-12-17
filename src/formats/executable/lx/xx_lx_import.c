@@ -12,6 +12,6 @@ uint64_t xx_lx_get_number_of_imports(Abstractformat *format, xx_pd_struct *pd)
 
 const StreamImport *xx_lx_get_stream_import(void)
 {
-    static const StreamImport stream = {.get_number_of_imports = xx_lx_get_number_of_imports};
+    static const StreamImport stream = {xx_lx_get_number_of_imports, xx_linear_create_imports, xx_linear_current_import, xx_linear_import_next, xx_linear_free_imports};
     return &stream;
 }

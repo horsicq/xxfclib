@@ -217,6 +217,8 @@ typedef xx_elf xx_elf_t;
 typedef xx_elf XELF;
 
 /** Optional stream providers, available when their build module is enabled. */
+XXFC_API const StreamImport *xx_elf_get_stream_import(void);
+XXFC_API const StreamExport *xx_elf_get_stream_export(void);
 XXFC_API const StreamSymbols *xx_elf_get_stream_symbols(void);
 XXFC_API const StreamResources *xx_elf_get_stream_resources(void);
 

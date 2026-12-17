@@ -102,10 +102,12 @@ endif()
 if("elf" IN_LIST XXFC_EMUL_READERS)
     list(APPEND XXFC_EMUL_NATIVE_FORMAT_SOURCES
         src/formats/executable/elf/xx_elf.c src/formats/executable/elf/xx_elf_symbols.c
-        src/formats/executable/elf/xx_elf_resources.c src/formats/executable/elf/xx_elf_yx.c)
+        src/formats/executable/elf/xx_elf_resources.c src/formats/executable/elf/xx_elf_yx.c
+        src/formats/executable/elf/xx_elf_import.c src/formats/executable/elf/xx_elf_export.c)
 endif()
 if("darwin" IN_LIST XXFC_EMUL_READERS)
-    list(APPEND XXFC_EMUL_NATIVE_FORMAT_SOURCES src/formats/executable/macho/xx_macho.c)
+    list(APPEND XXFC_EMUL_NATIVE_FORMAT_SOURCES src/formats/executable/macho/xx_macho.c
+        src/formats/executable/macho/xx_macho_import.c src/formats/executable/macho/xx_macho_export.c)
 endif()
 if("os2" IN_LIST XXFC_EMUL_READERS)
     list(APPEND XXFC_EMUL_NATIVE_FORMAT_SOURCES

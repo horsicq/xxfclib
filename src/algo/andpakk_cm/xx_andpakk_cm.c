@@ -626,3 +626,463 @@ XXFC_API bool xx_andpakk_cm_decompress(const uint8_t *input, size_t input_size, 
     if (written) *written = (size_t)size;
     return true;
 }
+
+
+/* ANDpakk2 0.18 stage-2 context-mixing decoder.
+ * Transcribed from the stage-2 blob produced by the packer's aPLib stage 1.
+ * The blob keeps its range coder, 25 context models, two mixer layers and
+ * MMX-equivalent dot/training loops in a 0xE944B0-byte state arena. */
+typedef struct cm18_ctx {
+    uint8_t *mem;
+    const uint8_t *input;
+    size_t input_size;
+    size_t input_pos;
+    int failed;
+} cm18_ctx;
+#define CM18_MEMSIZE 0xE944B0u
+static uint8_t cr8(const cm18_ctx *c, uint32_t a){ return c->mem[a]; }
+static uint16_t cr16(const cm18_ctx *c, uint32_t a){ uint16_t v; memcpy(&v, c->mem+a, 2); return v; }
+static uint32_t cr32(const cm18_ctx *c, uint32_t a){ uint32_t v; memcpy(&v, c->mem+a, 4); return v; }
+static void cw8(cm18_ctx *c, uint32_t a, uint8_t v){ c->mem[a]=v; }
+static void cw16(cm18_ctx *c, uint32_t a, uint16_t v){ memcpy(c->mem+a,&v,2); }
+static void cw32(cm18_ctx *c, uint32_t a, uint32_t v){ memcpy(c->mem+a,&v,4); }
+static int32_t cm18_s32(uint32_t v){ return (int32_t)v; }
+static uint32_t cm18_sar32(uint32_t v, int n){ return (uint32_t)((int32_t)v >> n); }
+static void init_mem(cm18_ctx *c) {
+    uint32_t i,j;
+    memset(c->mem, 0, CM18_MEMSIZE);
+    cw32(c, 0x04, 0xffffffffu);
+    cw32(c, 0x10, 1);
+    cw32(c, 0x4ac, 0x01010101u); cw32(c, 0x4b0, 0x04030202u); cw32(c, 0x4b4, 0x06050403u); cw32(c, 0x4b8, 0x08060403u);
+    cw32(c, 0x88bc, 0x03020100u); cw32(c, 0x88c0, 0x120c0905u); cw32(c, 0x88c4, 0x1fu);
+    uint32_t cum = 0;
+    for (uint32_t outer = 0; outer < 256; ++outer) {
+        for (uint32_t inner = 0; inner <= outer; ++inner) {
+            uint32_t diff = outer - inner;
+            uint32_t td = diff, tc = inner;
+            if (td < tc) { uint32_t t = td; td = tc; tc = t; }
+            uint32_t cv = 0;
+            if (td < 0x3f) {
+                if (tc < 3) {
+                    uint8_t bl = (uint8_t)(0x40u >> (tc & 0x1f));
+                    if (td < bl) {
+                        cv++;
+                        td += tc;
+                        if (td < 8) { if (tc > 0) cv++; }
+                    }
+                }
+            }
+            if (cv) {
+                uint32_t idx = (diff << 6) + inner;
+                cw8(c, 0x68bc + idx, (uint8_t)cum);
+                cw8(c, 0x68bc + (idx | 0x1000u), (uint8_t)cv);
+                cum += cv;
+            }
+        }
+    }
+    uint32_t esi = 0x64bc;
+    for (uint32_t outer = 0; outer < 0x40; ++outer) {
+        for (uint32_t inner = 0; inner <= outer; ++inner) {
+            uint32_t diff = outer - inner;
+            uint32_t idx = (diff << 6) + inner;
+            uint8_t count = cr8(c, 0x68bc + idx + 0x1000);
+            for (uint32_t rep = 0; rep < count; ++rep) {
+                cw8(c, esi + 2, (uint8_t)diff);
+                cw8(c, esi + 3, (uint8_t)inner);
+                uint32_t eax4 = 0;
+                for (uint32_t pass = 0; pass < 2; ++pass) {
+                    uint32_t lx = diff, ly = inner;
+                    int p_edx = 0, p_ecx = 1;
+                    uint32_t bl2 = pass;
+                    if (!(lx >= ly)) { int t=p_edx; p_edx=p_ecx; p_ecx=t; bl2 ^= 1; }
+                    int target_ptr;
+                    if (bl2 != 0) {
+                        if (p_ecx == 0) lx++; else ly++;
+                        target_ptr = p_edx;
+                    } else {
+                        if (p_edx == 0) lx++; else ly++;
+                        target_ptr = p_ecx;
+                    }
+                    uint32_t val = target_ptr == 0 ? lx : ly;
+                    if (val > 2) {
+                        uint32_t eax2 = val - 0x40;
+                        eax2 = 0u - eax2;
+                        uint8_t al = (uint8_t)eax2;
+                        uint16_t ax = (uint16_t)((uint32_t)al * (uint32_t)al);
+                        eax2 = (eax2 & 0xffff0000u) | ax;
+                        uint16_t dx = (ax & 0x8000u) ? 0xffffu : 0u;
+                        uint32_t dividend = ((uint32_t)dx << 16) | ax;
+                        uint16_t q = (uint16_t)(dividend / 0x4e);
+                        eax2 = (eax2 & 0xffff0000u) | q;
+                        eax2 = eax2 - 0x40;
+                        eax2 = 0u - eax2;
+                        eax2 >>= 4;
+                        eax2++;
+                        if (target_ptr == 0) lx = eax2; else ly = eax2;
+                    }
+                    uint32_t v_edx = p_edx == 0 ? lx : ly;
+                    uint32_t v_ecx = p_ecx == 0 ? lx : ly;
+                    uint32_t eax3 = (v_edx << 6) + v_ecx;
+                    if (cr8(c, 0x68bc + eax3 + 0x1000) == 0) {
+                        uint32_t ecxv = p_ecx == 0 ? lx : ly;
+                        if (ecxv != 0) {
+                            if (p_ecx == 0) lx--; else ly--;
+                        } else {
+                            if (p_edx == 0) lx--; else ly--;
+                        }
+                    }
+                    eax4 = (lx << 6) + ly;
+                    cw8(c, esi + pass, cr8(c, 0x68bc + eax4));
+                }
+                if (cr8(c, 0x68bc + eax4 + 0x1000) > 1)
+                    cw8(c, esi + 1, (uint8_t)(cr8(c, esi + 1) + 1));
+                esi += 4;
+            }
+        }
+    }
+    uint32_t cur = 0xff00;
+    for (int idx = 0x7ff; idx >= 0; --idx) {
+        uint64_t prod = (uint64_t)cur * 0x100eaull;
+        uint32_t low = (uint32_t)prod, high = (uint32_t)(prod >> 32);
+        uint32_t val = ((low >> 16) | (high << 16)) - 0x4bu;
+        uint32_t q = 0x7ff0000u / val;
+        if (q > 0x7ff) q = 0x7ff;
+        cw32(c, 0x4bc + (uint32_t)idx * 4, q);
+        cw32(c, 0x4bc + (uint32_t)(0xfff - idx) * 4, 0xfff - q);
+        cur = val;
+    }
+    uint32_t sp = 0;
+    for (int ebx = -0x7ff; ebx <= 0x7ff; ++ebx) {
+        uint32_t prob = cr32(c, 0x24bc + (uint32_t)ebx * 4);
+        if (!(cm18_s32(sp) > cm18_s32(prob))) {
+            uint32_t n = prob - sp + 1;
+            uint16_t ax = (uint16_t)ebx;
+            uint32_t word = ((uint32_t)ax << 16) | ax;
+            uint32_t p = 0x44bc + sp * 2;
+            uint32_t cnt = n >> 1;
+            for (uint32_t k = 0; k < cnt; ++k) cw32(c, p + k * 4, word);
+            if (n & 1) cw16(c, p + cnt * 4, ax);
+            sp = prob + 1;
+        }
+    }
+    cw16(c, 0x64ba, 0x7ff);
+    for (i = 0; i < 25; ++i) {
+        uint32_t ecx = 0x211128u + i * 0x80210u;
+        uint8_t al = (i >= 2 && i < 0x11) ? 0 : 1;
+        cw32(c, ecx - 8, 0); cw32(c, ecx + 4, 0); cw8(c, ecx, al);
+        cw32(c, ecx - 4, ecx + 0x208u);
+        uint32_t dest = ecx + 8;
+        uint32_t rp = 0x64bf;
+        for (j = 0; j < 256; ++j) {
+            uint32_t eax = cr8(c, rp);
+            uint32_t edx = cr8(c, rp - 1);
+            rp += 4;
+            uint32_t ebx = edx + eax + 2;
+            eax = (eax + 1) << 16;
+            cw16(c, dest, (uint16_t)(eax / ebx));
+            dest += 2;
+        }
+    }
+}
+
+static void h92(cm18_ctx *c, uint32_t ecx, uint32_t edx) {
+    uint32_t idx = cr32(c, ecx + 0x18);
+    cw16(c, ecx + 0x2c + idx * 2, (uint16_t)edx);
+    cw32(c, ecx + 0x18, idx + 1);
+}
+static uint32_t h83(cm18_ctx *c, uint32_t B, uint32_t edx) {
+    uint32_t idx = (cr32(c, B + 0x24) - edx) & 0x3ff;
+    return cr8(c, B + 0x28 + idx);
+}
+static void h9e(cm18_ctx *c, uint32_t ecx, uint32_t edx) {
+    if (cr8(c, ecx + 8) != 0) edx = (edx << 8) & 0xff00u;
+    cw32(c, ecx, edx);
+}
+static uint32_t h62(cm18_ctx *c, uint32_t B, uint32_t edx) {
+    int32_t v = (int32_t)edx;
+    if (v > 0x7ff) return 0xfff;
+    if (v < -0x7ff) return 0;
+    return cr32(c, B + 0x24bc + (uint32_t)v * 4);
+}
+static void hb0(cm18_ctx *c, uint32_t ecx, uint32_t edx, uint32_t step) {
+    edx += cr32(c, ecx + 0x14);
+    uint32_t idx = cr32(c, ecx + 0x10);
+    cw32(c, ecx + idx * 4, edx);
+    cw32(c, ecx + 0x10, idx + 1);
+    cw32(c, ecx + 0x14, cr32(c, ecx + 0x14) + step);
+}
+static uint32_t dot19(cm18_ctx *c, uint32_t pin, uint32_t pw, uint32_t count) {
+    uint32_t acc0 = 0, acc1 = 0;
+    uint32_t iters = (count + 3) / 4;
+    for (uint32_t it = 0; it < iters; ++it) {
+        int32_t a[4], b[4];
+        for (int k = 0; k < 4; ++k) {
+            a[k] = (int16_t)cr16(c, pin + (it * 4 + k) * 2);
+            b[k] = (int16_t)cr16(c, pw + (it * 4 + k) * 2);
+        }
+        uint32_t p0 = (uint32_t)(a[0] * b[0]) + (uint32_t)(a[1] * b[1]);
+        uint32_t p1 = (uint32_t)(a[2] * b[2]) + (uint32_t)(a[3] * b[3]);
+        p0 = cm18_sar32(p0, 8);
+        p1 = cm18_sar32(p1, 8);
+        acc0 += p0;
+        acc1 += p1;
+    }
+    return acc0 + acc1;
+}
+static int16_t cm18_sat16(int32_t v) {
+    if (v > 32767) return 32767;
+    if (v < -32768) return -32768;
+    return (int16_t)v;
+}
+static void train_obj(cm18_ctx *c, uint32_t B, uint32_t O) {
+    int32_t cnt = (int32_t)cr32(c, O + 0x10);
+    if (cnt > 0) {
+        uint32_t nwords = cr32(c, O + 0x18);
+        uint32_t iters = (nwords + 3) / 4;
+        for (int32_t i = 0; i < cnt; ++i) {
+            uint32_t row = cr32(c, O + i * 4);
+            uint32_t pred = cr32(c, O + 0x1c + i * 4);
+            int32_t err = (int32_t)((cr32(c, B + 0xc) << 12) - pred);
+            err *= 7;
+            int16_t e16 = (int16_t)err;
+            uint32_t inp = O + 0x2c;
+            uint32_t pw = O + 0x42c + (row << 7);
+            uint32_t off = 0;
+            for (uint32_t it = 0; it < iters; ++it) {
+                for (int k = 0; k < 4; ++k) {
+                    int16_t inw = (int16_t)cr16(c, inp + off);
+                    int16_t ww = (int16_t)cr16(c, pw + off);
+                    int16_t doubled = cm18_sat16((int32_t)inw * 2);
+                    int32_t prod = (int32_t)doubled * (int32_t)e16;
+                    int16_t hi = (int16_t)(int32_t)cm18_sar32((uint32_t)prod, 16);
+                    hi = cm18_sat16((int32_t)hi + 1);
+                    int16_t delta = (int16_t)(int32_t)cm18_sar32((uint32_t)(int32_t)hi, 1);
+                    ww = cm18_sat16((int32_t)ww + (int32_t)delta);
+                    cw16(c, pw + off, (uint16_t)ww);
+                    off += 2;
+                }
+            }
+        }
+    }
+    cw32(c, O+0x10,0); cw32(c, O+0x14,0); cw32(c, O+0x18,0);
+}
+
+static uint32_t getbit(cm18_ctx *c, uint32_t B) {
+    train_obj(c, B, B + 0x88c8);
+    train_obj(c, B, B + 0x10ccf4);
+    h92(c, B + 0x10ccf4, 0x100);
+    if (cr32(c, B + 0x18) == 0) {
+        uint32_t ecx = cr8(c, B + 0x14);
+        uint32_t eax = B + 0x4a8;
+        uint32_t edi = ecx * 2;
+        int count = 0x1f;
+        do {
+            uint32_t edx = eax - 4;
+            uint32_t esi = edi + cr32(c, edx);
+            esi *= 0x103;
+            count--;
+            esi = esi + ecx + 3;
+            cw32(c, eax, esi);
+            eax = edx;
+        } while (count != 0);
+        uint32_t ptr = B + 0xa93430;
+        for (uint32_t es = 0; es < 9; ++es) {
+            uint32_t eax2 = cr8(c, B + 0x88bc + es);
+            uint32_t edip = B + 0x88bc + es;
+            uint32_t edx2 = cr32(c, B + 0x42c + eax2 * 4);
+            h9e(c, ptr - 0x882310u, edx2);
+            if (es < 8) {
+                uint32_t edx3 = cr8(c, edip);
+                uint32_t al = h83(c, B, edx3) & 0xff;
+                h9e(c, ptr, al);
+                edx3 = cr8(c, B + 0x4b4 + es);
+                al = h83(c, B, edx3) & 0xff;
+                edx3 = cr8(c, B + 0x4ac + es);
+                uint32_t edi2 = al;
+                al = h83(c, B, edx3) & 0xff;
+                edi2 *= 0x2fb010fu;
+                edx3 = (al * 0x1c9d8f3u) + edi2;
+                h9e(c, ptr - 0x401080u, edx3);
+            }
+            ptr += 0x80210;
+        }
+    }
+    uint32_t acc = 0;
+    uint32_t B0 = B + 0x21112c;
+    for (uint32_t mi = 0; mi < 25; ++mi) {
+        uint32_t esi = B0 + mi * 0x80210u;
+        uint32_t P = cr32(c, esi - 8);
+        uint32_t lastbit = cr32(c, B + 0xc);
+        uint32_t stbyte = cr8(c, P);
+        uint8_t newst = cr8(c, B + 0x64bc + stbyte * 4 + lastbit);
+        cw8(c, P, newst);
+        if (cr8(c, esi - 4) == 0) {
+            uint32_t ecx2 = cr32(c, B + 0x18) & 3;
+            if (ecx2 != 0) {
+                ecx2--;
+                uint32_t tmp = lastbit + 1;
+                tmp <<= ecx2;
+                P = P + tmp;
+                cw32(c, esi - 8, P);
+            } else {
+                uint32_t eax2 = cr32(c, B + 0x10);
+                eax2 += cr32(c, esi - 0xc);
+                uint32_t ecx3 = eax2;
+                uint32_t edi2 = eax2;
+                ecx3 = cm18_sar32(ecx3, 24);
+                ecx3 ^= eax2;
+                eax2 &= 0x7fffu;
+                edi2 = cm18_sar32(edi2, 12);
+                eax2 += 0x21;
+                ecx3 &= 0xff;
+                edi2 &= 0xff;
+                uint32_t mbase = esi - 0xc;
+                eax2 <<= 4;
+                eax2 += mbase;
+                ecx3 ^= edi2;
+                uint32_t bp = eax2;
+                if (cr8(c, bp) != ecx3) {
+                    for (int k = 0; k < 4; ++k) cw32(c, bp + k * 4, 0);
+                    cw8(c, bp, (uint8_t)ecx3);
+                }
+                bp++;
+                P = bp;
+                cw32(c, esi - 8, P);
+            }
+        } else {
+            uint32_t eax2 = cr32(c, B + 0x10);
+            eax2 += cr32(c, esi - 0xc);
+            eax2 = eax2 + esi + 0x204;
+            P = eax2;
+            cw32(c, esi - 8, P);
+        }
+        /* 0x640: note asm reloads eax=[esi-8] */
+        P = cr32(c, esi - 8);
+        uint32_t edi2 = cr32(c, B + 0xc) << 16;
+        uint32_t ecx2 = cr8(c, P);
+        uint32_t stidx = cr32(c, esi);
+        uint32_t saddr = esi + stidx * 2 + 4;
+        uint32_t oldval = cr16(c, saddr);
+        edi2 = edi2 - oldval;
+        uint32_t oldval2 = cr16(c, saddr);
+        edi2 += 0x80;
+        edi2 = cm18_sar32(edi2, 8);
+        edi2 += oldval2;
+        cw16(c, saddr, (uint16_t)edi2);
+        cw32(c, esi, ecx2);
+        uint32_t stval = cr16(c, esi + ecx2 * 2 + 4) >> 4;
+        uint16_t stretch = cr16(c, B + stval * 2 + 0x44bc);
+        h92(c, B + 0x10ccf4, (uint32_t)(int32_t)(int16_t)stretch);
+        h92(c, B + 0x10ccf4, (uint32_t)((int32_t)stval >> 3) - 0xffu);
+        if (mi < 9) {
+            if ((int32_t)ecx2 > 0) acc++;
+        }
+    }
+    hb0(c, B + 0x10ccf4, acc, 0x100);
+    hb0(c, B + 0x10ccf4, cr32(c, B + 0x10), 0x100);
+    hb0(c, B + 0x10ccf4, cr32(c, B + 0x14) & 0xff, 0x100);
+    hb0(c, B + 0x10ccf4, cr8(c, B + 0x15), 0x100);
+    uint32_t O1 = B + 0x10ccf4;
+    uint32_t cnt1 = cr32(c, O1 + 0x10);
+    if ((int32_t)cnt1 > 0) {
+        for (uint32_t i = 0; i < cnt1; ++i) {
+            uint32_t rowval = cr32(c, O1 + i * 4);
+            uint32_t d = dot19(c, O1 + 0x2c, O1 + 0x42c + (rowval << 7), cr32(c, O1 + 0x18));
+            uint32_t prob = h62(c, B, cm18_sar32(d, 5));
+            cw32(c, O1 + 0x1c + i * 4, prob);
+            int16_t st = (int16_t)cr16(c, B + prob * 2 + 0x44bc);
+            h92(c, B + 0x88c8, (uint32_t)(int32_t)st);
+        }
+    }
+    uint32_t O0 = B + 0x88c8;
+    hb0(c, O0, 0, 1);
+    uint32_t d0 = dot19(c, O0 + 0x2c, O0 + 0x42c, cr32(c, O0 + 0x18));
+    uint32_t p = h62(c, B, cm18_sar32(d0, 8));
+    cw32(c, O0 + 0x1c, p);
+    uint32_t x1 = cr32(c, B);
+    uint32_t prob = p;
+    if ((int32_t)prob < 0x800) prob++;
+    uint32_t x2 = cr32(c, B + 4);
+    uint32_t diff = x2 - x1;
+    uint32_t lo = (diff & 0xfff) * prob;
+    uint32_t hi = (diff >> 12) * prob;
+    lo >>= 12;
+    uint32_t x1n = x1 + lo;
+    uint32_t mid = hi + x1n;
+    uint32_t code = cr32(c, B + 8);
+    uint32_t bit;
+    if (mid < code) {
+        bit = 0;
+        cw32(c, B, mid + 1);
+    } else {
+        bit = 1;
+        cw32(c, B + 4, mid);
+    }
+    cw32(c, B + 0xc, bit);
+    uint32_t c0 = cr32(c, B + 0x10);
+    c0 = bit + c0 * 2;
+    cw32(c, B + 0x10, c0);
+    if (c0 >= 0x100) {
+        uint32_t hpos = cr32(c, B + 0x24);
+        cw32(c, B + 0x24, hpos + 1);
+        cw8(c, B + 0x28 + (hpos & 0x3ff), (uint8_t)c0);
+        uint32_t c4 = cr32(c, B + 0x14);
+        c4 = (c4 + 0x00ffffffu) << 8;
+        c4 += c0;
+        cw32(c, B + 0x10, 1);
+        cw32(c, B + 0x14, c4);
+    }
+    uint32_t bitpos = cr32(c, B + 0x18);
+    bitpos = (bitpos + 1) & 7;
+    cw32(c, B + 0x18, bitpos);
+    uint32_t xd = cr32(c, B + 4) ^ cr32(c, B);
+    if ((xd & 0xff000000u) != 0) return bit;
+    for (;;) {
+        uint32_t x2v = cr32(c, B + 4);
+        uint32_t sp = cr32(c, B + 0x428);
+        uint32_t x1v = cr32(c, B) << 8;
+        cw32(c, B, x1v);
+        uint8_t dl; if (c->input_pos < c->input_size) dl = c->input[c->input_pos++]; else { c->failed = 1; dl = 0; }
+        x2v = (x2v << 8) + 0xff;
+        sp++;
+        cw32(c, B + 0x428, sp);
+        uint32_t codev = (cr32(c, B + 8) << 8) + dl;
+        cw32(c, B + 4, x2v);
+        cw32(c, B + 8, codev);
+        if (((x2v ^ x1v) & 0xff000000u) != 0) break;
+    }
+    return bit;
+}
+
+
+XXFC_API bool xx_andpakk18_cm_decompress(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_capacity, size_t *written)
+{
+    cm18_ctx c;
+    uint32_t size = 0, code = 0;
+    if (written) *written = 0;
+    if (!input || !output || input_size < 12 || !output_capacity || output_capacity > XX_ANDPAKK_CM_MAX_OUTPUT) return false;
+    memcpy(&size, input, 4);
+    memcpy(&code, input + 8, 4);
+    if (!size || (size_t)size > output_capacity) return false;
+    memset(&c, 0, sizeof(c));
+    c.input = input;
+    c.input_size = input_size;
+    c.input_pos = 12;
+    c.mem = (uint8_t *)calloc(1, CM18_MEMSIZE);
+    if (!c.mem) return false;
+    init_mem(&c);
+    cw32(&c, 8, code);
+    for (uint32_t i = 0; i < size; ++i) {
+        uint32_t bl = 0;
+        for (int k = 0; k < 8; ++k) {
+            uint32_t bit = getbit(&c, 0);
+            bl = bit + bl * 2;
+            if (c.failed) { free(c.mem); return false; }
+        }
+        output[i] = (uint8_t)bl;
+    }
+    free(c.mem);
+    if (written) *written = size;
+    return true;
+}
+
