@@ -19,6 +19,7 @@
 #include "xxpdf_qscan.h"
 #include "xxpdf_decode.h"
 #include "xxpdf_date.h"
+#include "xxfclib/algo/maskscan/xx_maskscan.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/sort/xx_sort.h"
@@ -155,6 +156,25 @@ static int64_t qs_find(xx_pdf_qscan *q, int64_t at, int64_t size, const char *ne
         in_cache = (size_t)(at - q->cache_start);
         span = q->cache_size - in_cache;
         if ((int64_t)span > end - at + 1) span = (size_t)(end - at + 1);
+        /* Probe both ends in parallel, then verify the entire literal.  Leave
+         * cache-crossing candidates to the existing byte-wise path below. */
+        if (length > 1 && q->cache_size - in_cache >= length) {
+            size_t last = q->cache_size - length;
+            size_t limit = in_cache + span - 1;
+            xx_maskscan_probe probes[2] = {{0, 0xff, (uint8_t)needle[0]},
+                                           {length - 1, 0xff, (uint8_t)needle[length - 1]}};
+            size_t found;
+            if (last > limit) last = limit;
+            found = xx_maskscan_find(q->cache, q->cache_size, in_cache, last, probes, 2);
+            if (found == SIZE_MAX) {
+                at += (int64_t)(last - in_cache + 1);
+                continue;
+            }
+            at += (int64_t)(found - in_cache);
+            if (!xx_rt_memcmp(q->cache + found, needle, length)) return at;
+            ++at;
+            continue;
+        }
         hit = (const uint8_t *)xx_rt_memchr(q->cache + in_cache, (uint8_t)needle[0], span);
         if (!hit) {
             at += (int64_t)span;

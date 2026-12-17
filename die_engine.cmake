@@ -295,6 +295,9 @@ set(XXFC_DIE_ENGINE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/strings/xx_string_escape_debug.c
     # The ASCII literal search behind xx_string_casecmp.c.
     ${CMAKE_CURRENT_LIST_DIR}/src/algo/literal_nocase/xx_literal_nocase.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/algo/maskscan/xx_maskscan.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/algo/maskscan/platforms/xx_maskscan_sse2.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/algo/maskscan/platforms/xx_maskscan_avx2.c
     # Extraction widget: curated native readers, without the global catalog.
     ${CMAKE_CURRENT_LIST_DIR}/src/extractor/xx_extractor.c
     ${CMAKE_CURRENT_LIST_DIR}/src/formats/image/bmp/xx_bmp.c
