@@ -518,6 +518,13 @@ const char *xx_format_file_type_to_string(xx_file_type_t type)
         case XX_FILE_TYPE_ASCEND: return "ASCEND";
         case XX_FILE_TYPE_ASAR: return "ASAR";
         case XX_FILE_TYPE_XDF_EBT: return "XDF EBT";
+        case XX_FILE_TYPE_NINTENDO_XCI: return "Nintendo Switch XCI";
+        case XX_FILE_TYPE_SONY_PS3_PUP: return "PlayStation 3 PUP";
+        case XX_FILE_TYPE_SONY_PSVITA_PUP: return "PlayStation Vita PUP";
+        case XX_FILE_TYPE_SONY_SLB2: return "PlayStation 4/5 SLB2";
+        case XX_FILE_TYPE_SONY_PS4_PKG: return "PlayStation 4 PKG";
+        case XX_FILE_TYPE_SONY_PS5_PKG: return "PlayStation 5 PKG";
+        case XX_FILE_TYPE_BAT_TO_EXE: return "Bat To Exe Converter";
         case XX_FILE_TYPE_ARQ: return "ARQ";
         case XX_FILE_TYPE_AP4: return "AP4";
         case XX_FILE_TYPE_FREEARC: return "FREEARC";

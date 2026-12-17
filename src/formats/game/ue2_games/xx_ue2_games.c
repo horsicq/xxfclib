@@ -10,6 +10,12 @@
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
+#if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_ZSTD)
+#include "xxfclib/algo/zstd/xx_zstd.h"
+#ifdef XXFC_HAVE_OODLE
+#include "../../../algo/oodle/xx_oodle_native.h"
+#endif
+#endif
 
 #define UG_LIMIT (64U * 1024U * 1024U)
 #define UG_INDEX_LIMIT (16U * 1024U * 1024U)
@@ -497,10 +503,41 @@ done:
 typedef struct ug_pak_entry {
     uint64_t offset, packed, size;
     uint32_t method, block_size, count;
+    enum {UG_PAK_ZLIB, UG_PAK_ZSTD, UG_PAK_OODLE} codec;
     uint8_t hash[20], flags;
     uint64_t *blocks;
     size_t header_size;
 } ug_pak_entry;
+
+/* Version 8 has two wire layouts. Its four-name footer uses a byte method
+ * index in each record; the five-name footer and version 9 use a u32. */
+static const struct {
+    unsigned size, magic, first_version, last_version, methods, method_width;
+} ug_pak_footers[] = {
+    {222U, 17U, 9U, 9U, 5U, 4U},
+    {221U, 17U, 10U, 11U, 5U, 4U},
+    {221U, 17U, 8U, 8U, 5U, 4U},
+    {189U, 17U, 8U, 8U, 4U, 1U},
+    {61U, 17U, 7U, 7U, 0U, 4U},
+    {45U, 1U, 4U, 6U, 0U, 4U},
+    {44U, 0U, 1U, 3U, 0U, 4U},
+};
+
+static bool ug_pak_magic(const uint8_t *magic, size_t candidate)
+{
+    uint32_t version = xx_data_get_u32(magic + 4U, 4, 0, false);
+    return xx_data_get_u32(magic, 4, 0, false) == 0x5a6f12e1U &&
+           version >= ug_pak_footers[candidate].first_version && version <= ug_pak_footers[candidate].last_version;
+}
+
+static bool ug_pak_method_name(const uint8_t *name, const char *literal)
+{
+    unsigned i;
+    for (i = 0; literal[i]; ++i)
+        if ((name[i] | 0x20U) != (unsigned char)literal[i]) return false;
+    return !name[i];
+}
+
 static void ug_pak_entry_free(void *p)
 {
     ug_pak_entry *e = (ug_pak_entry *)p;
@@ -509,20 +546,22 @@ static void ug_pak_entry_free(void *p)
         xx_mem_free(e);
     }
 }
-static bool ug_pak_entry_parse(const uint8_t *p, uint64_t n, uint64_t *at, uint32_t version, ug_pak_entry *e)
+static bool ug_pak_entry_parse(const uint8_t *p, uint64_t n, uint64_t *at, uint32_t version,
+                               unsigned method_width, unsigned supported_methods, ug_pak_entry *e)
 {
     uint64_t start = *at;
     unsigned i;
-    size_t initial = version == 1 ? 56 : 48;
+    size_t hash_offset = 24U + method_width + (version == 1U ? 8U : 0U);
+    size_t initial = hash_offset + sizeof(e->hash);
     xx_mem_zero(e, sizeof(*e));
     if (!ug_span(start, initial, n)) return false;
     e->offset = xx_data_get_u64(p + start, 8, 0, false);
     e->packed = xx_data_get_u64(p + start + 8, 8, 0, false);
     e->size = xx_data_get_u64(p + start + 16, 8, 0, false);
-    e->method = xx_data_get_u32(p + start + 24, 4, 0, false);
-    xx_rt_memcpy(e->hash, p + start + (version == 1 ? 36 : 28), 20);
+    e->method = method_width == 1U ? p[start + 24U] : xx_data_get_u32(p + start + 24U, 4, 0, false);
+    xx_rt_memcpy(e->hash, p + start + hash_offset, sizeof(e->hash));
     *at += initial;
-    if (e->method > 1 || e->packed > INT64_MAX || e->size > INT64_MAX) return false;
+    if (e->method > 5U || !(supported_methods & (1U << e->method)) || e->packed > INT64_MAX || e->size > INT64_MAX) return false;
     if (version >= 3) {
         if (e->method) {
             if (!ug_span(*at, 4, n)) return false;
@@ -602,8 +641,22 @@ static bool ug_pak_read(Abstractformat *f, pm_member *m, xx_io_device *d, xx_pd_
         uint64_t begin = e->count ? e->blocks[2 * i] : 0, end = e->count ? e->blocks[2 * i + 1] : e->packed;
         uint8_t *chunk = NULL;
         size_t size = 0, expected = e->count && i + 1 < e->count ? e->block_size : (size_t)e->size - total;
-        if (!ug_span(begin, end - begin, e->packed) || end < begin || !ug_zlib(p + (size_t)begin, (size_t)(end - begin), expected, &chunk, &size, pd) ||
-            size != expected) {
+        if (end < begin || !ug_span(begin, end - begin, e->packed) || ug_stop(pd)) goto done;
+#if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_ZSTD)
+        if (e->codec == UG_PAK_ZSTD) {
+            if (!xx_zstd_decompress_memory(p + (size_t)begin, (size_t)(end - begin), out + total, expected, &size) || size != expected) goto done;
+            total += size;
+            continue;
+        }
+#endif
+#ifdef XXFC_HAVE_OODLE
+        if (e->codec == UG_PAK_OODLE) {
+            if (!xx_oodle_decode_exact(p + (size_t)begin, (size_t)(end - begin), out + total, expected) || ug_stop(pd)) goto done;
+            total += expected;
+            continue;
+        }
+#endif
+        if (!ug_zlib(p + (size_t)begin, (size_t)(end - begin), expected, &chunk, &size, pd) || size != expected) {
             xx_mem_free(chunk);
             goto done;
         }
@@ -624,27 +677,281 @@ done:
     xx_mem_free(out);
     return ok;
 }
+
+/* The data header must agree with the index. A modern compact index omits
+ * the member digest, which is read from the validated data header. */
+static bool ug_pak_add_entry(Abstractformat *f, pm_stream *s, const char *name, ug_pak_entry *e, uint64_t payload_limit,
+                             uint32_t version, unsigned method_width, unsigned supported_methods, unsigned zstd_methods, unsigned oodle_methods, bool compact)
+{
+    ug_pak_entry header = {0};
+    uint64_t data, header_at = 0;
+    uint8_t *bytes;
+    unsigned j;
+    bool matches;
+    pm_member *m;
+
+    if (!ug_span(e->offset, (uint64_t)e->header_size + e->packed, payload_limit)) return false;
+    data = e->offset + e->header_size;
+    bytes = (uint8_t *)xx_mem_alloc(e->header_size);
+    if (!bytes) return false;
+    matches = pm_read(f, (int64_t)e->offset, bytes, e->header_size) &&
+              ug_pak_entry_parse(bytes, e->header_size, &header_at, version, method_width, supported_methods, &header) &&
+              header_at == e->header_size && !header.offset && header.packed == e->packed && header.size == e->size &&
+              header.method == e->method && header.count == e->count && header.block_size == e->block_size &&
+              (compact || !xx_rt_memcmp(header.hash, e->hash, sizeof(e->hash))) &&
+              (!e->count || !xx_rt_memcmp(header.blocks, e->blocks, (size_t)e->count * 16U));
+    xx_mem_free(bytes);
+    xx_mem_free(header.blocks);
+    if (!matches) return false;
+    if (compact) xx_rt_memcpy(e->hash, header.hash, sizeof(e->hash));
+
+    for (j = 0; j < e->count; ++j) {
+        uint64_t begin = e->blocks[2U * j], end = e->blocks[2U * j + 1U], base = version >= 5U ? e->offset : 0U;
+        if (begin > UINT64_MAX - base || end > UINT64_MAX - base || begin + base < data || end < begin ||
+            !ug_span(begin + base - data, end - begin, e->packed) || (j && begin + base - data != e->blocks[2U * j - 1U])) return false;
+        e->blocks[2U * j] = begin + base - data;
+        e->blocks[2U * j + 1U] = end + base - data;
+    }
+    if (e->count && (e->blocks[0] || e->blocks[2U * e->count - 1U] != e->packed || !e->block_size ||
+                     (uint64_t)(e->count - 1U) * e->block_size >= e->size || (uint64_t)e->count * e->block_size < e->size)) return false;
+    if (!ug_add(f, s, name, data, e->packed, e->size)) return false;
+    m = &s->items[s->count - 1U];
+    m->context = e;
+    m->free_context = ug_pak_entry_free;
+    m->read_all = ug_pak_read;
+    e->codec = (oodle_methods & (1U << e->method)) ? UG_PAK_OODLE : (zstd_methods & (1U << e->method)) ? UG_PAK_ZSTD : UG_PAK_ZLIB;
+    m->compression_method = e->codec == UG_PAK_ZSTD ? 93 : e->codec == UG_PAK_OODLE ? 0x100 : e->method ? 8 : 0;
+    return true;
+}
+
+static bool ug_pak_get(const uint8_t *p, uint64_t n, uint64_t *at, unsigned width, uint64_t *value)
+{
+    if (!ug_span(*at, width, n)) return false;
+    *value = width == 4U ? xx_data_get_le32(p + *at) : xx_data_get_le64(p + *at);
+    *at += width;
+    return true;
+}
+
+static bool ug_pak_compact(const uint8_t *p, uint64_t size, uint64_t *at, unsigned methods, ug_pak_entry *e, bool retain_blocks)
+{
+    uint64_t bits, raw, block_at;
+    unsigned j;
+    if (!ug_pak_get(p, size, at, 4U, &bits) || (bits & (1U << 22U))) return false;
+    e->block_size = (uint32_t)(bits & 63U) << 11U;
+    if ((bits & 63U) == 63U) {
+        if (!ug_pak_get(p, size, at, 4U, &raw)) return false;
+        e->block_size = (uint32_t)raw;
+    }
+    e->method = (uint32_t)((bits >> 23U) & 63U);
+    e->count = (uint32_t)((bits >> 6U) & 65535U);
+    if (e->method > 5U || !(methods & (1U << e->method)) || (!!e->method != !!e->count) ||
+        !ug_pak_get(p, size, at, bits & (1U << 31U) ? 4U : 8U, &e->offset) ||
+        !ug_pak_get(p, size, at, bits & (1U << 30U) ? 4U : 8U, &e->size)) return false;
+    e->packed = e->size;
+    if (e->method && !ug_pak_get(p, size, at, bits & (1U << 29U) ? 4U : 8U, &e->packed)) return false;
+    if (e->packed > INT64_MAX || e->size > INT64_MAX) return false;
+    e->header_size = 53U + (e->count ? 4U + (size_t)e->count * 16U : 0U);
+    if (!e->count) return true;
+    if (e->count > 1U && !ug_span(*at, (uint64_t)e->count * 4U, size)) return false;
+    if (retain_blocks) {
+        e->blocks = (uint64_t *)xx_mem_alloc((size_t)e->count * 16U);
+        if (!e->blocks) return false;
+    }
+    block_at = e->header_size;
+    for (j = 0; j < e->count; ++j) {
+        uint64_t length = e->packed;
+        if (e->count > 1U && !ug_pak_get(p, size, at, 4U, &length)) return false;
+        if (!length || !ug_span(block_at - e->header_size, length, e->packed)) return false;
+        if (e->blocks) e->blocks[2U * j] = block_at;
+        block_at += length;
+        if (e->blocks) e->blocks[2U * j + 1U] = block_at;
+    }
+    return block_at - e->header_size == e->packed;
+}
+
+typedef struct ug_pak_location {
+    uint64_t offset;
+    bool used;
+} ug_pak_location;
+
+static ug_pak_location *ug_pak_find_location(ug_pak_location *locations, size_t count, uint64_t offset)
+{
+    size_t low = 0;
+    while (low < count) {
+        size_t mid = low + (count - low) / 2U;
+        if (locations[mid].offset == offset) return &locations[mid];
+        if (locations[mid].offset < offset) low = mid + 1U;
+        else count = mid;
+    }
+    return NULL;
+}
+
+typedef struct ug_pak_index_ref {
+    uint64_t offset, size;
+    const uint8_t *hash;
+} ug_pak_index_ref;
+
+static bool ug_pak_index_ref_read(const uint8_t *index, uint64_t size, uint64_t *at, uint64_t footer, ug_pak_index_ref *ref)
+{
+    uint64_t present;
+    if (!ug_pak_get(index, size, at, 4U, &present) || present > 1U) return false;
+    if (!present) return true;
+    if (!ug_pak_get(index, size, at, 8U, &ref->offset) || !ug_pak_get(index, size, at, 8U, &ref->size) ||
+        !ref->size || ref->size > UG_INDEX_LIMIT || !ug_span(ref->offset, ref->size, footer) || !ug_span(*at, 20U, size)) return false;
+    ref->hash = index + *at;
+    *at += 20U;
+    return true;
+}
+
+static uint8_t *ug_pak_index_load(Abstractformat *f, const ug_pak_index_ref *ref)
+{
+    uint8_t actual[20], *p = (uint8_t *)xx_mem_alloc((size_t)ref->size);
+    if (p && pm_read(f, (int64_t)ref->offset, p, (size_t)ref->size) &&
+        xx_sha1_memory(p, (size_t)ref->size, actual) && !xx_rt_memcmp(actual, ref->hash, sizeof(actual))) return p;
+    xx_mem_free(p);
+    return NULL;
+}
+
+static bool ug_pak_modern(Abstractformat *f, pm_stream *s, xx_pd_struct *pd, const uint8_t *index, uint64_t size, uint64_t pos,
+                          uint64_t offset, uint64_t footer, uint32_t version, uint32_t count, unsigned methods, unsigned zstd_methods, unsigned oodle_methods)
+{
+    ug_pak_index_ref hashes = {0}, dirs = {0};
+    uint64_t raw, encoded_size, plain_count, at = 0, dir_count, i, seen = 0, skipped = 0;
+    uint64_t data_limit = offset, encoded_at = 0;
+    size_t compact_count = 0;
+    ug_pak_location *locations = NULL, *plain;
+    const uint8_t *encoded;
+    uint8_t *directory = NULL, *hash_index = NULL;
+    char *dir = NULL, *name = NULL, *path = NULL;
+    bool ok = false;
+
+    if (!ug_span(pos, 8U, size)) return false;
+    pos += 8U; /* Path hashes aren't needed to restore directory entries. */
+    if (!ug_pak_index_ref_read(index, size, &pos, footer, &hashes) || !ug_pak_index_ref_read(index, size, &pos, footer, &dirs) ||
+        !dirs.hash || !ug_pak_get(index, size, &pos, 4U, &encoded_size) || !ug_span(pos, encoded_size, size)) return false;
+    if ((dirs.offset < offset + size && offset < dirs.offset + dirs.size) ||
+        (hashes.hash && ((hashes.offset < offset + size && offset < hashes.offset + hashes.size) ||
+                         (hashes.offset < dirs.offset + dirs.size && dirs.offset < hashes.offset + hashes.size)))) return false;
+    if (dirs.offset < data_limit) data_limit = dirs.offset;
+    if (hashes.hash && hashes.offset < data_limit) data_limit = hashes.offset;
+    encoded = index + pos;
+    pos += encoded_size;
+    if (!ug_pak_get(index, size, &pos, 4U, &plain_count) || plain_count > count) return false;
+    locations = (ug_pak_location *)xx_mem_calloc(count, sizeof(*locations));
+    if (!locations) goto done;
+    plain = locations + (count - (size_t)plain_count);
+    while (encoded_at < encoded_size) {
+        ug_pak_entry entry = {0};
+        if (compact_count >= count - plain_count || ug_stop(pd)) goto done;
+        locations[compact_count++].offset = encoded_at;
+        if (!ug_pak_compact(encoded, encoded_size, &encoded_at, methods, &entry, false)) goto done;
+    }
+    for (i = 0; i < plain_count; ++i) {
+        ug_pak_entry entry;
+        bool parsed;
+        if (ug_stop(pd)) goto done;
+        plain[i].offset = pos;
+        parsed = ug_pak_entry_parse(index, size, &pos, version, 4U, methods, &entry);
+        xx_mem_free(entry.blocks);
+        if (!parsed) goto done;
+    }
+    if (pos != size) goto done;
+    if (hashes.hash) {
+        hash_index = ug_pak_index_load(f, &hashes);
+        if (!hash_index) goto done;
+        xx_mem_free(hash_index);
+    }
+    directory = ug_pak_index_load(f, &dirs);
+    if (!directory || !ug_pak_get(directory, dirs.size, &at, 4U, &dir_count) || dir_count > UG_COUNT_LIMIT) goto done;
+    for (i = 0; i < dir_count; ++i) {
+        uint64_t j, file_count;
+        const char *prefix;
+        if (ug_stop(pd) || !ug_pak_string(directory, dirs.size, &at, &dir) ||
+            !ug_pak_get(directory, dirs.size, &at, 4U, &file_count) || file_count > UG_COUNT_LIMIT - seen) goto done;
+        seen += file_count;
+        prefix = dir[0] == '/' ? dir + 1U : dir;
+        if (*prefix && prefix[xx_rt_strlen(prefix) - 1U] != '/') goto done;
+        for (j = 0; j < file_count; ++j) {
+            ug_pak_entry *e;
+            bool compact, valid;
+            if (ug_stop(pd) || !ug_pak_string(directory, dirs.size, &at, &name) || !*name || xx_rt_strchr(name, '/') ||
+                xx_rt_strchr(name, '\\') || !ug_pak_get(directory, dirs.size, &at, 4U, &raw)) goto done;
+            if (raw != 0x80000000U) {
+                ug_pak_location *location;
+                uint64_t here;
+                compact = raw < 0x80000000U;
+                if (s->count >= count || (!compact && UINT32_MAX - raw >= plain_count)) goto done;
+                location = compact ? ug_pak_find_location(locations, compact_count, raw) : &plain[UINT32_MAX - raw];
+                if (!location || location->used) goto done;
+                location->used = true;
+                here = location->offset;
+                path = xx_str_concat(prefix, name);
+                e = (ug_pak_entry *)xx_mem_calloc(1U, sizeof(*e));
+                if (!path || !e) {
+                    xx_mem_free(e);
+                    goto done;
+                }
+                if (compact) valid = ug_pak_compact(encoded, encoded_size, &here, methods, e, true);
+                else valid = ug_pak_entry_parse(index, size, &here, version, 4U, methods, e);
+                if (!valid || !ug_pak_add_entry(f, s, path, e, data_limit, version, 4U, methods, zstd_methods, oodle_methods, compact)) {
+                    ug_pak_entry_free(e);
+                    goto done;
+                }
+                xx_str_free(path);
+                path = NULL;
+            } else ++skipped;
+            xx_str_free(name);
+            name = NULL;
+        }
+        xx_str_free(dir);
+        dir = NULL;
+    }
+    ok = at == dirs.size && s->count && (s->count == count || s->count + skipped == count);
+done:
+    xx_str_free(path);
+    xx_str_free(name);
+    xx_str_free(dir);
+    xx_mem_free(directory);
+    xx_mem_free(locations);
+    return ok;
+}
 static bool ug_pak(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
     uint64_t n = (uint64_t)pm_available(f), offset = 0, size = 0, footer = 0, pos = 0;
-    uint8_t tail[61], *index = NULL, hash[20];
+    uint8_t tail[222], *index = NULL, hash[20];
     uint32_t version = 0, count = 0, i;
-    unsigned candidate;
+    unsigned supported_methods = 3U, zstd_methods = 0U, oodle_methods = 0U, method_width = 4U;
+    size_t candidate;
     char *mount = NULL, *name = NULL;
     bool ok = false;
-    for (candidate = 44; candidate <= 61; candidate += candidate == 44 ? 1 : 16) {
-        unsigned pre = candidate - 44;
-        uint32_t v;
-        if (n < candidate || !pm_read(f, (int64_t)n - candidate, tail, candidate) || xx_data_get_u32(tail + pre, 4, 0, false) != 0x5a6f12e1U) continue;
-        v = xx_data_get_u32(tail + pre + 4, 4, 0, false);
-        if (v < 1 || v > 7 || candidate != (v >= 7 ? 61U : v >= 4 ? 45U : 44U) || (pre && tail[pre - 1])) {
-            continue;
+    for (candidate = 0; candidate < sizeof(ug_pak_footers) / sizeof(*ug_pak_footers); ++candidate) {
+        unsigned length = ug_pak_footers[candidate].size;
+        unsigned pre = ug_pak_footers[candidate].magic;
+        const uint8_t *magic = tail + pre;
+        if (n < length || !pm_read(f, (int64_t)(n - length), tail, length) || !ug_pak_magic(magic, candidate)) continue;
+        version = xx_data_get_u32(magic + 4U, 4, 0, false);
+        /* Encrypted and frozen indexes use different grammars. */
+        if ((pre && tail[pre - 1U]) || (version == 9U && magic[44])) return false;
+        method_width = ug_pak_footers[candidate].method_width;
+        if (ug_pak_footers[candidate].methods) {
+            const uint8_t *methods = magic + 44U + (version == 9U ? 1U : 0U);
+            unsigned j;
+            supported_methods = 1U;
+            for (j = 0; j < ug_pak_footers[candidate].methods; ++j) {
+                if (ug_pak_method_name(methods + j * 32U, "zlib")) supported_methods |= 1U << (j + 1U);
+#if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_ZSTD)
+                if (ug_pak_method_name(methods + j * 32U, "zstd")) zstd_methods |= 1U << (j + 1U);
+#endif
+#ifdef XXFC_HAVE_OODLE
+                if (ug_pak_method_name(methods + j * 32U, "oodle")) oodle_methods |= 1U << (j + 1U);
+#endif
+            }
+            supported_methods |= zstd_methods | oodle_methods;
         }
-        version = v;
-        footer = n - candidate;
-        offset = xx_data_get_u64(tail + pre + 8, 8, 0, false);
-        size = xx_data_get_u64(tail + pre + 16, 8, 0, false);
-        xx_rt_memcpy(hash, tail + pre + 24, 20);
+        footer = n - length;
+        offset = xx_data_get_u64(magic + 8U, 8, 0, false);
+        size = xx_data_get_u64(magic + 16U, 8, 0, false);
+        xx_rt_memcpy(hash, magic + 24U, sizeof(hash));
         break;
     }
     if (!version || size > UG_INDEX_LIMIT || size < 8 || !ug_span(offset, size, footer)) {
@@ -662,70 +969,20 @@ static bool ug_pak(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     count = xx_data_get_u32(index + pos, 4, 0, false);
     pos += 4;
     if (!count || count > UG_COUNT_LIMIT) goto done;
+    if (version >= 10U) {
+        ok = ug_pak_modern(f, s, pd, index, size, pos, offset, footer, version, count, supported_methods, zstd_methods, oodle_methods);
+        goto done;
+    }
     for (i = 0; i < count; ++i) {
-        ug_pak_entry *e, *header = NULL;
-        uint64_t header_at = 0, data;
-        uint8_t *bytes = NULL;
-        pm_member *m;
-        unsigned j;
+        ug_pak_entry *e;
         if (ug_stop(pd) || !ug_pak_string(index, size, &pos, &name)) goto done;
         e = (ug_pak_entry *)xx_mem_alloc(sizeof(*e));
         if (!e) goto done;
-        if (!ug_pak_entry_parse(index, size, &pos, version, e)) {
+        if (!ug_pak_entry_parse(index, size, &pos, version, method_width, supported_methods, e) ||
+            !ug_pak_add_entry(f, s, name, e, offset, version, method_width, supported_methods, zstd_methods, oodle_methods, false)) {
             ug_pak_entry_free(e);
             goto done;
         }
-        if (!ug_span(e->offset, (uint64_t)e->header_size + e->packed, offset)) {
-            ug_pak_entry_free(e);
-            goto done;
-        }
-        data = e->offset + e->header_size;
-        /* The data header must agree with the index; otherwise offsets alone
-         * could make a damaged table appear to extract successfully. */
-        bytes = (uint8_t *)xx_mem_alloc(e->header_size);
-        header = (ug_pak_entry *)xx_mem_alloc(sizeof(*header));
-        if (!bytes || !header) {
-            xx_mem_free(bytes);
-            xx_mem_free(header);
-            ug_pak_entry_free(e);
-            goto done;
-        }
-        xx_mem_zero(header, sizeof(*header));
-        if (!pm_read(f, (int64_t)e->offset, bytes, e->header_size) || !ug_pak_entry_parse(bytes, e->header_size, &header_at, version, header) ||
-            header_at != e->header_size || header->offset || header->packed != e->packed || header->size != e->size || header->method != e->method ||
-            header->count != e->count || header->block_size != e->block_size || xx_rt_memcmp(header->hash, e->hash, 20) ||
-            (e->count && xx_rt_memcmp(header->blocks, e->blocks, (size_t)e->count * 16))) {
-            xx_mem_free(bytes);
-            ug_pak_entry_free(header);
-            ug_pak_entry_free(e);
-            goto done;
-        }
-        xx_mem_free(bytes);
-        ug_pak_entry_free(header);
-        for (j = 0; j < e->count; ++j) {
-            uint64_t begin = e->blocks[2 * j], end = e->blocks[2 * j + 1], base = version >= 5 ? e->offset : 0;
-            if (begin > UINT64_MAX - base || end > UINT64_MAX - base || begin + base < data || end + base < data || end < begin ||
-                !ug_span(begin + base - data, end - begin, e->packed) || (j && begin + base - data != e->blocks[2 * j - 1])) {
-                ug_pak_entry_free(e);
-                goto done;
-            }
-            e->blocks[2 * j] = begin + base - data;
-            e->blocks[2 * j + 1] = end + base - data;
-        }
-        if (e->count && (e->blocks[0] || e->blocks[2 * e->count - 1] != e->packed || !e->block_size || (uint64_t)(e->count - 1) * e->block_size >= e->size ||
-                         (uint64_t)e->count * e->block_size < e->size)) {
-            ug_pak_entry_free(e);
-            goto done;
-        }
-        if (!ug_add(f, s, name, data, e->packed, e->size)) {
-            ug_pak_entry_free(e);
-            goto done;
-        }
-        m = &s->items[s->count - 1];
-        m->context = e;
-        m->free_context = ug_pak_entry_free;
-        m->read_all = ug_pak_read;
-        m->compression_method = e->method ? 8 : 0;
         xx_str_free(name);
         name = NULL;
     }
@@ -1083,10 +1340,13 @@ xx_file_type_t xx_ue2_games_detect_device(xx_io_device *d, xx_pd_struct *pd)
     }
     /* PAK and DAT2 indexes are at EOF, so probe only their cheap trailers. */
     if (n >= 44) {
-        uint8_t tail[61];
-        unsigned z;
-        for (z = 44; z <= 61; z += z == 44 ? 1 : 16) {
-            if (n >= z && xx_io_seek64(d, n - z, SEEK_SET) == 0 && xx_io_read(d, tail, z) == z && xx_data_get_u32(tail + z - 44, 4, 0, false) == 0x5a6f12e1U) {
+        uint8_t tail[222];
+        size_t length = n < (int64_t)sizeof(tail) ? (size_t)n : sizeof(tail);
+        size_t j;
+        if (xx_io_seek64(d, n - (int64_t)length, SEEK_SET) == 0 && xx_io_read(d, tail, length) == (ssize_t)length) {
+            for (j = 0; j < sizeof(ug_pak_footers) / sizeof(*ug_pak_footers); ++j) {
+                unsigned z = ug_pak_footers[j].size;
+                if (length < z || !ug_pak_magic(tail + length - z + ug_pak_footers[j].magic, j)) continue;
                 candidate = (xx_file_type_t)XX_UE2_GAME_UNREAL_PAK;
                 break;
             }

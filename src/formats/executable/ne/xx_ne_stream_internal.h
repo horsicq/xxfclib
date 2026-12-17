@@ -168,4 +168,79 @@ static inline char *ne_stream_string(const ne_stream_input *input, uint64_t at, 
     return result;
 }
 
+/* ---- helpers of the typed NE cursors (module references, names,
+ * relocations, OS/2 resources, iterated segments). They follow the base-info
+ * parser's forgiving bounds: the segment table is clipped to the input only,
+ * and the alignment shift is the reader's effective one (0 = 9, max 15). */
+
+typedef struct ne_segment_info {
+    uint16_t sector;
+    uint16_t size_field;
+    uint16_t flags;
+    uint16_t minimum_allocation;
+    uint64_t offset;        /* sector << shift */
+    uint32_t declared_size; /* size field, 0 = 65536 */
+    uint64_t stored;        /* declared size clipped to the input (0 when no data) */
+} ne_segment_info;
+
+static inline unsigned int ne_stream_effective_shift(const ne_stream_input *input)
+{
+    unsigned int shift = ne_stream_word(input, 0x32U);
+    if (!shift) return 9U;
+    return shift > XX_NE_MAX_ALIGNMENT_SHIFT ? XX_NE_MAX_ALIGNMENT_SHIFT : shift;
+}
+
+/* Number of complete segment records inside the input (as parsed_segment_count). */
+static inline uint32_t ne_stream_segment_records(const ne_stream_input *input)
+{
+    uint64_t table = (uint64_t)input->ne + ne_stream_word(input, 0x22U);
+    uint64_t count = ne_stream_word(input, 0x1cU);
+    if (table > input->size) return 0U;
+    if (count * 8U > input->size - table) count = (input->size - table) / 8U;
+    return (uint32_t)count;
+}
+
+/* number is 1-based. False (no pd error) when the record is not in the input. */
+static inline bool ne_stream_segment_info(const ne_stream_input *input, uint32_t number, ne_segment_info *info, xx_pd_struct *pd)
+{
+    unsigned char bytes[8];
+    uint64_t table = (uint64_t)input->ne + ne_stream_word(input, 0x22U);
+    xx_mem_zero(info, sizeof(*info));
+    if (!number || number > ne_stream_segment_records(input)) return false;
+    if (!ne_stream_poll(pd) || !xx_io_read_at(input->format->device, input->format->base_address + (int64_t)(table + ((uint64_t)number - 1U) * 8U), bytes, 8U))
+        return false;
+    info->sector = xx_data_get_le16(bytes);
+    info->size_field = xx_data_get_le16(bytes + 2U);
+    info->flags = xx_data_get_le16(bytes + 4U);
+    info->minimum_allocation = xx_data_get_le16(bytes + 6U);
+    info->declared_size = info->size_field ? info->size_field : UINT32_C(65536);
+    if (info->sector) {
+        info->offset = (uint64_t)info->sector << ne_stream_effective_shift(input);
+        if (info->offset < input->size) {
+            info->stored = info->declared_size;
+            if (info->stored > input->size - info->offset) info->stored = input->size - info->offset;
+        }
+    }
+    return true;
+}
+
+/* Copy a length-prefixed name at [at, end) into out (raw bytes, NUL
+ * terminated). False without a pd error when it is not complete in range. */
+static inline bool ne_stream_name_into(const ne_stream_input *input, uint64_t at, uint64_t end, char out[256], uint8_t *length)
+{
+    unsigned char size;
+    out[0] = '\0';
+    *length = 0U;
+    if (end > input->size) end = input->size;
+    if (at >= end || !xx_io_read_at(input->format->device, input->format->base_address + (int64_t)at, &size, 1U)) return false;
+    if ((uint64_t)size > end - at - 1U) return false;
+    if (size && !xx_io_read_at(input->format->device, input->format->base_address + (int64_t)at + 1, out, size)) {
+        out[0] = '\0';
+        return false;
+    }
+    out[size] = '\0';
+    *length = size;
+    return true;
+}
+
 #endif

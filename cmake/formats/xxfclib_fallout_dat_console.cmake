@@ -33,5 +33,7 @@ xxfclib_add_family_console(fallout_dat
         src/algo/sha/platforms/xx_sha_neon.c
         src/algo/sha/xx_sha.c
         src/algo/sha/xx_sha_simd.c
+        src/algo/zstd/xx_zstd.c
+        src/algo/zstd/xx_zstd_dec.c
         src/formats/game/fallout_dat/xx_fallout_dat_extractor.c
         src/formats/game/ue2_games/xx_ue2_games.c)

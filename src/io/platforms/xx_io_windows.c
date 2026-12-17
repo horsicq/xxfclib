@@ -409,6 +409,29 @@ void *xx_io_platform_file_open(const char *path, const char *mode)
     return (void *)hFile;
 }
 
+void *xx_io_platform_file_open_regular_ro(const char *path)
+{
+    wchar_t text_stack[MAX_PATH], api_stack[MAX_PATH], *text, *api;
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    BY_HANDLE_FILE_INFORMATION info;
+    if (!path || !xx_io_policy_file_open_allowed("rb")) return NULL;
+    text = xx_win_utf8_path(path, text_stack, MAX_PATH);
+    if (!text) return NULL;
+    api = xx_win_api_path(text, api_stack, MAX_PATH, false);
+    if (api) {
+        handle = CreateFileW(api, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                             FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        xx_win_free_path(api, api_stack);
+    }
+    xx_win_free_path(text, text_stack);
+    if (handle == INVALID_HANDLE_VALUE) return NULL;
+    if (GetFileType(handle) == FILE_TYPE_DISK && GetFileInformationByHandle(handle, &info) &&
+        !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) && info.nNumberOfLinks == 1U)
+        return handle;
+    CloseHandle(handle);
+    return NULL;
+}
+
 void *xx_io_platform_file_open_w(const wchar_t *path, const char *mode)
 {
     if (!xx_io_policy_file_open_allowed(mode)) return NULL;

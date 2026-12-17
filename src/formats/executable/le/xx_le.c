@@ -221,7 +221,8 @@ static bool xx_linear_parse(Abstractformat *format, xx_linear_executable *parsed
     parsed->debug_info_offset = xx_io_get_u32(format->device, absolute + 0x98, false);
     parsed->debug_info_size = xx_io_get_u32(format->device, absolute + 0x9c, false);
     has_full_header = xx_linear_range(format, linear_offset, XX_LINEAR_HEADER_FULL_SIZE, NULL);
-    if (has_full_header) {
+    /* The VxD tail (e32_winresoff/e32_winreslen) is LE only; in LX these header bytes are reserved. */
+    if (has_full_header && signature == XX_LE_SIGNATURE) {
         parsed->windows_resource_offset = xx_io_get_u32(format->device, absolute + 0xb8, false);
         parsed->windows_resource_size = xx_io_get_u32(format->device, absolute + 0xbc, false);
     }
@@ -593,4 +594,547 @@ uint32_t xx_le_get_number_of_objects(const xx_le *le)
 const xx_linear_object *xx_le_get_object(const xx_le *le, uint32_t index)
 {
     return le && le->objects && index < le->object_count ? &le->objects[index] : NULL;
+}
+
+/* ------------------------------------------------------------------------
+ * Raw layout accessors (see xx_le.h). They read through xx_io_read_at with
+ * every range checked against the file, so they work on damaged files the
+ * parser rejects and never move the device position.
+ * ------------------------------------------------------------------------ */
+
+static bool xx_linear_raw_available(const xx_linear_executable *linear, uint64_t *available)
+{
+    int64_t total;
+    if (!linear || !linear->format.device || linear->format.base_address < 0) return false;
+    total = xx_io_total_size(linear->format.device);
+    if (total < linear->format.base_address) return false;
+    *available = (uint64_t)(total - linear->format.base_address);
+    return true;
+}
+
+static bool xx_linear_raw_read(const xx_linear_executable *linear, uint64_t relative, void *buffer, size_t size)
+{
+    int64_t absolute;
+    if (!linear || !xx_linear_range(&linear->format, relative, size, &absolute)) return false;
+    return xx_io_read_at(linear->format.device, absolute, buffer, size);
+}
+
+static bool xx_linear_raw_in_file(uint64_t available, uint64_t relative, uint64_t size)
+{
+    return relative <= available && size <= available - relative;
+}
+
+bool xx_linear_get_header_info(const xx_linear_executable *linear, xx_linear_header_info *info)
+{
+    static const unsigned table_fields[] = {0x40, 0x48, 0x50, 0x58, 0x5c, 0x60, 0x68, 0x6c, 0x70, 0x78};
+    uint8_t h[XX_LINEAR_HEADER_FULL_SIZE];
+    uint8_t dos[XX_LINEAR_DOS_HEADER_SIZE];
+    uint64_t available;
+    uint64_t header = 0U;
+    uint64_t header_size = XX_LINEAR_HEADER_FULL_SIZE;
+    uint16_t signature;
+    size_t index;
+    if (!info) return false;
+    xx_mem_zero(info, sizeof(*info));
+    if (!xx_linear_raw_available(linear, &available)) return false;
+    signature = linear->expected_signature;
+    if (signature != XX_LE_SIGNATURE && signature != XX_LX_SIGNATURE) return false;
+    if (!xx_linear_raw_read(linear, 0U, dos, 2U)) return false;
+    if (dos[0] == 'M' && dos[1] == 'Z') {
+        if (!xx_linear_raw_read(linear, 0U, dos, sizeof(dos))) return false;
+        header = xx_data_get_le32(dos + 0x3c);
+    }
+    if (!xx_linear_raw_read(linear, header, h, XX_LINEAR_HEADER_CORE_SIZE) || xx_data_get_le16(h) != signature) return false;
+    info->has_full_header = xx_linear_raw_in_file(available, header, XX_LINEAR_HEADER_FULL_SIZE);
+    if (info->has_full_header && !xx_linear_raw_read(linear, header, h, XX_LINEAR_HEADER_FULL_SIZE)) return false;
+    info->signature = signature;
+    info->header_offset = (uint32_t)header;
+    info->byte_order = h[2];
+    info->word_order = h[3];
+    info->format_level = xx_data_get_le32(h + 0x04);
+    info->cpu_type = xx_data_get_le16(h + 0x08);
+    info->target_os = xx_data_get_le16(h + 0x0a);
+    info->module_version = xx_data_get_le32(h + 0x0c);
+    info->module_flags = xx_data_get_le32(h + 0x10);
+    info->module_page_count = xx_data_get_le32(h + 0x14);
+    info->start_object = xx_data_get_le32(h + 0x18);
+    info->entry_offset = xx_data_get_le32(h + 0x1c);
+    info->stack_object = xx_data_get_le32(h + 0x20);
+    info->stack_offset = xx_data_get_le32(h + 0x24);
+    info->page_size = xx_data_get_le32(h + 0x28);
+    info->last_page_size_or_shift = xx_data_get_le32(h + 0x2c);
+    info->fixup_size = xx_data_get_le32(h + 0x30);
+    info->fixup_checksum = xx_data_get_le32(h + 0x34);
+    info->loader_size = xx_data_get_le32(h + 0x38);
+    info->loader_checksum = xx_data_get_le32(h + 0x3c);
+    info->object_table_offset = xx_data_get_le32(h + 0x40);
+    info->object_count = xx_data_get_le32(h + 0x44);
+    info->object_page_map_offset = xx_data_get_le32(h + 0x48);
+    info->iterated_pages_offset = xx_data_get_le32(h + 0x4c);
+    info->resource_table_offset = xx_data_get_le32(h + 0x50);
+    info->resource_count = xx_data_get_le32(h + 0x54);
+    info->resident_name_table_offset = xx_data_get_le32(h + 0x58);
+    info->entry_table_offset = xx_data_get_le32(h + 0x5c);
+    info->module_directive_offset = xx_data_get_le32(h + 0x60);
+    info->module_directive_count = xx_data_get_le32(h + 0x64);
+    info->fixup_page_table_offset = xx_data_get_le32(h + 0x68);
+    info->fixup_record_table_offset = xx_data_get_le32(h + 0x6c);
+    info->import_module_table_offset = xx_data_get_le32(h + 0x70);
+    info->import_module_count = xx_data_get_le32(h + 0x74);
+    info->import_procedure_table_offset = xx_data_get_le32(h + 0x78);
+    info->page_checksum_offset = xx_data_get_le32(h + 0x7c);
+    info->data_pages_offset = xx_data_get_le32(h + 0x80);
+    info->preload_page_count = xx_data_get_le32(h + 0x84);
+    info->nonresident_name_table_offset = xx_data_get_le32(h + 0x88);
+    info->nonresident_name_table_size = xx_data_get_le32(h + 0x8c);
+    info->nonresident_name_checksum = xx_data_get_le32(h + 0x90);
+    info->auto_data_object = xx_data_get_le32(h + 0x94);
+    info->debug_info_offset = xx_data_get_le32(h + 0x98);
+    info->debug_info_size = xx_data_get_le32(h + 0x9c);
+    info->instance_preload_count = xx_data_get_le32(h + 0xa0);
+    info->instance_demand_count = xx_data_get_le32(h + 0xa4);
+    info->heap_size = xx_data_get_le32(h + 0xa8);
+    /* The VxD tail exists only in LE; in LX these 24 bytes are reserved. */
+    if (signature == XX_LE_SIGNATURE && info->has_full_header) {
+        info->has_vxd_fields = true;
+        info->windows_resource_offset = xx_data_get_le32(h + 0xb8);
+        info->windows_resource_size = xx_data_get_le32(h + 0xbc);
+        info->device_id = xx_data_get_le16(h + 0xc0);
+        info->ddk_version = xx_data_get_le16(h + 0xc2);
+    }
+    /* The header ends at the first loader table that starts inside it. */
+    for (index = 0U; index < sizeof(table_fields) / sizeof(table_fields[0]); ++index) {
+        uint32_t value = xx_data_get_le32(h + table_fields[index]);
+        if (value >= XX_LINEAR_HEADER_CORE_SIZE && value < header_size) header_size = value;
+    }
+    if (header_size < 0xb0U || !xx_linear_raw_in_file(available, header, header_size)) header_size = XX_LINEAR_HEADER_CORE_SIZE;
+    info->header_size = (uint32_t)header_size;
+    return true;
+}
+
+bool xx_linear_get_table_info(const xx_linear_executable *linear, xx_linear_table_t table, xx_linear_table_info *info)
+{
+    xx_linear_header_info header;
+    uint64_t available;
+    uint32_t stored = 0U;
+    bool header_relative = true;
+    uint64_t count = 0U;
+    uint32_t entry_size = 0U;
+    uint64_t size = 0U;
+    if (!info) return false;
+    xx_mem_zero(info, sizeof(*info));
+    info->file_offset = -1;
+    if ((unsigned)table >= (unsigned)XX_LINEAR_TABLE_COUNT || !xx_linear_get_header_info(linear, &header) || !xx_linear_raw_available(linear, &available))
+        return false;
+    switch (table) {
+        case XX_LINEAR_TABLE_OBJECTS: stored = header.object_table_offset; count = header.object_count; entry_size = XX_LINEAR_OBJECT_SIZE; break;
+        case XX_LINEAR_TABLE_PAGE_MAP:
+            stored = header.object_page_map_offset;
+            count = header.module_page_count;
+            entry_size = header.signature == XX_LE_SIGNATURE ? XX_LE_PAGE_RECORD_SIZE : XX_LX_PAGE_RECORD_SIZE;
+            break;
+        case XX_LINEAR_TABLE_ITERATED_PAGES: stored = header.iterated_pages_offset; header_relative = false; break;
+        case XX_LINEAR_TABLE_RESOURCES: stored = header.resource_table_offset; count = header.resource_count; entry_size = XX_LINEAR_RESOURCE_RECORD_SIZE; break;
+        case XX_LINEAR_TABLE_RESIDENT_NAMES: stored = header.resident_name_table_offset; break;
+        case XX_LINEAR_TABLE_ENTRY: stored = header.entry_table_offset; break;
+        case XX_LINEAR_TABLE_MODULE_DIRECTIVES: stored = header.module_directive_offset; count = header.module_directive_count; entry_size = 8U; break;
+        case XX_LINEAR_TABLE_PAGE_CHECKSUMS: stored = header.page_checksum_offset; count = header.module_page_count; entry_size = 4U; break;
+        case XX_LINEAR_TABLE_FIXUP_PAGES: stored = header.fixup_page_table_offset; count = (uint64_t)header.module_page_count + 1U; entry_size = 4U; break;
+        case XX_LINEAR_TABLE_FIXUP_RECORDS: stored = header.fixup_record_table_offset; break;
+        case XX_LINEAR_TABLE_IMPORT_MODULES: stored = header.import_module_table_offset; count = header.import_module_count; break;
+        case XX_LINEAR_TABLE_IMPORT_PROCEDURES: stored = header.import_procedure_table_offset; break;
+        case XX_LINEAR_TABLE_DATA_PAGES: stored = header.data_pages_offset; header_relative = false; break;
+        case XX_LINEAR_TABLE_NONRESIDENT_NAMES:
+            stored = header.nonresident_name_table_offset;
+            header_relative = false;
+            size = header.nonresident_name_table_size;
+            break;
+        case XX_LINEAR_TABLE_DEBUG: stored = header.debug_info_offset; header_relative = false; size = header.debug_info_size; break;
+        case XX_LINEAR_TABLE_VXD_RESOURCES:
+            stored = header.windows_resource_offset; /* zero for LX: reserved bytes */
+            header_relative = false;
+            size = header.windows_resource_size;
+            break;
+        default: return false;
+    }
+    if (entry_size != 0U) size = count * entry_size; /* count < 2^33, entry_size <= 24: no overflow */
+    info->table = table;
+    info->present = stored != 0U;
+    info->header_relative = header_relative;
+    info->stored_offset = stored;
+    info->relative_offset = header_relative ? (uint64_t)header.header_offset + stored : stored;
+    info->count = count;
+    info->entry_size = entry_size;
+    info->size = size;
+    info->in_file = xx_linear_raw_in_file(available, info->relative_offset, size) &&
+                    info->relative_offset <= (uint64_t)(INT64_MAX - linear->format.base_address);
+    info->file_offset = info->in_file ? linear->format.base_address + (int64_t)info->relative_offset : -1;
+    return true;
+}
+
+uint32_t xx_linear_get_number_of_pages(const xx_linear_executable *linear)
+{
+    xx_linear_header_info header;
+    return xx_linear_get_header_info(linear, &header) ? header.module_page_count : 0U;
+}
+
+static bool xx_linear_page_info_from_header(const xx_linear_executable *linear, const xx_linear_header_info *header, uint64_t available, uint32_t index,
+                                            xx_linear_page_info *info)
+{
+    uint8_t entry[XX_LX_PAGE_RECORD_SIZE];
+    bool le = header->signature == XX_LE_SIGNATURE;
+    uint32_t stride = le ? XX_LE_PAGE_RECORD_SIZE : XX_LX_PAGE_RECORD_SIZE;
+    uint64_t at;
+    xx_mem_zero(info, sizeof(*info));
+    info->file_offset = -1;
+    if (index >= header->module_page_count) return false;
+    at = (uint64_t)header->header_offset + header->object_page_map_offset + (uint64_t)index * stride;
+    if (!xx_linear_raw_read(linear, at, entry, stride)) return false;
+    info->index = index;
+    info->logical_page = index + 1U;
+    if (le) {
+        info->data_offset = ((uint32_t)entry[0] << 16U) | ((uint32_t)entry[1] << 8U) | entry[2];
+        info->flags = entry[3];
+        info->type = (xx_linear_page_type_t)(info->flags & 7U);
+        info->data_size = header->page_size;
+        if (info->data_offset == header->module_page_count && header->last_page_size_or_shift != 0U && header->last_page_size_or_shift <= header->page_size)
+            info->data_size = header->last_page_size_or_shift;
+        if (info->type == XX_LINEAR_PAGE_TYPE_LEGAL && info->data_offset != 0U && header->page_size != 0U) {
+            uint64_t displacement;
+            info->has_data = xx_linear_mul_u64((uint64_t)info->data_offset - 1U, header->page_size, &displacement) &&
+                             xx_linear_add_u64(header->data_pages_offset, displacement, &info->declared_offset);
+            info->declared_size = info->data_size;
+        }
+    } else {
+        info->data_offset = xx_data_get_le32(entry);
+        info->raw_data_size = xx_data_get_le16(entry + 4);
+        info->flags = xx_data_get_le16(entry + 6);
+        info->type = (xx_linear_page_type_t)(info->flags & 7U);
+        info->data_size = info->raw_data_size;
+        if (info->type == XX_LINEAR_PAGE_TYPE_LEGAL || ((info->type == XX_LINEAR_PAGE_TYPE_ITERATED || info->type == XX_LINEAR_PAGE_TYPE_COMPRESSED) && info->raw_data_size != 0U)) {
+            /* x86 SHL semantics: only the low 5 bits of e32_pageshift count, like the parser */
+            info->has_data = true;
+            info->declared_offset = (uint64_t)header->data_pages_offset + ((uint64_t)info->data_offset << (header->last_page_size_or_shift & 31U));
+            info->declared_size = info->raw_data_size != 0U || info->type != XX_LINEAR_PAGE_TYPE_LEGAL ? info->raw_data_size : header->page_size;
+        }
+    }
+    if (info->has_data && xx_linear_raw_in_file(available, info->declared_offset, info->declared_size) &&
+        info->declared_offset <= (uint64_t)(INT64_MAX - linear->format.base_address)) {
+        info->file_backed = true;
+        info->file_offset = linear->format.base_address + (int64_t)info->declared_offset;
+    }
+    return true;
+}
+
+bool xx_linear_get_page_info(const xx_linear_executable *linear, uint32_t index, xx_linear_page_info *info)
+{
+    xx_linear_header_info header;
+    uint64_t available;
+    if (!info) return false;
+    xx_mem_zero(info, sizeof(*info));
+    info->file_offset = -1;
+    if (!xx_linear_get_header_info(linear, &header) || !xx_linear_raw_available(linear, &available)) return false;
+    return xx_linear_page_info_from_header(linear, &header, available, index, info);
+}
+
+static bool xx_linear_expand_error(xx_pd_struct *pd, const char *message)
+{
+    xx_pd_set_error(pd, xx_pd_is_stopped(pd) ? XXFC_ERR_GENERIC : XXFC_ERR_IO, message);
+    return false;
+}
+
+/* EXEPACK1 (LX iterated data page): records of WORD count, WORD length and
+ * length bytes, repeated count times; a zero count or fewer than four bytes
+ * left ends the page. */
+static bool xx_linear_unpack_iterated(const uint8_t *source, size_t source_size, uint8_t *page, size_t page_size, size_t *produced, xx_pd_struct *pd)
+{
+    size_t position = 0U;
+    size_t done = 0U;
+    while (source_size - position >= 4U) {
+        uint32_t count = xx_data_get_le16(source + position);
+        uint32_t length = xx_data_get_le16(source + position + 2U);
+        uint64_t total;
+        uint32_t repeat;
+        if (count == 0U) break;
+        if (length > source_size - position - 4U) return xx_linear_expand_error(pd, "Truncated LX iterated data record");
+        total = (uint64_t)count * length;
+        if (total > page_size - done) return xx_linear_expand_error(pd, "LX iterated data exceeds the page size");
+        if (length == 1U) {
+            xx_mem_set(page + done, source[position + 4U], (size_t)count);
+        } else if (length != 0U) {
+            for (repeat = 0U; repeat < count; ++repeat) xx_mem_copy(page + done + (size_t)repeat * length, source + position + 4U, length);
+        }
+        done += (size_t)total;
+        position += 4U + length;
+    }
+    *produced = done;
+    return true;
+}
+
+/* EXEPACK2 (LX compressed page). The low two bits of the first byte select:
+ *   0: byte >> 2 literal bytes follow; a zero byte is followed by a count and
+ *      a fill byte (a zero count ends the data);
+ *   1: 2 bytes: literal count (bits 2-3), copy length - 3 (bits 4-6) and a
+ *      9-bit back offset (bit 7 + next byte); the literals follow;
+ *   2: 2 bytes: copy length - 3 (bits 2-3) and a 12-bit back offset;
+ *   3: 3 bytes: literal count (bits 2-5), copy length (6 bits) and a 12-bit
+ *      back offset; the literals follow.
+ * Copies run forward byte by byte, so an offset smaller than the length
+ * repeats the last bytes (the encoder relies on it). The offset must point
+ * into the bytes already produced. */
+static bool xx_linear_copy_back(uint8_t *page, size_t page_size, size_t *done, uint32_t offset, uint32_t length, xx_pd_struct *pd)
+{
+    size_t index;
+    if (offset == 0U || offset > *done) return xx_linear_expand_error(pd, "LX compressed page copies from before the page");
+    if (length > page_size - *done) return xx_linear_expand_error(pd, "LX compressed page exceeds the page size");
+    for (index = 0U; index < length; ++index) page[*done + index] = page[*done + index - offset];
+    *done += length;
+    return true;
+}
+
+static bool xx_linear_copy_literal(const uint8_t *source, size_t source_size, size_t *position, uint8_t *page, size_t page_size, size_t *done, uint32_t length,
+                                   xx_pd_struct *pd)
+{
+    if (length > source_size - *position) return xx_linear_expand_error(pd, "Truncated LX compressed page literal");
+    if (length > page_size - *done) return xx_linear_expand_error(pd, "LX compressed page exceeds the page size");
+    xx_mem_copy(page + *done, source + *position, length);
+    *position += length;
+    *done += length;
+    return true;
+}
+
+static bool xx_linear_unpack_compressed(const uint8_t *source, size_t source_size, uint8_t *page, size_t page_size, size_t *produced, xx_pd_struct *pd)
+{
+    size_t position = 0U;
+    size_t done = 0U;
+    while (position < source_size) {
+        uint32_t first = source[position];
+        switch (first & 3U) {
+            case 0:
+                if (first != 0U) {
+                    ++position;
+                    if (!xx_linear_copy_literal(source, source_size, &position, page, page_size, &done, first >> 2U, pd)) return false;
+                } else {
+                    uint32_t count;
+                    if (source_size - position < 2U) return xx_linear_expand_error(pd, "Truncated LX compressed page fill");
+                    count = source[position + 1U];
+                    if (count == 0U) {
+                        *produced = done;
+                        return true;
+                    }
+                    if (source_size - position < 3U) return xx_linear_expand_error(pd, "Truncated LX compressed page fill");
+                    if (count > page_size - done) return xx_linear_expand_error(pd, "LX compressed page exceeds the page size");
+                    xx_mem_set(page + done, source[position + 2U], count);
+                    done += count;
+                    position += 3U;
+                }
+                break;
+            case 1: {
+                uint32_t second;
+                if (source_size - position < 2U) return xx_linear_expand_error(pd, "Truncated LX compressed page token");
+                second = source[position + 1U];
+                position += 2U;
+                if (!xx_linear_copy_literal(source, source_size, &position, page, page_size, &done, (first >> 2U) & 3U, pd) ||
+                    !xx_linear_copy_back(page, page_size, &done, (second << 1U) | (first >> 7U), ((first >> 4U) & 7U) + 3U, pd))
+                    return false;
+                break;
+            }
+            case 2: {
+                uint32_t second;
+                if (source_size - position < 2U) return xx_linear_expand_error(pd, "Truncated LX compressed page token");
+                second = source[position + 1U];
+                position += 2U;
+                if (!xx_linear_copy_back(page, page_size, &done, (second << 4U) | (first >> 4U), ((first >> 2U) & 3U) + 3U, pd)) return false;
+                break;
+            }
+            default: {
+                uint32_t second;
+                uint32_t third;
+                if (source_size - position < 3U) return xx_linear_expand_error(pd, "Truncated LX compressed page token");
+                second = source[position + 1U];
+                third = source[position + 2U];
+                position += 3U;
+                if (!xx_linear_copy_literal(source, source_size, &position, page, page_size, &done, (first >> 2U) & 0xfU, pd) ||
+                    !xx_linear_copy_back(page, page_size, &done, (third << 4U) | (second >> 4U), ((second & 0xfU) << 2U) | (first >> 6U), pd))
+                    return false;
+                break;
+            }
+        }
+    }
+    *produced = done;
+    return true;
+}
+
+bool xx_linear_expand_page(const xx_linear_executable *linear, uint32_t index, uint8_t *buffer, size_t buffer_size, size_t *decoded, xx_pd_struct *pd)
+{
+    xx_linear_header_info header;
+    xx_linear_page_info info;
+    uint64_t available;
+    size_t page_size;
+    size_t produced = 0U;
+    uint8_t *source;
+    bool result;
+    if (decoded) *decoded = 0U;
+    if (!buffer || xx_pd_is_stopped(pd)) return xx_linear_expand_error(pd, "Invalid or cancelled LE/LX page expansion");
+    if (!xx_linear_get_header_info(linear, &header) || !xx_linear_raw_available(linear, &available))
+        return xx_linear_expand_error(pd, "Missing LE/LX header");
+    if (header.page_size == 0U || header.page_size > XX_LINEAR_MAX_EXPANDED_PAGE_SIZE) return xx_linear_expand_error(pd, "Unsupported LE/LX page size");
+    page_size = header.page_size;
+    if (buffer_size < page_size) return xx_linear_expand_error(pd, "LE/LX page buffer too small");
+    if (!xx_linear_page_info_from_header(linear, &header, available, index, &info)) return xx_linear_expand_error(pd, "Missing LE/LX page map entry");
+    xx_mem_zero(buffer, page_size);
+    switch (info.type) {
+        case XX_LINEAR_PAGE_TYPE_ZERO: return true;
+        case XX_LINEAR_PAGE_TYPE_LEGAL:
+            if (!info.file_backed) return xx_linear_expand_error(pd, "LE/LX page data outside the file");
+            produced = info.declared_size < page_size ? (size_t)info.declared_size : page_size;
+            if (!xx_io_read_at(linear->format.device, info.file_offset, buffer, produced)) return xx_linear_expand_error(pd, "Cannot read LE/LX page data");
+            if (decoded) *decoded = produced;
+            return true;
+        case XX_LINEAR_PAGE_TYPE_ITERATED:
+        case XX_LINEAR_PAGE_TYPE_COMPRESSED:
+            if (header.signature != XX_LX_SIGNATURE) return xx_linear_expand_error(pd, "LE iterated pages are not supported");
+            if (!info.has_data) return true; /* no records: an empty (zero) page */
+            if (!info.file_backed) return xx_linear_expand_error(pd, "LX page data outside the file");
+            source = (uint8_t *)xx_mem_alloc((size_t)info.declared_size);
+            if (!source) {
+                xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate LX page data");
+                return false;
+            }
+            if (!xx_io_read_at(linear->format.device, info.file_offset, source, (size_t)info.declared_size)) {
+                xx_mem_free(source);
+                return xx_linear_expand_error(pd, "Cannot read LX page data");
+            }
+            result = info.type == XX_LINEAR_PAGE_TYPE_ITERATED ? xx_linear_unpack_iterated(source, (size_t)info.declared_size, buffer, page_size, &produced, pd)
+                                                               : xx_linear_unpack_compressed(source, (size_t)info.declared_size, buffer, page_size, &produced, pd);
+            xx_mem_free(source);
+            if (!result) {
+                xx_mem_zero(buffer, page_size);
+                return false;
+            }
+            if (decoded) *decoded = produced;
+            return true;
+        default: return xx_linear_expand_error(pd, "LE/LX page has no contents (invalid, range or reserved type)");
+    }
+}
+
+uint64_t xx_linear_get_number_of_fixup_pages(const xx_linear_executable *linear)
+{
+    xx_linear_header_info header;
+    if (!xx_linear_get_header_info(linear, &header) || header.fixup_page_table_offset == 0U) return 0U;
+    return (uint64_t)header.module_page_count + 1U;
+}
+
+bool xx_linear_get_fixup_page(const xx_linear_executable *linear, uint64_t index, xx_linear_fixup_page *entry)
+{
+    xx_linear_header_info header;
+    uint64_t available;
+    uint64_t count;
+    uint64_t at;
+    uint64_t records;
+    uint64_t limit;
+    uint8_t bytes[4];
+    if (!entry) return false;
+    xx_mem_zero(entry, sizeof(*entry));
+    entry->entry_file_offset = -1;
+    entry->records_file_offset = -1;
+    if (!xx_linear_get_header_info(linear, &header) || !xx_linear_raw_available(linear, &available) || header.fixup_page_table_offset == 0U) return false;
+    count = (uint64_t)header.module_page_count + 1U;
+    if (index >= count) return false;
+    at = (uint64_t)header.header_offset + header.fixup_page_table_offset + index * 4U;
+    if (!xx_linear_raw_read(linear, at, bytes, sizeof(bytes))) return false;
+    entry->index = index;
+    entry->entry_file_offset = linear->format.base_address + (int64_t)at;
+    entry->record_offset = xx_data_get_le32(bytes);
+    entry->end_offset = entry->record_offset;
+    if (index + 1U < count && xx_linear_raw_read(linear, at + 4U, bytes, sizeof(bytes))) entry->end_offset = xx_data_get_le32(bytes);
+    entry->records_size = entry->end_offset >= entry->record_offset ? entry->end_offset - entry->record_offset : 0U;
+    /* The fixup section is the page table followed by the records: e32_fixupsize bytes from e32_fpagetab. */
+    records = (uint64_t)header.header_offset + header.fixup_record_table_offset;
+    limit = (uint64_t)header.header_offset + header.fixup_page_table_offset + header.fixup_size;
+    if (entry->end_offset >= entry->record_offset && records <= limit && entry->end_offset <= limit - records &&
+        xx_linear_raw_in_file(available, records + entry->record_offset, entry->records_size)) {
+        entry->records_valid = true;
+        entry->records_file_offset = linear->format.base_address + (int64_t)(records + entry->record_offset);
+    }
+    return true;
+}
+
+uint32_t xx_linear_get_number_of_module_directives(const xx_linear_executable *linear)
+{
+    xx_linear_header_info header;
+    if (!xx_linear_get_header_info(linear, &header) || header.module_directive_offset == 0U) return 0U;
+    return header.module_directive_count;
+}
+
+bool xx_linear_get_module_directive(const xx_linear_executable *linear, uint32_t index, xx_linear_module_directive *directive)
+{
+    xx_linear_header_info header;
+    uint64_t available;
+    uint64_t at;
+    uint64_t data;
+    uint8_t bytes[8];
+    if (!directive) return false;
+    xx_mem_zero(directive, sizeof(*directive));
+    directive->entry_file_offset = -1;
+    directive->data_file_offset = -1;
+    if (!xx_linear_get_header_info(linear, &header) || !xx_linear_raw_available(linear, &available) || header.module_directive_offset == 0U ||
+        index >= header.module_directive_count)
+        return false;
+    at = (uint64_t)header.header_offset + header.module_directive_offset + (uint64_t)index * 8U;
+    if (!xx_linear_raw_read(linear, at, bytes, sizeof(bytes))) return false;
+    directive->index = index;
+    directive->entry_file_offset = linear->format.base_address + (int64_t)at;
+    directive->directive = xx_data_get_le16(bytes);
+    directive->data_length = xx_data_get_le16(bytes + 2);
+    directive->data_offset = xx_data_get_le32(bytes + 4);
+    directive->resident = (directive->directive & 0x8000U) != 0U;
+    data = directive->resident ? (uint64_t)header.header_offset + directive->data_offset : directive->data_offset;
+    if (xx_linear_raw_in_file(available, data, directive->data_length)) {
+        directive->data_in_file = true;
+        directive->data_file_offset = linear->format.base_address + (int64_t)data;
+    }
+    return true;
+}
+
+bool xx_linear_get_raw_object(const xx_linear_executable *linear, uint32_t index, xx_linear_object *object, int64_t *entry_file_offset)
+{
+    xx_linear_header_info header;
+    uint64_t at;
+    uint8_t bytes[XX_LINEAR_OBJECT_SIZE];
+    if (entry_file_offset) *entry_file_offset = -1;
+    if (!object) return false;
+    xx_mem_zero(object, sizeof(*object));
+    if (!xx_linear_get_header_info(linear, &header) || index >= header.object_count) return false;
+    at = (uint64_t)header.header_offset + header.object_table_offset + (uint64_t)index * XX_LINEAR_OBJECT_SIZE;
+    if (!xx_linear_raw_read(linear, at, bytes, sizeof(bytes))) return false;
+    object->virtual_size = xx_data_get_le32(bytes);
+    object->base_address = xx_data_get_le32(bytes + 4);
+    object->flags = xx_data_get_le32(bytes + 8);
+    object->first_page = xx_data_get_le32(bytes + 12);
+    object->page_count = xx_data_get_le32(bytes + 16);
+    object->reserved = xx_data_get_le32(bytes + 20);
+    if (entry_file_offset) *entry_file_offset = linear->format.base_address + (int64_t)at;
+    return true;
+}
+
+bool xx_linear_get_resource_entry(const xx_linear_executable *linear, uint32_t index, xx_linear_resource_entry *entry)
+{
+    xx_linear_header_info header;
+    uint64_t at;
+    uint8_t bytes[XX_LINEAR_RESOURCE_RECORD_SIZE];
+    if (!entry) return false;
+    xx_mem_zero(entry, sizeof(*entry));
+    entry->entry_file_offset = -1;
+    if (!xx_linear_get_header_info(linear, &header) || index >= header.resource_count) return false;
+    at = (uint64_t)header.header_offset + header.resource_table_offset + (uint64_t)index * XX_LINEAR_RESOURCE_RECORD_SIZE;
+    if (!xx_linear_raw_read(linear, at, bytes, sizeof(bytes))) return false;
+    entry->index = index;
+    entry->entry_file_offset = linear->format.base_address + (int64_t)at;
+    entry->type_id = xx_data_get_le16(bytes);
+    entry->name_id = xx_data_get_le16(bytes + 2);
+    entry->size = xx_data_get_le32(bytes + 4);
+    entry->object = xx_data_get_le16(bytes + 8);
+    entry->offset = xx_data_get_le32(bytes + 10);
+    return true;
 }

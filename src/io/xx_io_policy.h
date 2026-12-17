@@ -6,6 +6,9 @@
 #include "xxfclib/io/xx_io.h"
 bool xx_io_policy_mutation_allowed(void);
 bool xx_io_policy_file_open_allowed(const char *mode);
+/* Read an ordinary companion file without following its final path component
+ * through a link. The caller derives the path from an existing input file. */
+xx_io_device *xx_io_file_open_regular_ro(const char *path);
 xx_io_device *xx_io_memory_temp_open(void);
 bool xx_io_memory_temp_is_device(const xx_io_device *device);
 /* The calling thread's innermost extraction scope (xx_io_extract_begin): its

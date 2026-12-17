@@ -14363,7 +14363,8 @@
     "adler32",
     "crc",
     "deflate",
-    "sha"
+    "sha",
+    "zstd"
    ],
    "formats": [
     "game/bruns_media",
@@ -14397,6 +14398,8 @@
     "src/algo/sha/platforms/xx_sha_neon.c",
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
     "src/formats/game/bruns_media/xx_bruns_media_extractor.c",
     "src/formats/game/ue2_games/xx_ue2_games.c"
    ]
@@ -14567,7 +14570,8 @@
     "adler32",
     "crc",
     "deflate",
-    "sha"
+    "sha",
+    "zstd"
    ],
    "formats": [
     "game/fallout_dat",
@@ -14601,6 +14605,8 @@
     "src/algo/sha/platforms/xx_sha_neon.c",
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
     "src/formats/game/fallout_dat/xx_fallout_dat_extractor.c",
     "src/formats/game/ue2_games/xx_ue2_games.c"
    ]
@@ -14884,7 +14890,8 @@
     "adler32",
     "crc",
     "deflate",
-    "sha"
+    "sha",
+    "zstd"
    ],
    "formats": [
     "game/live_maker_gal",
@@ -14918,6 +14925,8 @@
     "src/algo/sha/platforms/xx_sha_neon.c",
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
     "src/formats/game/live_maker_gal/xx_live_maker_gal_extractor.c",
     "src/formats/game/ue2_games/xx_ue2_games.c"
    ]
@@ -15400,7 +15409,8 @@
     "adler32",
     "crc",
     "deflate",
-    "sha"
+    "sha",
+    "zstd"
    ],
    "formats": [
     "game/rpg_maker_mv",
@@ -15434,6 +15444,8 @@
     "src/algo/sha/platforms/xx_sha_neon.c",
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
     "src/formats/game/rpg_maker_mv/xx_rpg_maker_mv_extractor.c",
     "src/formats/game/ue2_games/xx_ue2_games.c"
    ]
@@ -15742,7 +15754,8 @@
     "adler32",
     "crc",
     "deflate",
-    "sha"
+    "sha",
+    "zstd"
    ],
    "formats": [
     "game/smile_game_pack",
@@ -15776,6 +15789,8 @@
     "src/algo/sha/platforms/xx_sha_neon.c",
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
     "src/formats/game/smile_game_pack/xx_smile_game_pack_extractor.c",
     "src/formats/game/ue2_games/xx_ue2_games.c"
    ]
@@ -15985,9 +16000,13 @@
    "label": "unityfs",
    "directory": "game/unityfs",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "lz4",
+    "lzma",
+    "sha"
+   ],
    "formats": [
     "game/unityfs"
    ],
@@ -16010,7 +16029,8 @@
     "adler32",
     "crc",
     "deflate",
-    "sha"
+    "sha",
+    "zstd"
    ],
    "formats": [
     "game/ue2_games",
@@ -16044,6 +16064,8 @@
     "src/algo/sha/platforms/xx_sha_neon.c",
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
     "src/formats/game/ue2_games/xx_ue2_games.c",
     "src/formats/game/unreal_pak/xx_unreal_pak_extractor.c"
    ]
@@ -16062,7 +16084,8 @@
     "adler32",
     "crc",
     "deflate",
-    "sha"
+    "sha",
+    "zstd"
    ],
    "formats": [
     "game/ue2_games",
@@ -16096,6 +16119,8 @@
     "src/algo/sha/platforms/xx_sha_neon.c",
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
     "src/formats/game/ue2_games/xx_ue2_games.c",
     "src/formats/game/utage_media/xx_utage_media_extractor.c"
    ]
@@ -16263,7 +16288,8 @@
     "adler32",
     "crc",
     "deflate",
-    "sha"
+    "sha",
+    "zstd"
    ],
    "formats": [
     "game/ue2_games",
@@ -16297,6 +16323,8 @@
     "src/algo/sha/platforms/xx_sha_neon.c",
     "src/algo/sha/xx_sha.c",
     "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
     "src/formats/game/ue2_games/xx_ue2_games.c",
     "src/formats/game/ycg_image/xx_ycg_image_extractor.c"
    ]
@@ -21679,6 +21707,66 @@
     "src/formats/archive/7zip/xx_7zip_branch.c",
     "src/formats/archive/xdf_ebt/xx_xdf_ebt.c",
     "src/formats/archive/xdf_ebt/xx_xdf_ebt_extractor.c"
+   ]
+  },
+  "nintendo_xci": {
+   "flag": "NINTENDO_XCI",
+   "types": ["NINTENDO_XCI"],
+   "label": "Nintendo Switch XCI",
+   "directory": "game/nintendo_xci",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": ["sha"],
+   "formats": ["game/nintendo_xci"],
+   "sources": [
+    "src/formats/game/nintendo_xci/xx_nintendo_xci.c",
+    "src/formats/game/nintendo_xci/xx_nintendo_xci_extractor.c"
+   ]
+  },
+  "sony_pup": {
+   "flag": "SONY_PS3_PUP",
+   "types": ["SONY_PS3_PUP", "SONY_PSVITA_PUP", "SONY_SLB2"],
+   "label": "PlayStation firmware",
+   "directory": "game/sony_pup",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [],
+   "formats": ["game/sony_pup"],
+   "sources": [
+    "src/formats/game/sony_pup/xx_sony_pup.c",
+    "src/formats/game/sony_pup/xx_sony_pup_extractor.c"
+   ]
+  },
+  "sony_ps4_pkg": {
+   "flag": "SONY_PS4_PKG",
+   "types": ["SONY_PS4_PKG", "SONY_PS5_PKG"],
+   "label": "PlayStation 4 PKG",
+   "directory": "game/sony_ps4_pkg",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [],
+   "formats": ["game/sony_ps4_pkg"],
+   "sources": [
+    "src/formats/game/sony_ps4_pkg/xx_sony_ps4_pkg.c",
+    "src/formats/game/sony_ps4_pkg/xx_sony_ps4_pkg_extractor.c"
+   ]
+  },
+  "bat_to_exe": {
+   "flag": "BAT_TO_EXE",
+   "types": ["BAT_TO_EXE"],
+   "label": "Bat To Exe Converter",
+   "directory": "executable/bat_to_exe",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": ["md5"],
+   "formats": ["executable/bat_to_exe"],
+   "sources": [
+    "src/formats/executable/bat_to_exe/xx_bat_to_exe.c",
+    "src/formats/executable/bat_to_exe/xx_bat_to_exe_extractor.c"
    ]
   }
  }

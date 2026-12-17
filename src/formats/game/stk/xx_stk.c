@@ -37,6 +37,8 @@
  * A compressed chunk in either generation is a u32 plaintext size followed by
  * a classic Okumura LZSS stream (4096-byte window preset to spaces, first
  * write at 4078, unbiased offsets).
+ * Classic Geisha .0OT members instead contain independent LZSS chunks with
+ * 16-bit lengths, and are exposed as .TOT files.
  */
 
 #include "../../xx_archive_reader_common.h"
@@ -122,6 +124,7 @@ static bool xx_stk_add(xx_stk_stream *stream, const xx_stk_member *member)
 #define XX_STK_MAX_NAME 255
 #define XX_STK_METHOD_STORE 0U
 #define XX_STK_METHOD_COKTEL_LZ 1U
+#define XX_STK_METHOD_CHUNKS 2U
 #define XX_STK_MAX_DECODED ((int64_t)256 * 1024 * 1024)
 
 /* Forward declarations: the parse and the decode
@@ -197,6 +200,44 @@ static bool xx_stk_publish(xx_stk_stream *stream, const char *name, int64_t head
     return true;
 }
 
+/* A chunk length counts bytes after its word: a 16-bit output length,
+ * two reserved bytes, then LZSS data. FFFF can end the member directly or
+ * identify a last chunk whose input is bounded by the directory's size. */
+static bool xx_stk_chunks(Abstractformat *self, int64_t at, int64_t left, uint8_t *out,
+                          uint8_t *input, int64_t limit, int64_t *decoded, xx_pd_struct *pd)
+{
+    int64_t total = 0;
+    while (left >= 2) {
+        uint8_t header[6];
+        uint16_t length, plain;
+        bool last;
+        int64_t span;
+        size_t written = 0;
+        if ((pd && xx_pd_is_stopped(pd)) || !xx_stk_read_at(self, at, header, 2U)) return false;
+        length = xx_data_get_u16(header, 2, 0, false);
+        last = length == UINT16_MAX;
+        if (last && left == 2) {
+            *decoded = total;
+            return true;
+        }
+        span = last ? left : (int64_t)length + 2;
+        if (span < 6 || span > left || span - 6 > UINT16_MAX ||
+            !xx_stk_read_at(self, at + 2, header + 2, 4U)) return false;
+        plain = xx_data_get_u16(header + 2, 2, 0, false);
+        if (plain > limit - total || ((span == 6) != (plain == 0U))) return false;
+        if (out && plain && (!xx_stk_read_at(self, at + 6, input, (size_t)(span - 6)) ||
+            !xx_coktellz_decode_memory(input, (size_t)(span - 6), out + (size_t)total, plain, &written) || written != plain)) return false;
+        total += plain;
+        if (last) {
+            *decoded = total;
+            return true;
+        }
+        at += span;
+        left -= span;
+    }
+    return false;
+}
+
 /* Classic generation: u16 count, then count 22-byte entries. */
 static xx_stk_stream *xx_stk_parse_classic(Abstractformat *self, int64_t span, xx_pd_struct *pd)
 {
@@ -208,7 +249,7 @@ static xx_stk_stream *xx_stk_parse_classic(Abstractformat *self, int64_t span, x
     int64_t count;
     int64_t directory_end;
     int64_t index;
-    int64_t entry_offset;
+    int64_t entry_offset, name_length;
     int64_t stored_size;
     int64_t data_offset;
     int64_t stream_size;
@@ -237,20 +278,34 @@ static xx_stk_stream *xx_stk_parse_classic(Abstractformat *self, int64_t span, x
         if (!xx_stk_read_at(self, self->base_address + entry_offset, entry, sizeof(entry))) {
             goto fail;
         }
-        if (xx_stk_copy_name(entry, XX_STK_NAME_SIZE, name) <= 0) goto fail;
+        name_length = xx_stk_copy_name(entry, XX_STK_NAME_SIZE, name);
+        if (name_length <= 0) goto fail;
 
         stored_size = (int64_t)xx_data_get_u32(entry + 13, 4, 0, false);
         data_offset = (int64_t)xx_data_get_u32(entry + 17, 4, 0, false);
         method = (uint32_t)entry[21];
 
-        /* Only 0 and 1 were ever assigned, and this byte is the most
-         * selective one in the entry. */
-        if (method > 1U) goto fail;
         /* A member cannot start inside the directory that describes it, and
          * it cannot start past EOF. Together with the printable-name rule and
          * the count bound, this is what makes a signature-less format
          * identifiable at all. */
         if (data_offset < directory_end || data_offset > span) goto fail;
+
+        if (name_length >= 4 && name[name_length - 4] == '.' && name[name_length - 3] == '0' &&
+            (name[name_length - 2] == 'O' || name[name_length - 2] == 'o') &&
+            (name[name_length - 1] == 'T' || name[name_length - 1] == 't')) {
+            if (!xx_stk_range_within(span, data_offset, stored_size) ||
+                !xx_stk_chunks(self, self->base_address + data_offset, stored_size,
+                               NULL, NULL, XX_STK_MAX_DECODED, &plain_size, pd)) goto fail;
+            name[name_length - 3] = 'T';
+            name[name_length - 2] = 'O';
+            name[name_length - 1] = 'T';
+            if (!xx_stk_publish(stream, (const char *)name, self->base_address + entry_offset, XX_STK_ENTRY_SIZE,
+                                self->base_address + data_offset, stored_size, plain_size, XX_STK_METHOD_CHUNKS)) goto fail;
+            continue;
+        }
+        /* Classic files without the .0OT marker use only methods 0 and 1. */
+        if (method > 1U) goto fail;
 
         if (method == 0U) {
             if (!xx_stk_range_within(span, data_offset, stored_size)) {
@@ -478,6 +533,24 @@ static bool xx_stk_decode(Abstractformat *self, const xx_stk_member *member, uin
     }
     if (member->compressed_size > XX_STK_MAX_DECODED || member->uncompressed_size > XX_STK_MAX_DECODED) {
         return false;
+    }
+    if (member->method == XX_STK_METHOD_CHUNKS) {
+        int64_t decoded;
+        bool ok;
+        plain_size = (size_t)member->uncompressed_size;
+        plain = (uint8_t *)xx_mem_alloc(plain_size ? plain_size : 1U);
+        packed = (uint8_t *)xx_mem_alloc(UINT16_MAX);
+        ok = plain && packed && xx_stk_chunks(self, member->data_offset, member->compressed_size,
+                                              plain, packed, member->uncompressed_size, &decoded, pd) &&
+             decoded == member->uncompressed_size;
+        xx_mem_free(packed);
+        if (!ok) {
+            xx_mem_free(plain);
+            return false;
+        }
+        *out = plain;
+        *out_size = plain_size;
+        return true;
     }
     if (member->method != XX_STK_METHOD_STORE && member->method != XX_STK_METHOD_COKTEL_LZ) {
         /* Nothing else is defined; treating an unknown value as stored would

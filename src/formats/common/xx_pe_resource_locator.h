@@ -41,7 +41,7 @@ static bool xx_sfx_resource_table(Abstractformat *format, int64_t root, uint32_t
 /* True only when a complete PE resource-data entry begins at `payload` and
  * contains `payload_size` bytes. Bytes merely inside the .rsrc section are
  * not enough: many installers put an unregistered cabinet there. */
-static bool xx_sfx_pe_resource_contains(Abstractformat *format, int64_t payload, uint32_t payload_size)
+static XXFC_MAYBE_UNUSED bool xx_sfx_pe_resource_contains(Abstractformat *format, int64_t payload, uint32_t payload_size)
 {
     uint8_t dos[64], coff[24], optional[120], section[40], entry[8], data[16];
     xx_sfx_resource_section sections[96];

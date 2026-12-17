@@ -10,3 +10,14 @@ if(XXFC_BUILD_TESTS OR XXFC_BUILD_NE_CURSOR_TESTS)
     add_test(NAME xxfc.ne_cursors COMMAND test_ne_cursors)
 endif()
 
+if(XXFC_BUILD_TESTS OR XXFC_BUILD_NE_CURSOR_TESTS)
+    # Typed NE accessors: headers, entry kinds, module references, names,
+    # relocations and chains, OS/2 resources, iterated segment expansion.
+    add_executable(test_ne_typed tests/test_ne_typed.c)
+    target_link_libraries(test_ne_typed PRIVATE xxfclib::xxfclib)
+    if(MSVC)
+        target_compile_options(test_ne_typed PRIVATE /W4 /WX)
+        target_compile_definitions(test_ne_typed PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_test(NAME xxfc.ne_typed COMMAND test_ne_typed)
+endif()

@@ -48,24 +48,46 @@ done:
 
 static bool xci_add_file(Abstractformat *f, pm_stream *s, const nx_partition_entry *e, const char *parent)
 {
-    xci_member_hash *version;
+    xci_member_hash *expected;
     pm_member *m;
     if (!nx_partition_add(f, s, e, parent, false)) return false;
     if (!e->hashed_size && !nx_partition_has_hash(e->hash)) return true;
-    version = (xci_member_hash *)xx_mem_alloc(sizeof(*version));
-    if (!version) return false;
-    version->length = e->hashed_size;
-    xx_rt_memcpy(version->digest, e->hash, sizeof(version->digest));
+    expected = (xci_member_hash *)xx_mem_alloc(sizeof(*expected));
+    if (!expected) return false;
+    expected->length = e->hashed_size;
+    xx_rt_memcpy(expected->digest, e->hash, sizeof(expected->digest));
     m = &s->items[s->count - 1U];
-    m->context = version;
+    m->context = expected;
     m->free_context = xx_mem_free;
     m->read_all = xci_copy_checked;
     return true;
 }
 
+static bool xci_check_root_hash(Abstractformat *f, uint64_t offset, uint64_t size, const uint8_t *expected, xx_pd_struct *pd)
+{
+    xx_sha256_context sha, plain;
+    uint8_t chunk[4096], digest[XX_SHA256_DIGEST_SIZE];
+    const uint8_t region_china = 1U;
+    if (!nx_partition_has_hash(expected)) return true;
+    if (!xx_sha256_init(&sha)) return false;
+    while (size) {
+        size_t n = size > sizeof(chunk) ? sizeof(chunk) : (size_t)size;
+        if ((pd && xx_pd_is_stopped(pd)) || !pm_read(f, (int64_t)offset, chunk, n)) return false;
+        xx_sha256_update(&sha, chunk, n);
+        offset += n;
+        size -= n;
+    }
+    plain = sha;
+    if (xx_sha256_final(&plain, digest, sizeof(digest)) && !xx_mem_compare(digest, expected, sizeof(digest))) return true;
+    /* This regional variant appends a public compatibility byte only to
+     * the root header digest, not to the child partition or member hashes. */
+    xx_sha256_update(&sha, &region_china, sizeof(region_china));
+    return xx_sha256_final(&sha, digest, sizeof(digest)) && !xx_mem_compare(digest, expected, sizeof(digest));
+}
+
 static bool xci_root(Abstractformat *f, nx_partition *root, uint64_t base, uint64_t total, xx_pd_struct *pd)
 {
-    uint8_t header[0x60], digest[XX_SHA256_DIGEST_SIZE];
+    uint8_t header[0x60];
     uint64_t root_at, declared_size;
     if (base > total || total - base < 0x200U || !pm_read(f, (int64_t)(base + 0x100U), header, sizeof(header)) ||
         xx_rt_memcmp(header, "HEAD", 4U)) return false;
@@ -74,9 +96,7 @@ static bool xci_root(Abstractformat *f, nx_partition *root, uint64_t base, uint6
     if (root_at < 0x200U || root_at > total - base ||
         !nx_partition_load(f, root, base + root_at, total, true, 4U, pd)) return false;
     if (!root->count || (declared_size && declared_size != root->header_size)) return false;
-    if (!nx_partition_has_hash(header + 0x40U)) return true;
-    return xx_sha256_device(f->device, f->base_address + (int64_t)(base + root_at), (int64_t)root->header_size,
-                            digest, sizeof(digest), pd) && !xx_mem_compare(digest, header + 0x40U, sizeof(digest));
+    return xci_check_root_hash(f, base + root_at, root->header_size, header + 0x40U, pd);
 }
 
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
@@ -97,8 +117,8 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         if (part->size >= sizeof(magic)) {
             if (!pm_read(f, (int64_t)part->offset, magic, sizeof(magic))) goto done;
             if (!xx_rt_memcmp(magic, "HFS0", sizeof(magic))) {
-                if (!nx_partition_verify(f, part, pd) ||
-                    !nx_partition_load(f, &child, part->offset, part->offset + part->size, true, 65536U, pd) ||
+                if (!nx_partition_load(f, &child, part->offset, part->offset + part->size, true, 65536U, pd) ||
+                    part->hashed_size > child.header_size || !nx_partition_verify(f, part, pd) ||
                     !nx_partition_add(f, s, part, NULL, true)) goto done;
                 for (j = 0; j < child.count; ++j)
                     if (!xci_add_file(f, s, &child.entries[j], part->name)) goto done;

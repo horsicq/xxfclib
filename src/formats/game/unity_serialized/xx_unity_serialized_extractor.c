@@ -22,10 +22,20 @@ static void xx_unity_serialized_search_close(Abstractformat *format)
 XX_FORMAT_READER_CLOSE_BODY(xx_unity_serialized, xx_unity_serialized_free, format)
 
 static const uint8_t anchor_bytes[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00, 0x00};
-static const xx_format_search_anchor anchors[] = {{anchor_bytes, sizeof(anchor_bytes), 0}};
+static const uint8_t classic_versions[][4] = {
+    {0, 0, 0, 17}, {0, 0, 0, 18}, {0, 0, 0, 19}, {0, 0, 0, 20}, {0, 0, 0, 21},
+};
+static const xx_format_search_anchor anchors[] = {
+    {anchor_bytes, sizeof(anchor_bytes), 0U},
+    {classic_versions[0], sizeof(classic_versions[0]), 8U},
+    {classic_versions[1], sizeof(classic_versions[1]), 8U},
+    {classic_versions[2], sizeof(classic_versions[2]), 8U},
+    {classic_versions[3], sizeof(classic_versions[3]), 8U},
+    {classic_versions[4], sizeof(classic_versions[4]), 8U},
+};
 
 static const xx_format_search_desc k_desc = {
-    k_types, sizeof(k_types) / sizeof(k_types[0]), anchors, 1U, xx_unity_serialized_search_open, xx_unity_serialized_search_close, false};
+    k_types, sizeof(k_types) / sizeof(k_types[0]), anchors, sizeof(anchors) / sizeof(anchors[0]), xx_unity_serialized_search_open, xx_unity_serialized_search_close, false};
 
 static xx_format_search_state *xx_unity_serialized_create_format_search(xx_format_extractor *self, xx_io_device *device, const xx_list_s *options, xx_pd_struct *pd)
 XX_FORMAT_SEARCH_CREATE_BODY(k_desc)

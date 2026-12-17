@@ -188,3 +188,131 @@ const StreamResources *xx_ne_get_stream_resources(void)
     static const StreamResources stream = {xx_ne_get_number_of_resources, ne_resource_create, ne_resource_current, ne_resource_next, ne_resource_free};
     return &stream;
 }
+
+/* --------------------------------------------------- OS/2 resource cursor */
+
+typedef struct ne_os2_resource_stream {
+    ne_stream_input input;
+    uint64_t table;
+    uint32_t declared;
+    uint32_t available;
+    uint32_t segment_count;
+    uint32_t next;
+} ne_os2_resource_stream;
+
+bool xx_ne_os2_resource_move_to_next(Abstractformat *format, xx_ne_os2_resource_state *state, xx_pd_struct *pd)
+{
+    ne_os2_resource_stream *stream;
+    unsigned char bytes[4];
+    xx_ne_os2_resource *record;
+    if (!format || !state || state->format != format || !state->internal_state) return false;
+    stream = (ne_os2_resource_stream *)state->internal_state;
+    state->has_record = false;
+    if (state->failed) return false;
+    if (stream->next >= stream->available) {
+        state->total_records = state->current_index + 1;
+        return false;
+    }
+    if (!ne_stream_read(&stream->input, stream->table + (uint64_t)stream->next * 4U, bytes, sizeof(bytes), pd)) {
+        state->failed = true;
+        return false;
+    }
+    record = &state->current_record;
+    xx_mem_zero(record, sizeof(*record));
+    record->index = stream->next;
+    record->entry_offset = format->base_address + (int64_t)(stream->table + (uint64_t)stream->next * 4U);
+    record->type_id = xx_data_get_le16(bytes);
+    record->name_id = xx_data_get_le16(bytes + 2U);
+    record->offset = -1;
+    /* Resource i is in segment cseg - cres + 1 + i (1-based). */
+    if (stream->segment_count >= stream->declared) {
+        uint32_t number = stream->segment_count - stream->declared + 1U + stream->next;
+        ne_segment_info segment;
+        if (ne_stream_segment_info(&stream->input, number, &segment, pd)) {
+            record->segment_number = (uint16_t)number;
+            record->segment_flags = segment.flags;
+            record->minimum_allocation = segment.minimum_allocation;
+            if (segment.stored) {
+                record->offset = format->base_address + (int64_t)segment.offset;
+                record->size = (int64_t)segment.stored;
+            }
+        } else {
+            if (xx_pd_is_stopped(pd)) {
+                state->failed = true;
+                return false;
+            }
+            state->damaged = true;
+        }
+    } else state->damaged = true;
+    ++stream->next;
+    state->has_record = true;
+    ++state->current_index;
+    return true;
+}
+
+bool xx_ne_has_os2_resources(Abstractformat *format, xx_pd_struct *pd)
+{
+    ne_stream_input input;
+    if (!ne_stream_input_init(&input, format, pd)) return false;
+    return input.header[0x36] == 1U && ne_stream_word(&input, 0x34U) != 0U && ne_stream_table(&input, 0x24U) != 0U;
+}
+
+xx_ne_os2_resource_state *xx_ne_create_os2_resources_reading(Abstractformat *format, xx_pd_struct *pd)
+{
+    xx_ne_os2_resource_state *state;
+    ne_os2_resource_stream *stream;
+    if (!format) return NULL;
+    state = (xx_ne_os2_resource_state *)xx_mem_calloc(1U, sizeof(*state));
+    stream = (ne_os2_resource_stream *)xx_mem_calloc(1U, sizeof(*stream));
+    if (!state || !stream) {
+        xx_mem_free(state);
+        xx_mem_free(stream);
+        xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate NE OS/2 resource cursor");
+        return NULL;
+    }
+    state->format = format;
+    state->internal_state = stream;
+    state->current_index = -1;
+    if (!ne_stream_input_init(&stream->input, format, pd)) {
+        state->failed = true;
+        return state;
+    }
+    stream->table = ne_stream_table(&stream->input, 0x24U);
+    stream->declared = ne_stream_word(&stream->input, 0x34U);
+    stream->segment_count = ne_stream_word(&stream->input, 0x1cU);
+    if (stream->input.header[0x36] == 1U && stream->table && stream->declared) {
+        uint64_t end = ne_stream_table_end(&stream->input, stream->table);
+        uint64_t fit = stream->table < end ? (end - stream->table) / 4U : 0U;
+        stream->available = fit < stream->declared ? (uint32_t)fit : stream->declared;
+        state->damaged = stream->available < stream->declared;
+    }
+    (void)xx_ne_os2_resource_move_to_next(format, state, pd);
+    return state;
+}
+
+const xx_ne_os2_resource *xx_ne_get_current_os2_resource(Abstractformat *format, xx_ne_os2_resource_state *state)
+{
+    return state && state->format == format && state->has_record ? &state->current_record : NULL;
+}
+
+void xx_ne_free_os2_resources_reading(Abstractformat *format, xx_ne_os2_resource_state *state)
+{
+    (void)format;
+    if (!state) return;
+    xx_mem_free(state->internal_state);
+    xx_mem_free(state);
+}
+
+uint64_t xx_ne_get_number_of_os2_resources(Abstractformat *format, xx_pd_struct *pd)
+{
+    xx_ne_os2_resource_state *state = xx_ne_create_os2_resources_reading(format, pd);
+    uint64_t count = 0U;
+    if (state) {
+        while (state->has_record) {
+            ++count;
+            (void)xx_ne_os2_resource_move_to_next(format, state, pd);
+        }
+        xx_ne_free_os2_resources_reading(format, state);
+    }
+    return count;
+}

@@ -41,6 +41,10 @@
     defined(XFU_SUPPORT_FORMAT_ARX) || \
     defined(XFU_SUPPORT_FORMAT_ASAR) || \
     defined(XFU_SUPPORT_FORMAT_XDF_EBT) || \
+    defined(XFU_SUPPORT_FORMAT_NINTENDO_XCI) || \
+    defined(XFU_SUPPORT_FORMAT_SONY_PS3_PUP) || \
+    defined(XFU_SUPPORT_FORMAT_SONY_PS4_PKG) || \
+    defined(XFU_SUPPORT_FORMAT_BAT_TO_EXE) || \
     defined(XFU_SUPPORT_FORMAT_ASCEND) || \
     defined(XFU_SUPPORT_FORMAT_ASCENDBACKUP) || \
     defined(XFU_SUPPORT_FORMAT_ASD) || \

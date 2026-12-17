@@ -5,6 +5,7 @@
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xx_ne_private.h"
+#include "xx_ne_stream_internal.h"
 #include "xxfclib/formats/executable/ne/xx_ne.h"
 #include "xx_ne_defs.h"
 
@@ -86,6 +87,23 @@ static bool xx_ne_entry_offset(const xx_ne *parsed, uint16_t segment_index, uint
     return xx_ne_add_u64(base, segment_offset, offset);
 }
 
+/* Mark entries into iterated (NSITER) segments: their segment offset is a
+ * logical offset in the expanded data, so no stored file position exists. */
+static void xx_ne_entry_classify(const xx_ne *parsed, xx_ne_entry *entry)
+{
+    const xx_ne_segment *segment;
+    entry->is_iterated = false;
+    entry->has_file_offset = false;
+    if (entry->is_constant || entry->segment_index == 0U || entry->segment_index > parsed->parsed_segment_count) return;
+    segment = &parsed->segments[entry->segment_index - 1U];
+    if ((segment->flags & XX_NE_SEGMENT_ITERATED) != 0U) {
+        entry->is_iterated = true;
+        entry->offset = 0U;
+        return;
+    }
+    entry->has_file_offset = segment->file_offset >= 0 && (int64_t)entry->segment_offset < segment->file_size;
+}
+
 static bool xx_ne_parse_entries(Abstractformat *format, xx_ne *parsed, uint64_t available, uint64_t *format_end, uint64_t *export_count)
 {
     uint64_t table_relative;
@@ -117,7 +135,9 @@ static bool xx_ne_parse_entries(Abstractformat *format, xx_ne *parsed, uint64_t 
         entry->segment_offset = initial_offset;
         entry->offset = initial_offset;
         entry->is_initial = true;
+        entry->kind = XX_NE_ENTRY_KIND_INITIAL;
         (void)xx_ne_entry_offset(parsed, initial_segment, initial_offset, &entry->offset);
+        xx_ne_entry_classify(parsed, entry);
     }
 
     if (!xx_ne_range(format, table_relative, table_size, &absolute)) return false;
@@ -150,9 +170,15 @@ static bool xx_ne_parse_entries(Abstractformat *format, xx_ne *parsed, uint64_t 
             entry->segment_index = segment_index;
             entry->segment_offset = segment_offset;
             entry->is_movable = bundle_type == 0xffU;
-            if (xx_io_get_u8(format->device, absolute + (int64_t)current) & 1U) ++*export_count;
+            entry->bundle_type = bundle_type;
+            entry->flags = xx_io_get_u8(format->device, absolute + (int64_t)current);
+            entry->kind = bundle_type == 0xffU ? XX_NE_ENTRY_KIND_MOVABLE : bundle_type == 0xfeU ? XX_NE_ENTRY_KIND_CONSTANT : XX_NE_ENTRY_KIND_FIXED;
+            entry->is_constant = bundle_type == 0xfeU;
+            if (entry->flags & 1U) ++*export_count;
             entry->offset = 0U;
-            (void)xx_ne_entry_offset(parsed, segment_index, segment_offset, &entry->offset);
+            /* A constant bundle has no segment: its "offset" is a value. */
+            if (!entry->is_constant) (void)xx_ne_entry_offset(parsed, segment_index, segment_offset, &entry->offset);
+            xx_ne_entry_classify(parsed, entry);
             current += record_size;
         }
     }
@@ -566,4 +592,181 @@ uint32_t xx_ne_get_number_of_entries(const xx_ne *ne)
 const xx_ne_entry *xx_ne_get_entry(const xx_ne *ne, uint32_t index)
 {
     return ne && ne->entries && index < ne->entry_count ? &ne->entries[index] : NULL;
+}
+
+bool xx_ne_get_dos_header(const xx_ne *ne, xx_ne_dos_header *header)
+{
+    const Abstractformat *format = xx_ne_to_format_const(ne);
+    unsigned char bytes[XX_NE_DOS_HEADER_SIZE];
+    int64_t absolute;
+    unsigned int index;
+    if (!header) return false;
+    xx_mem_zero(header, sizeof(*header));
+    if (!xx_ne_range(format, 0U, XX_NE_DOS_HEADER_SIZE, &absolute) || !xx_io_read_at(format->device, absolute, bytes, sizeof(bytes))) return false;
+    header->e_magic = xx_data_get_le16(bytes);
+    header->e_cblp = xx_data_get_le16(bytes + 0x02);
+    header->e_cp = xx_data_get_le16(bytes + 0x04);
+    header->e_crlc = xx_data_get_le16(bytes + 0x06);
+    header->e_cparhdr = xx_data_get_le16(bytes + 0x08);
+    header->e_minalloc = xx_data_get_le16(bytes + 0x0a);
+    header->e_maxalloc = xx_data_get_le16(bytes + 0x0c);
+    header->e_ss = xx_data_get_le16(bytes + 0x0e);
+    header->e_sp = xx_data_get_le16(bytes + 0x10);
+    header->e_csum = xx_data_get_le16(bytes + 0x12);
+    header->e_ip = xx_data_get_le16(bytes + 0x14);
+    header->e_cs = xx_data_get_le16(bytes + 0x16);
+    header->e_lfarlc = xx_data_get_le16(bytes + 0x18);
+    header->e_ovno = xx_data_get_le16(bytes + 0x1a);
+    for (index = 0U; index < 4U; ++index) header->e_res[index] = xx_data_get_le16(bytes + 0x1c + index * 2U);
+    header->e_oemid = xx_data_get_le16(bytes + 0x24);
+    header->e_oeminfo = xx_data_get_le16(bytes + 0x26);
+    for (index = 0U; index < 10U; ++index) header->e_res2[index] = xx_data_get_le16(bytes + 0x28 + index * 2U);
+    header->e_lfanew = xx_data_get_le32(bytes + 0x3c);
+    return true;
+}
+
+int64_t xx_ne_get_header_offset(const xx_ne *ne)
+{
+    uint64_t relative;
+    int64_t absolute;
+    return xx_ne_header_offset(xx_ne_to_format_const(ne), &relative, &absolute) ? (int64_t)relative : -1;
+}
+
+bool xx_ne_get_header(const xx_ne *ne, xx_ne_header *header)
+{
+    const Abstractformat *format = xx_ne_to_format_const(ne);
+    unsigned char bytes[XX_NE_HEADER_SIZE];
+    uint64_t relative;
+    int64_t absolute;
+    if (!header) return false;
+    xx_mem_zero(header, sizeof(*header));
+    if (!xx_ne_header_offset(format, &relative, &absolute) || !xx_io_read_at(format->device, absolute, bytes, sizeof(bytes))) return false;
+    header->signature = xx_data_get_le16(bytes);
+    header->linker_version = bytes[0x02];
+    header->linker_revision = bytes[0x03];
+    header->entry_table_offset = xx_data_get_le16(bytes + 0x04);
+    header->entry_table_size = xx_data_get_le16(bytes + 0x06);
+    header->file_load_crc = xx_data_get_le32(bytes + 0x08);
+    header->flags = xx_data_get_le16(bytes + 0x0c);
+    header->auto_data_segment = xx_data_get_le16(bytes + 0x0e);
+    header->heap_size = xx_data_get_le16(bytes + 0x10);
+    header->stack_size = xx_data_get_le16(bytes + 0x12);
+    header->initial_cs_ip = xx_data_get_le32(bytes + 0x14);
+    header->initial_ss_sp = xx_data_get_le32(bytes + 0x18);
+    header->segment_count = xx_data_get_le16(bytes + 0x1c);
+    header->module_reference_count = xx_data_get_le16(bytes + 0x1e);
+    header->nonresident_name_table_size = xx_data_get_le16(bytes + 0x20);
+    header->segment_table_offset = xx_data_get_le16(bytes + 0x22);
+    header->resource_table_offset = xx_data_get_le16(bytes + 0x24);
+    header->resident_name_table_offset = xx_data_get_le16(bytes + 0x26);
+    header->module_reference_table_offset = xx_data_get_le16(bytes + 0x28);
+    header->imported_name_table_offset = xx_data_get_le16(bytes + 0x2a);
+    header->nonresident_name_table_offset = xx_data_get_le32(bytes + 0x2c);
+    header->movable_entry_count = xx_data_get_le16(bytes + 0x30);
+    header->alignment_shift = xx_data_get_le16(bytes + 0x32);
+    header->resource_segment_count = xx_data_get_le16(bytes + 0x34);
+    header->target_os = bytes[0x36];
+    header->other_flags = bytes[0x37];
+    header->gangload_offset = xx_data_get_le16(bytes + 0x38);
+    header->gangload_size = xx_data_get_le16(bytes + 0x3a);
+    header->minimum_code_swap_size = xx_data_get_le16(bytes + 0x3c);
+    header->expected_windows_version = xx_data_get_le16(bytes + 0x3e);
+    return true;
+}
+
+/* ------------------------------------------- iterated segment expansion */
+
+/* Walk the stored iteration records of a segment. Every record consumes at
+ * least four stored bytes, so the walk ends after at most 16384 records; the
+ * logical output is bounded by the minimum allocation (0 = 65536). records
+ * and output are optional. */
+static xx_ne_expand_status_t xx_ne_iterate(Abstractformat *format, uint16_t segment_number, xx_ne_iteration_record *records, uint32_t capacity,
+                                           uint32_t *count, uint8_t *output, uint32_t output_capacity, uint32_t *size, xx_pd_struct *pd)
+{
+    ne_stream_input input;
+    ne_segment_info segment;
+    uint8_t *stored;
+    uint64_t position = 0U;
+    uint32_t logical = 0U, found = 0U, limit;
+    xx_ne_expand_status_t status = XX_NE_EXPAND_OK;
+    if (count) *count = 0U;
+    if (size) *size = 0U;
+    if (!format || !ne_stream_input_init(&input, format, pd) || !ne_stream_segment_info(&input, segment_number, &segment, pd) || !segment.stored)
+        return XX_NE_EXPAND_ERROR;
+    stored = (uint8_t *)xx_mem_alloc((size_t)segment.stored);
+    if (!stored) {
+        xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate NE segment buffer");
+        return XX_NE_EXPAND_ERROR;
+    }
+    if (!ne_stream_read(&input, segment.offset, stored, (size_t)segment.stored, pd)) {
+        xx_mem_free(stored);
+        return XX_NE_EXPAND_ERROR;
+    }
+    if (!(segment.flags & XX_NE_SEGMENT_ITERATED)) {
+        if (output) xx_mem_copy(output, stored, (size_t)(segment.stored < output_capacity ? segment.stored : output_capacity));
+        if (size) *size = (uint32_t)segment.stored;
+        xx_mem_free(stored);
+        return XX_NE_EXPAND_NOT_ITERATED;
+    }
+    limit = segment.minimum_allocation ? segment.minimum_allocation : UINT32_C(65536);
+    while (position + XX_NE_ITERATION_RECORD_SIZE <= segment.stored) {
+        uint16_t iterations = xx_data_get_le16(stored + position);
+        uint16_t length = xx_data_get_le16(stored + position + 2U);
+        uint64_t total = (uint64_t)iterations * length;
+        uint32_t produced;
+        if ((found & 255U) == 0U && xx_pd_is_stopped(pd)) {
+            xx_pd_set_error(pd, XXFC_ERR_GENERIC, "NE segment expansion cancelled");
+            xx_mem_free(stored);
+            return XX_NE_EXPAND_ERROR;
+        }
+        if ((uint64_t)length > segment.stored - position - XX_NE_ITERATION_RECORD_SIZE) {
+            status = XX_NE_EXPAND_TRUNCATED;
+            break;
+        }
+        produced = total > (uint64_t)(limit - logical) ? limit - logical : (uint32_t)total;
+        if (produced < total) status = XX_NE_EXPAND_CLIPPED;
+        if (records && found < capacity) {
+            xx_ne_iteration_record *record = &records[found];
+            record->offset = format->base_address + (int64_t)(segment.offset + position);
+            record->count = iterations;
+            record->length = length;
+            record->data_offset = record->offset + (int64_t)XX_NE_ITERATION_RECORD_SIZE;
+            record->logical_offset = logical;
+            record->logical_size = produced;
+        }
+        if (output && length) {
+            uint32_t done;
+            const uint8_t *pattern = stored + position + XX_NE_ITERATION_RECORD_SIZE;
+            for (done = 0U; done < produced && logical + done < output_capacity;) {
+                uint32_t chunk = produced - done;
+                uint32_t phase = done % length;
+                if (chunk > (uint32_t)length - phase) chunk = (uint32_t)length - phase;
+                if (chunk > output_capacity - (logical + done)) chunk = output_capacity - (logical + done);
+                xx_mem_copy(output + logical + done, pattern + phase, chunk);
+                done += chunk;
+            }
+        }
+        logical += produced;
+        ++found;
+        position += XX_NE_ITERATION_RECORD_SIZE + length;
+    }
+    if (status == XX_NE_EXPAND_OK && (position != segment.stored || segment.stored < segment.declared_size)) status = XX_NE_EXPAND_TRUNCATED;
+    xx_mem_free(stored);
+    if (count) *count = found;
+    if (size) *size = logical;
+    return status;
+}
+
+xx_ne_expand_status_t xx_ne_get_iteration_records(Abstractformat *format, uint16_t segment_number, xx_ne_iteration_record *records, uint32_t capacity,
+                                                  uint32_t *count, xx_pd_struct *pd)
+{
+    if (!count || (!records && capacity)) return XX_NE_EXPAND_ERROR;
+    return xx_ne_iterate(format, segment_number, records, capacity, count, NULL, 0U, NULL, pd);
+}
+
+xx_ne_expand_status_t xx_ne_expand_segment(Abstractformat *format, uint16_t segment_number, uint8_t *buffer, uint32_t capacity, uint32_t *size,
+                                           xx_pd_struct *pd)
+{
+    if (!size || (!buffer && capacity)) return XX_NE_EXPAND_ERROR;
+    return xx_ne_iterate(format, segment_number, NULL, 0U, NULL, buffer, capacity, size, pd);
 }

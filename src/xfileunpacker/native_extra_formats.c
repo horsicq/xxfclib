@@ -18,17 +18,23 @@
 #include <time.h>
 #include <xxfclib/algo/deflate/xx_deflate.h>
 #include <xxfclib/algo/sha/xx_sha.h>
+#if XFU_FORMAT_SUPPORT_FULL
+#include "../formats/xx_archive_name_policy.h"
+#endif
 
 typedef struct extra_source {
     const char *path;
     const xfu_native_member *member; /* As walked: opened with its checks. */
     char *name;
     uint64_t size;
+    uint64_t joined_size;
+    struct extra_source *next_part;
     int64_t mtime;
     unsigned mode;
     unsigned uid;
     unsigned gid;
     bool directory;
+    bool continuation;
 } extra_source;
 
 typedef enum extra_kind {
@@ -44,6 +50,11 @@ typedef enum extra_kind {
     EXTRA_CPIO_BIN,
     EXTRA_CPIO_PWB,
     EXTRA_XAR,
+    EXTRA_PFS0,
+    EXTRA_NRO,
+    EXTRA_PYINSTALLER,
+    EXTRA_PYINSTALLER_EXE,
+    EXTRA_PS3_ISO,
     EXTRA_ISO9660
 } extra_kind;
 
@@ -79,6 +90,7 @@ static extra_kind extra_select(const char *format)
 #endif
 #if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_ISO9660)
     if (!strcmp(format, "iso9660") || !strcmp(format, "iso") || !strcmp(format, "cd9660")) return EXTRA_ISO9660;
+    if (!strcmp(format, "ps3iso")) return EXTRA_PS3_ISO;
 #endif
 #if XFU_FORMAT_SUPPORT_FULL
     if (!strcmp(format, "mtree")) return EXTRA_MTREE;
@@ -90,6 +102,10 @@ static extra_kind extra_select(const char *format)
     if (!strcmp(format, "cpio_bin") || !strcmp(format, "cpio_bin_le") || !strcmp(format, "bin")) return EXTRA_CPIO_BIN;
     if (!strcmp(format, "cpio_pwb") || !strcmp(format, "pwb")) return EXTRA_CPIO_PWB;
     if (!strcmp(format, "xar")) return EXTRA_XAR;
+    if (!strcmp(format, "pfs0") || !strcmp(format, "nsp")) return EXTRA_PFS0;
+    if (!strcmp(format, "nro")) return EXTRA_NRO;
+    if (!strcmp(format, "pyinstaller")) return EXTRA_PYINSTALLER;
+    if (!strcmp(format, "pyinstaller-exe")) return EXTRA_PYINSTALLER_EXE;
 #endif
     return EXTRA_NONE;
 }
@@ -103,7 +119,8 @@ bool xfu_native_extra_can_create(const char *format)
 bool xfu_native_extra_stores_folders(const char *format)
 {
     extra_kind kind = extra_select(format);
-    return kind != EXTRA_NONE && kind != EXTRA_AR_BSD && kind != EXTRA_AR_GNU && kind != EXTRA_SHAR && kind != EXTRA_SHAR_DUMP && kind != EXTRA_WARC;
+    return kind != EXTRA_NONE && kind != EXTRA_AR_BSD && kind != EXTRA_AR_GNU && kind != EXTRA_SHAR && kind != EXTRA_SHAR_DUMP && kind != EXTRA_WARC &&
+           kind != EXTRA_PFS0;
 }
 
 /* XAR's table is XML, WARC names are URIs, and xxfclib reads mtree names as
@@ -111,7 +128,8 @@ bool xfu_native_extra_stores_folders(const char *format)
 bool xfu_native_extra_needs_utf8(const char *format)
 {
     extra_kind kind = extra_select(format);
-    return kind == EXTRA_XAR || kind == EXTRA_WARC || kind == EXTRA_MTREE || kind == EXTRA_MTREE_CLASSIC;
+    return kind == EXTRA_XAR || kind == EXTRA_WARC || kind == EXTRA_MTREE || kind == EXTRA_MTREE_CLASSIC || kind == EXTRA_PYINSTALLER ||
+           kind == EXTRA_PYINSTALLER_EXE || kind == EXTRA_NRO;
 }
 
 /* Whole lines: a long path is formatted again on the heap, never cut. */
@@ -291,7 +309,8 @@ static bool extra_sources(const xfu_request *request, const xfu_native_member *m
         /* A '\\' is part of a POSIX name, but xfu's XAR, WARC and mtree
          * readers refuse it, and ISO 9660 (Joliet) names cannot hold it. */
         if (sources[i].name && strchr(sources[i].name, '\\') &&
-            (kind == EXTRA_XAR || kind == EXTRA_WARC || kind == EXTRA_MTREE || kind == EXTRA_MTREE_CLASSIC || kind == EXTRA_ISO9660)) {
+            (kind == EXTRA_XAR || kind == EXTRA_WARC || kind == EXTRA_MTREE || kind == EXTRA_MTREE_CLASSIC || kind == EXTRA_ISO9660 ||
+             kind == EXTRA_PS3_ISO)) {
             free(sources[i].name);
             sources[i].name = NULL;
             reason = "contains '\\'";
@@ -310,6 +329,7 @@ static bool extra_sources(const xfu_request *request, const xfu_native_member *m
         }
         sources[i].directory = member->directory;
         sources[i].size = member->directory ? 0U : (uint64_t)member->size;
+        sources[i].joined_size = sources[i].size;
         sources[i].mtime = member->mtime;
         sources[i].mode = (unsigned)member->mode & 0777U;
         sources[i].uid = (unsigned)member->uid;
@@ -1151,6 +1171,7 @@ done:
 
 #if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_ISO9660)
 #define EXTRA_ISO_BLOCK 2048U
+#define EXTRA_ISO_EXTENT UINT32_C(0xfffff800)
 /* libarchive (bsdtar) reads 48 KiB before it takes a file for ISO 9660 and
  * otherwise sees an empty tar: a smaller image is padded with zero sectors. */
 #define EXTRA_ISO_MIN_SECTORS 32U
@@ -1187,6 +1208,53 @@ static bool extra_iso_zero(xx_io_device *output, uint64_t size)
 }
 
 /* The years a directory record holds: 1900 to 2155 (a byte past 1900). */
+#include "native_ps3_iso.h"
+
+static size_t extra_iso_joliet_id(const char *name, unsigned char identifier[128])
+{
+    size_t i, length = strlen(name);
+    for (i = 0; i < length; ++i) {
+        identifier[i * 2U] = 0;
+        identifier[i * 2U + 1U] = (unsigned char)name[i];
+    }
+    return length * 2U;
+}
+
+static bool extra_ps3_join_parts(const xfu_request *request, extra_source **order)
+{
+    size_t i;
+    for (i = 0; i < request->file_count;) {
+        extra_source *first = order[i++], *previous = first;
+        size_t length = strlen(first->name), prefix;
+        unsigned part = 0;
+        if (first->directory || length <= 6U || memcmp(first->name + length - 6U, ".666", 4U) ||
+            first->name[length - 2U] < '0' || first->name[length - 2U] > '9' || first->name[length - 1U] < '0' || first->name[length - 1U] > '9') continue;
+        prefix = length - 6U;
+        if (strcmp(first->name + prefix, ".66600")) goto invalid;
+        while (i < request->file_count) {
+            extra_source *next = order[i];
+            const char *suffix;
+            if (next->directory || strlen(next->name) != length || memcmp(next->name, first->name, prefix + 4U)) break;
+            suffix = next->name + prefix + 4U;
+            if (suffix[0] < '0' || suffix[0] > '9' || suffix[1] < '0' || suffix[1] > '9') break;
+            if ((unsigned)(suffix[0] - '0') * 10U + (unsigned)(suffix[1] - '0') != ++part ||
+                next->size > (uint64_t)INT64_MAX - first->joined_size) goto invalid;
+            next->continuation = true;
+            first->joined_size += next->size;
+            previous->next_part = next;
+            previous = next;
+            ++i;
+        }
+        if (!part) goto invalid;
+        first->name[prefix] = '\0';
+        continue;
+invalid:
+        extra_log(request, "%s: PS3 ISO requires a complete .66600, .66601, ... sequence", first->path);
+        return false;
+    }
+    return true;
+}
+
 #define EXTRA_ISO_FIRST_TIME (-INT64_C(2208988800))
 #define EXTRA_ISO_LAST_TIME INT64_C(5869583999)
 
@@ -1265,7 +1333,7 @@ static size_t extra_iso_record(unsigned char *output, size_t capacity, uint32_t 
 }
 
 static bool extra_iso_add_record(unsigned char *directory, size_t directory_size, size_t *position, uint32_t extent, uint32_t size, const unsigned char *identifier,
-                                 size_t identifier_length, const char *rr_name, bool is_directory, bool suspended, int64_t mtime)
+                                 size_t identifier_length, const char *rr_name, bool is_directory, bool suspended, bool continuation, int64_t mtime)
 {
     size_t length = extra_iso_record_length(identifier_length, rr_name ? strlen(rr_name) : 0U, suspended);
     size_t offset = *position % EXTRA_ISO_BLOCK;
@@ -1273,17 +1341,19 @@ static bool extra_iso_add_record(unsigned char *directory, size_t directory_size
     if (offset + length > EXTRA_ISO_BLOCK) *position += EXTRA_ISO_BLOCK - offset;
     if (*position > directory_size || length > directory_size - *position) return false;
     if (!extra_iso_record(directory + *position, length, extent, size, identifier, identifier_length, rr_name, is_directory, suspended, mtime)) return false;
+    if (continuation) directory[*position + 25U] |= 0x80U;
     *position += length;
     return true;
 }
 
 typedef struct extra_iso_node {
     char *name;
-    char identifier[16];
+    char identifier[32];
     size_t parent;
     size_t source;
     uint32_t extent;
     uint32_t size;
+    uint32_t joliet_extent, joliet_size;
     uint16_t number;
     bool directory;
 } extra_iso_node;
@@ -1317,7 +1387,8 @@ static bool extra_iso_push(extra_iso_node **nodes, size_t *count, size_t *capaci
     return true;
 }
 
-static bool extra_iso_tree(const xfu_request *request, extra_source *sources, extra_iso_node **result, size_t *result_count, size_t *source_node)
+static bool extra_iso_tree(const xfu_request *request, extra_source *sources, extra_iso_node **result, size_t *result_count, size_t *source_node,
+                           bool ps3)
 {
     extra_iso_node *nodes = NULL;
     size_t count = 0, capacity = 0, i;
@@ -1326,6 +1397,7 @@ static bool extra_iso_tree(const xfu_request *request, extra_source *sources, ex
     for (i = 0; i < request->file_count; ++i) {
         const char *part = sources[i].name;
         size_t parent = 0;
+        if (sources[i].continuation) continue;
         while (*part) {
             const char *end = strchr(part, '/');
             size_t length = end ? (size_t)(end - part) : strlen(part);
@@ -1342,6 +1414,19 @@ static bool extra_iso_tree(const xfu_request *request, extra_source *sources, ex
             }
             if (j == count) {
                 if (!extra_iso_push(&nodes, &count, &capacity, parent, part, length, directory, end ? SIZE_MAX : i)) goto fail;
+                if (ps3) {
+                    size_t sibling;
+                    if (!xfu_ps3_iso_identifier(nodes[j].identifier, nodes[j].name, directory)) {
+                        extra_log(request, "%s: PS3 ISO requires an ISO 9660 level 2 name", nodes[j].name);
+                        goto fail;
+                    }
+                    for (sibling = 1U; sibling < j; ++sibling) {
+                        if (nodes[sibling].parent == parent && !strcmp(nodes[sibling].identifier, nodes[j].identifier)) {
+                            extra_log(request, "%s: duplicate PS3 ISO identifier", nodes[j].name);
+                            goto fail;
+                        }
+                    }
+                }
             } else if (nodes[j].directory != directory || (!end && nodes[j].source != SIZE_MAX)) {
                 goto fail;
             } else if (!end) {
@@ -1395,22 +1480,26 @@ static bool extra_iso_path_entry(unsigned char *table, size_t capacity, size_t *
     return true;
 }
 
-static bool extra_iso_write(const xfu_request *request, extra_source *sources, xx_io_device *output, xx_pd_struct *pd)
+#include "native_ps3_joliet.h"
+
+static bool extra_iso_write(const xfu_request *request, extra_source *sources, xx_io_device *output, xx_pd_struct *pd, const char *ps3_title)
 {
     static const unsigned char dot = 0U, dotdot = 1U;
     unsigned char pvd[EXTRA_ISO_BLOCK] = {0};
+    unsigned char svd[EXTRA_ISO_BLOCK] = {0};
     unsigned char end[EXTRA_ISO_BLOCK] = {0};
     unsigned char *path_le = NULL, *path_be = NULL, *directory = NULL;
     extra_iso_node *nodes = NULL;
     size_t *source_node = NULL, *order = NULL;
     size_t count = 0, directory_count = 0, table_used = 0;
     size_t table_size, table_position, i, j;
-    uint32_t next_sector, root_sector;
+    uint32_t next_sector, root_sector, volume_sectors;
+    extra_joliet_layout joliet = {0};
     bool okay = false;
     if (request->file_count > 999999U || request->file_count > SIZE_MAX / sizeof(*source_node)) return false;
     for (i = 0; i < request->file_count; ++i) extra_clamp_time(request, &sources[i], "iso9660", EXTRA_ISO_FIRST_TIME, EXTRA_ISO_LAST_TIME);
     source_node = (size_t *)calloc(request->file_count ? request->file_count : 1U, sizeof(*source_node));
-    if (!source_node || !extra_iso_tree(request, sources, &nodes, &count, source_node) || count > SIZE_MAX / sizeof(*order)) goto done;
+    if (!source_node || !extra_iso_tree(request, sources, &nodes, &count, source_node, ps3_title != NULL) || count > SIZE_MAX / sizeof(*order)) goto done;
     order = (size_t *)calloc(count, sizeof(*order));
     if (!order) goto done;
     order[directory_count++] = 0U;
@@ -1433,15 +1522,27 @@ static bool extra_iso_write(const xfu_request *request, extra_source *sources, x
         table_used += path_record;
         if (!extra_iso_consume(&used, extra_iso_record_length(1U, 0U, i == 0U)) || !extra_iso_consume(&used, extra_iso_record_length(1U, 0U, false))) goto done;
         for (j = 1U; j < count; ++j) {
-            if (nodes[j].parent == order[i] && !extra_iso_consume(&used, extra_iso_record_length(strlen(nodes[j].identifier), strlen(nodes[j].name), false))) goto done;
+            const extra_iso_node *child = &nodes[j];
+            uint64_t bytes, records;
+            size_t length;
+            if (child->parent != order[i]) continue;
+            bytes = child->directory ? 0U : sources[child->source].joined_size;
+            if (bytes > UINT32_MAX && !ps3_title) {
+                extra_log(request, "%s: the file is 4 GiB or larger, which iso9660 cannot store", sources[child->source].path);
+                goto done;
+            }
+            records = bytes > UINT32_MAX ? 2U + (bytes - UINT32_MAX - 1U) / EXTRA_ISO_EXTENT : 1U;
+            length = extra_iso_record_length(strlen(child->identifier), strlen(child->name), false);
+            if (records > UINT32_MAX / EXTRA_ISO_BLOCK) goto done;
+            while (records--) if (!extra_iso_consume(&used, length)) goto done;
         }
         if (used > UINT32_MAX - (EXTRA_ISO_BLOCK - 1U)) goto done;
         node->size = (uint32_t)((used + EXTRA_ISO_BLOCK - 1U) / EXTRA_ISO_BLOCK * EXTRA_ISO_BLOCK);
     }
     if (!table_used || table_used > SIZE_MAX - (EXTRA_ISO_BLOCK - 1U)) goto done;
     table_size = (table_used + EXTRA_ISO_BLOCK - 1U) / EXTRA_ISO_BLOCK * EXTRA_ISO_BLOCK;
-    if (table_size / EXTRA_ISO_BLOCK > (UINT32_MAX - 18U) / 2U) goto done;
-    root_sector = 18U + (uint32_t)(table_size / EXTRA_ISO_BLOCK) * 2U;
+    if (table_size / EXTRA_ISO_BLOCK > (UINT32_MAX - 19U) / 2U) goto done;
+    root_sector = (ps3_title ? 19U : 18U) + (uint32_t)(table_size / EXTRA_ISO_BLOCK) * 2U;
     next_sector = root_sector;
     for (i = 0; i < directory_count; ++i) {
         extra_iso_node *node = &nodes[order[i]];
@@ -1450,17 +1551,13 @@ static bool extra_iso_write(const xfu_request *request, extra_source *sources, x
         node->extent = next_sector;
         next_sector += sectors;
     }
+    if (ps3_title && !extra_joliet_measure(&joliet, nodes, count, order, directory_count, sources, &next_sector)) goto done;
     for (i = 0; i < request->file_count; ++i) {
         extra_iso_node *node = &nodes[source_node[i]];
         uint64_t sectors;
-        if (node->directory) continue;
-        if (sources[i].size > UINT32_MAX) {
-            extra_log(request, "%s: the file is 4 GiB or larger, which iso9660 cannot store", sources[i].path);
-            goto done;
-        }
-        sectors = (sources[i].size + EXTRA_ISO_BLOCK - 1U) / EXTRA_ISO_BLOCK;
+        if (sources[i].continuation || node->directory) continue;
+        sectors = (sources[i].joined_size + EXTRA_ISO_BLOCK - 1U) / EXTRA_ISO_BLOCK;
         if (sectors > UINT32_MAX - next_sector) goto done;
-        node->size = (uint32_t)sources[i].size;
         node->extent = next_sector;
         next_sector += (uint32_t)sectors;
     }
@@ -1485,19 +1582,25 @@ static bool extra_iso_write(const xfu_request *request, extra_source *sources, x
     memset(pvd + 8U, ' ', 64U);
     memcpy(pvd + 8U, "XFILEUNPACKER", 13U);
     memcpy(pvd + 40U, "XFILEUNPACKER", 13U);
-    extra_iso_both32(pvd + 80U, next_sector < EXTRA_ISO_MIN_SECTORS ? EXTRA_ISO_MIN_SECTORS : next_sector);
+    volume_sectors = next_sector < EXTRA_ISO_MIN_SECTORS ? EXTRA_ISO_MIN_SECTORS : next_sector;
+    extra_iso_both32(pvd + 80U, volume_sectors);
     extra_iso_both16(pvd + 120U, 1U);
     extra_iso_both16(pvd + 124U, 1U);
     extra_iso_both16(pvd + 128U, EXTRA_ISO_BLOCK);
     extra_iso_both32(pvd + 132U, (uint32_t)table_used);
-    extra_put32le(pvd + 140U, 18U);
-    extra_put32be(pvd + 148U, 18U + (uint32_t)(table_size / EXTRA_ISO_BLOCK));
+    extra_put32le(pvd + 140U, ps3_title ? 19U : 18U);
+    extra_put32be(pvd + 148U, (ps3_title ? 19U : 18U) + (uint32_t)(table_size / EXTRA_ISO_BLOCK));
     if (!extra_iso_record(pvd + 156U, sizeof(pvd) - 156U, root_sector, nodes[0].size, &dot, 1U, NULL, true, false, time(NULL))) goto done;
     pvd[881] = 1U;
+    if (ps3_title) {
+        xfu_ps3_iso_profile_pvd(pvd);
+        if (!extra_joliet_header(svd, pvd, &joliet, nodes)) goto done;
+    }
     end[0] = 255U;
     memcpy(end + 1U, "CD001", 5U);
     end[6] = 1U;
-    if (!extra_iso_zero(output, 16U * EXTRA_ISO_BLOCK) || !extra_write(output, pvd, sizeof(pvd)) || !extra_write(output, end, sizeof(end)) ||
+    if (!(ps3_title ? xfu_ps3_iso_write_system_area(output, ps3_title, volume_sectors) : extra_iso_zero(output, 16U * EXTRA_ISO_BLOCK)) ||
+        !extra_write(output, pvd, sizeof(pvd)) || (ps3_title && !extra_write(output, svd, sizeof(svd))) || !extra_write(output, end, sizeof(end)) ||
         !extra_write(output, path_le, table_size) || !extra_write(output, path_be, table_size))
         goto done;
     for (i = 0; i < directory_count; ++i) {
@@ -1507,29 +1610,42 @@ static bool extra_iso_write(const xfu_request *request, extra_source *sources, x
         int64_t mtime = node->source == SIZE_MAX ? (int64_t)time(NULL) : sources[node->source].mtime;
         if (extra_cancelled(request, pd)) goto done;
         directory = (unsigned char *)calloc(node->size, 1U);
-        if (!directory || !extra_iso_add_record(directory, node->size, &used, node->extent, node->size, &dot, 1U, NULL, true, i == 0U, mtime) ||
-            !extra_iso_add_record(directory, node->size, &used, parent->extent, parent->size, &dotdot, 1U, NULL, true, false, mtime))
+        if (!directory || !extra_iso_add_record(directory, node->size, &used, node->extent, node->size, &dot, 1U, NULL, true, i == 0U, false, mtime) ||
+            !extra_iso_add_record(directory, node->size, &used, parent->extent, parent->size, &dotdot, 1U, NULL, true, false, false, mtime))
             goto done;
         for (j = 1U; j < count; ++j) {
             extra_iso_node *child = &nodes[j];
             int64_t child_mtime;
+            uint64_t size;
+            uint32_t extent;
             if (child->parent != order[i]) continue;
             child_mtime = child->source == SIZE_MAX ? (int64_t)time(NULL) : sources[child->source].mtime;
-            if (!extra_iso_add_record(directory, node->size, &used, child->extent, child->size, (const unsigned char *)child->identifier, strlen(child->identifier),
-                                      child->name, child->directory, false, child_mtime))
-                goto done;
+            size = child->directory ? child->size : sources[child->source].joined_size;
+            extent = child->extent;
+            do {
+                bool more = size > UINT32_MAX;
+                uint32_t piece = more ? EXTRA_ISO_EXTENT : (uint32_t)size;
+                if (!extra_iso_add_record(directory, node->size, &used, extent, piece, (const unsigned char *)child->identifier, strlen(child->identifier),
+                                          child->name, child->directory, false, more, child_mtime)) goto done;
+                size -= piece;
+                if (more) extent += piece / EXTRA_ISO_BLOCK;
+            } while (size);
         }
         if (!extra_write(output, directory, node->size)) goto done;
         free(directory);
         directory = NULL;
     }
+    if (ps3_title && !extra_joliet_write(request, output, pd, &joliet, nodes, count, order, directory_count, sources)) goto done;
     for (i = 0; i < request->file_count; ++i) {
+        const extra_source *part;
         uint64_t padding;
-        if (sources[i].directory) continue;
-        padding = (EXTRA_ISO_BLOCK - sources[i].size % EXTRA_ISO_BLOCK) % EXTRA_ISO_BLOCK;
+        if (sources[i].directory || sources[i].continuation) continue;
+        padding = (EXTRA_ISO_BLOCK - sources[i].joined_size % EXTRA_ISO_BLOCK) % EXTRA_ISO_BLOCK;
         if (extra_cancelled(request, pd)) goto done;
         if (request->callbacks.progress) request->callbacks.progress(request->callbacks.user, i, request->file_count, sources[i].path);
-        if (!extra_copy(&sources[i], output, request, pd) || !extra_iso_zero(output, padding)) goto done;
+        for (part = &sources[i]; part; part = part->next_part)
+            if (!extra_copy(part, output, request, pd)) goto done;
+        if (!extra_iso_zero(output, padding)) goto done;
         if (request->callbacks.progress) request->callbacks.progress(request->callbacks.user, i + 1U, request->file_count, NULL);
     }
     if (next_sector < EXTRA_ISO_MIN_SECTORS && !extra_iso_zero(output, (uint64_t)(EXTRA_ISO_MIN_SECTORS - next_sector) * EXTRA_ISO_BLOCK)) goto done;
@@ -1547,6 +1663,94 @@ done:
 }
 
 #endif
+#if XFU_FORMAT_SUPPORT_FULL
+static void extra_pfs0_put_le(unsigned char *out, uint64_t value, unsigned bytes)
+{
+    unsigned i;
+    for (i = 0; i < bytes; ++i) out[i] = (unsigned char)(value >> (i * 8U));
+}
+
+static int extra_pfs0_compare(const void *a, const void *b)
+{
+    const unsigned char *l = (const unsigned char *)*(const char *const *)a;
+    const unsigned char *r = (const unsigned char *)*(const char *const *)b;
+    for (;;) {
+        unsigned x = *l++, y = *r++;
+        if (x >= 'A' && x <= 'Z') x += 'a' - 'A';
+        if (y >= 'A' && y <= 'Z') y += 'a' - 'A';
+        if (x != y || !x) return (int)x - (int)y;
+    }
+}
+
+/* PFS0/NSP is a flat, stored container. Validate output names before writing
+ * so the reader extracts exactly the files the user intended to archive. */
+static bool extra_pfs0_write(const xfu_request *request, const extra_source *sources, xx_io_device *output, xx_pd_struct *pd)
+{
+    unsigned char header[16] = {'P','F','S','0'}, record[24] = {0};
+    const unsigned char zero[16] = {0};
+    size_t i, padding;
+    uint64_t strings = 0, offset = 0, total = 0;
+    const char **names = NULL, **sorted = NULL;
+    bool ok = false;
+    if (!request->file_count || request->file_count > 65536U) return false;
+    names = (const char **)malloc(request->file_count * 2U * sizeof(*names));
+    if (!names) return false;
+    sorted = names + request->file_count;
+    for (i = 0; i < request->file_count; ++i) {
+        const char *name = strrchr(sources[i].name, '/');
+        size_t n, j;
+        names[i] = sorted[i] = name = name ? name + 1U : sources[i].name;
+        n = strlen(name);
+        if (sources[i].directory || !n || n > 255U || name[n - 1U] == '.' || name[n - 1U] == ' ' ||
+            xx_archive_reserved_component_legacy(name, n)) goto bad_name;
+        for (j = 0; j < n; ++j) {
+            const unsigned char c = (unsigned char)name[j];
+            if (c < 32U || c >= 127U || strchr("/\\:<>\"|?*~", c)) goto bad_name;
+        }
+        strings += n + 1U;
+        if (sources[i].size > (uint64_t)INT64_MAX - total) goto done;
+        total += sources[i].size;
+        continue;
+bad_name:
+        extra_log(request, "%s: PFS0 requires a portable file name", sources[i].path);
+        goto done;
+    }
+    qsort(sorted, request->file_count, sizeof(*sorted), extra_pfs0_compare);
+    for (i = 1U; i < request->file_count; ++i) {
+        if (!extra_pfs0_compare(&sorted[i - 1U], &sorted[i])) {
+            extra_log(request, "duplicate PFS0 file name: %s", sorted[i]);
+            goto done;
+        }
+    }
+    padding = (size_t)((16U - ((16U + 24U * request->file_count + strings) % 16U)) % 16U);
+    if (strings + padding > 16U * 1024U * 1024U || 16U + 24U * request->file_count + strings + padding > (uint64_t)INT64_MAX - total) goto done;
+    extra_pfs0_put_le(header + 4U, request->file_count, 4U);
+    extra_pfs0_put_le(header + 8U, strings + padding, 4U);
+    if (!extra_write(output, header, sizeof(header))) goto done;
+    strings = 0;
+    for (i = 0; i < request->file_count; ++i) {
+        extra_pfs0_put_le(record, offset, 8U);
+        extra_pfs0_put_le(record + 8U, sources[i].size, 8U);
+        extra_pfs0_put_le(record + 16U, strings, 4U);
+        if (!extra_write(output, record, sizeof(record))) goto done;
+        offset += sources[i].size;
+        strings += strlen(names[i]) + 1U;
+    }
+    for (i = 0; i < request->file_count; ++i) if (!extra_write(output, names[i], strlen(names[i]) + 1U)) goto done;
+    if (!extra_write(output, zero, padding)) goto done;
+    for (i = 0; i < request->file_count; ++i) if (!extra_copy(&sources[i], output, request, pd)) goto done;
+    ok = true;
+done:
+    free(names);
+    return ok;
+}
+#endif
+
+#if XFU_FORMAT_SUPPORT_FULL
+#include "native_nro_writer.h"
+#include "native_pyinstaller_writer.h"
+#endif
+
 bool xfu_native_extra_write(const xfu_request *request, const char *format, const xfu_native_member *members, xx_io_device *output, xx_pd_struct *pd)
 {
     extra_kind kind = extra_select(format);
@@ -1577,9 +1781,19 @@ bool xfu_native_extra_write(const xfu_request *request, const char *format, cons
         case EXTRA_CPIO_BIN:
         case EXTRA_CPIO_PWB: okay = extra_cpio_write(request, sources, kind, output, pd); break;
         case EXTRA_XAR: okay = extra_xar_write(request, sources, output, pd); break;
+        case EXTRA_PFS0: okay = extra_pfs0_write(request, sources, output, pd); break;
+        case EXTRA_NRO: okay = extra_nro_write(request, sources, output, pd); break;
+        case EXTRA_PYINSTALLER: okay = xfu_pyinstaller_carchive_pack(request, members, output, pd); break;
+        case EXTRA_PYINSTALLER_EXE: okay = xfu_pyinstaller_executable_repack(request, members, output, pd); break;
 #endif
 #if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_ISO9660)
-        case EXTRA_ISO9660: okay = extra_iso_write(request, sources, output, pd); break;
+        case EXTRA_ISO9660: okay = extra_iso_write(request, sources, output, pd, NULL); break;
+        case EXTRA_PS3_ISO: {
+            char title_id[11];
+            if (xfu_ps3_iso_read_title_id(request, members, title_id, pd) && extra_ps3_join_parts(request, order))
+                okay = extra_iso_write(request, sources, output, pd, title_id);
+            break;
+        }
 #endif
         default: break;
     }

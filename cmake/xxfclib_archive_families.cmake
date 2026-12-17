@@ -20,6 +20,10 @@ set(XXFCLIB_ARCHIVE_FAMILIES
     arx
     asar
     xdf_ebt
+    nintendo_xci
+    sony_pup
+    sony_ps4_pkg
+    bat_to_exe
     ascend
     ascendbackup
     ash0
@@ -3264,6 +3268,25 @@ set(XXFCLIB_ARCHIVE_FAMILY_zzz_SOURCES
 # xxfclib_add_archive_family(<name>): the component of a generated family,
 # exporting xxfclib::<name>, xxfclib::xfileunpacker_<name>_core and
 # xxfclib::archive_console_<name>.
+set(XXFCLIB_ARCHIVE_FAMILY_nintendo_xci_FLAG NINTENDO_XCI)
+set(XXFCLIB_ARCHIVE_FAMILY_nintendo_xci_CODECS sha)
+set(XXFCLIB_ARCHIVE_FAMILY_nintendo_xci_SOURCES
+    src/formats/game/nintendo_xci/xx_nintendo_xci.c
+    src/formats/game/nintendo_xci/xx_nintendo_xci_extractor.c)
+set(XXFCLIB_ARCHIVE_FAMILY_sony_pup_FLAG SONY_PS3_PUP)
+set(XXFCLIB_ARCHIVE_FAMILY_sony_pup_SOURCES
+    src/formats/game/sony_pup/xx_sony_pup.c
+    src/formats/game/sony_pup/xx_sony_pup_extractor.c)
+set(XXFCLIB_ARCHIVE_FAMILY_sony_ps4_pkg_FLAG SONY_PS4_PKG)
+set(XXFCLIB_ARCHIVE_FAMILY_sony_ps4_pkg_SOURCES
+    src/formats/game/sony_ps4_pkg/xx_sony_ps4_pkg.c
+    src/formats/game/sony_ps4_pkg/xx_sony_ps4_pkg_extractor.c)
+set(XXFCLIB_ARCHIVE_FAMILY_bat_to_exe_FLAG BAT_TO_EXE)
+set(XXFCLIB_ARCHIVE_FAMILY_bat_to_exe_CODECS md5)
+set(XXFCLIB_ARCHIVE_FAMILY_bat_to_exe_SOURCES
+    src/formats/executable/bat_to_exe/xx_bat_to_exe.c
+    src/formats/executable/bat_to_exe/xx_bat_to_exe_extractor.c)
+
 function(xxfclib_add_archive_family name)
     if(NOT name IN_LIST XXFCLIB_ARCHIVE_FAMILIES)
         message(FATAL_ERROR "xxfclib_add_archive_family(${name}): unknown archive family")

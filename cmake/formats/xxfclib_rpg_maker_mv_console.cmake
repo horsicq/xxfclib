@@ -33,5 +33,7 @@ xxfclib_add_family_console(rpg_maker_mv
         src/algo/sha/platforms/xx_sha_neon.c
         src/algo/sha/xx_sha.c
         src/algo/sha/xx_sha_simd.c
+        src/algo/zstd/xx_zstd.c
+        src/algo/zstd/xx_zstd_dec.c
         src/formats/game/rpg_maker_mv/xx_rpg_maker_mv_extractor.c
         src/formats/game/ue2_games/xx_ue2_games.c)

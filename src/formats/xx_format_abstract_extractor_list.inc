@@ -763,6 +763,10 @@ extern Abstractextractor *xx_quake_sprite_get_abstract_extractor(void);
 extern Abstractextractor *xx_nintendo_narc_get_abstract_extractor(void);
 extern Abstractextractor *xx_nintendo_sarc_get_abstract_extractor(void);
 extern Abstractextractor *xx_nintendo_pfs0_get_abstract_extractor(void);
+extern Abstractextractor *xx_nintendo_xci_get_abstract_extractor(void);
+extern Abstractextractor *xx_sony_pup_get_abstract_extractor(void);
+extern Abstractextractor *xx_sony_ps4_pkg_get_abstract_extractor(void);
+extern Abstractextractor *xx_bat_to_exe_get_abstract_extractor(void);
 extern Abstractextractor *xx_nintendo_hfs0_get_abstract_extractor(void);
 extern Abstractextractor *xx_nintendo_brres_get_abstract_extractor(void);
 extern Abstractextractor *xx_nintendo_bcstm_get_abstract_extractor(void);
@@ -2251,6 +2255,10 @@ extern Abstractdetector *xx_quake_sprite_get_abstract_detector(void);
 extern Abstractdetector *xx_nintendo_narc_get_abstract_detector(void);
 extern Abstractdetector *xx_nintendo_sarc_get_abstract_detector(void);
 extern Abstractdetector *xx_nintendo_pfs0_get_abstract_detector(void);
+extern Abstractdetector *xx_nintendo_xci_get_abstract_detector(void);
+extern Abstractdetector *xx_sony_pup_get_abstract_detector(void);
+extern Abstractdetector *xx_sony_ps4_pkg_get_abstract_detector(void);
+extern Abstractdetector *xx_bat_to_exe_get_abstract_detector(void);
 extern Abstractdetector *xx_nintendo_hfs0_get_abstract_detector(void);
 extern Abstractdetector *xx_nintendo_brres_get_abstract_detector(void);
 extern Abstractdetector *xx_nintendo_bcstm_get_abstract_detector(void);
@@ -4563,6 +4571,10 @@ static const struct {
     { &xx_nintendo_narc_extractor, xx_nintendo_narc_get_abstract_extractor, xx_nintendo_narc_get_abstract_detector },
     { &xx_nintendo_sarc_extractor, xx_nintendo_sarc_get_abstract_extractor, xx_nintendo_sarc_get_abstract_detector },
     { &xx_nintendo_pfs0_extractor, xx_nintendo_pfs0_get_abstract_extractor, xx_nintendo_pfs0_get_abstract_detector },
+    { &xx_nintendo_xci_extractor, xx_nintendo_xci_get_abstract_extractor, xx_nintendo_xci_get_abstract_detector },
+    { &xx_sony_pup_extractor, xx_sony_pup_get_abstract_extractor, xx_sony_pup_get_abstract_detector },
+    { &xx_sony_ps4_pkg_extractor, xx_sony_ps4_pkg_get_abstract_extractor, xx_sony_ps4_pkg_get_abstract_detector },
+    { &xx_bat_to_exe_extractor, xx_bat_to_exe_get_abstract_extractor, xx_bat_to_exe_get_abstract_detector },
     { &xx_nintendo_hfs0_extractor, xx_nintendo_hfs0_get_abstract_extractor, xx_nintendo_hfs0_get_abstract_detector },
     { &xx_nintendo_brres_extractor, xx_nintendo_brres_get_abstract_extractor, xx_nintendo_brres_get_abstract_detector },
     { &xx_nintendo_bcstm_extractor, xx_nintendo_bcstm_get_abstract_extractor, xx_nintendo_bcstm_get_abstract_detector },

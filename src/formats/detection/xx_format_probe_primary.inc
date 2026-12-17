@@ -634,7 +634,8 @@ XX_FORMAT_READER_PROBE(nintendo_wbfs, XX_FILE_TYPE_NINTENDO_WBFS,
 XX_FORMAT_READER_PROBE(godot_ctex, XX_FILE_TYPE_GODOT_CTEX,
     (total_size >= 52 && header_size >= 4U && header[0] == 0x47U && header[1] == 0x53U && header[2] == 0x54U && header[3] == 0x32U))
 XX_FORMAT_READER_PROBE(unity_serialized, XX_FILE_TYPE_UNITY_SERIALIZED,
-    (total_size >= 48 && header_size >= 16U && header[0] == 0x00U && header[1] == 0x00U && header[2] == 0x00U && header[3] == 0x00U && header[4] == 0x00U && header[5] == 0x00U && header[6] == 0x00U && header[7] == 0x00U && header[8] == 0x00U && header[9] == 0x00U && header[10] == 0x00U && header[11] == 0x16U && header[12] == 0x00U && header[13] == 0x00U && header[14] == 0x00U && header[15] == 0x00U))
+    (total_size >= 48 && header_size >= 20U && header[16] <= 1U && !header[17] && !header[18] && !header[19] &&
+     !header[8] && !header[9] && !header[10] && header[11] >= 17U && header[11] <= 22U && !(header[15] & 15U)))
 XX_FORMAT_READER_PROBE(idtech_mdl, XX_FILE_TYPE_IDTECH_MDL,
     (total_size >= 84 && header_size >= 4U && header[0] == 0x49U && header[1] == 0x44U && header[2] == 0x50U && header[3] == 0x4fU))
 XX_FORMAT_READER_PROBE(valve_studio_mdl, XX_FILE_TYPE_VALVE_STUDIO_MDL,

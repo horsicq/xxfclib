@@ -92,7 +92,7 @@ typedef struct xx_iso9660_entry_s {
     char *output_key;
     int64_t header_offset;
     int64_t data_offset;
-    uint32_t data_size;
+    uint64_t data_size;
     uint8_t flags;
     bool is_zisofs;
     xx_iso_zisofs_info zisofs;
@@ -441,6 +441,8 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
     int64_t directory_offset;
     int64_t total_size;
     uint64_t position = 0U;
+    uint8_t continuation_name[222], continuation_length = 0;
+    size_t continuation_entry = 0;
     if (!self || !parsed || depth > XX_ISO9660_MAX_DEPTH || size == 0U || (pd && xx_pd_is_stopped(pd)) ||
         !xx_iso9660_extent_offset(self, extent, parsed->block_size, &directory_offset)) {
         return false;
@@ -482,7 +484,7 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
             return false;
         }
         identifier_length = record[32];
-        if ((size_t)33U + identifier_length > record_length || (record[25] & UINT8_C(0x80)) != 0U) {
+        if ((size_t)33U + identifier_length > record_length) {
             return false;
         }
         data_extent = xx_data_get_u32(record + 2U, 4, 0, false);
@@ -503,6 +505,20 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
             return false;
         }
         if ((record[25] & UINT8_C(0x02)) == 0U && !xx_iso_zisofs_parse_record(record, record_length, &zisofs, &is_zisofs)) return false;
+        if (continuation_length || (record[25] & UINT8_C(0x80))) {
+            if (!identifier_length || !data_size || (record[25] & UINT8_C(0x02)) || is_zisofs ||
+                record[26] || record[27] || ((record[25] & UINT8_C(0x80)) && (data_size % parsed->block_size))) return false;
+            if (continuation_length) {
+                xx_iso9660_entry *previous = &parsed->entries[continuation_entry];
+                if (identifier_length != continuation_length || xx_rt_memcmp(continuation_name, record + 33U, identifier_length) ||
+                    (uint64_t)(data_offset - self->base_address) != (uint64_t)(previous->data_offset - self->base_address) + previous->data_size)
+                    return false;
+                previous->data_size += data_size;
+                if (!(record[25] & UINT8_C(0x80))) continuation_length = 0U;
+                position += record_length;
+                continue;
+            }
+        }
         component = NULL;
         if (identifier_length != 1U || (record[33] != 0U && record[33] != 1U))
             component = xx_iso9660_name_from_rock_ridge(self, parsed->block_size, record, record_length, identifier_length);
@@ -526,6 +542,12 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
             entry.data_offset = data_offset;
             entry.data_size = data_size;
             entry.flags = record[25];
+            if (record[25] & UINT8_C(0x80)) {
+                continuation_entry = parsed->count;
+                continuation_length = identifier_length;
+                xx_mem_copy(continuation_name, record + 33U, identifier_length);
+                entry.flags &= (uint8_t)~UINT8_C(0x80);
+            }
             entry.is_zisofs = is_zisofs;
             entry.zisofs = zisofs;
             if (!xx_iso9660_output_unique(parsed, &entry) || !xx_iso9660_append_entry(parsed, &entry)) {
@@ -543,7 +565,7 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
         }
         position += record_length;
     }
-    return true;
+    return continuation_length == 0U;
 }
 
 static bool xx_iso9660_parse(Abstractformat *self, xx_iso9660_private *parsed, xx_pd_struct *pd)
@@ -899,7 +921,7 @@ bool xx_iso9660_unpack_current_archive_record(Abstractformat *self, xx_archive_r
             result = false;
             if (overwrite || !xx_io_file_exists_a(destination)) output = xx_iso9660_open_stage_file(destination, &stage_path);
             if (output) {
-                result = xx_iso_zisofs_extract(self->device, entry->data_offset, entry->data_size, &entry->zisofs, output, pd);
+                result = xx_iso_zisofs_extract(self->device, entry->data_offset, (uint32_t)entry->data_size, &entry->zisofs, output, pd);
                 if (xx_io_close(output) != 0) result = false;
                 if (pd && xx_pd_is_stopped(pd)) result = false;
                 if (result) result = xx_io_file_replace_a(stage_path, destination, overwrite);

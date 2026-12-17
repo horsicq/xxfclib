@@ -4,16 +4,24 @@
  * src/disc_image/formats/mds.c, commit 2b98b0d9480e364e3517355648fbc3b49fb19882.
  * This parser and transfer code are original; no producer code is imported.
  */
+#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/mds/xx_mds.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
+#include "../../xx_archive_output_name.h"
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#include <wchar.h>
 #include "xxfclib/data/xx_data.h"
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 #ifdef MDS
 #define MDS_TYPE XX_FILE_TYPE_MDS
@@ -26,6 +34,9 @@
 #define MDS_EXTRA 8U
 #define MDS_FOOTER 16U
 #define MDS_SECTOR 2352U
+#define MDS_ISO_BLOCK 2048U
+#define MDS_SUBCHANNEL 96U
+#define MDS_FILENAME_UNITS 255U
 #define MDS_MAX_DESCRIPTOR (1024U * 1024U)
 #define MDS_MAX_SESSIONS 32U
 #define MDS_MAX_TRACKS 99U
@@ -34,7 +45,7 @@
 typedef struct mds_track_s {
     uint64_t offset, length;
     uint32_t lba, pregap, sectors;
-    uint16_t number;
+    uint16_t number, stride, main_size;
     uint8_t mode;
     int64_t header_offset;
 } mds_track;
@@ -42,19 +53,108 @@ typedef struct mds_view_s {
     uint32_t refs, count, sessions;
     int64_t base, descriptor_size;
     uint64_t data_size;
+    char companion[MDS_FILENAME_UNITS * 3U + 1U];
     mds_track tracks[MDS_MAX_TRACKS];
 } mds_view;
+typedef struct mds_iso_s {
+    uint32_t blocks;
+    uint16_t index, payload;
+} mds_iso;
 typedef struct mds_cursor_s {
     mds_view *view;
-    uint32_t index;
+    uint32_t index, iso_count;
+    mds_iso iso[MDS_MAX_TRACKS];
 } mds_cursor;
 static bool mds_stop(xx_pd_struct *pd)
 {
     return pd && xx_pd_is_stopped(pd);
 }
+static void mds_collect_iso(xx_mds *m, mds_cursor *cursor, xx_pd_struct *pd);
 static bool mds_mode(uint8_t mode)
 {
     return mode == 0xA9U || mode == 0xAAU || mode == 0xABU || mode == 0xECU || mode == 0xADU;
+}
+static char mds_fold(char c)
+{
+    return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
+}
+static bool mds_equal(const char *a, const char *b)
+{
+    while (*a && mds_fold(*a) == mds_fold(*b)) {
+        ++a;
+        ++b;
+    }
+    return *a == *b;
+}
+static bool mds_sector_size(uint8_t mode, uint16_t size)
+{
+    return size == MDS_SECTOR || (mode != 0xA9U && (size == 2048U || size == 2324U || size == 2336U));
+}
+
+static bool mds_companion(mds_view *v, const uint8_t *data, uint64_t footer)
+{
+    uint64_t end = (uint64_t)v->descriptor_size;
+    uint32_t offset, wide;
+    size_t i, n, step;
+    wchar_t decoded[MDS_FILENAME_UNITS + 1U];
+    char narrow[MDS_FILENAME_UNITS + 1U];
+    char *name;
+    bool ok = false;
+
+    if (footer + MDS_FOOTER >= end) return false;
+    offset = xx_data_get_le32(data + footer);
+    wide = xx_data_get_le32(data + footer + 4U);
+    if (offset < footer + MDS_FOOTER || offset >= end || wide > 1U) return false;
+    step = wide ? 2U : 1U;
+    for (i = 0; i <= MDS_FILENAME_UNITS && end - offset >= step; ++i, offset += (uint32_t)step) {
+        uint16_t c = wide ? xx_data_get_le16(data + offset) : data[offset];
+        if (!c) break;
+        if (i == MDS_FILENAME_UNITS) return false;
+        if (wide) decoded[i] = (wchar_t)c;
+        else narrow[i] = (char)c;
+    }
+    if (!i || end - offset < step) return false;
+    if (wide) {
+        size_t in, out = 0;
+        for (in = 0; in < i; ++in) {
+            uint32_t c = (uint16_t)decoded[in];
+            if (c >= 0xD800U && c <= 0xDBFFU) {
+                uint32_t low = in + 1U < i ? (uint16_t)decoded[in + 1U] : 0U;
+                if (low < 0xDC00U || low > 0xDFFFU) return false;
+#if WCHAR_MAX <= 0xFFFFU
+                decoded[out++] = (wchar_t)c;
+                c = low;
+#else
+                c = 0x10000U + ((c - 0xD800U) << 10U) + low - 0xDC00U;
+#endif
+                ++in;
+            } else if (c >= 0xDC00U && c <= 0xDFFFU) return false;
+            decoded[out++] = (wchar_t)c;
+        }
+        decoded[out] = 0;
+        name = xx_str_unicode_to_utf8(decoded);
+    } else {
+        wchar_t *native;
+        narrow[i] = 0;
+        native = xx_str_ansi_to_unicode(narrow);
+        name = native ? xx_str_unicode_to_utf8(native) : NULL;
+        xx_str_free_unicode(native);
+    }
+    if (!name) return false;
+    n = strlen(name);
+    if (mds_equal(name, "*.mdf")) ok = true;
+    else if (n && n < sizeof(v->companion) && name[n - 1U] != '.' && name[n - 1U] != ' ' && !xx_archive_name_device(name, n)) {
+        for (i = 0; i < n; ++i) {
+            unsigned char c = (unsigned char)name[i];
+            if (c < 32U || c == 127U || strchr("/\\:<>\"|?*", c)) break;
+        }
+        if (i == n) {
+            memcpy(v->companion, name, n + 1U);
+            ok = true;
+        }
+    }
+    xx_str_free(name);
+    return ok;
 }
 static void mds_release(mds_view *v)
 {
@@ -72,6 +172,63 @@ static bool mds_read_at(xx_io_device *d, int64_t at, uint8_t *data, size_t lengt
         done += (size_t)got;
     }
     return !mds_stop(pd);
+}
+
+static unsigned mds_iso_payload(const mds_track *track, const uint8_t *sector)
+{
+    static const uint8_t sync[12] = {0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0};
+    unsigned subheader = 0;
+    if (track->main_size == MDS_ISO_BLOCK) return 0;
+    if (track->main_size == MDS_SECTOR) {
+        if (memcmp(sector, sync, sizeof(sync))) return UINT_MAX;
+        if (sector[15] == 1U && track->mode == 0xAAU) return 16U;
+        if (sector[15] != 2U || track->mode == 0xAAU) return UINT_MAX;
+        subheader = 16U;
+    } else if (track->main_size != 2336U || track->mode == 0xAAU) {
+        return UINT_MAX;
+    }
+    if (memcmp(sector + subheader, sector + subheader + 4U, 4U) || (sector[subheader + 2U] & 0x20U)) return UINT_MAX;
+    return subheader + 8U;
+}
+
+static uint32_t mds_iso_blocks(const uint8_t *pvd, uint32_t sectors)
+{
+    uint32_t blocks = xx_data_get_le32(pvd + 80U);
+    const uint8_t *root = pvd + 156U;
+    uint32_t directory = xx_data_get_le32(root + 2U), size = xx_data_get_le32(root + 10U);
+    if (!blocks || blocks > sectors || blocks != xx_data_get_be32(pvd + 84U) || xx_data_get_le16(pvd + 128U) != MDS_ISO_BLOCK ||
+        xx_data_get_be16(pvd + 130U) != MDS_ISO_BLOCK || root[0] < 34U || !(root[25] & 2U) || root[32] != 1U || root[33] != 0U ||
+        directory >= blocks || directory != xx_data_get_be32(root + 6U) || !size || size != xx_data_get_be32(root + 14U) ||
+        size > (uint64_t)(blocks - directory) * MDS_ISO_BLOCK) return 0;
+    return blocks;
+}
+
+static bool mds_probe_iso(xx_io_device *device, const mds_track *track, mds_iso *iso, xx_pd_struct *pd)
+{
+    uint8_t sector[MDS_SECTOR + MDS_SUBCHANNEL];
+    uint32_t block, blocks = 0;
+    unsigned payload = UINT_MAX;
+    if (track->mode == 0xA9U || track->main_size == 2324U) return false;
+    for (block = 16U; block < track->sectors && block < 64U; ++block) {
+        const uint8_t *descriptor;
+        unsigned off;
+        if (!mds_read_at(device, (int64_t)(track->offset + (uint64_t)track->stride * block), sector, track->stride, pd) ||
+            (off = mds_iso_payload(track, sector)) == UINT_MAX || (payload != UINT_MAX && off != payload)) return false;
+        payload = off;
+        descriptor = sector + payload;
+        if (memcmp(descriptor + 1U, "CD001", 5U) || descriptor[6U] != 1U) return false;
+        if (descriptor[0] == 1U) {
+            if (blocks || !(blocks = mds_iso_blocks(descriptor, track->sectors))) return false;
+        } else if (descriptor[0] == 255U) {
+            if (blocks <= block) return false;
+            iso->blocks = blocks;
+            iso->payload = (uint16_t)payload;
+            return true;
+        } else if (descriptor[0] > 3U) {
+            return false;
+        }
+    }
+    return false;
 }
 static mds_view *mds_parse(Abstractformat *f, xx_pd_struct *pd)
 {
@@ -117,9 +274,7 @@ static mds_view *mds_parse(Abstractformat *f, xx_pd_struct *pd)
     if (!v->count || v->count > MDS_MAX_TRACKS) goto done;
     extra_start = block_start + (uint64_t)block_total * MDS_BLOCK;
     footer = extra_start + (uint64_t)block_total * MDS_EXTRA;
-    if (footer + MDS_FOOTER + 6U != (uint64_t)v->descriptor_size || xx_data_get_u32(data + footer, 4, 0, false) != footer + MDS_FOOTER ||
-        xx_data_get_u32(data + footer + 4U, 4, 0, false) != 0U || memcmp(data + footer + MDS_FOOTER, "*.mdf\0", 6U))
-        goto done;
+    if (!mds_companion(v, data, footer)) goto done;
     for (s = 0U; s < sessions; ++s) {
         const uint8_t *session = data + MDS_HEADER + s * MDS_SESSION;
         uint32_t first = xx_data_get_u16(session + 0x0CU, 2, 0, false), last = xx_data_get_u16(session + 0x0EU, 2, 0, false);
@@ -131,9 +286,12 @@ static mds_view *mds_parse(Abstractformat *f, xx_pd_struct *pd)
             const uint8_t *block = data + block_start + (uint64_t)slot * MDS_BLOCK;
             const uint8_t *extra = data + extra_start + (uint64_t)slot * MDS_EXTRA;
             mds_track *track = &v->tracks[t - 1U];
+            uint16_t sector_size = xx_data_get_le16(block + 0x10U), main_size;
             uint64_t length;
-            if (!mds_mode(block[0]) || block[1U] != 0U || block[2U] != (block[0] == 0xA9U ? 0x10U : 0x14U) || block[4U] != t ||
-                xx_data_get_u16(block + 0x10U, 2, 0, false) != MDS_SECTOR || xx_data_get_u32(block + 0x0CU, 4, 0, false) != extra_start + (uint64_t)slot * MDS_EXTRA ||
+            if (block[1U] != 0U && (block[1U] != 8U || sector_size <= MDS_SUBCHANNEL)) goto done;
+            main_size = block[1U] == 8U ? sector_size - MDS_SUBCHANNEL : sector_size;
+            if (!mds_mode(block[0]) || block[2U] != (block[0] == 0xA9U ? 0x10U : 0x14U) || block[4U] != t ||
+                !mds_sector_size(block[0], main_size) || xx_data_get_u32(block + 0x0CU, 4, 0, false) != extra_start + (uint64_t)slot * MDS_EXTRA ||
                 xx_data_get_u32(block + 0x30U, 4, 0, false) != 1U || xx_data_get_u32(block + 0x34U, 4, 0, false) != footer || !xx_data_get_u32(extra + 4U, 4, 0, false))
                 goto done;
             track->number = (uint16_t)t;
@@ -142,8 +300,10 @@ static mds_view *mds_parse(Abstractformat *f, xx_pd_struct *pd)
             track->offset = xx_data_get_u64(block + 0x28U, 8, 0, false);
             track->pregap = xx_data_get_u32(extra, 4, 0, false);
             track->sectors = xx_data_get_u32(extra + 4U, 4, 0, false);
+            track->stride = sector_size;
+            track->main_size = main_size;
             track->header_offset = v->base + (int64_t)(block_start + (uint64_t)slot * MDS_BLOCK);
-            length = (uint64_t)track->sectors * MDS_SECTOR;
+            length = (uint64_t)track->sectors * sector_size;
             if (length > INT64_MAX || track->offset != expected_mdf || expected_mdf > INT64_MAX - length ||
                 (t > 1U && (uint64_t)track->lba < (uint64_t)v->tracks[t - 2U].lba + v->tracks[t - 2U].sectors))
                 goto done;
@@ -257,7 +417,11 @@ int64_t xx_mds_get_format_size(Abstractformat *f, xx_pd_struct *pd)
 }
 uint64_t xx_mds_get_number_of_archive_records(Abstractformat *f, xx_pd_struct *pd)
 {
-    return xx_mds_handle_base_info(f, pd) ? ((xx_mds *)f)->number_of_tracks : 0U;
+    mds_cursor scan = {0};
+    if (!xx_mds_handle_base_info(f, pd)) return 0;
+    scan.view = (mds_view *)((xx_mds *)f)->internal;
+    mds_collect_iso((xx_mds *)f, &scan, pd);
+    return scan.view->count + scan.iso_count;
 }
 bool xx_mds_set_data_device(xx_mds *m, xx_io_device *device)
 {
@@ -266,26 +430,52 @@ bool xx_mds_set_data_device(xx_mds *m, xx_io_device *device)
     m->data = device;
     return true;
 }
+static bool mds_regular_companion(const char *path)
+{
+#ifdef _WIN32
+    wchar_t *wide = xx_str_utf8_to_unicode(path);
+    DWORD attributes;
+    if (!wide) return false;
+    attributes = GetFileAttributesW(wide);
+    xx_str_free_unicode(wide);
+    return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
+#else
+    struct stat status;
+    return lstat(path, &status) == 0 && S_ISREG(status.st_mode);
+#endif
+}
 bool xx_mds_open_data_file(xx_mds *m, const char *mds_path)
 {
     char *path;
-    size_t length, i;
+    const mds_view *v;
+    size_t length, i, parent = 0;
     xx_io_device *device;
-    if (!m || !mds_path || !xx_mds_handle_base_info(&m->format, NULL)) return false;
+    if (!m || !mds_path || !*mds_path || !xx_mds_handle_base_info(&m->format, NULL)) return false;
     if (m->data) return true;
+    v = (const mds_view *)m->internal;
     length = strlen(mds_path);
-    if (length < 4U) return false;
-    for (i = length - 4U; i < length; ++i)
-        if (mds_path[i] == '/' || mds_path[i] == '\\') return false;
-    if (mds_path[length - 4U] != '.' || (mds_path[length - 3U] != 'm' && mds_path[length - 3U] != 'M') ||
-        (mds_path[length - 2U] != 'd' && mds_path[length - 2U] != 'D') || (mds_path[length - 1U] != 's' && mds_path[length - 1U] != 'S'))
-        return false;
-    path = xx_str_dup(mds_path);
-    if (!path) return false;
-    path[length - 3U] = 'm';
-    path[length - 2U] = 'd';
-    path[length - 1U] = 'f';
-    device = xx_io_file_open(path, "rb");
+#ifdef _WIN32
+    if (xx_archive_name_drive_letter(mds_path[0]) && mds_path[1] == ':') parent = 2U;
+    for (i = parent; i < length; ++i)
+        if (mds_path[i] == '/' || mds_path[i] == '\\') parent = i + 1U;
+#else
+    for (i = 0; i < length; ++i)
+        if (mds_path[i] == '/') parent = i + 1U;
+#endif
+    if (v->companion[0]) {
+        size_t name_length = strlen(v->companion);
+        if (parent == length || mds_equal(mds_path + parent, v->companion) || parent > SIZE_MAX - name_length - 1U) return false;
+        path = (char *)xx_mem_alloc(parent + name_length + 1U);
+        if (!path) return false;
+        memcpy(path, mds_path, parent);
+        memcpy(path + parent, v->companion, name_length + 1U);
+    } else {
+        if (length - parent < 4U || !mds_equal(mds_path + length - 4U, ".mds")) return false;
+        path = xx_str_dup(mds_path);
+        if (!path) return false;
+        memcpy(path + length - 4U, ".mdf", 4U);
+    }
+    device = mds_regular_companion(path) ? xx_io_file_open(path, "rb") : NULL;
     xx_str_free(path);
     if (!device) return false;
     m->data = device;
@@ -296,22 +486,51 @@ uint32_t xx_mds_get_number_of_tracks(xx_mds *m)
 {
     return m && xx_mds_handle_base_info(&m->format, NULL) ? m->number_of_tracks : 0U;
 }
-static void mds_name(char name[32], const mds_track *track)
+static void mds_collect_iso(xx_mds *m, mds_cursor *cursor, xx_pd_struct *pd)
 {
-    (void)xx_rt_snprintf(name, 32U, "mds-track%02u.%s", track->number, track->mode == 0xA9U ? "cdda" : "bin");
+    uint32_t i;
+    int64_t saved;
+    if (!m->data && !xx_mds_open_data_file(m, xx_io_source_path(m->format.device))) return;
+    if (m->data == m->format.device || xx_io_total_size(m->data) != (int64_t)cursor->view->data_size || (saved = xx_io_tell(m->data)) < 0) return;
+    for (i = 0; i < cursor->view->count && !mds_stop(pd); ++i) {
+        mds_iso *iso = &cursor->iso[cursor->iso_count];
+        if (mds_probe_iso(m->data, &cursor->view->tracks[i], iso, pd)) {
+            iso->index = (uint16_t)i;
+            ++cursor->iso_count;
+        }
+    }
+    if (xx_io_seek64(m->data, saved, SEEK_SET) != 0 || mds_stop(pd)) cursor->iso_count = 0;
 }
-static bool mds_record(xx_archive_record *r, const mds_track *t)
+
+static const mds_track *mds_current_track(const mds_cursor *cursor, const mds_iso **iso)
 {
+    *iso = cursor->index < cursor->view->count ? NULL : &cursor->iso[cursor->index - cursor->view->count];
+    return &cursor->view->tracks[*iso ? (*iso)->index : cursor->index];
+}
+
+static uint64_t mds_member_size(const mds_track *track, const mds_iso *iso)
+{
+    return iso ? (uint64_t)iso->blocks * MDS_ISO_BLOCK : track->length;
+}
+
+static void mds_name(char name[32], const mds_track *track, const mds_iso *iso)
+{
+    (void)xx_rt_snprintf(name, 32U, "mds-track%02u.%s", track->number, iso ? "iso" : track->mode == 0xA9U ? "cdda" : "bin");
+}
+static bool mds_record(xx_archive_record *r, const mds_cursor *cursor)
+{
+    const mds_iso *iso;
+    const mds_track *t = mds_current_track(cursor, &iso);
     char name[32];
-    mds_name(name, t);
+    mds_name(name, t, iso);
     xx_archive_record_cleanup(r);
     xx_archive_record_init(r);
     r->header_offset = t->header_offset;
     r->header_size = MDS_BLOCK;
     r->data_offset = -1;
-    r->compressed_size = (int64_t)t->length;
-    return xx_archive_record_set_original_name(r, name) && xx_archive_record_set_meta_u64(r, XX_META_ID_UNCOMPRESSED_SIZE, t->length) &&
-           xx_archive_record_set_meta_u64(r, XX_META_ID_COMPRESSED_SIZE, t->length) && xx_archive_record_set_meta_u64(r, XX_META_ID_COMPRESSION_METHOD, 0U) &&
+    r->compressed_size = iso ? (int64_t)iso->blocks * t->stride : (int64_t)t->length;
+    return xx_archive_record_set_original_name(r, name) && xx_archive_record_set_meta_u64(r, XX_META_ID_UNCOMPRESSED_SIZE, mds_member_size(t, iso)) &&
+           xx_archive_record_set_meta_u64(r, XX_META_ID_COMPRESSED_SIZE, (uint64_t)r->compressed_size) && xx_archive_record_set_meta_u64(r, XX_META_ID_COMPRESSION_METHOD, 0U) &&
            xx_archive_record_set_meta_bool(r, XX_META_ID_IS_FOLDER, false) && xx_archive_record_set_meta_bool(r, XX_META_ID_IS_ENCRYPTED, false);
 }
 static void mds_cursor_free(void *ptr)
@@ -340,10 +559,11 @@ xx_archive_record_state *xx_mds_create_archive_records_reading(Abstractformat *f
     }
     ++v->refs;
     c->view = v;
+    mds_collect_iso(m, c, pd);
     xx_archive_record_state_init(state, f);
     state->internal_state = c;
     state->free_internal = mds_cursor_free;
-    state->total_records = v->count;
+    state->total_records = v->count + c->iso_count;
     if (options)
         for (i = 0U; i < options->count; ++i) {
             const xx_meta *original = (const xx_meta *)xx_list_at(options, i);
@@ -356,7 +576,7 @@ xx_archive_record_state *xx_mds_create_archive_records_reading(Abstractformat *f
                 return NULL;
             }
         }
-    if (!mds_record(&state->current_record, &v->tracks[0U])) {
+    if (mds_stop(pd) || !mds_record(&state->current_record, c)) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -372,81 +592,90 @@ bool xx_mds_archive_record_move_to_next(Abstractformat *f, xx_archive_record_sta
     mds_cursor *c;
     if (!f || !state || state->format != f || !state->has_record || mds_stop(pd) || !(c = (mds_cursor *)state->internal_state)) return false;
     ++c->index;
-    if (c->index >= c->view->count) {
+    if (c->index >= state->total_records) {
         state->has_record = false;
         xx_archive_record_cleanup(&state->current_record);
         xx_archive_record_init(&state->current_record);
         return false;
     }
     ++state->current_index;
-    state->has_record = mds_record(&state->current_record, &c->view->tracks[c->index]);
+    state->has_record = mds_record(&state->current_record, c);
     return state->has_record;
 }
-static bool mds_limits(Abstractformat *f, xx_archive_record_state *state, const mds_view *v, const mds_track *t)
+static bool mds_limits(Abstractformat *f, xx_archive_record_state *state, const mds_view *v, uint64_t size)
 {
     const xx_var *max = xx_format_resolve_extra_parameter(f, &state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     const xx_var *mem = xx_format_resolve_extra_parameter(f, &state->options, XX_META_ID_OPT_MEMORY_LIMIT);
     uint64_t required = sizeof(*v) + sizeof(mds_cursor) + MDS_COPY;
-    return (!max || t->length <= xx_var_get_u64(max)) && (!mem || required <= xx_var_get_u64(mem));
+    return (!max || size <= xx_var_get_u64(max)) && (!mem || required <= xx_var_get_u64(mem));
 }
+
+static bool mds_write(xx_io_device *destination, const uint8_t *buffer, size_t size, xx_pd_struct *pd)
+{
+    size_t written = 0;
+    if (!destination) return true;
+    while (written < size) {
+        ssize_t step;
+        if (mds_stop(pd)) return false;
+        step = xx_io_write(destination, buffer + written, size - written);
+        if (step <= 0 || (size_t)step > size - written) return false;
+        written += (size_t)step;
+    }
+    return !mds_stop(pd);
+}
+
+static bool mds_extract_iso(xx_io_device *source, xx_io_device *destination, const mds_track *track, const mds_iso *iso, uint8_t *buffer, xx_pd_struct *pd)
+{
+    uint32_t done = 0;
+    while (done < iso->blocks) {
+        uint32_t i, batch = MDS_COPY / track->stride;
+        if (batch > iso->blocks - done) batch = iso->blocks - done;
+        if (!mds_read_at(source, (int64_t)(track->offset + (uint64_t)done * track->stride), buffer, (size_t)batch * track->stride, pd)) return false;
+        for (i = 0; i < batch; ++i) {
+            uint8_t *sector = buffer + (size_t)i * track->stride;
+            if (mds_iso_payload(track, sector) != iso->payload) return false;
+            if (track->stride != MDS_ISO_BLOCK) memmove(buffer + (size_t)i * MDS_ISO_BLOCK, sector + iso->payload, MDS_ISO_BLOCK);
+        }
+        if (!mds_write(destination, buffer, (size_t)batch * MDS_ISO_BLOCK, pd)) return false;
+        done += batch;
+    }
+    return !mds_stop(pd);
+}
+
 bool xx_mds_extract_record_to_device(Abstractformat *f, xx_archive_record_state *state, xx_io_device *destination, xx_pd_struct *pd)
 {
     xx_mds *m = (xx_mds *)f;
     mds_cursor *c;
     const mds_track *t;
+    const mds_iso *iso;
     uint8_t buffer[MDS_COPY];
     uint64_t done = 0U;
     int64_t saved;
     bool ok = true;
-    if (!m || !m->data || m->data == destination || m->data == f->device || destination == f->device || !state || state->format != f || !state->has_record ||
-        mds_stop(pd) || !(c = (mds_cursor *)state->internal_state) || c->index >= c->view->count)
+    if (!m || destination == f->device || !state || state->format != f || !state->has_record ||
+        mds_stop(pd) || !(c = (mds_cursor *)state->internal_state) || c->index >= state->total_records)
         return false;
-    t = &c->view->tracks[c->index];
-    if (xx_io_total_size(m->data) != (int64_t)c->view->data_size || !mds_limits(f, state, c->view, t) || (saved = xx_io_tell(m->data)) < 0) return false;
+    if (!m->data && !xx_mds_open_data_file(m, xx_io_source_path(f->device))) return false;
+    if (m->data == destination || m->data == f->device) return false;
+    t = mds_current_track(c, &iso);
+    if (xx_io_total_size(m->data) != (int64_t)c->view->data_size || !mds_limits(f, state, c->view, mds_member_size(t, iso)) ||
+        (saved = xx_io_tell(m->data)) < 0) return false;
+    if (iso) {
+        mds_iso confirmed;
+        ok = mds_probe_iso(m->data, t, &confirmed, pd) && confirmed.blocks == iso->blocks && confirmed.payload == iso->payload &&
+             mds_extract_iso(m->data, destination, t, iso, buffer, pd);
+        return xx_io_seek64(m->data, saved, SEEK_SET) == 0 && ok;
+    }
     while (done < t->length && !mds_stop(pd)) {
         size_t take = t->length - done > MDS_COPY ? MDS_COPY : (size_t)(t->length - done);
-        size_t got = 0U, wrote = 0U;
-        if (t->offset > (uint64_t)INT64_MAX - done || xx_io_seek64(m->data, (int64_t)(t->offset + done), SEEK_SET) != 0) {
+        if (!mds_read_at(m->data, (int64_t)(t->offset + done), buffer, take, pd) || !mds_write(destination, buffer, take, pd)) {
             ok = false;
             break;
         }
-        while (got < take && !mds_stop(pd)) {
-            ssize_t step = xx_io_read(m->data, buffer + got, take - got);
-            if (step <= 0 || (size_t)step > take - got || mds_stop(pd)) {
-                ok = false;
-                break;
-            }
-            got += (size_t)step;
-        }
-        if (!ok || got != take) {
-            ok = false;
-            break;
-        }
-        while (destination && wrote < take && !mds_stop(pd)) {
-            ssize_t step = xx_io_write(destination, buffer + wrote, take - wrote);
-            if (step <= 0 || (size_t)step > take - wrote || mds_stop(pd)) {
-                ok = false;
-                break;
-            }
-            wrote += (size_t)step;
-        }
-        if (!ok) break;
         done += take;
     }
     if (xx_io_seek64(m->data, saved, SEEK_SET) != 0) ok = false;
     return ok && done == t->length && !mds_stop(pd);
-}
-static char mds_fold(char c)
-{
-    return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
-}
-static bool mds_equal(const char *a, const char *b)
-{
-    while (*a && mds_fold(*a) == mds_fold(*b)) {
-        ++a;
-        ++b;
-    }
-    return *a == *b;
 }
 static xx_io_device *mds_stage(const char *destination, char **stage)
 {
@@ -483,6 +712,8 @@ static xx_io_device *mds_stage(const char *destination, char **stage)
 bool xx_mds_unpack_current_archive_record(Abstractformat *f, xx_archive_record_state *state, xx_pd_struct *pd)
 {
     mds_cursor *c;
+    const mds_track *track;
+    const mds_iso *iso;
     const xx_var *option, *ov;
     const char *base = NULL;
     char *owned = NULL, *path = NULL, *stage = NULL, name[32];
@@ -498,7 +729,8 @@ bool xx_mds_unpack_current_archive_record(Abstractformat *f, xx_archive_record_s
         base = owned;
     }
     if (!base) goto done;
-    mds_name(name, &c->view->tracks[c->index]);
+    track = mds_current_track(c, &iso);
+    mds_name(name, track, iso);
     path = *base && base[strlen(base) - 1U] != '/' && base[strlen(base) - 1U] != '\\' ? xx_str_concat3(base, "/", name) : xx_str_concat(base, name);
     if (!path || (!overwrite && xx_io_file_exists_a(path)) || !xx_store_create_dirs_a(path, false) || mds_stop(pd)) goto done;
     {

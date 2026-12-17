@@ -33,5 +33,7 @@ xxfclib_add_family_console(unreal_pak
         src/algo/sha/platforms/xx_sha_neon.c
         src/algo/sha/xx_sha.c
         src/algo/sha/xx_sha_simd.c
+        src/algo/zstd/xx_zstd.c
+        src/algo/zstd/xx_zstd_dec.c
         src/formats/game/ue2_games/xx_ue2_games.c
         src/formats/game/unreal_pak/xx_unreal_pak_extractor.c)

@@ -760,6 +760,10 @@ extern xx_format_extractor xx_quake_sprite_extractor;
 extern xx_format_extractor xx_nintendo_narc_extractor;
 extern xx_format_extractor xx_nintendo_sarc_extractor;
 extern xx_format_extractor xx_nintendo_pfs0_extractor;
+extern xx_format_extractor xx_nintendo_xci_extractor;
+extern xx_format_extractor xx_sony_pup_extractor;
+extern xx_format_extractor xx_sony_ps4_pkg_extractor;
+extern xx_format_extractor xx_bat_to_exe_extractor;
 extern xx_format_extractor xx_nintendo_hfs0_extractor;
 extern xx_format_extractor xx_nintendo_brres_extractor;
 extern xx_format_extractor xx_nintendo_bcstm_extractor;
@@ -2196,6 +2200,13 @@ static const struct {
     { XX_FILE_TYPE_NINTENDO_NARC, &xx_nintendo_narc_extractor },
     { XX_FILE_TYPE_NINTENDO_SARC, &xx_nintendo_sarc_extractor },
     { XX_FILE_TYPE_NINTENDO_PFS0, &xx_nintendo_pfs0_extractor },
+    { XX_FILE_TYPE_NINTENDO_XCI, &xx_nintendo_xci_extractor },
+    { XX_FILE_TYPE_SONY_PS3_PUP, &xx_sony_pup_extractor },
+    { XX_FILE_TYPE_SONY_PSVITA_PUP, &xx_sony_pup_extractor },
+    { XX_FILE_TYPE_SONY_SLB2, &xx_sony_pup_extractor },
+    { XX_FILE_TYPE_SONY_PS4_PKG, &xx_sony_ps4_pkg_extractor },
+    { XX_FILE_TYPE_SONY_PS5_PKG, &xx_sony_ps4_pkg_extractor },
+    { XX_FILE_TYPE_BAT_TO_EXE, &xx_bat_to_exe_extractor },
     { XX_FILE_TYPE_NINTENDO_HFS0, &xx_nintendo_hfs0_extractor },
     { XX_FILE_TYPE_NINTENDO_BRRES, &xx_nintendo_brres_extractor },
     { XX_FILE_TYPE_NINTENDO_BCSTM, &xx_nintendo_bcstm_extractor },

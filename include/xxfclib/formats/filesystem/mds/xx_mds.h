@@ -3,14 +3,13 @@
  */
 /** @file xx_mds.h @brief Alcohol 120% MDS v1.4 / companion MDF reader.
  *
- * Lists and extracts exact raw 2352-byte stored tracks from the companion
- * MDF, including any postgap physically stored there. Declared pregaps are
- * not synthesized. Handles up to 32 CD-ROM sessions and 99 tracks; ordinary
- * audio, Mode 1, Mode 2, XA Form 1/Form 2 track modes are accepted when the
- * MDS declares a single unencrypted, uncompressed, subchannel-free MDF.
- * MDS v2 (DAEMON Tools MDX), split MDF, DVD media and altered sector layouts
- * are outside this bounded reader. Attach a borrowed MDF device or open the
- * matching-basename .mdf next to the descriptor before creating an iterator.
+ * Lists and extracts exact stored track bytes from one MDF. Recognized
+ * ISO 9660 tracks also expose a cooked .iso member. Supports 2352-byte sectors
+ * and compatible 2048-, 2324- and 2336-byte data-track sectors, with optional
+ * 96-byte subchannels. Stored postgaps are included in raw members. Handles up to 32 CD-ROM
+ * sessions and 99 tracks. The declared companion filename is resolved next to
+ * the descriptor, with matching-basename .mdf for the *.mdf placeholder.
+ * A caller may also attach a borrowed MDF device explicitly.
  * MEMORY_LIMIT accounts for retained parse view, iterator and 64 KiB copy
  * buffer; initial bounded descriptor parse is outside that operation budget.
  */

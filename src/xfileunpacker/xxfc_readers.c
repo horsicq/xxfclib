@@ -41,6 +41,14 @@ static const xxfc_reader_alias aliases[] = {
 #ifdef XFU_SUPPORT_FORMAT_BZ2
     {"bzip2", XX_FILE_TYPE_BZ2},
 #endif
+#ifdef XFU_SUPPORT_FORMAT_SONY_PS3_PUP
+    {"sony_ps3_pup", XX_FILE_TYPE_SONY_PS3_PUP},
+    {"sony_psvita_pup", XX_FILE_TYPE_SONY_PSVITA_PUP},
+    {"sony_slb2", XX_FILE_TYPE_SONY_SLB2},
+#endif
+#ifdef XFU_SUPPORT_FORMAT_SONY_PS4_PKG
+    {"sony_ps5_pkg", XX_FILE_TYPE_SONY_PS5_PKG},
+#endif
 #else
     {"7z", XX_FILE_TYPE_7ZIP},
     {"gzip", XX_FILE_TYPE_GZ},

@@ -43,6 +43,8 @@ list(REMOVE_DUPLICATES XXFC_FORMATS_PROFILE_SOURCES)
 
 add_library(xxfclib STATIC ${XXFC_FORMATS_PROFILE_SOURCES})
 add_library(xxfclib::xxfclib ALIAS xxfclib)
+include("${CMAKE_CURRENT_LIST_DIR}/xxfclib_oodle.cmake")
+xxfclib_configure_oodle(xxfclib FALSE)
 xxfclib_configure_streams(xxfclib)
 target_compile_features(xxfclib PUBLIC c_std_11)
 target_compile_definitions(xxfclib

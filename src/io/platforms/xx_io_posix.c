@@ -122,6 +122,29 @@ void *xx_io_platform_file_open_w(const wchar_t *path, const char *mode)
     return res;
 }
 
+void *xx_io_platform_file_open_regular_ro(const char *path)
+{
+#ifdef O_NOFOLLOW
+    struct stat info;
+    int descriptor, flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK;
+    FILE *stream;
+    if (!path || !xx_io_policy_file_open_allowed("rb")) return NULL;
+#ifdef O_CLOEXEC
+    flags |= O_CLOEXEC;
+#endif
+    descriptor = open(path, flags);
+    if (descriptor < 0) return NULL;
+    if (fstat(descriptor, &info) == 0 && S_ISREG(info.st_mode) && info.st_nlink == 1) {
+        stream = fdopen(descriptor, "rb");
+        if (stream) return stream;
+    }
+    close(descriptor);
+#else
+    (void)path;
+#endif
+    return NULL;
+}
+
 /* An anonymous temporary file in the folder TMPDIR names, as tmpfile()
  * itself picks on most systems (glibc's always uses /tmp), else tmpfile()'s.
  */

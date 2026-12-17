@@ -33,5 +33,7 @@ xxfclib_add_family_console(utage_media
         src/algo/sha/platforms/xx_sha_neon.c
         src/algo/sha/xx_sha.c
         src/algo/sha/xx_sha_simd.c
+        src/algo/zstd/xx_zstd.c
+        src/algo/zstd/xx_zstd_dec.c
         src/formats/game/ue2_games/xx_ue2_games.c
         src/formats/game/utage_media/xx_utage_media_extractor.c)

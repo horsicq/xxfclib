@@ -1626,6 +1626,10 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/formats/game/nintendo_sarc/xx_nintendo_sarc.h
     include/xxfclib/formats/game/nintendo_pfs0/xx_nintendo_pfs0.h
     include/xxfclib/formats/game/nintendo_hfs0/xx_nintendo_hfs0.h
+    include/xxfclib/formats/game/nintendo_xci/xx_nintendo_xci.h
+    include/xxfclib/formats/game/sony_pup/xx_sony_pup.h
+    include/xxfclib/formats/game/sony_ps4_pkg/xx_sony_ps4_pkg.h
+    include/xxfclib/formats/executable/bat_to_exe/xx_bat_to_exe.h
     include/xxfclib/formats/game/nintendo_brres/xx_nintendo_brres.h
     include/xxfclib/formats/audio/nintendo_bcstm/xx_nintendo_bcstm.h
     include/xxfclib/formats/audio/nintendo_bfsar/xx_nintendo_bfsar.h
@@ -4840,6 +4844,14 @@ set(XXFCLIB_SOURCES
     src/formats/game/nintendo_pfs0/xx_nintendo_pfs0_extractor.c
     src/formats/game/nintendo_hfs0/xx_nintendo_hfs0.c
     src/formats/game/nintendo_hfs0/xx_nintendo_hfs0_extractor.c
+    src/formats/game/nintendo_xci/xx_nintendo_xci.c
+    src/formats/game/nintendo_xci/xx_nintendo_xci_extractor.c
+    src/formats/game/sony_pup/xx_sony_pup.c
+    src/formats/game/sony_pup/xx_sony_pup_extractor.c
+    src/formats/game/sony_ps4_pkg/xx_sony_ps4_pkg.c
+    src/formats/game/sony_ps4_pkg/xx_sony_ps4_pkg_extractor.c
+    src/formats/executable/bat_to_exe/xx_bat_to_exe.c
+    src/formats/executable/bat_to_exe/xx_bat_to_exe_extractor.c
     src/formats/game/nintendo_brres/xx_nintendo_brres.c
     src/formats/game/nintendo_brres/xx_nintendo_brres_extractor.c
     src/formats/audio/nintendo_bcstm/xx_nintendo_bcstm.c
@@ -5809,6 +5821,8 @@ function(xxfclib_configure_target target is_shared)
     endif()
 endfunction()
 
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_oodle.cmake")
+
 # Target definition
 if(XXFC_BUILD_BOTH)
     # Build static target
@@ -5818,6 +5832,7 @@ if(XXFC_BUILD_BOTH)
     )
     set_target_properties(xxfclib_static PROPERTIES OUTPUT_NAME xxfclib_static)
     xxfclib_configure_target(xxfclib_static FALSE)
+    xxfclib_configure_oodle(xxfclib_static FALSE)
     add_library(xxfclib::xxfclib_static ALIAS xxfclib_static)
 
     # Build shared target
@@ -5827,6 +5842,7 @@ if(XXFC_BUILD_BOTH)
     )
     set_target_properties(xxfclib_shared PROPERTIES OUTPUT_NAME xxfclib)
     xxfclib_configure_target(xxfclib_shared TRUE)
+    xxfclib_configure_oodle(xxfclib_shared TRUE)
     add_library(xxfclib::xxfclib_shared ALIAS xxfclib_shared)
 
     if(BUILD_SHARED_LIBS)
@@ -5850,6 +5866,7 @@ else()
         ${XXFCLIB_SOURCES}
     )
     xxfclib_configure_target(xxfclib ${_is_shared})
+    xxfclib_configure_oodle(xxfclib ${_is_shared})
     add_library(xxfclib::xxfclib ALIAS xxfclib)
 
     set(XXFCLIB_INSTALL_TARGETS xxfclib)
@@ -6076,6 +6093,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_dotnet_primitive_tests.cmake"
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_visualization_tests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_ne_cursor_tests.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_linear_layout_tests.cmake")
 
 if(XXFC_BUILD_TESTS)
     add_executable(test_linear_streams tests/test_linear_streams.c)

@@ -3056,7 +3056,10 @@ char *xfu_native_capabilities_text(void)
         {"cpio_bin_be", true}, {"cpio_crc", true}, {"cpio_afio", true},      {"cpio_pwb", true}, {"ar", true},       {"ar_bsd", true},
         {"ar_svr4", true},     {"mtree", true},    {"mtree_classic", true},  {"iso9660", true},  {"shar", true},     {"shar_dump", true},
         {"zip", true},         {"7zip", true},     {"warc", true},           {"xar", true},      {"raw", true},      {"cab", true},
-        {"lha", true},         {"rar", true},      {"rar5", true},           {"rpm", true},      {"empty", true}
+        {"lha", true},         {"rar", true},      {"rar5", true},           {"rpm", true},      {"empty", true},
+        {"pfs0", true},        {"nsp", true},      {"nro", true},          {"pyinstaller", true},
+        {"pyinstaller-exe", true}, {"ps3iso", true},  {"nintendo_xci", true}, {"sony_ps3_pup", true}, {"sony_psvita_pup", true},
+        {"sony_slb2", true},   {"sony_ps4_pkg", true}, {"sony_ps5_pkg", true}, {"bat_to_exe", true}
 #endif
     };
     static const struct {

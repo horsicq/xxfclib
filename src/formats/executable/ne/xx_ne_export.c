@@ -213,3 +213,137 @@ const StreamExport *xx_ne_get_stream_export(void)
     static const StreamExport stream = {xx_ne_get_number_of_exports, ne_export_create, ne_export_current, ne_export_next, ne_export_free};
     return &stream;
 }
+
+/* ------------------------------------------------------------ name cursor */
+
+#define NE_NAME_TABLE_LIMIT UINT32_C(65536)
+
+typedef struct ne_name_stream {
+    ne_stream_input input;
+    uint64_t position;
+    uint64_t end;
+    uint32_t table;  /* 0 = resident, 1 = non-resident, 2 = done */
+    uint32_t index;
+    bool started;
+} ne_name_stream;
+
+static void ne_name_open_table(ne_name_stream *stream)
+{
+    stream->index = 0U;
+    stream->position = stream->end = 0U;
+    if (stream->table == 0U) {
+        stream->position = ne_stream_table(&stream->input, 0x26U);
+        if (stream->position) stream->end = ne_stream_table_end(&stream->input, stream->position);
+    } else if (stream->table == 1U) {
+        uint64_t start = xx_data_get_le32(stream->input.header + 0x2cU);
+        uint64_t size = ne_stream_word(&stream->input, 0x20U);
+        if (start && start < stream->input.size) {
+            stream->position = start;
+            stream->end = start + (size < stream->input.size - start ? size : stream->input.size - start);
+        }
+    }
+    if (stream->end > stream->input.size) stream->end = stream->input.size;
+}
+
+bool xx_ne_name_move_to_next(Abstractformat *format, xx_ne_name_state *state, xx_pd_struct *pd)
+{
+    ne_name_stream *stream;
+    if (!format || !state || state->format != format || !state->internal_state) return false;
+    stream = (ne_name_stream *)state->internal_state;
+    state->has_record = false;
+    if (state->failed) return false;
+    while (ne_stream_poll(pd)) {
+        unsigned char size;
+        unsigned char ordinal[2];
+        xx_ne_name *record = &state->current_record;
+        if (!stream->started) {
+            stream->started = true;
+            ne_name_open_table(stream);
+        }
+        if (stream->table >= 2U) {
+            state->total_records = state->current_index + 1;
+            return false;
+        }
+        if (!stream->position || stream->position >= stream->end || stream->index >= NE_NAME_TABLE_LIMIT ||
+            !xx_io_read_at(format->device, format->base_address + (int64_t)stream->position, &size, 1U) || !size) {
+            ++stream->table;
+            ne_name_open_table(stream);
+            continue;
+        }
+        if ((uint64_t)size + 3U > stream->end - stream->position) {
+            state->damaged = true;
+            ++stream->table;
+            ne_name_open_table(stream);
+            continue;
+        }
+        xx_mem_zero(record, sizeof(*record));
+        if (!ne_stream_read(&stream->input, stream->position + 1U, record->name, size, pd) ||
+            !ne_stream_read(&stream->input, stream->position + 1U + size, ordinal, 2U, pd))
+            break;
+        record->name[size] = '\0';
+        record->length = size;
+        record->index = stream->index;
+        record->is_resident = stream->table == 0U;
+        record->is_module_name = stream->index == 0U;
+        record->ordinal = xx_data_get_le16(ordinal);
+        record->offset = format->base_address + (int64_t)stream->position;
+        stream->position += (uint64_t)size + 3U;
+        ++stream->index;
+        state->has_record = true;
+        ++state->current_index;
+        return true;
+    }
+    state->failed = true;
+    return false;
+}
+
+xx_ne_name_state *xx_ne_create_names_reading(Abstractformat *format, xx_pd_struct *pd)
+{
+    xx_ne_name_state *state;
+    ne_name_stream *stream;
+    if (!format) return NULL;
+    state = (xx_ne_name_state *)xx_mem_calloc(1U, sizeof(*state));
+    stream = (ne_name_stream *)xx_mem_calloc(1U, sizeof(*stream));
+    if (!state || !stream) {
+        xx_mem_free(state);
+        xx_mem_free(stream);
+        xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate NE name cursor");
+        return NULL;
+    }
+    state->format = format;
+    state->internal_state = stream;
+    state->current_index = -1;
+    if (!ne_stream_input_init(&stream->input, format, pd)) {
+        state->failed = true;
+        return state;
+    }
+    (void)xx_ne_name_move_to_next(format, state, pd);
+    return state;
+}
+
+const xx_ne_name *xx_ne_get_current_name(Abstractformat *format, xx_ne_name_state *state)
+{
+    return state && state->format == format && state->has_record ? &state->current_record : NULL;
+}
+
+void xx_ne_free_names_reading(Abstractformat *format, xx_ne_name_state *state)
+{
+    (void)format;
+    if (!state) return;
+    xx_mem_free(state->internal_state);
+    xx_mem_free(state);
+}
+
+uint64_t xx_ne_get_number_of_names(Abstractformat *format, xx_pd_struct *pd)
+{
+    xx_ne_name_state *state = xx_ne_create_names_reading(format, pd);
+    uint64_t count = 0U;
+    if (state) {
+        while (state->has_record) {
+            ++count;
+            (void)xx_ne_name_move_to_next(format, state, pd);
+        }
+        xx_ne_free_names_reading(format, state);
+    }
+    return count;
+}

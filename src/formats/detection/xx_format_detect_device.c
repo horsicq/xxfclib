@@ -1321,6 +1321,10 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
 #include "xxfclib/formats/game/nintendo_narc/xx_nintendo_narc.h"
 #include "xxfclib/formats/game/nintendo_sarc/xx_nintendo_sarc.h"
 #include "xxfclib/formats/game/nintendo_pfs0/xx_nintendo_pfs0.h"
+#include "xxfclib/formats/game/nintendo_xci/xx_nintendo_xci.h"
+#include "xxfclib/formats/game/sony_pup/xx_sony_pup.h"
+#include "xxfclib/formats/game/sony_ps4_pkg/xx_sony_ps4_pkg.h"
+#include "xxfclib/formats/executable/bat_to_exe/xx_bat_to_exe.h"
 #include "xxfclib/formats/game/nintendo_hfs0/xx_nintendo_hfs0.h"
 #include "xxfclib/formats/game/nintendo_brres/xx_nintendo_brres.h"
 #include "xxfclib/formats/audio/nintendo_bcstm/xx_nintendo_bcstm.h"
@@ -2780,6 +2784,28 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
         return XX_FILE_TYPE_BINARY;
     }
 
+    {
+        xx_file_type_t console_image = XX_FILE_TYPE_UNKNOWN;
+        if (xx_rt_memcmp(magic, "SCEU", 4U) == 0 || xx_rt_memcmp(magic, "SLB2", 4U) == 0) {
+            console_image = xx_sony_pup_file_type(dev, 0, false);
+        } else if (xx_rt_memcmp(magic, "\x7f" "CNT", 4U) == 0 || xx_rt_memcmp(magic, "\x7f" "FIH", 4U) == 0) {
+            console_image = xx_sony_ps4_pkg_file_type(dev, 0, false);
+        } else if (total_size >= 0x200) {
+            uint8_t xci_magic[4];
+            if ((xx_io_read_at(dev, 0x100, xci_magic, sizeof(xci_magic)) && !xx_rt_memcmp(xci_magic, "HEAD", 4U)) ||
+                (total_size >= 0x1200 && xx_io_read_at(dev, 0x1100, xci_magic, sizeof(xci_magic)) && !xx_rt_memcmp(xci_magic, "HEAD", 4U))) {
+                console_image = xx_nintendo_xci_file_type(dev, 0, false);
+            }
+        }
+        if (console_image == XX_FILE_TYPE_NINTENDO_XCI || console_image == XX_FILE_TYPE_SONY_PS3_PUP ||
+            console_image == XX_FILE_TYPE_SONY_PSVITA_PUP || console_image == XX_FILE_TYPE_SONY_SLB2 ||
+            console_image == XX_FILE_TYPE_SONY_PS4_PKG || console_image == XX_FILE_TYPE_SONY_PS5_PKG) {
+            (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
+            return console_image;
+        }
+        (void)xx_io_seek64(dev, (int64_t)magic_size, SEEK_SET);
+    }
+
     /* A SOVL container starts directly with its first zlib member. Validate
      * the indexed footer before the broad signature reader claims that one
      * stream and loses the rest of the container. */
@@ -4192,6 +4218,11 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
         if (xx_pklite_fast_detect(dev, 0, false)) {
             (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
             return XX_FILE_TYPE_PKLITE;
+        }
+        (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
+        if (xx_bat_to_exe_fast_detect(dev, 0, false)) {
+            (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
+            return XX_FILE_TYPE_BAT_TO_EXE;
         }
         (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
         /* All specific SFX readers precede this named-resource container. */

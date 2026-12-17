@@ -270,6 +270,11 @@ xx_io_device *xx_io_file_open(const char *path, const char *mode)
     return xx_io_file_wrap(xx_io_platform_file_open(path, mode), path, mode);
 }
 
+xx_io_device *xx_io_file_open_regular_ro(const char *path)
+{
+    return xx_io_file_wrap(xx_io_platform_file_open_regular_ro(path), NULL, "rb");
+}
+
 xx_io_device *xx_io_file_open_w(const wchar_t *path, const char *mode)
 {
     if (!path || !mode) return NULL;

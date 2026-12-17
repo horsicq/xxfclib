@@ -2846,6 +2846,9 @@ static void compatibility_writer(const char *path, const char **format, const ch
                    {".deb", "ar_bsd"},
                    {".mtree", "mtree"},
                    {".iso", "iso9660"},
+                   {".nsp", "pfs0"},
+                   {".pfs0", "pfs0"},
+                   {".nro", "nro"},
                    {".shar", "shar"},
                    {".warc", "warc"},
                    {".xar", "xar"}};

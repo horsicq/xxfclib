@@ -131,6 +131,10 @@ static bool profile_type_allowed(const xx_archive_console_config *config, xx_fil
     xx_file_type_t chain[XX_FILE_TYPE_CHAIN_MAX];
     size_t i, count;
     if (config->format == XX_ARCHIVE_CONSOLE_ALL) return true;
+    if (config->format == XX_ARCHIVE_CONSOLE_SONY_PS3_PUP)
+        return type == XX_FILE_TYPE_SONY_PS3_PUP || type == XX_FILE_TYPE_SONY_PSVITA_PUP || type == XX_FILE_TYPE_SONY_SLB2;
+    if (config->format == XX_ARCHIVE_CONSOLE_SONY_PS4_PKG)
+        return type == XX_FILE_TYPE_SONY_PS4_PKG || type == XX_FILE_TYPE_SONY_PS5_PKG;
     if (config->format == XX_ARCHIVE_CONSOLE_TAR) {
         switch (type) {
             case XX_FILE_TYPE_TAR:

@@ -76,25 +76,16 @@ void xx_nintendo_nro_init(xx_nintendo_nro *reader, xx_io_device *device, int64_t
 {
     if (!reader) return;
     xx_mem_zero(reader, sizeof(*reader));
-    xx_format_init(&reader->format, device, base_address);
-    reader->format.file_type = XX_FILE_TYPE_NINTENDO_NRO;
+    pm_init(&reader->format, device, base_address, XX_FILE_TYPE_NINTENDO_NRO, "nro");
     reader->format.check_is_valid = xx_nintendo_nro_check_is_valid;
     reader->format.handle_base_info = xx_nintendo_nro_handle_base_info;
     reader->format.get_format_size = xx_nintendo_nro_get_format_size;
     reader->format.get_memory_map = xx_nintendo_nro_get_memory_map;
-    reader->format.is_archive = true;
-    reader->format.get_number_of_archive_records = pm_count;
-    reader->format.create_archive_records_reading = pm_create_records;
-    reader->format.get_current_archive_record = pm_current;
-    reader->format.archive_record_move_to_next = pm_next;
-    reader->format.unpack_current_archive_record = pm_unpack;
-    reader->format.free_archive_records_reading = pm_free_records;
     reader->format.endian = XX_ENDIAN_LITTLE;
     reader->format.arch = XX_ARCH_ARM64;
     reader->format.os = XX_OS_NINTENDO_SWITCH;
     reader->format.format_type = XX_TYPE_OBJECT;
     reader->format.is_executable = true;
-    xx_format_set_extension(&reader->format, "nro");
     xx_format_set_mime_type(&reader->format, "application/x-nintendo-switch-nro");
 }
 
@@ -117,7 +108,6 @@ bool xx_nintendo_nro_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
     uint8_t header[XX_NRO_ENTRY_OFFSET];
     uint32_t image_size;
-    (void)pd;
     if (!nro_read_header(self, header)) return false;
     image_size = xx_data_get_u32(header, sizeof(header), 0x18U, false);
     return image_size >= XX_NRO_ENTRY_OFFSET && pm_valid(self, pd);

@@ -62,6 +62,8 @@ typedef struct exfat_member_s {
     int64_t header;
     uint32_t header_size;
     uint16_t attributes;
+    uint64_t modified;
+    bool has_modified;
     bool folder;
 } exfat_member;
 typedef struct exfat_parsed_s {
@@ -492,6 +494,31 @@ static bool exfat_name(const uint16_t *name, size_t length, const uint16_t *upca
     }
     return true;
 }
+
+/* exFAT §7.4.6–10 stores local DOS time/date, 10 ms increments, and a
+ * signed 15-minute UTC offset. OffsetValid=0 leaves the UTC instant unknown;
+ * omit UTC metadata rather than giving the same image a different timestamp
+ * according to the host's current local offset. */
+static bool exfat_modified_timestamp(const uint8_t *entry, uint64_t *timestamp)
+{
+    static const uint16_t month_start[13] = {0, 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    static const uint8_t month_length[13] = {0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    uint16_t time = xx_data_get_le16(entry + 12U), date = xx_data_get_le16(entry + 14U);
+    unsigned year = 1980U + (date >> 9U), month = (date >> 5U) & 15U, day = date & 31U;
+    unsigned hour = time >> 11U, minute = (time >> 5U) & 63U, second = (time & 31U) * 2U;
+    unsigned prior = year - 1U;
+    bool leap = year % 4U == 0U && (year % 100U != 0U || year % 400U == 0U);
+    uint8_t increment = entry[21U], zone = entry[23U];
+    int32_t offset = (int32_t)(zone & 0x7FU);
+    int64_t days;
+    if (!month || month > 12U || !day || day > month_length[month] + (unsigned)(month == 2U && leap) ||
+        hour > 23U || minute > 59U || second > 59U || increment > 199U || !(zone & 0x80U)) return false;
+    if (offset & 0x40) offset -= 0x80;
+    days = (int64_t)(year - 1970U) * 365 + (prior / 4U - prior / 100U + prior / 400U) -
+           (1969U / 4U - 1969U / 100U + 1969U / 400U) + month_start[month] + (month > 2U && leap) + day - 1U;
+    *timestamp = (uint64_t)(days * 86400 + hour * 3600U + minute * 60U + second + increment / 100U - (int64_t)offset * 900);
+    return true;
+}
 static uint32_t exfat_hash(const char *key)
 {
     uint32_t hash = UINT32_C(2166136261);
@@ -636,6 +663,7 @@ static bool exfat_walk(xx_io_device *device, exfat_parsed *parsed, const exfat_d
         xx_mem_zero(&member, sizeof(member));
         member.attributes = xx_data_get_u16(set + 4, 2, 0, false);
         member.folder = (member.attributes & 0x10U) != 0U;
+        member.has_modified = exfat_modified_timestamp(set, &member.modified);
         first = xx_data_get_u32(set + 52, 4, 0, false);
         valid = xx_data_get_u64(set + 40, 8, 0, false);
         size = xx_data_get_u64(set + 56, 8, 0, false);
@@ -828,7 +856,8 @@ static bool exfat_set_record(xx_archive_record *record, const exfat_geo *geo, co
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, member->folder ? 0U : member->data.size) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, 0U) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_ATTRIBUTES, member->attributes) &&
-           xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, member->folder);
+           xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, member->folder) &&
+           (!member->has_modified || xx_archive_record_set_meta_u64(record, XX_META_ID_TIMESTAMP, member->modified));
 }
 static void exfat_cursor_free(void *pointer)
 {
