@@ -804,6 +804,16 @@ static int xx_io_stdio_windows_errno(DWORD error)
  * the handle, and _fdopen transfers that descriptor to the returned stream. */
 static FILE *xx_io_stdio_windows_stream(void *handle, int flags, const char *mode, bool discard)
 {
+#if defined(XXFC_NO_CRT)
+    /* The CRT-free DLL has no C runtime descriptors or FILE streams. */
+    DWORD unused = ERROR_SUCCESS;
+    (void)flags;
+    (void)mode;
+    if (discard) (void)xx_io_stage_win_delete(handle, &unused);
+    (void)xx_io_platform_file_close(handle);
+    errno = ENOSYS;
+    return NULL;
+#else
     int descriptor = _open_osfhandle((intptr_t)handle, flags);
     FILE *stream;
     int saved;
@@ -823,6 +833,7 @@ static FILE *xx_io_stdio_windows_stream(void *handle, int flags, const char *mod
         errno = saved;
     }
     return stream;
+#endif
 }
 #endif
 
