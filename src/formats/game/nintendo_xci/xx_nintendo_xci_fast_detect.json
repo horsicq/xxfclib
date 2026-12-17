@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "formats": [
+    {
+      "enum": "NINTENDO_XCI",
+      "sources": ["src/formats/game/nintendo_xci/xx_nintendo_xci.c"],
+      "note": "HEAD at 0x100, or 0x1100 after a copied key area, gates the bounded HFS0 parser.",
+      "rules": [
+        {"min_size": 528, "tests": [{"origin": "base", "offset": 256, "hex": "48 45 41 44"}]},
+        {"min_size": 4624, "tests": [{"origin": "base", "offset": 4352, "hex": "48 45 41 44"}]}
+      ]
+    }
+  ]
+}
