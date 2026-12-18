@@ -437,6 +437,19 @@ static pdf_value *pdf_key(pdf_value *dict, const char *key)
         if (pdf_name(p, key)) result = p->next;
     return result;
 }
+/* XMP filter parameters must not contain ambiguous duplicate dictionary keys. */
+static bool pdf_unique_parameter_keys(pdf_value *dict)
+{
+    pdf_value *p, *q;
+    size_t count = 0;
+    if (!dict || dict->type != PV_DICT) return false;
+    for (p = dict->child; p && p->next; p = p->next->next) {
+        if (p->type != PV_NAME || ++count > 128U) return false;
+        for (q = dict->child; q != p; q = q->next->next)
+            if (q->size == p->size && (!p->size || !xx_rt_memcmp(q->text, p->text, p->size))) return false;
+    }
+    return !p;
+}
 static bool pdf_integer(pdf_value *v, uint64_t *n)
 {
     if (!v || v->type != PV_INT || v->integer < 0) return false;
@@ -457,8 +470,10 @@ static pdf_value *pdf_resolve(pdf_document *d, pdf_value *v)
 {
     unsigned i;
     for (i = 0; v && v->type == PV_REF && i < PDF_MAX_DEPTH; ++i) {
-        pdf_entry *e = pdf_lookup(d, (uint32_t)v->integer);
-        if (!e || !e->kind || e->generation != v->generation || !pdf_load(d, e)) return NULL;
+        pdf_entry *e;
+        if (v->integer <= 0 || (uint64_t)v->integer > UINT32_MAX) return NULL;
+        e = pdf_lookup(d, (uint32_t)v->integer);
+        if (!e || !e->kind || (d->encrypted && e->kind != 1U) || e->generation != v->generation || !pdf_load(d, e)) return NULL;
         v = e->value;
     }
     return v && v->type != PV_REF ? v : NULL;
@@ -2356,14 +2371,23 @@ static void pdf_xmp_load(pdf_document *d)
     pdf_entry copy = *stream;
     if (filters && ((filters->type == PV_ARRAY && filters->child && pdf_name(filters->child, "Crypt")) || pdf_name(filters, "Crypt"))) {
         bool array = filters->type == PV_ARRAY;
-        pdf_value *first = array ? (params && params->type == PV_ARRAY ? params->child : NULL) : params;
-        pdf_value *name = first && first->type == PV_DICT ? pdf_key(first, "Name") : NULL;
+        pdf_value *first, *name;
         pdf_value *p; unsigned nfilter = 0, nparams = 0, nname = 0, nkeys = 0;
         bool aligned = true; size_t filter_count = 0, param_count = 0, i;
+        if (params && !(params = pdf_resolve(d, params))) return;
+        first = array ? (params && params->type == PV_ARRAY ? params->child : NULL) : params;
+        if (first && !(first = pdf_resolve(d, first))) return;
+        name = first && first->type == PV_DICT ? pdf_key(first, "Name") : NULL;
+        if (name && !(name = pdf_resolve(d, name))) return;
         if (array) {
             for (p = filters->child; p; p = p->next) { if (p->type != PV_NAME) aligned = false; ++filter_count; }
             if (params && params->type == PV_ARRAY) {
-                for (p = params->child; p; p = p->next) { if (p->type != PV_NULL && p->type != PV_DICT) aligned = false; ++param_count; }
+                for (p = params->child; p; p = p->next) {
+                    pdf_value *resolved = pdf_resolve(d, p);
+                    if (!resolved || (resolved->type != PV_NULL &&
+                        (resolved->type != PV_DICT || !pdf_unique_parameter_keys(resolved)))) aligned = false;
+                    ++param_count;
+                }
                 if (param_count != filter_count) aligned = false;
             } else if (params && params->type != PV_NULL) aligned = false;
             if (filter_count != copy.filter_count) aligned = false;
