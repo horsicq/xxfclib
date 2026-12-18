@@ -20,6 +20,7 @@
  */
 
 #include "xx_die_engine_api_internal.h"
+#include "xx_die_engine_engine.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/algo/entropy/xx_entropy.h"
@@ -2272,7 +2273,23 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             *pResult = js_str(pCtx, sBuf);
             return true;
         }
-        case A_getFileFormatName: *pResult = js_str(pCtx, xft_to_string(pEngine->fileType)); return true;
+        case A_getFileFormatName:
+            /* Archive_Script wraps the concrete archive class DIE detects
+             * (XFormats::createClass(_getPrefFileType(...))), so an Archive
+             * pass names that format ("Mach-O FAT"), not "Archive". */
+            if (pEngine->fileType == XFT_ARCHIVE && pFile) {
+                xx_scan_file_type_set set;
+                x_memset(&set, 0, sizeof(set));
+                if (die_engine_scan_type_set(pFile, NULL, &set, NULL)) {
+                    XFileType concrete = xx_scan_pick_file_type(pFile, NULL, &set);
+                    if (concrete != XFT_UNKNOWN && concrete != XFT_BINARY && concrete != XFT_ARCHIVE) {
+                        *pResult = js_str(pCtx, xft_to_string(concrete));
+                        return true;
+                    }
+                }
+            }
+            *pResult = js_str(pCtx, xft_to_string(pEngine->fileType));
+            return true;
 
         case A_getFileFormatVersion:
             if (pEngine->bHasJpeg && xx_jpeg_get_version(&pEngine->jpeg)) {
