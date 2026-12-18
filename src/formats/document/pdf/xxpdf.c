@@ -81,7 +81,7 @@ typedef struct pdf_document {
     uint32_t info_id, info_generation;
     pdf_value *encryption;
     bool xmp_done;
-    char *xmp[8];
+    char *xmp[11];
     bool has_info, recovered;
     bool has_root, encrypted, encryption_known;
 } pdf_document;
@@ -915,7 +915,7 @@ static void pdf_document_free(pdf_document *d)
         pdf_release(d, d->entries[i].attachment);
     }
     pdf_value_free(d, d->encryption);
-    for (i = 0; i < 8; ++i) xx_str_free(d->xmp[i]);
+    for (i = 0; i < 11; ++i) xx_str_free(d->xmp[i]);
     pdf_release(d, d->entries);
     pdf_release(d, d->members);
     xx_mem_free(d);
@@ -1865,7 +1865,7 @@ typedef struct
     char prefix[128], uri[512];
     int depth;
 } pdf_xmp_binding;
-static const char *const pdf_xmp_keys[8] = {"Title", "Author", "Subject", "Keywords", "Creator", "Producer", "CreationDate", "ModDate"};
+static const char *const pdf_xmp_keys[11] = {"Title", "Author", "Subject", "Keywords", "Creator", "Producer", "CreationDate", "ModDate", "PDFApart", "PDFAconformance", "PDFUApart"};
 static const char *pdf_xmp_uri(pdf_xmp_binding *b, size_t count, const char *prefix)
 {
     while (count)
@@ -1923,6 +1923,15 @@ static int pdf_xmp_field(const char *uri, const char *local)
         if (!xx_rt_strcmp(local, "ModifyDate"))
             return 7;
     }
+    else if (!xx_rt_strcmp(uri, "http://www.aiim.org/pdfa/ns/id/"))
+    {
+        if (!xx_rt_strcmp(local, "part")) return 8;
+        if (!xx_rt_strcmp(local, "conformance")) return 9;
+    }
+    else if (!xx_rt_strcmp(uri, "http://www.aiim.org/pdfua/ns/id/"))
+    {
+        if (!xx_rt_strcmp(local, "part")) return 10;
+    }
     return -1;
 }
 static bool pdf_xmp_valid_utf8(const uint8_t *p, size_t n)
@@ -1979,11 +1988,13 @@ static bool pdf_xmp_parse(pdf_document *d, const uint8_t *data, size_t size)
     pdf_xmp_binding *bindings;
     size_t nb = 0, nodes = 0;
     int depth = 0, rdfdepth = 0, descdepth = 0, prop = -1, propdepth = 0, leafdepth = 0, roots = 0;
-    bool rdf_seen = false;
+    bool rdf_seen = false, pdfa_invalid = false, pdfua_invalid = false;
+    bool description_empty_about = false, description_conflicting_subject = false, pdfa_owner_empty = false, pdfua_owner_empty = false;
+    int description_serial = 0, pdfa_owner = 0, pdfua_owner = 0;
     char value[PDF_XMP_VALUE + 1];
     size_t used = 0;
-    bool prefer = false, best[8] = {false}, fieldseen[8] = {false}, ok = false;
-    char *result[8] = {NULL};
+    bool prefer = false, best[11] = {false}, fieldseen[11] = {false}, ok = false;
+    char *result[11] = {NULL};
     size_t i;
     if (!pdf_xmp_valid_utf8(data, size))
         return false;
@@ -2023,7 +2034,12 @@ static bool pdf_xmp_parse(pdf_document *d, const uint8_t *data, size_t size)
             }
             if (!pdf_xmp_name(bindings, nb, xx_xml_name(&x), false, &uri, &local))
                 goto done;
-            if (!xx_rt_strcmp(uri, rdf) && !xx_rt_strcmp(local, "RDF"))
+            if (prop >= 8 && depth > propdepth)
+            {
+                if (prop == 10) pdfua_invalid = true; else pdfa_invalid = true;
+                leafdepth = 0;
+            }
+            else if (!xx_rt_strcmp(uri, rdf) && !xx_rt_strcmp(local, "RDF"))
             {
                 if (rdfdepth || rdf_seen)
                     goto done;
@@ -2033,6 +2049,18 @@ static bool pdf_xmp_parse(pdf_document *d, const uint8_t *data, size_t size)
             else if (rdfdepth && depth == rdfdepth + 1 && !xx_rt_strcmp(uri, rdf) && !xx_rt_strcmp(local, "Description"))
             {
                 descdepth = depth;
+                ++description_serial;
+                description_empty_about = false;
+                description_conflicting_subject = false;
+                for (a = 0; a < xx_xml_attribute_count(&x); a++) {
+                    const xx_xml_attribute *v = xx_xml_attribute_at(&x, a);
+                    const char *au, *al;
+                    if (!xx_rt_strcmp(v->name, "xmlns") || !xx_rt_strncmp(v->name, "xmlns:", 6)) continue;
+                    if (!pdf_xmp_name(bindings, nb, v->name, true, &au, &al)) goto done;
+                    if (!xx_rt_strcmp(au, rdf) && !xx_rt_strcmp(al, "about") && !v->value[0]) description_empty_about = true;
+                    if (!xx_rt_strcmp(au, rdf) && (!xx_rt_strcmp(al, "ID") || !xx_rt_strcmp(al, "nodeID"))) description_conflicting_subject = true;
+                }
+                if (description_conflicting_subject) description_empty_about = false;
                 for (a = 0; a < xx_xml_attribute_count(&x); a++)
                 {
                     const xx_xml_attribute *v = xx_xml_attribute_at(&x, a);
@@ -2044,6 +2072,20 @@ static bool pdf_xmp_parse(pdf_document *d, const uint8_t *data, size_t size)
                     f = pdf_xmp_field(uri, local);
                     if (f >= 0)
                     {
+                        if (f >= 8 && !description_empty_about) continue;
+                        if (f >= 8) {
+                            int *owner = f == 10 ? &pdfua_owner : &pdfa_owner;
+                            bool *invalid = f == 10 ? &pdfua_invalid : &pdfa_invalid;
+                            bool *owner_empty = f == 10 ? &pdfua_owner_empty : &pdfa_owner_empty;
+                            if ((*owner && *owner != description_serial && !(*owner_empty && description_empty_about)) || fieldseen[f]) *invalid = true;
+                            *owner = description_serial;
+                            *owner_empty = description_empty_about;
+                            if (fieldseen[f]) continue;
+                        }
+                        if (xx_rt_strlen(v->value) > PDF_XMP_VALUE && f >= 8) {
+                            if (f == 10) pdfua_invalid = true; else pdfa_invalid = true;
+                            continue;
+                        }
                         if (fieldseen[f] || xx_rt_strlen(v->value) > PDF_XMP_VALUE)
                             goto done;
                         fieldseen[f] = true;
@@ -2053,10 +2095,25 @@ static bool pdf_xmp_parse(pdf_document *d, const uint8_t *data, size_t size)
                     }
                 }
             }
-            else if (descdepth && depth == descdepth + 1 && (i = (size_t)(pdf_xmp_field(uri, local) + 1)) != 0)
+            else if (descdepth && depth == descdepth + 1 && (i = (size_t)(pdf_xmp_field(uri, local) + 1)) != 0 && (i <= 8 || description_empty_about))
             {
                 prop = (int)i - 1;
-                if (fieldseen[prop])
+                if (prop >= 8) {
+                    int *owner = prop == 10 ? &pdfua_owner : &pdfa_owner;
+                    bool *invalid = prop == 10 ? &pdfua_invalid : &pdfa_invalid;
+                    bool *owner_empty = prop == 10 ? &pdfua_owner_empty : &pdfa_owner_empty;
+                    for (a = 0; a < xx_xml_attribute_count(&x); ++a) {
+                        const xx_xml_attribute *v = xx_xml_attribute_at(&x, a);
+                        const char *au, *al;
+                        if (!xx_rt_strcmp(v->name, "xmlns") || !xx_rt_strncmp(v->name, "xmlns:", 6)) continue;
+                        if (!pdf_xmp_name(bindings, nb, v->name, true, &au, &al)) goto done;
+                        if (!xx_rt_strcmp(au, rdf) && (!xx_rt_strcmp(al, "resource") || !xx_rt_strcmp(al, "parseType") || !xx_rt_strcmp(al, "nodeID"))) *invalid = true;
+                    }
+                    if ((*owner && *owner != description_serial && !(*owner_empty && description_empty_about)) || fieldseen[prop]) *invalid = true;
+                    *owner = description_serial;
+                    *owner_empty = description_empty_about;
+                }
+                if (fieldseen[prop] && prop < 8)
                     goto done;
                 fieldseen[prop] = true;
                 propdepth = depth;
@@ -2122,8 +2179,12 @@ static bool pdf_xmp_parse(pdf_document *d, const uint8_t *data, size_t size)
         {
             const char *t = xx_xml_text(&x);
             size_t n = xx_rt_strlen(t);
-            if (n > PDF_XMP_VALUE - used)
-                goto done;
+            if (n > PDF_XMP_VALUE - used) {
+                if (prop < 8) goto done;
+                if (prop == 10) pdfua_invalid = true; else pdfa_invalid = true;
+                leafdepth = 0;
+                continue;
+            }
             xx_rt_memcpy(value + used, t, n);
             used += n;
             value[used] = 0;
@@ -2159,14 +2220,16 @@ static bool pdf_xmp_parse(pdf_document *d, const uint8_t *data, size_t size)
     }
     if (xx_xml_failed(&x) || depth || roots != 1 || !rdf_seen || xx_pd_is_stopped(d->pd))
         goto done;
-    for (i = 0; i < 8; i++)
+    if (pdfa_invalid) { xx_str_free(result[8]); result[8] = NULL; xx_str_free(result[9]); result[9] = NULL; }
+    if (pdfua_invalid) { xx_str_free(result[10]); result[10] = NULL; }
+    for (i = 0; i < 11; i++)
     {
         d->xmp[i] = result[i];
         result[i] = NULL;
     }
     ok = true;
 done:
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < 11; i++)
         xx_str_free(result[i]);
     xx_xml_cleanup(&x);
     xx_mem_free(bindings);
@@ -2262,19 +2325,20 @@ static void pdf_xmp_load(pdf_document *d)
 }
 char *xx_pdf_get_document_info(xx_pdf *pdf, const char *key, xx_pd_struct *pd)
 {
-    char *out = pdf_document_info_only(pdf, key, pd);
+    bool profile = key && (!xx_rt_strcmp(key, "PDFApart") || !xx_rt_strcmp(key, "PDFAconformance") || !xx_rt_strcmp(key, "PDFUApart"));
+    char *out = profile ? NULL : pdf_document_info_only(pdf, key, pd);
     pdf_document *d;
     size_t i;
     if (out || !pdf || !key || !(d = (pdf_document *)pdf->document) || d->encrypted)
         return out;
-    if (d->has_info)
+    if (!profile && d->has_info)
     {
         pdf_entry *entry = pdf_lookup(d, d->info_id);
         if (entry && entry->kind && entry->generation == d->info_generation && pdf_load(d, entry) && entry->value && entry->value->type == PV_DICT &&
             pdf_key(entry->value, key))
             return NULL;
     }
-    for (i = 0; i < 8; i++)
+    for (i = 0; i < 11; i++)
         if (!xx_rt_strcmp(key, pdf_xmp_keys[i]))
         {
             pdf_xmp_load(d);
