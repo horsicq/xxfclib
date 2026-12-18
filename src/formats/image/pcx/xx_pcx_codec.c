@@ -19,15 +19,15 @@ static int pcx_probe(const uint8_t *d, size_t n)
     if (n < 128) return 0;
     if (d[0] != 0x0A) return 0;
     if (d[1] > 5) return 0;
-    if (d[2] != 1) return 0;
+    if (d[2] > 1) return 0;
     if (d[3] != 1 && d[3] != 2 && d[3] != 4 && d[3] != 8) return 0;
     if (d[65] < 1 || d[65] > 4) return 0;
-    return 80;
+    return d[2] == 1 ? 80 : 75;
 }
 
 static xx_image_status pcx_load(const uint8_t *d, size_t n, const xx_image_load_options *o, xx_image *img)
 {
-    uint8_t version, bpp, nplanes;
+    uint8_t version, encoding, bpp, nplanes;
     uint16_t xmin, ymin, xmax, ymax, hdpi, vdpi, bpl, pal_info;
     uint32_t w, h;
     uint32_t total_bpp;
@@ -36,13 +36,17 @@ static xx_image_status pcx_load(const uint8_t *d, size_t n, const xx_image_load_
     uint32_t pal[256];
     uint32_t pal_count = 0;
     bool is_gray = false;
+    bool valid_combo = false;
+    bool has_vga_pal = false;
+    size_t pix_end = n;
     xx_image_frame *f;
     xx_image_status st;
     size_t p = 128;
     const char *g = "PCX";
 
-    if (n < 128 || d[0] != 0x0A || d[2] != 1) return XX_IMAGE_ERR_FORMAT;
+    if (n < 128 || d[0] != 0x0A || d[2] > 1) return XX_IMAGE_ERR_FORMAT;
     version = d[1];
+    encoding = d[2];
     bpp = d[3];
     xmin = xx_image_rd_u16le(d + 4);
     ymin = xx_image_rd_u16le(d + 6);
@@ -60,13 +64,16 @@ static xx_image_status pcx_load(const uint8_t *d, size_t n, const xx_image_load_
     if (nplanes < 1 || nplanes > 4) return XX_IMAGE_ERR_UNSUPPORTED;
     if (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8) return XX_IMAGE_ERR_UNSUPPORTED;
     total_bpp = (uint32_t)bpp * nplanes;
-    if (total_bpp != 1 && total_bpp != 2 && total_bpp != 4 && total_bpp != 8 && total_bpp != 24) {
-        return XX_IMAGE_ERR_UNSUPPORTED;
-    }
+    valid_combo = (bpp == 1 && nplanes >= 1 && nplanes <= 4) ||
+                  (bpp == 2 && nplanes == 1) ||
+                  (bpp == 4 && nplanes == 1) ||
+                  (bpp == 8 && (nplanes == 1 || nplanes == 3 || nplanes == 4));
+    if (!valid_combo) return XX_IMAGE_ERR_UNSUPPORTED;
 
     st = xx_image_check_dimensions(w, h, o);
     if (st != XX_IMAGE_OK) return st;
 
+    if ((size_t)bpl > SIZE_MAX / nplanes) return XX_IMAGE_ERR_CORRUPT;
     scanline_bytes = (size_t)nplanes * bpl;
     if (scanline_bytes == 0 || (size_t)bpl < ((size_t)w * bpp + 7) / 8) {
         return XX_IMAGE_ERR_CORRUPT;
@@ -80,9 +87,11 @@ static xx_image_status pcx_load(const uint8_t *d, size_t n, const xx_image_load_
 
     if (total_bpp == 8) {
         /* Check 256-color palette at EOF */
-        if (n >= 769 && d[n - 769] == 0x0C) {
+        if (n >= 128 + 769 && d[n - 769] == 0x0C) {
             const uint8_t *cp = d + n - 768;
             bool linear_gray = true;
+            has_vga_pal = true;
+            pix_end = n - 769;
             for (uint32_t i = 0; i < 256; ++i) {
                 uint8_t r = cp[i * 3];
                 uint8_t gval = cp[i * 3 + 1];
@@ -107,16 +116,14 @@ static xx_image_status pcx_load(const uint8_t *d, size_t n, const xx_image_load_
         }
     } else if (total_bpp <= 4) {
         uint32_t count = 1U << total_bpp;
-        bool all_zero = true;
         for (uint32_t i = 0; i < count; ++i) {
             uint8_t r = d[16 + i * 3];
             uint8_t gval = d[16 + i * 3 + 1];
             uint8_t b = d[16 + i * 3 + 2];
-            if (r || gval || b) all_zero = false;
             pal[i] = ((uint32_t)r << 24) | ((uint32_t)gval << 16) | ((uint32_t)b << 8) | 0xFF;
         }
         pal_count = count;
-        if (all_zero && total_bpp == 1) {
+        if (total_bpp == 1) {
             pal[0] = 0x000000FF;
             pal[1] = 0xFFFFFFFF;
         }
@@ -133,26 +140,47 @@ static xx_image_status pcx_load(const uint8_t *d, size_t n, const xx_image_load_
         return XX_IMAGE_ERR_MEMORY;
     }
 
-    /* RLE scanline decoding */
+    (void)has_vga_pal;
+    /* Scanline decoding (RLE or uncompressed) */
     for (uint32_t y = 0; y < h; ++y) {
         size_t done = 0;
         uint8_t *dst = f->rgba + (size_t)y * w * 4;
         memset(scanline, 0, scanline_bytes);
 
-        while (done < scanline_bytes && p < n) {
-            uint8_t byte = d[p++];
-            if ((byte & 0xC0) == 0xC0) {
-                uint8_t count = byte & 0x3F;
-                uint8_t val = (p < n) ? d[p++] : 0;
-                while (count-- > 0 && done < scanline_bytes) {
-                    scanline[done++] = val;
+        if (encoding == 0) {
+            size_t avail = (p < pix_end) ? (pix_end - p) : 0;
+            size_t copy = avail < scanline_bytes ? avail : scanline_bytes;
+            if (copy > 0) {
+                memcpy(scanline, d + p, copy);
+                p += copy;
+            }
+        } else {
+            while (done < scanline_bytes && p < pix_end) {
+                uint8_t byte = d[p++];
+                if ((byte & 0xC0) == 0xC0) {
+                    uint8_t count = byte & 0x3F;
+                    uint8_t val = (p < pix_end) ? d[p++] : 0;
+                    while (count-- > 0 && done < scanline_bytes) {
+                        scanline[done++] = val;
+                    }
+                } else {
+                    scanline[done++] = byte;
                 }
-            } else {
-                scanline[done++] = byte;
             }
         }
 
-        if (total_bpp == 24) {
+        if (total_bpp == 32) {
+            const uint8_t *r_plane = scanline;
+            const uint8_t *g_plane = scanline + bpl;
+            const uint8_t *b_plane = scanline + 2 * (size_t)bpl;
+            const uint8_t *a_plane = scanline + 3 * (size_t)bpl;
+            for (uint32_t x = 0; x < w; ++x) {
+                dst[x * 4]     = r_plane[x];
+                dst[x * 4 + 1] = g_plane[x];
+                dst[x * 4 + 2] = b_plane[x];
+                dst[x * 4 + 3] = a_plane[x];
+            }
+        } else if (total_bpp == 24) {
             const uint8_t *r_plane = scanline;
             const uint8_t *g_plane = scanline + bpl;
             const uint8_t *b_plane = scanline + 2 * (size_t)bpl;
@@ -166,15 +194,17 @@ static xx_image_status pcx_load(const uint8_t *d, size_t n, const xx_image_load_
             for (uint32_t x = 0; x < w; ++x) {
                 xx_image_put_rgba(dst + x * 4, pal[scanline[x]]);
             }
-        } else if (total_bpp == 4) {
-            if (nplanes == 4) {
+        } else if (total_bpp == 3 || total_bpp == 4) {
+            if (nplanes == 3 || nplanes == 4) {
                 for (uint32_t x = 0; x < w; ++x) {
                     size_t bi = x / 8;
                     unsigned sh = 7 - (x % 8);
                     uint8_t idx = (uint8_t)(((scanline[bi] >> sh) & 1) |
                                             (((scanline[bpl + bi] >> sh) & 1) << 1) |
-                                            (((scanline[2 * (size_t)bpl + bi] >> sh) & 1) << 2) |
-                                            (((scanline[3 * (size_t)bpl + bi] >> sh) & 1) << 3));
+                                            (((scanline[2 * (size_t)bpl + bi] >> sh) & 1) << 2));
+                    if (nplanes == 4) {
+                        idx |= (uint8_t)(((scanline[3 * (size_t)bpl + bi] >> sh) & 1) << 3);
+                    }
                     xx_image_put_rgba(dst + x * 4, pal[idx]);
                 }
             } else {
@@ -211,17 +241,18 @@ static xx_image_status pcx_load(const uint8_t *d, size_t n, const xx_image_load_
 
     img->info.bits_per_pixel = total_bpp;
     img->info.bits_per_sample = bpp;
-    img->info.channels = total_bpp == 24 ? 3 : 1;
-    img->info.has_alpha = false;
+    img->info.channels = (total_bpp == 32) ? 4 : (total_bpp == 24 ? 3 : 1);
+    img->info.has_alpha = (total_bpp == 32);
     img->info.frame_count = 1;
-    img->info.is_compressed = true;
-    img->info.color_model = total_bpp == 24 ? XX_IMAGE_COLOR_RGB :
+    img->info.is_compressed = (encoding == 1);
+    img->info.color_model = (total_bpp == 32) ? XX_IMAGE_COLOR_RGBA :
+                           (total_bpp == 24) ? XX_IMAGE_COLOR_RGB :
                            total_bpp == 1 ? XX_IMAGE_COLOR_BILEVEL :
                            is_gray ? XX_IMAGE_COLOR_GRAY : XX_IMAGE_COLOR_INDEXED;
     img->info.palette_entries = pal_count;
     img->info.dpi_x = hdpi;
     img->info.dpi_y = vdpi;
-    XX_IMAGE_SET_STR(img->info.compression, "RLE");
+    XX_IMAGE_SET_STR(img->info.compression, encoding == 1 ? "RLE" : "none");
 
     if (!o->skip_metadata) {
         xx_image_add_prop_uint(img, g, "version", version);

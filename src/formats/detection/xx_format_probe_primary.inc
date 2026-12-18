@@ -201,6 +201,8 @@ XX_FORMAT_READER_PROBE(dxbc, XX_FILE_TYPE_DXBC,
     (header_size >= 4U && (xx_rt_memcmp(header + 0U, "\x44\x58\x42\x43", 4U) == 0)))
 XX_FORMAT_READER_PROBE(gif, XX_FILE_TYPE_GIF,
     (header_size >= 6U && (xx_rt_memcmp(header + 0U, "\x47\x49\x46\x38\x37\x61", 6U) == 0 || xx_rt_memcmp(header + 0U, "\x47\x49\x46\x38\x39\x61", 6U) == 0)))
+XX_FORMAT_READER_PROBE(jpeg_ls, XX_FILE_TYPE_JPEG_LS,
+    (header_size >= 4U && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF && (header[3] == 0xF7 || header[3] == 0xF8)))
 XX_FORMAT_READER_PROBE(jpeg, XX_FILE_TYPE_JPEG,
     (xx_jpeg_check_magic(header, header_size)))
 XX_FORMAT_READER_PROBE(linuxarm64, XX_FILE_TYPE_LINUX_ARM64,
@@ -429,6 +431,28 @@ XX_FORMAT_READER_PROBE(qoi, XX_FILE_TYPE_QOI,
     (header_size >= 14 && !xx_rt_memcmp(header,"qoif",4)))
 XX_FORMAT_READER_PROBE(farbfeld, XX_FILE_TYPE_FARBFELD,
     (header_size >= 16 && !xx_rt_memcmp(header,"farbfeld",8)))
+XX_FORMAT_READER_PROBE(atari_spectrum512, XX_FILE_TYPE_ATARI_SPECTRUM512,
+    ((header_size >= 12U && header[0] == 'S' && header[1] == 'P' && header[2] == 0 && header[3] == 0 && total_size < 65536) || total_size == 51104))
+XX_FORMAT_READER_PROBE(iff_rgb8, XX_FILE_TYPE_IFF_RGB8,
+    (header_size >= 12U && !xx_rt_memcmp(header, "FORM", 4) && !xx_rt_memcmp(header + 8, "RGB8", 4)))
+XX_FORMAT_READER_PROBE(iff_rgbn, XX_FILE_TYPE_IFF_RGBN,
+    (header_size >= 12U && !xx_rt_memcmp(header, "FORM", 4) && !xx_rt_memcmp(header + 8, "RGBN", 4)))
+XX_FORMAT_READER_PROBE(iff_deep, XX_FILE_TYPE_IFF_DEEP,
+    (header_size >= 12U && !xx_rt_memcmp(header, "FORM", 4) && !xx_rt_memcmp(header + 8, "DEEP", 4)))
+XX_FORMAT_READER_PROBE(pillow_ftex, XX_FILE_TYPE_PILLOW_FTEX,
+    (header_size >= 32U && !xx_rt_memcmp(header, "FTEX", 4)))
+XX_FORMAT_READER_PROBE(libgd_gd2, XX_FILE_TYPE_LIBGD_GD2,
+    (header_size >= 18U && header[0] == 'g' && header[1] == 'd' && header[2] == '2' && header[3] == 0))
+XX_FORMAT_READER_PROBE(pixar_pxr, XX_FILE_TYPE_PIXAR_PXR,
+    (header_size >= 512U && header[0] == 0x80 && header[1] == 0xE8 && header[2] == 0 && header[3] == 0))
+XX_FORMAT_READER_PROBE(pil_im, XX_FILE_TYPE_PIL_IM,
+    (header_size >= 16U && (!xx_rt_memcmp(header, "Image type:", 11) || !xx_rt_memcmp(header, "Name:", 5))))
+XX_FORMAT_READER_PROBE(pcx_dcx, XX_FILE_TYPE_PCX_DCX,
+    (header_size >= 8U && header[0] == 0xB1 && header[1] == 0x68 && header[2] == 0xDE && header[3] == 0x3A))
+XX_FORMAT_READER_PROBE(ms_paint, XX_FILE_TYPE_MS_PAINT,
+    (header_size >= 32U && (!xx_rt_memcmp(header, "DanM", 4) || !xx_rt_memcmp(header, "LinS", 4))))
+XX_FORMAT_READER_PROBE(blizzard_blp, XX_FILE_TYPE_BLIZZARD_BLP,
+    (header_size >= 212U && header[0] == 'B' && header[1] == 'L' && header[2] == 'P' && (header[3] == '1' || header[3] == '2')))
 XX_FORMAT_READER_PROBE(pnm, XX_FILE_TYPE_PNM,
     (header_size >= 3 && header[0]==80 && header[1]>=49 && header[1]<=55 && (header[2]==9 || header[2]==11 || header[2]==12 || header[2]==10 || header[2]==13 || header[2]==32)))
 XX_FORMAT_READER_PROBE(tga, XX_FILE_TYPE_TGA,

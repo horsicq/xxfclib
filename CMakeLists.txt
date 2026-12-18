@@ -1592,6 +1592,29 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/formats/other/icc/xx_icc.h
     include/xxfclib/formats/image/qoi/xx_qoi.h
     include/xxfclib/formats/image/farbfeld/xx_farbfeld.h
+    include/xxfclib/formats/image/kodak_photocd/xx_kodak_photocd.h
+    include/xxfclib/formats/image/jpeg_ls/xx_jpeg_ls.h
+    include/xxfclib/formats/image/iff_rgb8/xx_iff_rgb8.h
+    include/xxfclib/formats/image/iff_rgbn/xx_iff_rgbn.h
+    include/xxfclib/formats/image/iff_deep/xx_iff_deep.h
+    include/xxfclib/formats/image/pillow_ftex/xx_pillow_ftex.h
+    include/xxfclib/formats/image/cipa_mpo/xx_cipa_mpo.h
+    include/xxfclib/formats/image/libgd_gd2/xx_libgd_gd2.h
+    include/xxfclib/formats/image/libgd_gd/xx_libgd_gd.h
+    include/xxfclib/formats/image/pixar_pxr/xx_pixar_pxr.h
+    include/xxfclib/formats/image/apple_macpaint/xx_apple_macpaint.h
+    include/xxfclib/formats/image/pil_im/xx_pil_im.h
+    include/xxfclib/formats/image/quake_wal/xx_quake_wal.h
+    include/xxfclib/formats/image/pcx_dcx/xx_pcx_dcx.h
+    include/xxfclib/formats/image/ms_paint/xx_ms_paint.h
+    include/xxfclib/formats/image/pcpaint_pictor/xx_pcpaint_pictor.h
+    include/xxfclib/formats/image/blizzard_blp/xx_blizzard_blp.h
+    include/xxfclib/formats/image/atari_tiny/xx_atari_tiny.h
+    include/xxfclib/formats/image/atari_doodle/xx_atari_doodle.h
+    include/xxfclib/formats/image/atari_spectrum512/xx_atari_spectrum512.h
+    include/xxfclib/formats/image/atari_crackart/xx_atari_crackart.h
+    include/xxfclib/formats/image/atari_degas/xx_atari_degas.h
+    include/xxfclib/formats/image/atari_neochrome/xx_atari_neochrome.h
     include/xxfclib/formats/image/pnm/xx_pnm.h
     include/xxfclib/formats/image/tga/xx_tga.h
     include/xxfclib/formats/image/sun_raster/xx_sun_raster.h
@@ -4776,6 +4799,52 @@ set(XXFCLIB_SOURCES
     src/formats/image/qoi/xx_qoi_extractor.c
     src/formats/image/farbfeld/xx_farbfeld.c
     src/formats/image/farbfeld/xx_farbfeld_extractor.c
+    src/formats/image/kodak_photocd/xx_kodak_photocd.c
+    src/formats/image/kodak_photocd/xx_kodak_photocd_extractor.c
+    src/formats/image/jpeg_ls/xx_jpeg_ls.c
+    src/formats/image/jpeg_ls/xx_jpeg_ls_extractor.c
+    src/formats/image/iff_rgb8/xx_iff_rgb8.c
+    src/formats/image/iff_rgb8/xx_iff_rgb8_extractor.c
+    src/formats/image/iff_rgbn/xx_iff_rgbn.c
+    src/formats/image/iff_rgbn/xx_iff_rgbn_extractor.c
+    src/formats/image/iff_deep/xx_iff_deep.c
+    src/formats/image/iff_deep/xx_iff_deep_extractor.c
+    src/formats/image/pillow_ftex/xx_pillow_ftex.c
+    src/formats/image/pillow_ftex/xx_pillow_ftex_extractor.c
+    src/formats/image/cipa_mpo/xx_cipa_mpo.c
+    src/formats/image/cipa_mpo/xx_cipa_mpo_extractor.c
+    src/formats/image/libgd_gd2/xx_libgd_gd2.c
+    src/formats/image/libgd_gd2/xx_libgd_gd2_extractor.c
+    src/formats/image/libgd_gd/xx_libgd_gd.c
+    src/formats/image/libgd_gd/xx_libgd_gd_extractor.c
+    src/formats/image/pixar_pxr/xx_pixar_pxr.c
+    src/formats/image/pixar_pxr/xx_pixar_pxr_extractor.c
+    src/formats/image/apple_macpaint/xx_apple_macpaint.c
+    src/formats/image/apple_macpaint/xx_apple_macpaint_extractor.c
+    src/formats/image/pil_im/xx_pil_im.c
+    src/formats/image/pil_im/xx_pil_im_extractor.c
+    src/formats/image/quake_wal/xx_quake_wal.c
+    src/formats/image/quake_wal/xx_quake_wal_extractor.c
+    src/formats/image/pcx_dcx/xx_pcx_dcx.c
+    src/formats/image/pcx_dcx/xx_pcx_dcx_extractor.c
+    src/formats/image/ms_paint/xx_ms_paint.c
+    src/formats/image/ms_paint/xx_ms_paint_extractor.c
+    src/formats/image/pcpaint_pictor/xx_pcpaint_pictor.c
+    src/formats/image/pcpaint_pictor/xx_pcpaint_pictor_extractor.c
+    src/formats/image/blizzard_blp/xx_blizzard_blp.c
+    src/formats/image/blizzard_blp/xx_blizzard_blp_extractor.c
+    src/formats/image/atari_tiny/xx_atari_tiny.c
+    src/formats/image/atari_tiny/xx_atari_tiny_extractor.c
+    src/formats/image/atari_doodle/xx_atari_doodle.c
+    src/formats/image/atari_doodle/xx_atari_doodle_extractor.c
+    src/formats/image/atari_spectrum512/xx_atari_spectrum512.c
+    src/formats/image/atari_spectrum512/xx_atari_spectrum512_extractor.c
+    src/formats/image/atari_crackart/xx_atari_crackart.c
+    src/formats/image/atari_crackart/xx_atari_crackart_extractor.c
+    src/formats/image/atari_degas/xx_atari_degas.c
+    src/formats/image/atari_degas/xx_atari_degas_extractor.c
+    src/formats/image/atari_neochrome/xx_atari_neochrome.c
+    src/formats/image/atari_neochrome/xx_atari_neochrome_extractor.c
     src/formats/image/pnm/xx_pnm.c
     src/formats/image/pnm/xx_pnm_extractor.c
     src/formats/image/tga/xx_tga.c
@@ -4989,6 +5058,102 @@ set(XXFCLIB_SOURCES
     src/formats/image/bmp/xx_bmp_rle.c
     src/formats/image/dds/xx_dds_codec.c
     src/formats/image/farbfeld/xx_farbfeld_codec.c
+    # lane layered
+    src/formats/image/photoshop_psd/xx_photoshop_psd_codec.c
+    src/formats/image/paintshop_psp/xx_paintshop_psp_codec.c
+    src/formats/image/gimp_xcf/xx_gimp_xcf_codec.c
+    src/formats/image/gimp_gbr/xx_gimp_gbr_codec.c
+    src/formats/image/gimp_pat/xx_gimp_pat_codec.c
+    src/formats/image/gimp_gih/xx_gimp_gih_codec.c
+    src/formats/image/photoshop_pat/xx_photoshop_pat_codec.c
+    src/formats/image/photoshop_abr/xx_photoshop_abr_codec.c
+    src/formats/image/aseprite/xx_aseprite_codec.c
+    src/formats/image/iff_ilbm/xx_iff_ilbm_codec.c
+    src/formats/image/amiga_diskobject/xx_amiga_diskobject_codec.c
+    # /* lane raw */
+    src/formats/image/netpbm_pfm/xx_netpbm_pfm_codec.c
+    src/formats/image/xwd/xx_xwd_codec.c
+    src/formats/image/alias_pix/xx_alias_pix_codec.c
+    src/formats/image/dpx/xx_dpx_codec.c
+    src/formats/image/cineon/xx_cineon_codec.c
+    src/formats/image/khoros_viff/xx_khoros_viff_codec.c
+    src/formats/image/utah_rle/xx_utah_rle_codec.c
+    src/formats/image/mtv_image/xx_mtv_image_codec.c
+    src/formats/image/avs_image/xx_avs_image_codec.c
+    src/formats/image/softimage_pic/xx_softimage_pic_codec.c
+    src/formats/image/sony_tim/xx_sony_tim_codec.c
+    src/formats/image/sony_tim2/xx_sony_tim2_codec.c
+    src/formats/image/evd/xx_evd_codec.c
+    src/formats/image/mskn1/xx_mskn1_codec.c
+    src/formats/image/mskn2/xx_mskn2_codec.c
+    src/formats/image/mskn3/xx_mskn3_codec.c
+    # lane misc
+    src/formats/image/icns/xx_icns_codec.c
+    src/formats/image/windows_ani/xx_windows_ani_codec.c
+    src/formats/image/xcursor/xx_xcursor_codec.c
+    src/formats/image/palm_bitmap/xx_palm_bitmap_codec.c
+    src/formats/image/nokia_ota_bitmap/xx_nokia_ota_bitmap_codec.c
+    src/formats/image/risc_os_sprite/xx_risc_os_sprite_codec.c
+    src/formats/image/dec_sixel/xx_dec_sixel_codec.c
+    src/formats/image/imagemagick_miff/xx_imagemagick_miff_codec.c
+    src/formats/image/wordperfect_wpg/xx_wordperfect_wpg_codec.c
+    src/formats/image/windows_thumbnail_cache/xx_windows_thumbnail_cache_codec.c
+    src/formats/image/fujifilm_raf/xx_fujifilm_raf_codec.c
+    src/formats/image/minolta_mrw/xx_minolta_mrw_codec.c
+    src/formats/image/sigma_x3f/xx_sigma_x3f_codec.c
+    src/formats/image/apple_pict/xx_apple_pict_codec.c
+    # end lane misc
+    # lane textures
+    src/formats/image/xx_image_blocks.c
+    src/formats/image/xx_image_blocks.h
+    src/formats/image/ktx/xx_ktx_codec.c
+    src/formats/image/ktx2/xx_ktx2_codec.c
+    src/formats/image/pvr/xx_pvr_codec.c
+    src/formats/image/pkm_texture/xx_pkm_codec.c
+    src/formats/image/astc_texture/xx_astc_codec.c
+    src/formats/image/valve_vtf/xx_vtf_codec.c
+    src/formats/image/ea_fsh/xx_fsh_codec.c
+    src/formats/image/nintendo_tpl/xx_tpl_codec.c
+    src/formats/image/nintendo_bntx/xx_bntx_codec.c
+    src/formats/image/sega_gvr/xx_gvr_codec.c
+    src/formats/image/sega_pvr2/xx_pvr2_codec.c
+    src/formats/image/godot_ctex/xx_ctex_codec.c
+    # end lane textures
+    # lane newfmt codecs
+    src/formats/image/atari_neochrome/xx_neochrome_codec.c
+    src/formats/image/atari_degas/xx_degas_codec.c
+    src/formats/image/atari_crackart/xx_crackart_codec.c
+    src/formats/image/atari_spectrum512/xx_spectrum512_codec.c
+    src/formats/image/atari_doodle/xx_doodle_codec.c
+    src/formats/image/atari_tiny/xx_tiny_codec.c
+    src/formats/video/autodesk_flic/xx_flic_codec.c
+    src/formats/image/ms_paint/xx_msp_codec.c
+    src/formats/image/pcx_dcx/xx_dcx_codec.c
+    src/formats/image/pil_im/xx_pil_im_codec.c
+    src/formats/science/fits/xx_fits_codec.c
+    src/formats/science/microscopy_spider/xx_spider_codec.c
+    src/formats/image/quake_wal/xx_wal_codec.c
+    src/formats/image/pixar_pxr/xx_pxr_codec.c
+    src/formats/image/libgd_gd/xx_gd_codec.c
+    src/formats/image/blizzard_blp/xx_blp_codec.c
+    src/formats/image/pillow_ftex/xx_ftex_codec.c
+    src/formats/image/cipa_mpo/xx_mpo_codec.c
+    src/formats/image/pcpaint_pictor/xx_pictor_codec.c
+    src/formats/image/apple_macpaint/xx_macpaint_codec.c
+    src/formats/image/iff_deep/xx_iff_deep_codec.c
+    src/formats/image/iff_rgbn/xx_iff_rgbn_codec.c
+    src/formats/image/jpeg_ls/xx_jpeg_ls_codec.c
+    src/formats/image/kodak_photocd/xx_photocd_codec.c
+    # lane hard: image codecs
+    src/formats/image/openexr/xx_exr_codec.c
+    src/formats/image/jpeg2000_jp2/xx_jp2_codec.c
+    src/formats/image/jpeg2000_pgx/xx_pgx_codec.c
+    src/formats/image/webp/xx_webp_codec.c
+    src/formats/image/webp/xx_webp_vp8l.c
+    src/formats/image/webp/xx_webp_vp8.c
+    src/formats/image/webp/xx_webp_internal.h
+    src/formats/image/jbig2/xx_jbig2_codec.c
+    # end lane hard
     src/formats/image/gif/xx_gif_codec.c
     src/formats/image/radiance_hdr/xx_hdr_codec.c
     src/formats/image/ico/xx_ico_codec.c

@@ -319,6 +319,13 @@ xx_image_status xx_image_load_file(const char *path, const xx_image_codec *codec
     xx_image_init(img);
     st = xv_read_file(path, &data, &size);
     if (st != XX_IMAGE_OK) return st;
+    /* Signature detection wins. Signatureless / extension-only codecs (e.g.
+     * ABR, raw formats) are selected only from an actual file path and
+     * validate their complete header/stream in load(). */
+    if (!codec) {
+        codec = xx_image_codec_detect(data, size);
+        if (!codec) codec = xx_image_codec_for_path(path);
+    }
     st = xx_image_load_memory(data, size, codec, options, img);
     free(data);
     return st;

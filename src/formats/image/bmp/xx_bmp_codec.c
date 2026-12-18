@@ -53,6 +53,8 @@ static uint8_t bmp_scale(uint32_t v, unsigned bits)
 {
     if (!bits) return 0;
     if (bits >= 8) return (uint8_t)(v >> (bits - 8));
+    if (bits == 5) return (uint8_t)((v << 3) | (v >> 2));
+    if (bits == 6) return (uint8_t)((v << 2) | (v >> 4));
     return (uint8_t)((v * 255U + ((1U << bits) - 1) / 2) / ((1U << bits) - 1));
 }
 
@@ -78,7 +80,7 @@ static xx_image_status bmp_load(const uint8_t *d, size_t n, const xx_image_load_
     core = dib == 12;
     if (core) {
         w = xx_image_rd_u16le(d + 18);
-        hs = (int16_t)xx_image_rd_u16le(d + 20);
+        hs = (int32_t)xx_image_rd_u16le(d + 20);
         bpp = xx_image_rd_u16le(d + 24);
     } else {
         if (dib < 16) return XX_IMAGE_ERR_CORRUPT;
@@ -99,23 +101,33 @@ static xx_image_status bmp_load(const uint8_t *d, size_t n, const xx_image_load_
     h = (uint32_t)(hs < 0 ? -hs : hs);
     if (comp == 4 || comp == 5) {
         /* BI_JPEG / BI_PNG: the pixel array is a whole JPEG / PNG file */
-        if (comp == 5 && off < n && xx_image_codec_find("png")) {
+        const xx_image_codec *embedded = xx_image_codec_find(comp == 5 ? "png" : "jpeg");
+        if (off < n && embedded) {
+            double bmp_dx = img->info.dpi_x, bmp_dy = img->info.dpi_y;
             xx_image inner;
-            st = xx_image_load_memory(d + off, n - off, xx_image_codec_find("png"), o, &inner);
+            memset(&inner, 0, sizeof(inner));
+            st = xx_image_load_memory(d + off, n - off, embedded, o, &inner);
             if (st != XX_IMAGE_OK) {
                 xx_image_free(&inner);
                 return st;
             }
-            /* move the frames over, keep our own info */
+            /* move the frames and pixel info over, keep BMP compression & DPI */
             img->frames = inner.frames;
             img->frame_count = inner.frame_count;
             img->frame_capacity = inner.frame_capacity;
             img->width = inner.width;
             img->height = inner.height;
+            img->palette_count = inner.palette_count;
+            if (inner.palette_count > 0) {
+                memcpy(img->palette, inner.palette, inner.palette_count * sizeof(uint32_t));
+            }
+            img->info = inner.info;
+            if (bmp_dx > 0.0) img->info.dpi_x = bmp_dx;
+            if (bmp_dy > 0.0) img->info.dpi_y = bmp_dy;
             inner.frames = NULL;
             inner.frame_count = inner.frame_capacity = 0;
             xx_image_free(&inner);
-            XX_IMAGE_SET_STR(img->info.compression, "PNG");
+            XX_IMAGE_SET_STR(img->info.compression, comp == 5 ? "PNG" : "JPEG");
             img->info.is_compressed = true;
             return XX_IMAGE_OK;
         }
@@ -154,6 +166,9 @@ static xx_image_status bmp_load(const uint8_t *d, size_t n, const xx_image_load_
     if (bpp <= 8) {
         uint32_t want = clr_used ? clr_used : (1U << bpp);
         if (want > 256) want = 256;
+        /* OS/2 writers also emitted RGB triples with the 2.x DIB header. */
+        if ((dib == 16 || dib == 64) && off >= pal_off &&
+            off - pal_off >= (size_t)want * 3 && off - pal_off < (size_t)want * 4) entry = 3;
         for (uint32_t i = 0; i < want; ++i) {
             size_t p = pal_off + i * entry;
             if (!xx_image_in_range(n, p, 3) || (off && p + 3 > off)) break;
@@ -184,13 +199,15 @@ static xx_image_status bmp_load(const uint8_t *d, size_t n, const xx_image_load_
                 size_t i = (size_t)y * w + x;
                 uint8_t *px = f->rgba + ((size_t)ry * w + x) * 4;
                 if (def[i]) xx_image_put_rgba(px, pal[idx[i]]);
-                else memset(px, 0, 4); /* skipped pixels are transparent */
+                else {
+                    xx_image_put_rgba(px, pal[0]); /* RLE deltas leave background index zero. */
+                }
             }
         }
         free(idx);
         free(def);
         if (st != XX_IMAGE_OK) return st;
-        img->info.has_alpha = true;
+        img->info.has_alpha = false;
     } else {
         size_t stride = (((size_t)w * bpp + 31) / 32) * 4;
         size_t row_bytes = ((size_t)w * bpp + 7) / 8;
@@ -229,8 +246,8 @@ static xx_image_status bmp_load(const uint8_t *d, size_t n, const xx_image_load_
                 }
             }
         }
-        /* Many writers declare an alpha mask and leave it zero: treat as opaque. */
-        if (use_alpha && all_zero_alpha) {
+        /* An explicit alpha bitfield describes transparency, even when all zero. */
+        if (use_alpha && all_zero_alpha && comp != 3 && comp != 6) {
             size_t cnt = (size_t)w * h;
             for (size_t i = 0; i < cnt; ++i) f->rgba[i * 4 + 3] = 255;
             use_alpha = false;

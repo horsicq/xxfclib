@@ -60,7 +60,7 @@ static int wbmp_probe(const uint8_t *d, size_t n)
         size_t stride = ((size_t)w + 7) / 8;
         if (xx_image_in_range(n, p, stride * h)) return 20; /* Probe score at most 20 */
     }
-    return 10;
+    return 0;
 }
 
 static xx_image_status wbmp_load(const uint8_t *d, size_t n, const xx_image_load_options *o, xx_image *img)
@@ -86,6 +86,7 @@ static xx_image_status wbmp_load(const uint8_t *d, size_t n, const xx_image_load
     if (st != XX_IMAGE_OK) return st;
 
     stride = ((size_t)w + 7) / 8;
+    if (h != 0 && stride > SIZE_MAX / h) return XX_IMAGE_ERR_CORRUPT;
     if (!xx_image_in_range(n, p, stride * h)) return XX_IMAGE_ERR_CORRUPT;
 
     f = xx_image_add_frame(img, w, h);
@@ -150,8 +151,8 @@ static xx_image_status wbmp_save(const xx_image *img, const xx_image_save_option
                 uint32_t x = (uint32_t)(b * 8 + bit);
                 if (x < w) {
                     const uint8_t *px = src + (size_t)x * 4;
-                    uint32_t lum = ((uint32_t)px[0] * 77 + (uint32_t)px[1] * 150 + (uint32_t)px[2] * 29) >> 8;
-                    /* 1 = white, 0 = black */
+                    uint32_t lum = (((uint32_t)px[0] * 77 + (uint32_t)px[1] * 150 + (uint32_t)px[2] * 29) * (uint32_t)px[3]) / 255U >> 8;
+                    /* 1 = white, 0 = black (alpha-composited onto black) */
                     if (lum >= 128) {
                         byte_val |= (uint8_t)(1 << (7 - bit));
                     }

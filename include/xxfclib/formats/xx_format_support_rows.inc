@@ -1444,7 +1444,7 @@ XX_SUPPORTED_FORMAT(BIRDIES, birdies, "Birdies archive")
 #ifdef XFU_SUPPORT_FORMAT_BRUNS_MEDIA
 XX_SUPPORTED_FORMAT(BRUNS_MEDIA, bruns_media, "Bruns encrypted media")
 #endif
-#ifdef XFU_SUPPORT_FORMAT_BUILD_GRP
+#if defined(XFU_SUPPORT_FORMAT_BUILD_GRP) && __has_include("xxfclib/formats/game/build_grp/xx_build_grp.h")
 XX_SUPPORTED_FORMAT(BUILD_GRP, build_grp, "build grp")
 #endif
 #ifdef XFU_SUPPORT_FORMAT_CAT

@@ -730,6 +730,29 @@ extern Abstractextractor *xx_xcursor_get_abstract_extractor(void);
 extern Abstractextractor *xx_icc_get_abstract_extractor(void);
 extern Abstractextractor *xx_qoi_get_abstract_extractor(void);
 extern Abstractextractor *xx_farbfeld_get_abstract_extractor(void);
+extern Abstractextractor *xx_kodak_photocd_get_abstract_extractor(void);
+extern Abstractextractor *xx_jpeg_ls_get_abstract_extractor(void);
+extern Abstractextractor *xx_iff_rgb8_get_abstract_extractor(void);
+extern Abstractextractor *xx_iff_rgbn_get_abstract_extractor(void);
+extern Abstractextractor *xx_iff_deep_get_abstract_extractor(void);
+extern Abstractextractor *xx_pillow_ftex_get_abstract_extractor(void);
+extern Abstractextractor *xx_cipa_mpo_get_abstract_extractor(void);
+extern Abstractextractor *xx_libgd_gd2_get_abstract_extractor(void);
+extern Abstractextractor *xx_libgd_gd_get_abstract_extractor(void);
+extern Abstractextractor *xx_pixar_pxr_get_abstract_extractor(void);
+extern Abstractextractor *xx_apple_macpaint_get_abstract_extractor(void);
+extern Abstractextractor *xx_pil_im_get_abstract_extractor(void);
+extern Abstractextractor *xx_quake_wal_get_abstract_extractor(void);
+extern Abstractextractor *xx_pcx_dcx_get_abstract_extractor(void);
+extern Abstractextractor *xx_ms_paint_get_abstract_extractor(void);
+extern Abstractextractor *xx_pcpaint_pictor_get_abstract_extractor(void);
+extern Abstractextractor *xx_blizzard_blp_get_abstract_extractor(void);
+extern Abstractextractor *xx_atari_tiny_get_abstract_extractor(void);
+extern Abstractextractor *xx_atari_doodle_get_abstract_extractor(void);
+extern Abstractextractor *xx_atari_spectrum512_get_abstract_extractor(void);
+extern Abstractextractor *xx_atari_crackart_get_abstract_extractor(void);
+extern Abstractextractor *xx_atari_degas_get_abstract_extractor(void);
+extern Abstractextractor *xx_atari_neochrome_get_abstract_extractor(void);
 extern Abstractextractor *xx_pnm_get_abstract_extractor(void);
 extern Abstractextractor *xx_tga_get_abstract_extractor(void);
 extern Abstractextractor *xx_sun_raster_get_abstract_extractor(void);
@@ -2222,6 +2245,29 @@ extern Abstractdetector *xx_xcursor_get_abstract_detector(void);
 extern Abstractdetector *xx_icc_get_abstract_detector(void);
 extern Abstractdetector *xx_qoi_get_abstract_detector(void);
 extern Abstractdetector *xx_farbfeld_get_abstract_detector(void);
+extern Abstractdetector *xx_kodak_photocd_get_abstract_detector(void);
+extern Abstractdetector *xx_jpeg_ls_get_abstract_detector(void);
+extern Abstractdetector *xx_iff_rgb8_get_abstract_detector(void);
+extern Abstractdetector *xx_iff_rgbn_get_abstract_detector(void);
+extern Abstractdetector *xx_iff_deep_get_abstract_detector(void);
+extern Abstractdetector *xx_pillow_ftex_get_abstract_detector(void);
+extern Abstractdetector *xx_cipa_mpo_get_abstract_detector(void);
+extern Abstractdetector *xx_libgd_gd2_get_abstract_detector(void);
+extern Abstractdetector *xx_libgd_gd_get_abstract_detector(void);
+extern Abstractdetector *xx_pixar_pxr_get_abstract_detector(void);
+extern Abstractdetector *xx_apple_macpaint_get_abstract_detector(void);
+extern Abstractdetector *xx_pil_im_get_abstract_detector(void);
+extern Abstractdetector *xx_quake_wal_get_abstract_detector(void);
+extern Abstractdetector *xx_pcx_dcx_get_abstract_detector(void);
+extern Abstractdetector *xx_ms_paint_get_abstract_detector(void);
+extern Abstractdetector *xx_pcpaint_pictor_get_abstract_detector(void);
+extern Abstractdetector *xx_blizzard_blp_get_abstract_detector(void);
+extern Abstractdetector *xx_atari_tiny_get_abstract_detector(void);
+extern Abstractdetector *xx_atari_doodle_get_abstract_detector(void);
+extern Abstractdetector *xx_atari_spectrum512_get_abstract_detector(void);
+extern Abstractdetector *xx_atari_crackart_get_abstract_detector(void);
+extern Abstractdetector *xx_atari_degas_get_abstract_detector(void);
+extern Abstractdetector *xx_atari_neochrome_get_abstract_detector(void);
 extern Abstractdetector *xx_pnm_get_abstract_detector(void);
 extern Abstractdetector *xx_tga_get_abstract_detector(void);
 extern Abstractdetector *xx_sun_raster_get_abstract_detector(void);
@@ -4538,6 +4584,29 @@ static const struct {
     { &xx_icc_extractor, xx_icc_get_abstract_extractor, xx_icc_get_abstract_detector },
     { &xx_qoi_extractor, xx_qoi_get_abstract_extractor, xx_qoi_get_abstract_detector },
     { &xx_farbfeld_extractor, xx_farbfeld_get_abstract_extractor, xx_farbfeld_get_abstract_detector },
+    { &xx_kodak_photocd_extractor, xx_kodak_photocd_get_abstract_extractor, xx_kodak_photocd_get_abstract_detector },
+    { &xx_jpeg_ls_extractor, xx_jpeg_ls_get_abstract_extractor, xx_jpeg_ls_get_abstract_detector },
+    { &xx_iff_rgb8_extractor, xx_iff_rgb8_get_abstract_extractor, xx_iff_rgb8_get_abstract_detector },
+    { &xx_iff_rgbn_extractor, xx_iff_rgbn_get_abstract_extractor, xx_iff_rgbn_get_abstract_detector },
+    { &xx_iff_deep_extractor, xx_iff_deep_get_abstract_extractor, xx_iff_deep_get_abstract_detector },
+    { &xx_pillow_ftex_extractor, xx_pillow_ftex_get_abstract_extractor, xx_pillow_ftex_get_abstract_detector },
+    { &xx_cipa_mpo_extractor, xx_cipa_mpo_get_abstract_extractor, xx_cipa_mpo_get_abstract_detector },
+    { &xx_libgd_gd2_extractor, xx_libgd_gd2_get_abstract_extractor, xx_libgd_gd2_get_abstract_detector },
+    { &xx_libgd_gd_extractor, xx_libgd_gd_get_abstract_extractor, xx_libgd_gd_get_abstract_detector },
+    { &xx_pixar_pxr_extractor, xx_pixar_pxr_get_abstract_extractor, xx_pixar_pxr_get_abstract_detector },
+    { &xx_apple_macpaint_extractor, xx_apple_macpaint_get_abstract_extractor, xx_apple_macpaint_get_abstract_detector },
+    { &xx_pil_im_extractor, xx_pil_im_get_abstract_extractor, xx_pil_im_get_abstract_detector },
+    { &xx_quake_wal_extractor, xx_quake_wal_get_abstract_extractor, xx_quake_wal_get_abstract_detector },
+    { &xx_pcx_dcx_extractor, xx_pcx_dcx_get_abstract_extractor, xx_pcx_dcx_get_abstract_detector },
+    { &xx_ms_paint_extractor, xx_ms_paint_get_abstract_extractor, xx_ms_paint_get_abstract_detector },
+    { &xx_pcpaint_pictor_extractor, xx_pcpaint_pictor_get_abstract_extractor, xx_pcpaint_pictor_get_abstract_detector },
+    { &xx_blizzard_blp_extractor, xx_blizzard_blp_get_abstract_extractor, xx_blizzard_blp_get_abstract_detector },
+    { &xx_atari_tiny_extractor, xx_atari_tiny_get_abstract_extractor, xx_atari_tiny_get_abstract_detector },
+    { &xx_atari_doodle_extractor, xx_atari_doodle_get_abstract_extractor, xx_atari_doodle_get_abstract_detector },
+    { &xx_atari_spectrum512_extractor, xx_atari_spectrum512_get_abstract_extractor, xx_atari_spectrum512_get_abstract_detector },
+    { &xx_atari_crackart_extractor, xx_atari_crackart_get_abstract_extractor, xx_atari_crackart_get_abstract_detector },
+    { &xx_atari_degas_extractor, xx_atari_degas_get_abstract_extractor, xx_atari_degas_get_abstract_detector },
+    { &xx_atari_neochrome_extractor, xx_atari_neochrome_get_abstract_extractor, xx_atari_neochrome_get_abstract_detector },
     { &xx_pnm_extractor, xx_pnm_get_abstract_extractor, xx_pnm_get_abstract_detector },
     { &xx_tga_extractor, xx_tga_get_abstract_extractor, xx_tga_get_abstract_detector },
     { &xx_sun_raster_extractor, xx_sun_raster_get_abstract_extractor, xx_sun_raster_get_abstract_detector },

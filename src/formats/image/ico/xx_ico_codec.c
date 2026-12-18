@@ -49,13 +49,20 @@ static xx_image_status ico_load_dib(const uint8_t *d, size_t n, size_t res_off, 
     xx_image_frame *f;
     xx_image_status st;
 
-    if (!xx_image_in_range(n, res_off, 40) || res_size < 40) return XX_IMAGE_ERR_CORRUPT;
+    if (!xx_image_in_range(n, res_off, res_size) || res_size < 40) return XX_IMAGE_ERR_CORRUPT;
+    n = res_off + res_size; /* DIB reads stay inside this directory resource. */
     dib_size = xx_image_rd_u32le(d + res_off);
     if (dib_size < 40 || !xx_image_in_range(n, res_off, dib_size)) return XX_IMAGE_ERR_CORRUPT;
 
     dib_w = xx_image_rd_u32le(d + res_off + 4);
     dib_h = (int32_t)xx_image_rd_u32le(d + res_off + 8);
     bpp = xx_image_rd_u16le(d + res_off + 14);
+    {
+        uint32_t comp = xx_image_rd_u32le(d + res_off + 16);
+        if (comp != 0) {
+            return XX_IMAGE_ERR_UNSUPPORTED;
+        }
+    }
     clr_used = xx_image_rd_u32le(d + res_off + 32);
 
     if (dib_w == 0 || dib_h <= 1) return XX_IMAGE_ERR_CORRUPT;
@@ -84,10 +91,12 @@ static xx_image_status ico_load_dib(const uint8_t *d, size_t n, size_t res_off, 
         }
     }
 
+    if ((size_t)w > (SIZE_MAX - 31U) / bpp) return XX_IMAGE_ERR_CORRUPT;
     xor_stride = (((size_t)w * bpp + 31) / 32) * 4;
     and_stride = (((size_t)w + 31) / 32) * 4;
+    if (h != 0 && xor_stride > SIZE_MAX / h) return XX_IMAGE_ERR_CORRUPT;
     xor_offset = res_off + dib_size + (size_t)num_colors * 4;
-    and_offset = xor_offset + xor_stride * h;
+    and_offset = (xor_stride * h <= SIZE_MAX - xor_offset) ? (xor_offset + xor_stride * h) : SIZE_MAX;
 
     if (!xx_image_in_range(n, xor_offset, xor_stride * h)) return XX_IMAGE_ERR_CORRUPT;
 
@@ -184,17 +193,21 @@ static xx_image_status ico_load(const uint8_t *d, size_t n, const xx_image_load_
             const xx_image_codec *png = xx_image_codec_find("png");
             if (png) {
                 xx_image inner;
+                memset(&inner, 0, sizeof(inner));
                 st = xx_image_load_memory(d + res_off, res_size, png, o, &inner);
                 if (st == XX_IMAGE_OK && inner.frame_count > 0) {
                     for (size_t fi = 0; fi < inner.frame_count; ++fi) {
                         const xx_image_frame *src = &inner.frames[fi];
                         xx_image_frame *dst = xx_image_add_frame(img, src->width, src->height);
-                        if (dst) {
-                            memcpy(dst->rgba, src->rgba, (size_t)src->width * src->height * 4);
+                        if (!dst) {
+                            xx_image_free(&inner);
+                            return XX_IMAGE_ERR_MEMORY;
                         }
+                        memcpy(dst->rgba, src->rgba, (size_t)src->width * src->height * 4);
                     }
                 }
                 xx_image_free(&inner);
+                if (st != XX_IMAGE_OK && img->frame_count == 0) return st;
             } else {
                 return XX_IMAGE_ERR_UNSUPPORTED;
             }

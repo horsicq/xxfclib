@@ -2675,3 +2675,6 @@ static bool ip_read_softimage_pic(xx_io_device *dev, int64_t base, xx_image_prop
     p->pixel_data_offset = 32;
     return p->width && p->height;
 }
+
+/* lane newfmt */
+#include "xx_image_props_newfmt.inc"

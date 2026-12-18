@@ -727,6 +727,29 @@ extern xx_format_extractor xx_xcursor_extractor;
 extern xx_format_extractor xx_icc_extractor;
 extern xx_format_extractor xx_qoi_extractor;
 extern xx_format_extractor xx_farbfeld_extractor;
+extern xx_format_extractor xx_kodak_photocd_extractor;
+extern xx_format_extractor xx_jpeg_ls_extractor;
+extern xx_format_extractor xx_iff_rgb8_extractor;
+extern xx_format_extractor xx_iff_rgbn_extractor;
+extern xx_format_extractor xx_iff_deep_extractor;
+extern xx_format_extractor xx_pillow_ftex_extractor;
+extern xx_format_extractor xx_cipa_mpo_extractor;
+extern xx_format_extractor xx_libgd_gd2_extractor;
+extern xx_format_extractor xx_libgd_gd_extractor;
+extern xx_format_extractor xx_pixar_pxr_extractor;
+extern xx_format_extractor xx_apple_macpaint_extractor;
+extern xx_format_extractor xx_pil_im_extractor;
+extern xx_format_extractor xx_quake_wal_extractor;
+extern xx_format_extractor xx_pcx_dcx_extractor;
+extern xx_format_extractor xx_ms_paint_extractor;
+extern xx_format_extractor xx_pcpaint_pictor_extractor;
+extern xx_format_extractor xx_blizzard_blp_extractor;
+extern xx_format_extractor xx_atari_tiny_extractor;
+extern xx_format_extractor xx_atari_doodle_extractor;
+extern xx_format_extractor xx_atari_spectrum512_extractor;
+extern xx_format_extractor xx_atari_crackart_extractor;
+extern xx_format_extractor xx_atari_degas_extractor;
+extern xx_format_extractor xx_atari_neochrome_extractor;
 extern xx_format_extractor xx_pnm_extractor;
 extern xx_format_extractor xx_tga_extractor;
 extern xx_format_extractor xx_sun_raster_extractor;
@@ -2167,6 +2190,29 @@ static const struct {
     { XX_FILE_TYPE_ICC, &xx_icc_extractor },
     { XX_FILE_TYPE_QOI, &xx_qoi_extractor },
     { XX_FILE_TYPE_FARBFELD, &xx_farbfeld_extractor },
+    { XX_FILE_TYPE_KODAK_PHOTOCD, &xx_kodak_photocd_extractor },
+    { XX_FILE_TYPE_JPEG_LS, &xx_jpeg_ls_extractor },
+    { XX_FILE_TYPE_IFF_RGB8, &xx_iff_rgb8_extractor },
+    { XX_FILE_TYPE_IFF_RGBN, &xx_iff_rgbn_extractor },
+    { XX_FILE_TYPE_IFF_DEEP, &xx_iff_deep_extractor },
+    { XX_FILE_TYPE_PILLOW_FTEX, &xx_pillow_ftex_extractor },
+    { XX_FILE_TYPE_CIPA_MPO, &xx_cipa_mpo_extractor },
+    { XX_FILE_TYPE_LIBGD_GD2, &xx_libgd_gd2_extractor },
+    { XX_FILE_TYPE_LIBGD_GD, &xx_libgd_gd_extractor },
+    { XX_FILE_TYPE_PIXAR_PXR, &xx_pixar_pxr_extractor },
+    { XX_FILE_TYPE_APPLE_MACPAINT, &xx_apple_macpaint_extractor },
+    { XX_FILE_TYPE_PIL_IM, &xx_pil_im_extractor },
+    { XX_FILE_TYPE_QUAKE_WAL, &xx_quake_wal_extractor },
+    { XX_FILE_TYPE_PCX_DCX, &xx_pcx_dcx_extractor },
+    { XX_FILE_TYPE_MS_PAINT, &xx_ms_paint_extractor },
+    { XX_FILE_TYPE_PCPAINT_PICTOR, &xx_pcpaint_pictor_extractor },
+    { XX_FILE_TYPE_BLIZZARD_BLP, &xx_blizzard_blp_extractor },
+    { XX_FILE_TYPE_ATARI_TINY, &xx_atari_tiny_extractor },
+    { XX_FILE_TYPE_ATARI_DOODLE, &xx_atari_doodle_extractor },
+    { XX_FILE_TYPE_ATARI_SPECTRUM512, &xx_atari_spectrum512_extractor },
+    { XX_FILE_TYPE_ATARI_CRACKART, &xx_atari_crackart_extractor },
+    { XX_FILE_TYPE_ATARI_DEGAS, &xx_atari_degas_extractor },
+    { XX_FILE_TYPE_ATARI_NEOCHROME, &xx_atari_neochrome_extractor },
     { XX_FILE_TYPE_PNM, &xx_pnm_extractor },
     { XX_FILE_TYPE_TGA, &xx_tga_extractor },
     { XX_FILE_TYPE_SUN_RASTER, &xx_sun_raster_extractor },

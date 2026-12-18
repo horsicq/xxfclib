@@ -74,10 +74,12 @@ static xx_image_status sunras_load(const uint8_t *d, size_t n, const xx_image_lo
 
     if (type == 2) {
         /* RLE Byte-encoded */
-        size_t total_bytes = stride * h;
+        size_t total_bytes;
         size_t p = data_off, done = 0;
 
-        rle_unpacked = (uint8_t *)malloc(total_bytes);
+        if (h != 0 && stride > SIZE_MAX / h) return XX_IMAGE_ERR_CORRUPT;
+        total_bytes = stride * h;
+        rle_unpacked = (uint8_t *)calloc(total_bytes ? total_bytes : 1, 1);
         if (!rle_unpacked) return XX_IMAGE_ERR_MEMORY;
 
         while (p < n && done < total_bytes) {
@@ -158,15 +160,15 @@ static xx_image_status sunras_load(const uint8_t *d, size_t n, const xx_image_lo
         } else { /* depth == 32 */
             for (uint32_t x = 0; x < w; ++x) {
                 if (type == 3) {
-                    /* RGBX format */
-                    dst[x * 4]     = s[x * 4];
-                    dst[x * 4 + 1] = s[x * 4 + 1];
-                    dst[x * 4 + 2] = s[x * 4 + 2];
+                    /* RT_FORMAT_RGB: 0RGB */
+                    dst[x * 4]     = s[x * 4 + 1];
+                    dst[x * 4 + 1] = s[x * 4 + 2];
+                    dst[x * 4 + 2] = s[x * 4 + 3];
                 } else {
-                    /* Standard BGRX format */
-                    dst[x * 4]     = s[x * 4 + 2];
-                    dst[x * 4 + 1] = s[x * 4 + 1];
-                    dst[x * 4 + 2] = s[x * 4];
+                    /* Standard Sun Raster 32-bit: 0BGR */
+                    dst[x * 4]     = s[x * 4 + 3];
+                    dst[x * 4 + 1] = s[x * 4 + 2];
+                    dst[x * 4 + 2] = s[x * 4 + 1];
                 }
                 dst[x * 4 + 3] = 255;
             }

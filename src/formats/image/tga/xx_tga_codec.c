@@ -93,9 +93,12 @@ static inline void tga_read_pixel(const uint8_t *p, uint8_t bpp, uint8_t img_typ
         /* True colour */
         if (bpp == 15 || bpp == 16) {
             uint16_t v = xx_image_rd_u16le(p);
-            *r = (uint8_t)(((v >> 10) & 0x1FU) * 255U / 31U);
-            *g = (uint8_t)(((v >> 5) & 0x1FU) * 255U / 31U);
-            *b = (uint8_t)((v & 0x1FU) * 255U / 31U);
+            uint8_t r5 = (uint8_t)((v >> 10) & 0x1FU);
+            uint8_t g5 = (uint8_t)((v >> 5) & 0x1FU);
+            uint8_t b5 = (uint8_t)(v & 0x1FU);
+            *r = (uint8_t)((r5 << 3) | (r5 >> 2));
+            *g = (uint8_t)((g5 << 3) | (g5 >> 2));
+            *b = (uint8_t)((b5 << 3) | (b5 >> 2));
             *a = (use_alpha && attr_bits == 1) ? ((v & 0x8000U) ? 255 : 0) : 255;
         } else if (bpp == 24) {
             *b = p[0];
@@ -155,13 +158,18 @@ static xx_image_status tga_load(const uint8_t *d, size_t n, const xx_image_load_
                 attr_type = d[ext_off + 494];
                 has_attr_type = true;
                 if (!o->skip_metadata) {
-                    if (d[ext_off + 2]) xx_image_add_prop_text(img, "TGA", "author", (const char *)(d + ext_off + 2));
+                    const uint8_t *auth = d + ext_off + 2;
+                    size_t auth_len = 0;
+                    while (auth_len < 41U && auth[auth_len]) auth_len++;
+                    if (auth_len > 0) xx_image_add_prop_textn(img, "TGA", "author", (const char *)auth, auth_len);
                     for (int l = 0; l < 4; ++l) {
-                        const char *line = (const char *)(d + ext_off + 43 + (size_t)l * 81);
-                        if (*line) {
+                        const uint8_t *line = d + ext_off + 43 + (size_t)l * 81;
+                        size_t line_len = 0;
+                        while (line_len < 81U && line[line_len]) line_len++;
+                        if (line_len > 0) {
                             char key[32];
                             snprintf(key, sizeof(key), "comment %d", l + 1);
-                            xx_image_add_prop_text(img, "TGA", key, line);
+                            xx_image_add_prop_textn(img, "TGA", key, (const char *)line, line_len);
                         }
                     }
                     {
@@ -177,7 +185,12 @@ static xx_image_status tga_load(const uint8_t *d, size_t n, const xx_image_load_
                             xx_image_add_prop_text(img, "TGA", "date", dt);
                         }
                     }
-                    if (d[ext_off + 423]) xx_image_add_prop_text(img, "TGA", "software", (const char *)(d + ext_off + 423));
+                    {
+                        const uint8_t *sw = d + ext_off + 423;
+                        size_t sw_len = 0;
+                        while (sw_len < 41U && sw[sw_len]) sw_len++;
+                        if (sw_len > 0) xx_image_add_prop_textn(img, "TGA", "software", (const char *)sw, sw_len);
+                    }
                 }
             }
         }
@@ -202,9 +215,12 @@ static xx_image_status tga_load(const uint8_t *d, size_t n, const xx_image_load_
             if (idx >= 256) break;
             if (cm_entry_size == 15 || cm_entry_size == 16) {
                 uint16_t val = xx_image_rd_u16le(entry);
-                pr = (uint8_t)(((val >> 10) & 0x1FU) * 255U / 31U);
-                pg = (uint8_t)(((val >> 5) & 0x1FU) * 255U / 31U);
-                pb = (uint8_t)((val & 0x1FU) * 255U / 31U);
+                uint8_t r5 = (uint8_t)((val >> 10) & 0x1FU);
+                uint8_t g5 = (uint8_t)((val >> 5) & 0x1FU);
+                uint8_t b5 = (uint8_t)(val & 0x1FU);
+                pr = (uint8_t)((r5 << 3) | (r5 >> 2));
+                pg = (uint8_t)((g5 << 3) | (g5 >> 2));
+                pb = (uint8_t)((b5 << 3) | (b5 >> 2));
             } else if (cm_entry_size == 24) {
                 pb = entry[0];
                 pg = entry[1];
@@ -218,7 +234,7 @@ static xx_image_status tga_load(const uint8_t *d, size_t n, const xx_image_load_
             pal[idx] = ((uint32_t)pr << 24) | ((uint32_t)pg << 16) | ((uint32_t)pb << 8) | pa;
         }
         if (img_type == 1 || img_type == 9) {
-            uint32_t cnt = cm_len > 256 ? 256 : cm_len;
+            uint32_t cnt = (cm_first >= 256 || cm_len > 256U - cm_first) ? 256U : (cm_first + cm_len);
             memcpy(img->palette, pal, cnt * sizeof(uint32_t));
             img->palette_count = cnt;
         }
@@ -231,10 +247,14 @@ static xx_image_status tga_load(const uint8_t *d, size_t n, const xx_image_load_
         } else {
             use_alpha = true;
         }
-    } else if (bpp == 16 && attr_bits == 1) {
-        use_alpha = true;
+    } else if (bpp == 16 && (attr_bits == 1 || ((img_type == 3 || img_type == 11) && (attr_bits == 8 || (has_attr_type && (attr_type == 3 || attr_type == 4)))))) {
+        if (img_type == 3 || img_type == 11) {
+            use_alpha = (attr_bits == 8 || (has_attr_type && (attr_type == 3 || attr_type == 4)));
+        } else {
+            use_alpha = (attr_bits == 1 && !(has_attr_type && (attr_type == 0 || attr_type == 1)));
+        }
     } else if ((img_type == 1 || img_type == 9) && cm_entry_size == 32) {
-        use_alpha = true;
+        use_alpha = !(has_attr_type && (attr_type == 0 || attr_type == 1));
     } else if ((img_type == 3 || img_type == 11) && bpp == 16 && attr_bits == 8) {
         use_alpha = true;
     } else {
@@ -304,8 +324,8 @@ static xx_image_status tga_load(const uint8_t *d, size_t n, const xx_image_load_
 
     if (px_count == 0) return XX_IMAGE_ERR_CORRUPT;
 
-    /* If 32-bpp had all zero alpha, treat as opaque */
-    if (use_alpha && all_zero_alpha && bpp == 32) {
+    /* If 32-bpp had all zero alpha without explicit alpha attr_type, treat as opaque */
+    if (use_alpha && all_zero_alpha && bpp == 32 && attr_bits == 0 && !(has_attr_type && (attr_type == 3 || attr_type == 4))) {
         for (size_t i = 0; i < total_pixels; ++i) f->rgba[i * 4U + 3U] = 255;
         use_alpha = false;
     }

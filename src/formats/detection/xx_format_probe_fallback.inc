@@ -249,6 +249,25 @@ XX_FORMAT_READER_PROBE(python_marshal, XX_FILE_TYPE_PYTHON_MARSHAL,
     ((header_size>=10 && (header[0]==219 || header[0]==251 || header[0]==169 || header[0]==168 || header[0]==188 || header[0]==190))))
 
 XX_FORMAT_PROBE_READ(4100U)
+/* lane newfmt: image formats without a reliable magic */
+XX_FORMAT_READER_PROBE(kodak_photocd, XX_FILE_TYPE_KODAK_PHOTOCD,
+    (header_size >= 0x808U && !xx_rt_memcmp(header + 0x800, "PCD_IPI", 7)))
+XX_FORMAT_READER_PROBE(libgd_gd, XX_FILE_TYPE_LIBGD_GD,
+    (header_size >= 11U && header[0] == 0xFF && (header[1] == 0xFF || header[1] == 0xFE) && header[6] <= 1))
+XX_FORMAT_READER_PROBE(apple_macpaint, XX_FILE_TYPE_APPLE_MACPAINT,
+    (total_size >= 512 + 720 && total_size <= 128 + 512 + 720 * 73 + 1024 && header_size >= 4U && header[0] == 0 && (header[1] == 0 || (header_size >= 69U && !xx_rt_memcmp(header + 65, "PNTG", 4)))))
+XX_FORMAT_READER_PROBE(quake_wal, XX_FILE_TYPE_QUAKE_WAL,
+    (header_size >= 100U && header[40] == 100 && header[41] == 0 && header[42] == 0 && header[43] == 0 && header[35] == 0 && header[39] == 0))
+XX_FORMAT_READER_PROBE(pcpaint_pictor, XX_FILE_TYPE_PCPAINT_PICTOR,
+    (header_size >= 17U && header[0] == 0x34 && header[1] == 0x12 && header[11] == 0xFF && header[14] == 0 && header[13] <= 5))
+XX_FORMAT_READER_PROBE(atari_tiny, XX_FILE_TYPE_ATARI_TINY,
+    (header_size >= 37U && header[0] <= 5 && total_size >= 40 && total_size < 32100))
+XX_FORMAT_READER_PROBE(atari_crackart, XX_FILE_TYPE_ATARI_CRACKART,
+    (header_size >= 8U && header[0] == 'C' && header[1] == 'A' && header[2] <= 1 && header[3] <= 2 && total_size < 32100))
+XX_FORMAT_READER_PROBE(atari_degas, XX_FILE_TYPE_ATARI_DEGAS,
+    (header_size >= 34U && (header[0] == 0 || header[0] == 0x80) && header[1] <= 2 && (total_size == 32034 || total_size == 32066 || (header[0] == 0x80 && total_size < 33024))))
+XX_FORMAT_READER_PROBE(atari_neochrome, XX_FILE_TYPE_ATARI_NEOCHROME,
+    (total_size == 32128 && header_size >= 4U && header[0] == 0 && header[1] == 0 && header[2] == 0 && header[3] <= 2))
 XX_FORMAT_READER_PROBE(stereolithography_stl, XX_FILE_TYPE_STEREOLITHOGRAPHY_STL,
     (total_size >= 134 && header_size >= 84U && ((uint32_t)header[80] | ((uint32_t)header[81]<<8) | ((uint32_t)header[82]<<16) | ((uint32_t)header[83]<<24)) > 0 && ((uint32_t)header[80] | ((uint32_t)header[81]<<8) | ((uint32_t)header[82]<<16) | ((uint32_t)header[83]<<24)) <= 1000000U))
 XX_FORMAT_READER_PROBE(seismic_sac, XX_FILE_TYPE_SEISMIC_SAC,

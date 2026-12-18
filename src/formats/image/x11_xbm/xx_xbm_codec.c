@@ -41,8 +41,15 @@ static bool xbm_skip_ws(const uint8_t *d, size_t n, size_t *p)
             /* C block comment */
             *p += 2;
             while (*p + 1 < n && !(d[*p] == '*' && d[*p + 1] == '/')) (*p)++;
-            if (*p + 1 < n) *p += 2;
-        } else if (c == '/' && *p + 1 < n && d[*p + 1] == '/') {
+            if (*p + 1 < n) {
+                *p += 2;
+            } else {
+                *p = n;
+                return false;
+            }
+            continue;
+        }
+        if (c == '/' && *p + 1 < n && d[*p + 1] == '/') {
             /* C++ line comment */
             *p += 2;
             while (*p < n && d[*p] != '\n' && d[*p] != '\r') (*p)++;
@@ -87,8 +94,14 @@ static xx_image_status xbm_load(const uint8_t *d, size_t n, const xx_image_load_
 
             if (!xbm_skip_ws(d, n, &p)) break;
 
-            while (p < n && isdigit(d[p])) {
-                val = val * 10 + (uint32_t)(d[p] - '0');
+            while (p < n && isdigit((unsigned char)d[p])) {
+                uint32_t digit = (uint32_t)(d[p] - '0');
+                if (val > (UINT32_MAX - digit) / 10U) {
+                    val = UINT32_MAX;
+                    while (p < n && isdigit((unsigned char)d[p])) p++;
+                    break;
+                }
+                val = val * 10U + digit;
                 p++;
             }
 
@@ -102,21 +115,26 @@ static xx_image_status xbm_load(const uint8_t *d, size_t n, const xx_image_load_
                 y_hot = (int32_t)val;
             }
         } else {
-            /* Check for bits[] array declaration */
-            if (p + 5 <= n && memcmp(d + p, "bits[", 5) == 0) {
-                while (p < n && d[p] != '{') p++;
-                if (p < n && d[p] == '{') {
-                    p++;
-                    bits_pos = p;
-                    break;
+            /* Check for bits[] or _bits[] array declaration (allowing space before '[') */
+            size_t arr_len = 0;
+            if (p + 5 <= n && memcmp(d + p, "_bits", 5) == 0) {
+                arr_len = 5;
+            } else if (p + 4 <= n && memcmp(d + p, "bits", 4) == 0 && (p == 0 || !isalnum((unsigned char)d[p - 1]))) {
+                arr_len = 4;
+            }
+            if (arr_len != 0) {
+                size_t q = p + arr_len;
+                while (q < n && isspace((unsigned char)d[q])) q++;
+                if (q < n && d[q] == '[') {
+                    p = q;
+                    while (p < n && d[p] != '{') p++;
+                    if (p < n && d[p] == '{') {
+                        p++;
+                        bits_pos = p;
+                        break;
+                    }
                 }
-            } else if (p + 6 <= n && memcmp(d + p, "_bits[", 6) == 0) {
-                while (p < n && d[p] != '{') p++;
-                if (p < n && d[p] == '{') {
-                    p++;
-                    bits_pos = p;
-                    break;
-                }
+                p++;
             } else {
                 p++;
             }
@@ -137,20 +155,25 @@ static xx_image_status xbm_load(const uint8_t *d, size_t n, const xx_image_load_
         uint8_t *dst = f->rgba + (size_t)y * w * 4;
         for (size_t byte_idx = 0; byte_idx < stride; ++byte_idx) {
             uint32_t val = 0;
+            size_t tok_start;
             if (!xbm_skip_ws(d, n, &p) || d[p] == '}') break;
+            tok_start = p;
 
             if (p + 2 <= n && d[p] == '0' && (d[p + 1] == 'x' || d[p + 1] == 'X')) {
                 p += 2;
-                while (p < n && isxdigit(d[p])) {
+                while (p < n && isxdigit((unsigned char)d[p])) {
                     uint8_t c = d[p++];
                     val = (val << 4) | (uint32_t)(c >= '0' && c <= '9' ? c - '0' :
                                                  c >= 'a' && c <= 'f' ? c - 'a' + 10 :
                                                  c - 'A' + 10);
                 }
-            } else if (isdigit(d[p])) {
-                while (p < n && isdigit(d[p])) {
+                if (p == tok_start + 2) break;
+            } else if (isdigit((unsigned char)d[p])) {
+                while (p < n && isdigit((unsigned char)d[p])) {
                     val = val * 10 + (uint32_t)(d[p++] - '0');
                 }
+            } else {
+                break;
             }
 
             /* Skip delimiter (comma or semicolon) */

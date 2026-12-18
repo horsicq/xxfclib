@@ -31,6 +31,8 @@ static const uint8_t g_zigzag[64] = {
     53, 60, 61, 54, 47, 55, 62, 63
 };
 
+#include "xx_jpeg_arith.inc"
+
 static const double g_idct_mat[8][8] = {
     {  0.35355339059327373,   0.49039264020161522,   0.46193976625564337,   0.41573480615127262,   0.35355339059327379,   0.27778511650980114,   0.19134171618254492,   0.09754516100806417},
     {  0.35355339059327373,   0.41573480615127262,   0.19134171618254492,  -0.09754516100806410,  -0.35355339059327373,  -0.49039264020161522,  -0.46193976625564342,  -0.27778511650980109},
@@ -353,8 +355,14 @@ static void jpeg_bits_restart(jpeg_bits *b)
 
 /* ---- IDCT & Forward DCT -------------------------------------------------- */
 
-static inline uint8_t jpeg_sample(double v)
+static inline uint8_t jpeg_sample(double v, int precision)
 {
+    if (precision == 12) {
+        v += 2048.0;
+        if (!(v > 0.0)) return 0;
+        if (v >= 4095.0) return 255;
+        return (uint8_t)((v * 255.0 + 2047.5) / 4095.0);
+    }
     v += 128.0;
     if (!(v > 0.0)) return 0;
     if (v >= 255.0) return 255;
@@ -362,7 +370,7 @@ static inline uint8_t jpeg_sample(double v)
 }
 
 /* Dequantises (both arrays in natural order) and inverse transforms. */
-static void jpeg_idct_block(const int16_t in[64], const uint16_t qt[64], uint8_t *out, size_t out_stride)
+static void jpeg_idct_block(const int16_t in[64], const uint16_t qt[64], uint8_t *out, size_t out_stride, int precision)
 {
     double C[64];
     double T[8][8];
@@ -372,7 +380,7 @@ static void jpeg_idct_block(const int16_t in[64], const uint16_t qt[64], uint8_t
         if (i > 0 && in[i] != 0) all_zero = false;
     }
     if (all_zero) {
-        uint8_t c = jpeg_sample(C[0] / 8.0);
+        uint8_t c = jpeg_sample(C[0] / 8.0, precision);
         for (int y = 0; y < 8; ++y) memset(out + (size_t)y * out_stride, c, 8);
         return;
     }
@@ -387,7 +395,7 @@ static void jpeg_idct_block(const int16_t in[64], const uint16_t qt[64], uint8_t
         for (int x = 0; x < 8; ++x) {
             double s = 0.0;
             for (int v = 0; v < 8; ++v) s += T[y][v] * g_idct_mat[x][v];
-            out[(size_t)y * out_stride + x] = jpeg_sample(s);
+            out[(size_t)y * out_stride + x] = jpeg_sample(s, precision);
         }
     }
 }
@@ -752,10 +760,16 @@ static xx_image_status jpeg_load(const uint8_t *d, size_t n, const xx_image_load
     uint32_t width = 0, height = 0;
     int num_components = 0;
     int sof_marker = 0;
+    int precision = 8;
     bool is_progressive = false;
+    bool is_arith = false;
     uint16_t restart_interval = 0;
     int adobe_transform = -1;
     bool has_adobe = false;
+
+    uint8_t arith_dc_L[4] = {0, 0, 0, 0};
+    uint8_t arith_dc_U[4] = {1, 1, 1, 1};
+    uint8_t arith_ac_kx[4] = {5, 5, 5, 5};
 
     uint16_t qtable[4][64];
     memset(qtable, 0, sizeof(qtable));
@@ -804,14 +818,16 @@ static xx_image_status jpeg_load(const uint8_t *d, size_t n, const xx_image_load
         size_t payload_len = len - 2;
         size_t next_pos = pos + len;
 
-        if (m == 0xC0 || m == 0xC1 || m == 0xC2) {
-            /* SOF0, SOF1, SOF2 */
+        if (m == 0xC0 || m == 0xC1 || m == 0xC2 || m == 0xC9 || m == 0xCA) {
+            /* SOF0, SOF1, SOF2, SOF9, SOF10 */
             if (sof_marker) { status = XX_IMAGE_ERR_CORRUPT; goto cleanup; }
             sof_marker = m;
-            is_progressive = (m == 0xC2);
+            is_arith = (m == 0xC9 || m == 0xCA);
+            is_progressive = (m == 0xC2 || m == 0xCA);
             if (payload_len < 6) { status = XX_IMAGE_ERR_CORRUPT; goto cleanup; }
-            uint8_t precision = payload[0];
-            if (precision != 8) { status = XX_IMAGE_ERR_UNSUPPORTED; goto cleanup; }
+            precision = payload[0];
+            if (precision != 8 && precision != 12) { status = XX_IMAGE_ERR_UNSUPPORTED; goto cleanup; }
+            if (m == 0xC0 && precision != 8) { status = XX_IMAGE_ERR_UNSUPPORTED; goto cleanup; }
             height = xx_image_rd_u16be(payload + 1);
             width = xx_image_rd_u16be(payload + 3);
             num_components = payload[5];
@@ -862,10 +878,28 @@ static xx_image_status jpeg_load(const uint8_t *d, size_t n, const xx_image_load
                 }
             }
             pos = next_pos;
-        } else if (m >= 0xC3 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) {
+        } else if (m >= 0xC3 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xC9 && m != 0xCA && m != 0xCC) {
             /* SOF3..SOF15 unsupported */
             status = XX_IMAGE_ERR_UNSUPPORTED;
             goto cleanup;
+        } else if (m == 0xCC) {
+            /* DAC: Define Arithmetic Conditioning Table */
+            size_t off = 0;
+            while (off + 2 <= payload_len) {
+                uint8_t tc_tb = payload[off++];
+                uint8_t cs = payload[off++];
+                int tc = tc_tb >> 4;
+                int tb = tc_tb & 0x0F;
+                if (tb >= 4 || tc > 1) { status = XX_IMAGE_ERR_CORRUPT; goto cleanup; }
+                if (tc == 0) {
+                    arith_dc_L[tb] = cs & 0x0F;
+                    arith_dc_U[tb] = cs >> 4;
+                    if (arith_dc_U[tb] < arith_dc_L[tb]) arith_dc_U[tb] = arith_dc_L[tb];
+                } else {
+                    arith_ac_kx[tb] = (cs >= 1 && cs <= 63) ? cs : 5;
+                }
+            }
+            pos = next_pos;
         } else if (m == 0xDB) {
             /* DQT */
             size_t off = 0;
@@ -992,9 +1026,6 @@ static xx_image_status jpeg_load(const uint8_t *d, size_t n, const xx_image_load
 
             /* Advance pos to the start of entropy data */
             pos = next_pos;
-            jpeg_bits reader;
-            jpeg_bits_init(&reader, d, n, pos);
-
             int last_dc[4] = {0, 0, 0, 0};
             int eob_run = 0;
             uint32_t mcu_count = 0;
@@ -1008,75 +1039,143 @@ static xx_image_status jpeg_load(const uint8_t *d, size_t n, const xx_image_load
             }
             if (is_progressive) ++progressive_scans;
 
-            for (uint32_t my = 0; my < scan_h; ++my) {
-                for (uint32_t mx = 0; mx < scan_w; ++mx) {
-                    if (restart_interval > 0 && mcu_count == restart_interval) {
-                        jpeg_bits_restart(&reader);
-                        memset(last_dc, 0, sizeof(last_dc));
-                        eob_run = 0;
-                        mcu_count = 0;
-                    }
-                    ++mcu_count;
-                    if (jpeg_bits_overrun(&reader)) {
-                        /* Out of data: the rest of the interval keeps what it
-                         * has (as libjpeg does).  Only a pending RSTn lets the
-                         * scan go on, at the next restart point. */
-                        if (reader.truncated || restart_interval == 0 || reader.marker < 0xD0 || reader.marker > 0xD7) goto scan_done;
-                        continue;
-                    }
-                    for (int i = 0; i < ns; ++i) {
-                        int ci = scan_comp_idx[i];
-                        jpeg_comp_info *comp = &comps[ci];
-                        const jpeg_huff_table *dc_ht = &dc_tables[dc_tbl[i]];
-                        const jpeg_huff_table *ac_ht = &ac_tables[ac_tbl[i]];
-                        uint32_t nh = (ns == 1) ? 1 : comp->h;
-                        uint32_t nv = (ns == 1) ? 1 : comp->v;
-                        for (uint32_t vy = 0; vy < nv; ++vy) {
-                            for (uint32_t hx = 0; hx < nh; ++hx) {
-                                uint32_t bx = mx * nh + hx;
-                                uint32_t by = my * nv + vy;
-                                if (is_progressive) {
-                                    int16_t *blk = comp->coeffs + ((size_t)by * comp->blocks_w + bx) * 64;
-                                    if (ss == 0) {
-                                        if (ah == 0) jpeg_decode_dc_first(&reader, blk, al, dc_ht, &last_dc[ci]);
-                                        else jpeg_decode_dc_refine(&reader, blk, al);
-                                    } else {
-                                        if (ah == 0) jpeg_decode_ac_first(&reader, blk, ss, se, al, ac_ht, &eob_run);
-                                        else jpeg_decode_ac_refine(&reader, blk, ss, se, al, ac_ht, &eob_run);
-                                    }
-                                } else {
-                                    int16_t blk[64];
-                                    memset(blk, 0, sizeof(blk));
-                                    int s = jpeg_huff_decode(&reader, dc_ht);
-                                    int dc = (int)((uint32_t)last_dc[ci] + (uint32_t)jpeg_read_signed(&reader, s));
-                                    last_dc[ci] = dc;
-                                    blk[0] = (int16_t)(dc < -32768 ? -32768 : (dc > 32767 ? 32767 : dc));
-                                    for (int k = 1; k < 64; ++k) {
-                                        int rs = jpeg_huff_decode(&reader, ac_ht);
-                                        int r = rs >> 4;
-                                        int ac_s = rs & 0x0F;
-                                        if (ac_s == 0) {
-                                            if (r != 15) break; /* EOB */
-                                            k += 15;
+            if (is_arith) {
+                jpeg_arith_dec arith;
+                jpeg_arith_init(&arith, d, n, pos, arith_dc_L, arith_dc_U, arith_ac_kx);
+
+                for (uint32_t my = 0; my < scan_h; ++my) {
+                    for (uint32_t mx = 0; mx < scan_w; ++mx) {
+                        if (restart_interval > 0 && mcu_count == restart_interval) {
+                            jpeg_arith_restart(&arith);
+                            memset(last_dc, 0, sizeof(last_dc));
+                            mcu_count = 0;
+                        }
+                        ++mcu_count;
+                        if (arith.truncated || (arith.marker != 0 && (arith.marker < 0xD0 || arith.marker > 0xD7))) {
+                            goto arith_scan_done;
+                        }
+                        for (int i = 0; i < ns; ++i) {
+                            int ci = scan_comp_idx[i];
+                            jpeg_comp_info *comp = &comps[ci];
+                            uint32_t nh = (ns == 1) ? 1 : comp->h;
+                            uint32_t nv = (ns == 1) ? 1 : comp->v;
+                            for (uint32_t vy = 0; vy < nv; ++vy) {
+                                for (uint32_t hx = 0; hx < nh; ++hx) {
+                                    uint32_t bx = mx * nh + hx;
+                                    uint32_t by = my * nv + vy;
+                                    if (is_progressive) {
+                                        int16_t *blk = comp->coeffs + ((size_t)by * comp->blocks_w + bx) * 64;
+                                        if (ss == 0) {
+                                            if (ah == 0) {
+                                                int dc = (int)((uint32_t)last_dc[ci] + (uint32_t)jpeg_arith_decode_dc(&arith, dc_tbl[i], ci));
+                                                last_dc[ci] = dc;
+                                                blk[0] = jpeg_coef_shift(dc, al);
+                                            } else {
+                                                uint8_t fixed = 0;
+                                                if (jpeg_arith_decode_bit(&arith, &fixed, false)) {
+                                                    blk[0] = (int16_t)(blk[0] | (1 << al));
+                                                }
+                                            }
                                         } else {
-                                            k += r;
-                                            int val = jpeg_read_signed(&reader, ac_s);
-                                            if (k < 64) blk[g_zigzag[k]] = (int16_t)val;
+                                            if (ah == 0) {
+                                                jpeg_arith_decode_ac(&arith, blk, ac_tbl[i], ss, se, al);
+                                            } else {
+                                                jpeg_arith_decode_ac_refine(&arith, blk, ac_tbl[i], ss, se, al);
+                                            }
                                         }
+                                    } else {
+                                        int16_t blk[64];
+                                        memset(blk, 0, sizeof(blk));
+                                        int dc = (int)((uint32_t)last_dc[ci] + (uint32_t)jpeg_arith_decode_dc(&arith, dc_tbl[i], ci));
+                                        last_dc[ci] = dc;
+                                        blk[0] = (int16_t)(dc < -32768 ? -32768 : (dc > 32767 ? 32767 : dc));
+                                        jpeg_arith_decode_ac(&arith, blk, ac_tbl[i], 1, 63, 0);
+                                        uint8_t *dst = comp->plane + ((size_t)by * 8 * comp->comp_w + (size_t)bx * 8);
+                                        jpeg_idct_block(blk, qtable[comp->q_idx], dst, comp->comp_w, precision);
                                     }
-                                    uint8_t *dst = comp->plane + ((size_t)by * 8 * comp->comp_w + (size_t)bx * 8);
-                                    jpeg_idct_block(blk, qtable[comp->q_idx], dst, comp->comp_w);
                                 }
                             }
                         }
                     }
                 }
+            arith_scan_done:
+                if (arith.truncated) truncated = true;
+                pos = arith.pos;
+                if (arith.marker != 0 && pos >= 2) pos -= 2;
+            } else {
+                jpeg_bits reader;
+                jpeg_bits_init(&reader, d, n, pos);
+
+                for (uint32_t my = 0; my < scan_h; ++my) {
+                    for (uint32_t mx = 0; mx < scan_w; ++mx) {
+                        if (restart_interval > 0 && mcu_count == restart_interval) {
+                            jpeg_bits_restart(&reader);
+                            memset(last_dc, 0, sizeof(last_dc));
+                            eob_run = 0;
+                            mcu_count = 0;
+                        }
+                        ++mcu_count;
+                        if (jpeg_bits_overrun(&reader)) {
+                            /* Out of data: the rest of the interval keeps what it
+                             * has (as libjpeg does).  Only a pending RSTn lets the
+                             * scan go on, at the next restart point. */
+                            if (reader.truncated || restart_interval == 0 || reader.marker < 0xD0 || reader.marker > 0xD7) goto scan_done;
+                            continue;
+                        }
+                        for (int i = 0; i < ns; ++i) {
+                            int ci = scan_comp_idx[i];
+                            jpeg_comp_info *comp = &comps[ci];
+                            const jpeg_huff_table *dc_ht = &dc_tables[dc_tbl[i]];
+                            const jpeg_huff_table *ac_ht = &ac_tables[ac_tbl[i]];
+                            uint32_t nh = (ns == 1) ? 1 : comp->h;
+                            uint32_t nv = (ns == 1) ? 1 : comp->v;
+                            for (uint32_t vy = 0; vy < nv; ++vy) {
+                                for (uint32_t hx = 0; hx < nh; ++hx) {
+                                    uint32_t bx = mx * nh + hx;
+                                    uint32_t by = my * nv + vy;
+                                    if (is_progressive) {
+                                        int16_t *blk = comp->coeffs + ((size_t)by * comp->blocks_w + bx) * 64;
+                                        if (ss == 0) {
+                                            if (ah == 0) jpeg_decode_dc_first(&reader, blk, al, dc_ht, &last_dc[ci]);
+                                            else jpeg_decode_dc_refine(&reader, blk, al);
+                                        } else {
+                                            if (ah == 0) jpeg_decode_ac_first(&reader, blk, ss, se, al, ac_ht, &eob_run);
+                                            else jpeg_decode_ac_refine(&reader, blk, ss, se, al, ac_ht, &eob_run);
+                                        }
+                                    } else {
+                                        int16_t blk[64];
+                                        memset(blk, 0, sizeof(blk));
+                                        int s = jpeg_huff_decode(&reader, dc_ht);
+                                        int dc = (int)((uint32_t)last_dc[ci] + (uint32_t)jpeg_read_signed(&reader, s));
+                                        last_dc[ci] = dc;
+                                        blk[0] = (int16_t)(dc < -32768 ? -32768 : (dc > 32767 ? 32767 : dc));
+                                        for (int k = 1; k < 64; ++k) {
+                                            int rs = jpeg_huff_decode(&reader, ac_ht);
+                                            int r = rs >> 4;
+                                            int ac_s = rs & 0x0F;
+                                            if (ac_s == 0) {
+                                                if (r != 15) break; /* EOB */
+                                                k += 15;
+                                            } else {
+                                                k += r;
+                                                int val = jpeg_read_signed(&reader, ac_s);
+                                                if (k < 64) blk[g_zigzag[k]] = (int16_t)val;
+                                            }
+                                        }
+                                        uint8_t *dst = comp->plane + ((size_t)by * 8 * comp->comp_w + (size_t)bx * 8);
+                                        jpeg_idct_block(blk, qtable[comp->q_idx], dst, comp->comp_w, precision);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            scan_done:
+                if (reader.truncated) truncated = true;
+                /* Advance marker search after scan data */
+                pos = reader.pos;
+                if (reader.marker != 0 && pos >= 2) pos -= 2;
             }
-        scan_done:
-            if (reader.truncated) truncated = true;
-            /* Advance marker search after scan data */
-            pos = reader.pos;
-            if (reader.marker != 0 && pos >= 2) pos -= 2;
         } else {
             /* Skip unknown / unsupported application markers cleanly */
             pos = next_pos;
@@ -1096,7 +1195,7 @@ static xx_image_status jpeg_load(const uint8_t *d, size_t n, const xx_image_load
                 for (uint32_t bx = 0; bx < comp->blocks_w; ++bx) {
                     const int16_t *blk = comp->coeffs + ((size_t)by * comp->blocks_w + bx) * 64;
                     uint8_t *dst = comp->plane + ((size_t)by * 8 * comp->comp_w + (size_t)bx * 8);
-                    jpeg_idct_block(blk, qtable[comp->q_idx], dst, comp->comp_w);
+                    jpeg_idct_block(blk, qtable[comp->q_idx], dst, comp->comp_w, precision);
                 }
             }
         }
@@ -1215,18 +1314,22 @@ static xx_image_status jpeg_load(const uint8_t *d, size_t n, const xx_image_load
 
     /* Fill xx_image_info */
     img->info.channels = (uint32_t)num_components;
-    img->info.bits_per_sample = 8;
-    img->info.bits_per_pixel = (uint32_t)(num_components * 8);
+    img->info.bits_per_sample = (uint32_t)precision;
+    img->info.bits_per_pixel = (uint32_t)(num_components * precision);
     img->info.is_lossy = true;
     img->info.is_compressed = true;
     img->info.is_interlaced = is_progressive;
     img->info.frame_count = 1;
-    XX_IMAGE_SET_STR(img->info.compression, is_progressive ? "JPEG progressive" : "JPEG baseline");
+    XX_IMAGE_SET_STR(img->info.compression,
+                     is_arith ? (is_progressive ? "JPEG arithmetic progressive" : "JPEG arithmetic") :
+                     (is_progressive ? "JPEG progressive" : "JPEG baseline"));
 
     /* Add JPEG group properties */
     if (!o->skip_metadata) {
-        xx_image_add_prop_text(img, "JPEG", "process", is_progressive ? "progressive" : (sof_marker == 0xC1 ? "extended sequential" : "baseline sequential"));
-        xx_image_add_prop_uint(img, "JPEG", "precision", 8);
+        xx_image_add_prop_text(img, "JPEG", "process",
+                               is_arith ? (is_progressive ? "arithmetic progressive" : "arithmetic sequential") :
+                               (is_progressive ? "progressive" : (sof_marker == 0xC1 ? "extended sequential" : "baseline sequential")));
+        xx_image_add_prop_uint(img, "JPEG", "precision", (uint64_t)precision);
         xx_image_add_prop_uint(img, "JPEG", "components", (uint64_t)num_components);
         for (int i = 0; i < num_components; ++i) {
             char key[32];

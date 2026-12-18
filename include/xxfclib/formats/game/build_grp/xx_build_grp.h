@@ -1,7 +1,7 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
-/** @file xx_build_grp.h @brief Build GRP archive reader. */
+/** @file xx_build_grp.h @brief Build Engine GRP archive reader. */
 
 #ifndef XXFCLIB_FORMAT_BUILD_GRP_H
 #define XXFCLIB_FORMAT_BUILD_GRP_H
@@ -12,7 +12,7 @@
 extern "C" {
 #endif
 
-/** @brief Build GRP container. */
+/** @brief Build Engine GRP container. */
 typedef struct xx_build_grp {
     Abstractformat format;
     uint64_t number_of_records;

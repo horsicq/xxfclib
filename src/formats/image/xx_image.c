@@ -110,6 +110,7 @@ xx_image_status xx_image_copy(xx_image *dst, const xx_image *src)
         f->y = s->y;
         f->delay_ms = s->delay_ms;
         f->dispose = s->dispose;
+        f->blend = s->blend;
         memcpy(f->rgba, s->rgba, (size_t)s->width * s->height * 4);
     }
     for (size_t i = 0; i < src->prop_count; ++i) {

@@ -91,4 +91,30 @@
     {XX_FILE_TYPE_XCURSOR, "xcursor", "X11 Cursor", "cur;xcur", "image/x-xcursor", XX_IMAGE_IF_RASTER | XX_IMAGE_IF_MULTI, ip_read_xcursor}, \
     {XX_FILE_TYPE_XFIG, "xfig", "Xfig vector drawing", "fig", "image/x-xfig", XX_IMAGE_IF_VECTOR, NULL}, \
     {XX_FILE_TYPE_XPM, "xpm", "X11 Pixmap", "xpm;pm", "image/x-xpixmap", XX_IMAGE_IF_RASTER, ip_read_xpm}, \
-    {XX_FILE_TYPE_XWD, "xwd", "X Window Dump", "xwd;xdmp", "image/x-xwindowdump", XX_IMAGE_IF_RASTER, ip_read_xwd}
+    {XX_FILE_TYPE_XWD, "xwd", "X Window Dump", "xwd;xdmp", "image/x-xwindowdump", XX_IMAGE_IF_RASTER, ip_read_xwd}, \
+    {XX_FILE_TYPE_ATARI_NEOCHROME, "atari_neochrome", "NEOchrome picture", "neo", "image/x-neochrome", XX_IMAGE_IF_RASTER, ip_read_atari_neochrome} /* lane newfmt */, \
+    {XX_FILE_TYPE_ATARI_DEGAS, "atari_degas", "Degas / Degas Elite picture", "pi1;pi2;pi3;pc1;pc2;pc3", "image/x-degas", XX_IMAGE_IF_RASTER, ip_read_atari_degas} /* lane newfmt */, \
+    {XX_FILE_TYPE_ATARI_CRACKART, "atari_crackart", "Crack Art picture", "ca1;ca2;ca3", "", XX_IMAGE_IF_RASTER, ip_read_atari_crackart} /* lane newfmt */, \
+    {XX_FILE_TYPE_ATARI_SPECTRUM512, "atari_spectrum512", "Spectrum 512 picture", "spu;spc", "image/x-spectrum512", XX_IMAGE_IF_RASTER, ip_read_atari_spectrum512} /* lane newfmt */, \
+    {XX_FILE_TYPE_ATARI_DOODLE, "atari_doodle", "Doodle monochrome screen", "doo", "", XX_IMAGE_IF_RASTER, ip_read_atari_doodle} /* lane newfmt */, \
+    {XX_FILE_TYPE_ATARI_TINY, "atari_tiny", "Tiny Stuff picture", "tny;tn1;tn2;tn3", "", XX_IMAGE_IF_RASTER, ip_read_atari_tiny} /* lane newfmt */, \
+    {XX_FILE_TYPE_BLIZZARD_BLP, "blizzard_blp", "Blizzard texture (BLP)", "blp", "image/x-blp", XX_IMAGE_IF_RASTER | XX_IMAGE_IF_TEXTURE, ip_read_blizzard_blp} /* lane newfmt */, \
+    {XX_FILE_TYPE_PCPAINT_PICTOR, "pcpaint_pictor", "PC Paint / Pictor picture", "pic;clp", "image/x-pictor", XX_IMAGE_IF_RASTER, ip_read_pcpaint_pictor} /* lane newfmt */, \
+    {XX_FILE_TYPE_MS_PAINT, "ms_paint", "Microsoft Paint bitmap", "msp", "image/x-ms-paint", XX_IMAGE_IF_RASTER, ip_read_ms_paint} /* lane newfmt */, \
+    {XX_FILE_TYPE_PCX_DCX, "pcx_dcx", "Multi-page PCX (DCX)", "dcx", "image/x-dcx", XX_IMAGE_IF_RASTER | XX_IMAGE_IF_MULTI, ip_read_pcx_dcx} /* lane newfmt */, \
+    {XX_FILE_TYPE_QUAKE_WAL, "quake_wal", "Quake II texture", "wal", "", XX_IMAGE_IF_RASTER | XX_IMAGE_IF_TEXTURE, ip_read_quake_wal} /* lane newfmt */, \
+    {XX_FILE_TYPE_PIL_IM, "pil_im", "LabEye / PIL IM image", "im", "", XX_IMAGE_IF_RASTER | XX_IMAGE_IF_MULTI, ip_read_pil_im} /* lane newfmt */, \
+    {XX_FILE_TYPE_APPLE_MACPAINT, "apple_macpaint", "MacPaint picture", "mac;macp;pntg", "image/x-macpaint", XX_IMAGE_IF_RASTER, ip_read_apple_macpaint} /* lane newfmt */, \
+    {XX_FILE_TYPE_PIXAR_PXR, "pixar_pxr", "Pixar Image Computer picture", "pxr", "", XX_IMAGE_IF_RASTER, ip_read_pixar_pxr} /* lane newfmt */, \
+    {XX_FILE_TYPE_KODAK_PHOTOCD, "kodak_photocd", "Kodak Photo CD image", "pcd", "image/x-photo-cd", XX_IMAGE_IF_RASTER, ip_read_kodak_photocd} /* lane newfmt */, \
+    {XX_FILE_TYPE_LIBGD_GD, "libgd_gd", "libgd GD image", "gd", "", XX_IMAGE_IF_RASTER, ip_read_libgd_gd} /* lane newfmt */, \
+    {XX_FILE_TYPE_LIBGD_GD2, "libgd_gd2", "libgd GD2 image", "gd2", "", XX_IMAGE_IF_RASTER, ip_read_libgd_gd2} /* lane newfmt */, \
+    {XX_FILE_TYPE_CIPA_MPO, "cipa_mpo", "Multi-Picture Object (MPO)", "mpo", "image/mpo", XX_IMAGE_IF_RASTER | XX_IMAGE_IF_MULTI | XX_IMAGE_IF_LOSSY, ip_read_cipa_mpo} /* lane newfmt */, \
+    {XX_FILE_TYPE_PILLOW_FTEX, "pillow_ftex", "Independence War 2 texture (FTEX)", "ftc;ftu", "", XX_IMAGE_IF_RASTER | XX_IMAGE_IF_TEXTURE, ip_read_pillow_ftex} /* lane newfmt */, \
+    {XX_FILE_TYPE_IFF_DEEP, "iff_deep", "IFF DEEP image", "deep", "", XX_IMAGE_IF_RASTER, ip_read_iff_deep} /* lane newfmt */, \
+    {XX_FILE_TYPE_IFF_RGBN, "iff_rgbn", "IFF RGBN image", "rgbn", "", XX_IMAGE_IF_RASTER, ip_read_iff_rgbn} /* lane newfmt */, \
+    {XX_FILE_TYPE_IFF_RGB8, "iff_rgb8", "IFF RGB8 image", "rgb8", "", XX_IMAGE_IF_RASTER, ip_read_iff_rgb8} /* lane newfmt */, \
+    {XX_FILE_TYPE_JPEG_LS, "jpeg_ls", "JPEG-LS image", "jls", "image/jls", XX_IMAGE_IF_RASTER, ip_read_jpeg_ls} /* lane newfmt */, \
+    {XX_FILE_TYPE_FITS, "fits", "Flexible Image Transport System", "fits;fit;fts", "image/fits", XX_IMAGE_IF_RASTER | XX_IMAGE_IF_MULTI, ip_read_fits} /* lane newfmt */, \
+    {XX_FILE_TYPE_MICROSCOPY_SPIDER, "microscopy_spider", "SPIDER image", "spi;spider", "", XX_IMAGE_IF_RASTER | XX_IMAGE_IF_MULTI, ip_read_microscopy_spider} /* lane newfmt */, \
+    {XX_FILE_TYPE_AUTODESK_FLIC, "autodesk_flic", "Autodesk FLI / FLC animation", "fli;flc", "video/x-flic", XX_IMAGE_IF_RASTER | XX_IMAGE_IF_MULTI, ip_read_autodesk_flic} /* lane newfmt */

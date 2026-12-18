@@ -25,7 +25,7 @@ xx_list_t *xx_format_get_supported_file_types(void)
     }
 #else
     int value;
-    const int last = XX_FILE_TYPE_SONY_PS5_PKG;
+    const int last = XX_FILE_TYPE_IFF_RGB8; /* lane newfmt */
 
     if (!types) return NULL;
     for (value = XX_FILE_TYPE_BINARY; value <= last; ++value) {

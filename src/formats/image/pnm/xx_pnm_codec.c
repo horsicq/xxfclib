@@ -67,6 +67,7 @@ static bool pnm_token(pnm_reader *r, char *buf, size_t cap)
 static uint8_t pnm_scale(uint32_t v, uint32_t maxval)
 {
     if (v > maxval) v = maxval;
+    if (maxval == 65535U) return (uint8_t)(v >> 8);
     return (uint8_t)((v * 255U + maxval / 2) / maxval);
 }
 
@@ -102,17 +103,22 @@ static xx_image_status pnm_load_one(pnm_reader *r, const xx_image_load_options *
                 while (r->p < r->n && r->d[r->p] != '\n') ++r->p;
             }
         }
-        if (r->p < r->n && (r->d[r->p] == '\n' || r->d[r->p] == '\r')) {
-            if (r->d[r->p] == '\r' && r->p + 1 < r->n && r->d[r->p + 1] == '\n') ++r->p;
-            ++r->p;
-        }
+        while (r->p < r->n && (r->d[r->p] == ' ' || r->d[r->p] == '\t')) ++r->p;
+        if (r->p >= r->n || (r->d[r->p] != '\n' && r->d[r->p] != '\r')) return XX_IMAGE_ERR_CORRUPT;
+        if (r->d[r->p] == '\r' && r->p + 1 < r->n && r->d[r->p + 1] == '\n') ++r->p;
+        ++r->p;
         if (depth < 1 || depth > 4) return XX_IMAGE_ERR_UNSUPPORTED;
     } else {
         if (!pnm_uint(r, &w) || !pnm_uint(r, &h)) return XX_IMAGE_ERR_CORRUPT;
         if (type != '1' && type != '4' && !pnm_uint(r, &maxval)) return XX_IMAGE_ERR_CORRUPT;
         depth = (type == '3' || type == '6') ? 3 : 1;
         if (type >= '4') {
+            uint8_t ws;
             if (r->p >= r->n) return XX_IMAGE_ERR_CORRUPT;
+            ws = r->d[r->p];
+            if (ws != ' ' && ws != '\t' && ws != '\r' && ws != '\n' && ws != '\f' && ws != '\v') {
+                return XX_IMAGE_ERR_CORRUPT;
+            }
             ++r->p; /* exactly one whitespace byte before raster data */
         }
     }
@@ -125,6 +131,7 @@ static xx_image_status pnm_load_one(pnm_reader *r, const xx_image_load_options *
     if (!f) return XX_IMAGE_ERR_MEMORY;
     if (type == '4') {
         size_t stride = ((size_t)w + 7) / 8;
+        if (h != 0 && stride > SIZE_MAX / h) return XX_IMAGE_ERR_CORRUPT;
         if (!xx_image_in_range(r->n, r->p, stride * h)) return XX_IMAGE_ERR_CORRUPT;
         for (uint32_t y = 0; y < h; ++y)
             for (uint32_t x = 0; x < w; ++x) {
@@ -136,7 +143,11 @@ static xx_image_status pnm_load_one(pnm_reader *r, const xx_image_load_options *
         r->p += stride * h;
     } else {
         size_t bps = maxval > 255 ? 2 : 1;
-        if (!ascii && !xx_image_in_range(r->n, r->p, (size_t)w * h * depth * bps)) return XX_IMAGE_ERR_CORRUPT;
+        size_t px_count;
+        if (h != 0 && (size_t)w > SIZE_MAX / h) return XX_IMAGE_ERR_CORRUPT;
+        px_count = (size_t)w * h;
+        if (px_count > SIZE_MAX / (depth * bps)) return XX_IMAGE_ERR_CORRUPT;
+        if (!ascii && !xx_image_in_range(r->n, r->p, px_count * depth * bps)) return XX_IMAGE_ERR_CORRUPT;
         for (size_t i = 0; i < (size_t)w * h; ++i) {
             uint32_t s[4] = {0, 0, 0, 0};
             uint8_t *px = f->rgba + i * 4;

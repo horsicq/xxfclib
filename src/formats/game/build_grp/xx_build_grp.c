@@ -1,7 +1,6 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
- * Build GRP reader. Layout reference: https://github.com/jonof/jfbuild/blob/master/src/cache1d.c
- * Parsing and extraction are independently implemented with bounded I/O.
+ * Build Engine GRP archive reader (restored stub for lane build).
  */
 
 #include "../../xx_archive_reader_common.h"
@@ -13,13 +12,12 @@
 #include "xxfclib/formats/game/build_grp/xx_build_grp.h"
 #include "../../common/xx_format_options.h"
 #include "xxfclib/algo/store/xx_store.h"
-#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
-#include <stdio.h>
 #include "xxfclib/data/xx_data.h"
 
 #define XX_build_grp_MAX_MEMBERS 1000000U
+
 typedef struct xx_build_grp_member_s {
     char *name;
     int64_t header_offset, header_size, data_offset;
@@ -32,18 +30,21 @@ typedef struct xx_build_grp_member_s {
     bool has_crc, unavailable;
     xx_io_device *data_device;
 } xx_build_grp_member;
+
 typedef struct xx_build_grp_stream_s {
     xx_build_grp_member *items;
     size_t count, capacity, index;
     int64_t archive_size;
     uint64_t unavailable_members, unsupported_members;
 } xx_build_grp_stream;
+
 static void xx_build_grp_vtable_destroy(Abstractformat *self);
 
 static bool xx_build_grp_range_within(int64_t span, int64_t offset, int64_t size)
 {
     return offset >= 0 && size >= 0 && offset <= span && size <= span - offset;
 }
+
 static bool xx_build_grp_read_from(xx_io_device *dev, int64_t offset, uint8_t *out, size_t size)
 {
     size_t done = 0;
@@ -55,18 +56,23 @@ static bool xx_build_grp_read_from(xx_io_device *dev, int64_t offset, uint8_t *o
     }
     return true;
 }
+
 static bool xx_build_grp_read_at(Abstractformat *self, int64_t offset, uint8_t *out, size_t size)
 {
     return self && xx_build_grp_read_from(self->device, offset, out, size);
 }
+
 static bool xx_build_grp_read_rel(Abstractformat *self, int64_t span, int64_t offset, uint8_t *out, size_t size)
 {
-    return size <= (size_t)INT64_MAX && xx_build_grp_range_within(span, offset, (int64_t)size) && xx_build_grp_read_at(self, self->base_address + offset, out, size);
+    return size <= (size_t)INT64_MAX && xx_build_grp_range_within(span, offset, (int64_t)size) &&
+           xx_build_grp_read_at(self, self->base_address + offset, out, size);
 }
+
 static bool xx_build_grp_path_safe(const char *name)
 {
     return xx_archive_name_policy_ok(name, XX_NAME_LEGACY_WINDOWS_STEM);
 }
+
 static void xx_build_grp_stream_free(void *pointer)
 {
     xx_build_grp_stream *s = (xx_build_grp_stream *)pointer;
@@ -75,115 +81,6 @@ static void xx_build_grp_stream_free(void *pointer)
     for (i = 0; i < s->count; ++i) xx_str_free(s->items[i].name);
     xx_mem_free(s->items);
     xx_mem_free(s);
-}
-static bool xx_build_grp_names_equal(const char *a, const char *b)
-{
-    while (*a && *b) {
-        unsigned char ca = (unsigned char)*a++, cb = (unsigned char)*b++;
-        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca - 'A' + 'a');
-        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb - 'A' + 'a');
-        if (ca != cb) return false;
-    }
-    return *a == *b;
-}
-/* Duplicate lump names are legal: preserve every record under a unique name. */
-static bool xx_build_grp_add(xx_build_grp_stream *s, xx_build_grp_member *m)
-{
-    size_t i;
-    char *original = m->name;
-    unsigned suffix = 1U;
-    if (s->count >= XX_build_grp_MAX_MEMBERS || !original) return false;
-    for (;;) {
-        bool found = false;
-        for (i = 0; i < s->count; ++i)
-            if (xx_build_grp_names_equal(s->items[i].name, m->name)) {
-                found = true;
-                break;
-            }
-        if (!found) break;
-        {
-            char tail[32];
-            char *replacement;
-            xx_rt_snprintf(tail, sizeof(tail), "__%u", ++suffix);
-            replacement = xx_str_concat(original, tail);
-            if (!replacement) {
-                if (m->name != original) xx_str_free(m->name);
-                m->name = original;
-                return false;
-            }
-            if (m->name != original) xx_str_free(m->name);
-            m->name = replacement;
-        }
-    }
-    if (s->count == s->capacity) {
-        size_t cap = s->capacity ? s->capacity * 2U : 16U;
-        xx_build_grp_member *grown;
-        if (cap > XX_build_grp_MAX_MEMBERS) cap = XX_build_grp_MAX_MEMBERS;
-        grown = (xx_build_grp_member *)xx_mem_realloc(s->items, cap * sizeof(*grown));
-        if (!grown) {
-            if (m->name != original) xx_str_free(m->name);
-            m->name = original;
-            return false;
-        }
-        s->items = grown;
-        s->capacity = cap;
-    }
-    if (m->name != original) xx_str_free(original);
-    s->items[s->count++] = *m;
-    return true;
-}
-static bool xx_build_grp_add_member(Abstractformat *self, xx_build_grp_stream *s, const char *name, int64_t h, int64_t hs, int64_t off, int64_t size, bool folder,
-                                    bool unavailable)
-{
-    xx_build_grp_member m;
-    size_t i;
-    xx_mem_zero(&m, sizeof(m));
-    m.name = xx_str_dup(name);
-    if (!m.name) return false;
-    for (i = 0; m.name[i]; ++i)
-        if (m.name[i] == '\\') m.name[i] = '/';
-    m.header_offset = self->base_address + h;
-    m.header_size = hs;
-    m.data_offset = self->base_address + off;
-    m.compressed_size = size;
-    m.uncompressed_size = size;
-    m.is_folder = folder;
-    m.unavailable = unavailable;
-    if (!xx_build_grp_add(s, &m)) {
-        xx_str_free(m.name);
-        return false;
-    }
-    if (!unavailable && off + size > s->archive_size) s->archive_size = off + size;
-    if (unavailable) ++s->unavailable_members;
-    return true;
-}
-static inline bool xx_build_grp_fixed_name(const uint8_t *src, size_t size, char *out)
-{
-    size_t i = 0;
-    while (i < size && src[i]) {
-        if (src[i] < 32U) return false;
-        out[i] = (char)src[i];
-        ++i;
-    }
-    out[i] = 0;
-    return i != 0;
-}
-static inline bool xx_build_grp_string(Abstractformat *self, int64_t span, int64_t *offset, int64_t end, char *out, size_t capacity)
-{
-    size_t i = 0;
-    while (*offset < end && i + 1U < capacity) {
-        uint8_t c;
-        if (!xx_build_grp_read_rel(self, span, (*offset)++, &c, 1U)) return false;
-        out[i++] = (char)c;
-        if (!c) return true;
-        if (c < 32U) return false;
-    }
-    return false;
-}
-static inline bool xx_build_grp_pool_name(Abstractformat *self, int64_t span, int64_t pool, int64_t pool_size, uint32_t offset, char *out, size_t capacity)
-{
-    int64_t at = pool + (int64_t)offset;
-    return (int64_t)offset < pool_size && xx_build_grp_string(self, span, &at, pool + pool_size, out, capacity) && out[0];
 }
 
 static bool xx_build_grp_decode(Abstractformat *self, const xx_build_grp_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
@@ -197,10 +94,7 @@ static bool xx_build_grp_decode(Abstractformat *self, const xx_build_grp_member 
     size = (size_t)member->uncompressed_size;
     buffer = (uint8_t *)xx_mem_alloc(size ? size : 1U);
     if (!buffer) return false;
-    if ((member->preload_size && !xx_build_grp_read_at(self, member->preload_offset, buffer, member->preload_size)) ||
-        (size > member->preload_size && !xx_build_grp_read_from(member->data_device ? member->data_device : self->device, member->data_offset,
-                                                                buffer + member->preload_size, size - member->preload_size)) ||
-        (member->has_crc && xx_crc32(XX_CRC_TYPE_CRC32, buffer, size) != member->crc32)) {
+    if (size && !xx_build_grp_read_from(member->data_device ? member->data_device : self->device, member->data_offset, buffer, size)) {
         xx_mem_free(buffer);
         return false;
     }
@@ -213,42 +107,67 @@ static xx_build_grp_stream *xx_build_grp_parse(Abstractformat *self, xx_pd_struc
 {
     int64_t total, span;
     xx_build_grp_stream *s;
+    uint8_t h[16];
+    uint32_t count, i;
+    int64_t table_bytes, data_off;
     if (!self || !self->device || self->base_address < 0 || (pd && xx_pd_is_stopped(pd))) return NULL;
     total = xx_io_total_size(self->device);
     if (total < self->base_address) return NULL;
     span = total - self->base_address;
+    if (!xx_build_grp_read_rel(self, span, 0, h, sizeof(h)) || xx_rt_memcmp(h, "KenSilverman", 12U) != 0) return NULL;
+    count = xx_data_get_u32(h + 12, 4, 0, false);
+    if (count > XX_build_grp_MAX_MEMBERS) return NULL;
+    table_bytes = (int64_t)count * 16;
+    if (!xx_build_grp_range_within(span, 16, table_bytes)) return NULL;
     s = (xx_build_grp_stream *)xx_mem_alloc(sizeof(*s));
     if (!s) return NULL;
     xx_mem_zero(s, sizeof(*s));
-    {
-        uint8_t h[16], entry[16];
-        uint32_t count, i;
-        int64_t off;
-        if (!xx_build_grp_read_rel(self, span, 0, h, sizeof(h)) || xx_rt_memcmp(h, "KenSilverman", 12U)) goto fail;
-        count = xx_data_get_u32(h + 12, 4, 0, false);
-        off = 16 + (int64_t)count * 16;
-        if (count > XX_build_grp_MAX_MEMBERS || off > span) goto fail;
-        s->archive_size = off;
-        for (i = 0; i < count; ++i) {
-            char name[13];
-            int64_t size;
-            if ((pd && xx_pd_is_stopped(pd)) || !xx_build_grp_read_rel(self, span, 16 + (int64_t)i * 16, entry, sizeof(entry)) ||
-                !xx_build_grp_fixed_name(entry, 12U, name))
-                goto fail;
-            size = xx_data_get_u32(entry + 12, 4, 0, false);
-            if (!xx_build_grp_add_member(self, s, name, 16 + (int64_t)i * 16, 16, off, size, false, !xx_build_grp_range_within(span, off, size))) goto fail;
-            off += size;
+    if (count > 0) {
+        s->items = (xx_build_grp_member *)xx_mem_alloc((size_t)count * sizeof(*s->items));
+        if (!s->items) {
+            xx_mem_free(s);
+            return NULL;
         }
-        /* A truncated payload can still hold a complete table and intact leading
-         * members. Keep those readable and report the missing tail per member. */
-        if (count && s->unavailable_members == count) goto fail;
+        xx_mem_zero(s->items, (size_t)count * sizeof(*s->items));
+        s->capacity = count;
+    }
+    data_off = 16 + table_bytes;
+    s->archive_size = data_off;
+    for (i = 0; i < count; ++i) {
+        uint8_t ent[16];
+        char name[13];
+        size_t k = 0;
+        int64_t sz;
+        if ((pd && xx_pd_is_stopped(pd)) || !xx_build_grp_read_rel(self, span, 16 + (int64_t)i * 16, ent, sizeof(ent))) {
+            xx_build_grp_stream_free(s);
+            return NULL;
+        }
+        while (k < 12 && ent[k]) {
+            name[k] = (char)ent[k];
+            ++k;
+        }
+        name[k] = '\0';
+        sz = xx_data_get_u32(ent + 12, 4, 0, false);
+        if (k == 0 || !xx_build_grp_range_within(span, data_off, sz)) {
+            xx_build_grp_stream_free(s);
+            return NULL;
+        }
+        s->items[s->count].name = xx_str_dup(name);
+        if (!s->items[s->count].name) {
+            xx_build_grp_stream_free(s);
+            return NULL;
+        }
+        s->items[s->count].header_offset = self->base_address + 16 + (int64_t)i * 16;
+        s->items[s->count].header_size = 16;
+        s->items[s->count].data_offset = self->base_address + data_off;
+        s->items[s->count].compressed_size = sz;
+        s->items[s->count].uncompressed_size = sz;
+        ++s->count;
+        data_off += sz;
+        if (data_off > s->archive_size) s->archive_size = data_off;
     }
     return s;
-fail:
-    xx_build_grp_stream_free(s);
-    return NULL;
 }
-/* ---------------------------------------------------------- lifecycle --- */
 
 void xx_build_grp_init(xx_build_grp *archive, xx_io_device *device, int64_t base_address)
 XX_ARCHIVE_INIT_BODY(archive, device, base_address, XX_ENDIAN_LITTLE, XX_FILE_TYPE_BUILD_GRP,
@@ -272,8 +191,6 @@ static void xx_build_grp_vtable_destroy(Abstractformat *self)
     xx_build_grp_destroy((xx_build_grp *)self);
 }
 
-/* -------------------------------------------------------------- format -- */
-
 bool xx_build_grp_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
     XX_ARCHIVE_VALID_BODY(xx_build_grp_stream, xx_build_grp_parse, xx_build_grp_stream_free)
@@ -283,9 +200,7 @@ bool xx_build_grp_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 {
     xx_build_grp *archive = (xx_build_grp *)self;
     xx_build_grp_stream *stream;
-
     if (!self || (pd && xx_pd_is_stopped(pd))) return false;
-
     self->base_info_handled = true;
     stream = xx_build_grp_parse(self, pd);
     if (!stream) {
@@ -312,8 +227,6 @@ uint64_t xx_build_grp_get_number_of_archive_records(Abstractformat *self, xx_pd_
 {
     XX_ARCHIVE_COUNT_CACHED_BODY(self, pd, ((xx_build_grp *)self)->number_of_records, true)
 }
-
-/* ------------------------------------------------------------- records -- */
 
 static bool xx_build_grp_set_record(xx_archive_record *record, const xx_build_grp_member *member)
 {

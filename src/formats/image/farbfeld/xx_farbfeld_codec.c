@@ -24,6 +24,7 @@ static xx_image_status ff_load(const uint8_t *d, size_t n, const xx_image_load_o
     h = xx_image_rd_u32be(d + 12);
     st = xx_image_check_dimensions(w, h, o);
     if (st != XX_IMAGE_OK) return st;
+    if (h != 0 && ((size_t)w > SIZE_MAX / h || (size_t)w * h > SIZE_MAX / 8U)) return XX_IMAGE_ERR_CORRUPT;
     if (!xx_image_in_range(n, 16, (size_t)w * h * 8)) return XX_IMAGE_ERR_CORRUPT;
     f = xx_image_add_frame(img, w, h);
     if (!f) return XX_IMAGE_ERR_MEMORY;
@@ -46,12 +47,17 @@ static xx_image_status ff_save(const xx_image *img, const xx_image_save_options 
 {
     const xx_image_frame *f = xx_image_save_frame(img, o);
     size_t n;
-    if (!f) return XX_IMAGE_ERR_ARGUMENT;
+    if (!f || !f->width || !f->height || !f->rgba) return XX_IMAGE_ERR_ARGUMENT;
+    if ((size_t)f->width > SIZE_MAX / f->height || (size_t)f->width * f->height > SIZE_MAX / 8U) {
+        return XX_IMAGE_ERR_MEMORY;
+    }
     n = (size_t)f->width * f->height * 4;
     xx_image_buf_append(out, "farbfeld", 8);
     xx_image_buf_u32be(out, f->width);
     xx_image_buf_u32be(out, f->height);
-    if (!xx_image_buf_reserve(out, out->size + n * 2)) return XX_IMAGE_ERR_MEMORY;
+    if (out->failed || n * 2 > SIZE_MAX - out->size || !xx_image_buf_reserve(out, out->size + n * 2)) {
+        return XX_IMAGE_ERR_MEMORY;
+    }
     for (size_t i = 0; i < n; ++i) {
         out->data[out->size++] = f->rgba[i];
         out->data[out->size++] = f->rgba[i]; /* 8 -> 16 bit: v * 257 */

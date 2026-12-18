@@ -89,7 +89,8 @@ static xx_image_status hdr_load(const uint8_t *d, size_t n, const xx_image_load_
         format_ok = true;
     }
 
-    /* Parse resolution line: "-Y h +X w" */
+    /* Parse resolution line: "(-Y|+Y) h (+X|-X) w" */
+    bool flip_y = false, flip_x = false, any_rle = false;
     if (!hdr_read_line(d, n, &p, line, sizeof(line))) return XX_IMAGE_ERR_CORRUPT;
     {
         int y_val, x_val;
@@ -97,9 +98,13 @@ static xx_image_status hdr_load(const uint8_t *d, size_t n, const xx_image_load_
         if (sscanf(line, "%3s %d %3s %d", y_dir, &y_val, x_dir, &x_val) != 4) {
             return XX_IMAGE_ERR_CORRUPT;
         }
-        if (strcmp(y_dir, "-Y") != 0 || strcmp(x_dir, "+X") != 0 || y_val <= 0 || x_val <= 0) {
+        if ((strcmp(y_dir, "-Y") != 0 && strcmp(y_dir, "+Y") != 0) ||
+            (strcmp(x_dir, "+X") != 0 && strcmp(x_dir, "-X") != 0) ||
+            y_val <= 0 || x_val <= 0) {
             return XX_IMAGE_ERR_UNSUPPORTED;
         }
+        flip_y = (strcmp(y_dir, "+Y") == 0);
+        flip_x = (strcmp(x_dir, "-X") == 0);
         h = (uint32_t)y_val;
         w = (uint32_t)x_val;
     }
@@ -110,17 +115,20 @@ static xx_image_status hdr_load(const uint8_t *d, size_t n, const xx_image_load_
     f = xx_image_add_frame(img, w, h);
     if (!f) return XX_IMAGE_ERR_MEMORY;
 
-    scan_ch = (uint8_t *)malloc((size_t)w * 4);
+    if ((size_t)w > SIZE_MAX / 4U) return XX_IMAGE_ERR_CORRUPT;
+    scan_ch = (uint8_t *)calloc((size_t)w * 4, 1);
     if (!scan_ch) return XX_IMAGE_ERR_MEMORY;
 
     for (uint32_t y = 0; y < h; ++y) {
-        uint8_t *dst = f->rgba + (size_t)y * w * 4;
+        uint32_t ry = flip_y ? (h - 1 - y) : y;
+        uint8_t *dst = f->rgba + (size_t)ry * w * 4;
 
         /* Check for new-style RLE scanline: 0x02, 0x02, (w >> 8), (w & 0xFF) */
         if (w >= 8 && w <= 0x7FFF && p + 4 <= n &&
             d[p] == 2 && d[p + 1] == 2 &&
             d[p + 2] == (uint8_t)(w >> 8) && d[p + 3] == (uint8_t)(w & 0xFF)) {
 
+            any_rle = true;
             p += 4;
             for (int c = 0; c < 4; ++c) {
                 size_t done = 0;
@@ -142,28 +150,55 @@ static xx_image_status hdr_load(const uint8_t *d, size_t n, const xx_image_load_
             }
 
             for (uint32_t x = 0; x < w; ++x) {
+                uint32_t rx = flip_x ? (w - 1 - x) : x;
                 uint8_t r = scan_ch[x];
                 uint8_t gval = scan_ch[(size_t)w + x];
                 uint8_t b = scan_ch[(size_t)2 * w + x];
                 uint8_t e = scan_ch[(size_t)3 * w + x];
-                dst[x * 4]     = hdr_rgbe_to_u8(r, e);
-                dst[x * 4 + 1] = hdr_rgbe_to_u8(gval, e);
-                dst[x * 4 + 2] = hdr_rgbe_to_u8(b, e);
-                dst[x * 4 + 3] = 255;
+                dst[rx * 4]     = hdr_rgbe_to_u8(r, e);
+                dst[rx * 4 + 1] = hdr_rgbe_to_u8(gval, e);
+                dst[rx * 4 + 2] = hdr_rgbe_to_u8(b, e);
+                dst[rx * 4 + 3] = 255;
             }
         } else {
-            /* Flat / uncompressed scanline */
-            for (uint32_t x = 0; x < w; ++x) {
+            /* Flat or old-style RLE scanline */
+            uint32_t x = 0;
+            uint8_t prev_r = 0, prev_g = 0, prev_b = 0;
+            uint32_t rshift = 0;
+            while (x < w) {
                 uint8_t r, gval, b, e;
                 if (p + 4 > n) break;
                 r = d[p++];
                 gval = d[p++];
                 b = d[p++];
                 e = d[p++];
-                dst[x * 4]     = hdr_rgbe_to_u8(r, e);
-                dst[x * 4 + 1] = hdr_rgbe_to_u8(gval, e);
-                dst[x * 4 + 2] = hdr_rgbe_to_u8(b, e);
-                dst[x * 4 + 3] = 255;
+                if (r == 1 && gval == 1 && b == 1) {
+                    uint32_t count;
+                    if (x == 0 || rshift >= 24) break;
+                    any_rle = true;
+                    count = ((uint32_t)e) << rshift;
+                    rshift += 8;
+                    if (count > w - x) count = w - x;
+                    while (count-- > 0) {
+                        uint32_t rx = flip_x ? (w - 1 - x) : x;
+                        dst[rx * 4]     = prev_r;
+                        dst[rx * 4 + 1] = prev_g;
+                        dst[rx * 4 + 2] = prev_b;
+                        dst[rx * 4 + 3] = 255;
+                        ++x;
+                    }
+                } else {
+                    uint32_t rx = flip_x ? (w - 1 - x) : x;
+                    prev_r = hdr_rgbe_to_u8(r, e);
+                    prev_g = hdr_rgbe_to_u8(gval, e);
+                    prev_b = hdr_rgbe_to_u8(b, e);
+                    dst[rx * 4]     = prev_r;
+                    dst[rx * 4 + 1] = prev_g;
+                    dst[rx * 4 + 2] = prev_b;
+                    dst[rx * 4 + 3] = 255;
+                    rshift = 0;
+                    ++x;
+                }
             }
         }
     }
@@ -176,8 +211,8 @@ static xx_image_status hdr_load(const uint8_t *d, size_t n, const xx_image_load_
     img->info.bits_per_sample = 8;
     img->info.has_alpha = false;
     img->info.frame_count = 1;
-    img->info.is_compressed = true;
-    XX_IMAGE_SET_STR(img->info.compression, "RGBE RLE");
+    img->info.is_compressed = any_rle;
+    XX_IMAGE_SET_STR(img->info.compression, any_rle ? "RGBE RLE" : "RGBE");
 
     return XX_IMAGE_OK;
 }

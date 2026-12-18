@@ -57,7 +57,8 @@ static xx_image_status sgi_load(const uint8_t *d, size_t n, const xx_image_load_
     ysize = xx_image_rd_u16be(d + 8);
     zsize = xx_image_rd_u16be(d + 10);
 
-    if (storage > 1 || (bpc != 1 && bpc != 2)) return XX_IMAGE_ERR_FORMAT;
+    if (storage > 1 || (bpc != 1 && bpc != 2) || dim < 1 || dim > 3) return XX_IMAGE_ERR_FORMAT;
+    if (xx_image_rd_u32be(d + 104) != 0) return XX_IMAGE_ERR_UNSUPPORTED;
     w = xsize;
     h = (dim == 1) ? 1 : ysize;
     z = (dim <= 2) ? 1 : zsize;
@@ -71,10 +72,17 @@ static xx_image_status sgi_load(const uint8_t *d, size_t n, const xx_image_load_
 
     f = xx_image_add_frame(img, w, h);
     if (!f) return XX_IMAGE_ERR_MEMORY;
+    if (z == 1 || z == 3) {
+        size_t total_px = (size_t)w * h;
+        for (size_t i = 0; i < total_px; ++i) f->rgba[i * 4U + 3U] = 255;
+    }
 
     if (storage == 0) {
         /* Verbatim storage */
-        size_t total_bytes = (size_t)w * h * z * bpc;
+        size_t total_px = (size_t)w * h;
+        size_t total_bytes;
+        if (total_px > SIZE_MAX / ((size_t)z * bpc)) return XX_IMAGE_ERR_CORRUPT;
+        total_bytes = total_px * z * bpc;
         if (!xx_image_in_range(n, 512, total_bytes)) return XX_IMAGE_ERR_CORRUPT;
 
         for (uint32_t c = 0; c < z; ++c) {

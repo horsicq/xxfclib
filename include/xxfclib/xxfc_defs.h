@@ -1725,6 +1725,29 @@ typedef enum xx_file_type_e {
     XX_FILE_TYPE_SONY_PS4_PKG = 3058,
     XX_FILE_TYPE_BAT_TO_EXE = 3059,
     XX_FILE_TYPE_SONY_PS5_PKG = 3060,
+    XX_FILE_TYPE_ATARI_NEOCHROME = 3101, /* lane newfmt */
+    XX_FILE_TYPE_ATARI_DEGAS = 3102, /* lane newfmt */
+    XX_FILE_TYPE_ATARI_CRACKART = 3103, /* lane newfmt */
+    XX_FILE_TYPE_ATARI_SPECTRUM512 = 3104, /* lane newfmt */
+    XX_FILE_TYPE_ATARI_DOODLE = 3105, /* lane newfmt */
+    XX_FILE_TYPE_ATARI_TINY = 3106, /* lane newfmt */
+    XX_FILE_TYPE_BLIZZARD_BLP = 3107, /* lane newfmt */
+    XX_FILE_TYPE_PCPAINT_PICTOR = 3108, /* lane newfmt */
+    XX_FILE_TYPE_MS_PAINT = 3110, /* lane newfmt */
+    XX_FILE_TYPE_PCX_DCX = 3111, /* lane newfmt */
+    XX_FILE_TYPE_QUAKE_WAL = 3112, /* lane newfmt */
+    XX_FILE_TYPE_PIL_IM = 3113, /* lane newfmt */
+    XX_FILE_TYPE_APPLE_MACPAINT = 3114, /* lane newfmt */
+    XX_FILE_TYPE_PIXAR_PXR = 3115, /* lane newfmt */
+    XX_FILE_TYPE_LIBGD_GD = 3117, /* lane newfmt */
+    XX_FILE_TYPE_LIBGD_GD2 = 3118, /* lane newfmt */
+    XX_FILE_TYPE_CIPA_MPO = 3119, /* lane newfmt */
+    XX_FILE_TYPE_PILLOW_FTEX = 3120, /* lane newfmt */
+    XX_FILE_TYPE_IFF_DEEP = 3121, /* lane newfmt */
+    XX_FILE_TYPE_IFF_RGBN = 3122, /* lane newfmt */
+    XX_FILE_TYPE_IFF_RGB8 = 3123, /* lane newfmt */
+    XX_FILE_TYPE_JPEG_LS = 3109, /* lane newfmt */
+    XX_FILE_TYPE_KODAK_PHOTOCD = 3116, /* lane newfmt */
 } xx_file_type_t;
 
 #define FILE_TYPE_PEF XX_FILE_TYPE_PEF
@@ -5138,6 +5161,98 @@ typedef xx_file_type_t FILE_TYPE;
 
 #ifndef FARBFELD
 #define FARBFELD XX_FILE_TYPE_FARBFELD
+#endif
+
+#ifndef KODAK_PHOTOCD
+#define KODAK_PHOTOCD XX_FILE_TYPE_KODAK_PHOTOCD
+#endif
+
+#ifndef JPEG_LS
+#define JPEG_LS XX_FILE_TYPE_JPEG_LS
+#endif
+
+#ifndef IFF_RGB8
+#define IFF_RGB8 XX_FILE_TYPE_IFF_RGB8
+#endif
+
+#ifndef IFF_RGBN
+#define IFF_RGBN XX_FILE_TYPE_IFF_RGBN
+#endif
+
+#ifndef IFF_DEEP
+#define IFF_DEEP XX_FILE_TYPE_IFF_DEEP
+#endif
+
+#ifndef PILLOW_FTEX
+#define PILLOW_FTEX XX_FILE_TYPE_PILLOW_FTEX
+#endif
+
+#ifndef CIPA_MPO
+#define CIPA_MPO XX_FILE_TYPE_CIPA_MPO
+#endif
+
+#ifndef LIBGD_GD2
+#define LIBGD_GD2 XX_FILE_TYPE_LIBGD_GD2
+#endif
+
+#ifndef LIBGD_GD
+#define LIBGD_GD XX_FILE_TYPE_LIBGD_GD
+#endif
+
+#ifndef PIXAR_PXR
+#define PIXAR_PXR XX_FILE_TYPE_PIXAR_PXR
+#endif
+
+#ifndef APPLE_MACPAINT
+#define APPLE_MACPAINT XX_FILE_TYPE_APPLE_MACPAINT
+#endif
+
+#ifndef PIL_IM
+#define PIL_IM XX_FILE_TYPE_PIL_IM
+#endif
+
+#ifndef QUAKE_WAL
+#define QUAKE_WAL XX_FILE_TYPE_QUAKE_WAL
+#endif
+
+#ifndef PCX_DCX
+#define PCX_DCX XX_FILE_TYPE_PCX_DCX
+#endif
+
+#ifndef MS_PAINT
+#define MS_PAINT XX_FILE_TYPE_MS_PAINT
+#endif
+
+#ifndef PCPAINT_PICTOR
+#define PCPAINT_PICTOR XX_FILE_TYPE_PCPAINT_PICTOR
+#endif
+
+#ifndef BLIZZARD_BLP
+#define BLIZZARD_BLP XX_FILE_TYPE_BLIZZARD_BLP
+#endif
+
+#ifndef ATARI_TINY
+#define ATARI_TINY XX_FILE_TYPE_ATARI_TINY
+#endif
+
+#ifndef ATARI_DOODLE
+#define ATARI_DOODLE XX_FILE_TYPE_ATARI_DOODLE
+#endif
+
+#ifndef ATARI_SPECTRUM512
+#define ATARI_SPECTRUM512 XX_FILE_TYPE_ATARI_SPECTRUM512
+#endif
+
+#ifndef ATARI_CRACKART
+#define ATARI_CRACKART XX_FILE_TYPE_ATARI_CRACKART
+#endif
+
+#ifndef ATARI_DEGAS
+#define ATARI_DEGAS XX_FILE_TYPE_ATARI_DEGAS
+#endif
+
+#ifndef ATARI_NEOCHROME
+#define ATARI_NEOCHROME XX_FILE_TYPE_ATARI_NEOCHROME
 #endif
 
 #ifndef PNM

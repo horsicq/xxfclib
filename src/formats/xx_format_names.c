@@ -1189,6 +1189,29 @@ const char *xx_format_file_type_to_string(xx_file_type_t type)
         case XX_FILE_TYPE_ICC: return "icc";
         case XX_FILE_TYPE_QOI: return "qoi";
         case XX_FILE_TYPE_FARBFELD: return "farbfeld";
+        case XX_FILE_TYPE_KODAK_PHOTOCD: return "kodak_photocd"; /* lane newfmt */
+        case XX_FILE_TYPE_JPEG_LS: return "jpeg_ls"; /* lane newfmt */
+        case XX_FILE_TYPE_IFF_RGB8: return "iff_rgb8"; /* lane newfmt */
+        case XX_FILE_TYPE_IFF_RGBN: return "iff_rgbn"; /* lane newfmt */
+        case XX_FILE_TYPE_IFF_DEEP: return "iff_deep"; /* lane newfmt */
+        case XX_FILE_TYPE_PILLOW_FTEX: return "pillow_ftex"; /* lane newfmt */
+        case XX_FILE_TYPE_CIPA_MPO: return "cipa_mpo"; /* lane newfmt */
+        case XX_FILE_TYPE_LIBGD_GD2: return "libgd_gd2"; /* lane newfmt */
+        case XX_FILE_TYPE_LIBGD_GD: return "libgd_gd"; /* lane newfmt */
+        case XX_FILE_TYPE_PIXAR_PXR: return "pixar_pxr"; /* lane newfmt */
+        case XX_FILE_TYPE_APPLE_MACPAINT: return "apple_macpaint"; /* lane newfmt */
+        case XX_FILE_TYPE_PIL_IM: return "pil_im"; /* lane newfmt */
+        case XX_FILE_TYPE_QUAKE_WAL: return "quake_wal"; /* lane newfmt */
+        case XX_FILE_TYPE_PCX_DCX: return "pcx_dcx"; /* lane newfmt */
+        case XX_FILE_TYPE_MS_PAINT: return "ms_paint"; /* lane newfmt */
+        case XX_FILE_TYPE_PCPAINT_PICTOR: return "pcpaint_pictor"; /* lane newfmt */
+        case XX_FILE_TYPE_BLIZZARD_BLP: return "blizzard_blp"; /* lane newfmt */
+        case XX_FILE_TYPE_ATARI_TINY: return "atari_tiny"; /* lane newfmt */
+        case XX_FILE_TYPE_ATARI_DOODLE: return "atari_doodle"; /* lane newfmt */
+        case XX_FILE_TYPE_ATARI_SPECTRUM512: return "atari_spectrum512"; /* lane newfmt */
+        case XX_FILE_TYPE_ATARI_CRACKART: return "atari_crackart"; /* lane newfmt */
+        case XX_FILE_TYPE_ATARI_DEGAS: return "atari_degas"; /* lane newfmt */
+        case XX_FILE_TYPE_ATARI_NEOCHROME: return "atari_neochrome"; /* lane newfmt */
         case XX_FILE_TYPE_PNM: return "pnm";
         case XX_FILE_TYPE_TGA: return "tga";
         case XX_FILE_TYPE_SUN_RASTER: return "sun raster";

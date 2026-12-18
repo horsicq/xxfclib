@@ -82,6 +82,7 @@ typedef struct xx_image_frame {
     int32_t y;
     uint32_t delay_ms;  /**< display time for animations, 0 for stills */
     uint32_t dispose;   /**< codec-specific disposal method, 0 = none */
+    uint32_t blend;     /**< 0 = alpha-over (default), 1 = replace, including transparent pixels */
     uint8_t *rgba;      /**< width * height * 4 bytes, R G B A, top row first */
 } xx_image_frame;
 
@@ -195,7 +196,8 @@ XXFC_API bool xx_image_codec_can_save(const xx_image_codec *codec);
 /** Decodes @p data.  @p codec may be NULL to detect.  On XX_IMAGE_ERR_NO_DECODER
  *  the image still carries info and props from xxfclib. */
 XXFC_API xx_image_status xx_image_load_memory(const void *data, size_t size, const xx_image_codec *codec, const xx_image_load_options *options, xx_image *image);
-/** UTF-8 path. */
+/** UTF-8 path. With codec NULL, detect by content, then fall back to the
+ *  path extension for signatureless formats. */
 XXFC_API xx_image_status xx_image_load_file(const char *path, const xx_image_codec *codec, const xx_image_load_options *options, xx_image *image);
 
 /** Header-only: fills info and props, no frames.  Works for every image

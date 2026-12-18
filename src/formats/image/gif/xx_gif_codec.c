@@ -63,6 +63,10 @@ static xx_image_status gif_load(const uint8_t *d, size_t n, const xx_image_load_
     bg_idx = d[p + 5];
     p += 7;
 
+    {
+        xx_image_status st_dim = xx_image_check_dimensions(screen_w, screen_h, o);
+        if (st_dim != XX_IMAGE_OK) return st_dim;
+    }
     img->width = screen_w;
     img->height = screen_h;
 
@@ -118,7 +122,8 @@ static xx_image_status gif_load(const uint8_t *d, size_t n, const xx_image_load_
                 /* Application Extension */
                 if (p >= n) return XX_IMAGE_ERR_CORRUPT;
                 uint8_t bsize = d[p++];
-                bool is_netscape = (bsize == 11 && xx_image_in_range(n, p, 11) &&
+                if (!xx_image_in_range(n, p, bsize)) return XX_IMAGE_ERR_CORRUPT;
+                bool is_netscape = (bsize == 11 &&
                                     (memcmp(d + p, "NETSCAPE2.0", 11) == 0 || memcmp(d + p, "ANIMEXTS1.0", 11) == 0));
                 p += bsize;
                 while (p < n && d[p] > 0) {
@@ -236,12 +241,15 @@ static xx_image_status gif_load(const uint8_t *d, size_t n, const xx_image_load_
                 int old_code = -1;
                 int first_char = 0;
 
+                memset(prefix, 0, sizeof(prefix));
+                memset(suffix, 0, sizeof(suffix));
+                memset(stack, 0, sizeof(stack));
                 for (int i = 0; i < clear_code; ++i) {
                     prefix[i] = 4096;
                     suffix[i] = (uint8_t)i;
                 }
 
-                while (out_idx < total_px && (bit_pos + (size_t)code_size <= (lzw_len * 8U + 8U))) {
+                while (out_idx < total_px && (bit_pos + (size_t)code_size <= lzw_len * 8U)) {
                     int code = gif_read_bits(lzw_buf, lzw_len, &bit_pos, code_size);
                     if (code == clear_code) {
                         code_size = min_code_size + 1;
@@ -253,22 +261,30 @@ static xx_image_status gif_load(const uint8_t *d, size_t n, const xx_image_load_
                     if (code == end_code) break;
 
                     if (old_code == -1) {
-                        if (code >= next_code) break;
+                        if (code >= clear_code) break;
                         first_char = suffix[code];
                         indices[out_idx++] = (uint8_t)first_char;
                         old_code = code;
                         continue;
                     }
 
+                    /* Only next_code itself is the valid KwKwK special case.
+                     * Larger codes would store an uninitialised prefix link. */
+                    if (code > next_code) break;
                     int in_code = code;
                     int sp = 0;
 
-                    if (code >= next_code) {
+                    if (code == next_code) {
                         stack[sp++] = (uint8_t)first_char;
                         in_code = old_code;
                     }
 
-                    while (in_code >= clear_code && in_code < 4096) {
+                    while (in_code >= clear_code) {
+                        if (in_code >= next_code || in_code >= 4096 || sp >= 4096 || prefix[in_code] >= in_code) {
+                            free(indices);
+                            free(lzw_buf);
+                            return XX_IMAGE_ERR_CORRUPT;
+                        }
                         stack[sp++] = suffix[in_code];
                         in_code = prefix[in_code];
                     }
@@ -305,20 +321,22 @@ static xx_image_status gif_load(const uint8_t *d, size_t n, const xx_image_load_
             /* Interlace pass reordering */
             if (interlaced) {
                 uint8_t *ordered = (uint8_t *)malloc(total_px);
-                if (ordered) {
-                    static const int pass_start[4] = {0, 4, 2, 1};
-                    static const int pass_step[4] = {8, 8, 4, 2};
-                    size_t src_i = 0;
-                    for (int pass = 0; pass < 4; ++pass) {
-                        for (uint32_t row = (uint32_t)pass_start[pass]; row < fh; row += (uint32_t)pass_step[pass]) {
-                            for (uint32_t col = 0; col < fw && src_i < total_px; ++col) {
-                                ordered[(size_t)row * fw + col] = indices[src_i++];
-                            }
+                if (!ordered) {
+                    free(indices);
+                    return XX_IMAGE_ERR_MEMORY;
+                }
+                static const int pass_start[4] = {0, 4, 2, 1};
+                static const int pass_step[4] = {8, 8, 4, 2};
+                size_t src_i = 0;
+                for (int pass = 0; pass < 4; ++pass) {
+                    for (uint32_t row = (uint32_t)pass_start[pass]; row < fh; row += (uint32_t)pass_step[pass]) {
+                        for (uint32_t col = 0; col < fw && src_i < total_px; ++col) {
+                            ordered[(size_t)row * fw + col] = indices[src_i++];
                         }
                     }
-                    memcpy(indices, ordered, total_px);
-                    free(ordered);
                 }
+                memcpy(indices, ordered, total_px);
+                free(ordered);
             }
 
             f = xx_image_add_frame(img, fw, fh);

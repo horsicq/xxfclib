@@ -66,6 +66,7 @@ typedef struct png_frame_info {
     int32_t y_offset;
     uint32_t delay_ms;
     uint32_t dispose;
+    uint32_t blend;
     xx_image_buffer data;
 } png_frame_info;
 
@@ -87,21 +88,21 @@ static void png_unpack_scanline(const uint8_t *recon, uint32_t width,
                 uint8_t raw = (recon[x / 8U] >> (7U - (x % 8U))) & 1U;
                 uint8_t v = raw ? 255 : 0;
                 r = g = b = v;
-                if (has_trns && raw == (uint8_t)trns_gray) a = 0;
+                if (has_trns && (uint16_t)raw == trns_gray) a = 0;
             } else if (bit_depth == 2) {
                 uint8_t raw = (recon[x / 4U] >> (6U - (x % 4U) * 2U)) & 3U;
                 uint8_t v = (uint8_t)((raw * 255U + 1U) / 3U);
                 r = g = b = v;
-                if (has_trns && raw == (uint8_t)trns_gray) a = 0;
+                if (has_trns && (uint16_t)raw == trns_gray) a = 0;
             } else if (bit_depth == 4) {
                 uint8_t raw = (recon[x / 2U] >> (4U - (x % 2U) * 4U)) & 15U;
                 uint8_t v = (uint8_t)((raw * 255U + 7U) / 15U);
                 r = g = b = v;
-                if (has_trns && raw == (uint8_t)trns_gray) a = 0;
+                if (has_trns && (uint16_t)raw == trns_gray) a = 0;
             } else if (bit_depth == 8) {
                 uint8_t raw = recon[x];
                 r = g = b = raw;
-                if (has_trns && raw == (uint8_t)trns_gray) a = 0;
+                if (has_trns && (uint16_t)raw == trns_gray) a = 0;
             } else if (bit_depth == 16) {
                 uint16_t raw = ((uint16_t)recon[x * 2U] << 8) | recon[x * 2U + 1U];
                 uint8_t v = recon[x * 2U]; /* high byte */
@@ -115,7 +116,7 @@ static void png_unpack_scanline(const uint8_t *recon, uint32_t width,
                 r = recon[x * 3U];
                 g = recon[x * 3U + 1U];
                 b = recon[x * 3U + 2U];
-                if (has_trns && r == (uint8_t)trns_r && g == (uint8_t)trns_g && b == (uint8_t)trns_b) a = 0;
+                if (has_trns && (uint16_t)r == trns_r && (uint16_t)g == trns_g && (uint16_t)b == trns_b) a = 0;
             } else if (bit_depth == 16) {
                 uint16_t raw_r = ((uint16_t)recon[x * 6U] << 8) | recon[x * 6U + 1U];
                 uint16_t raw_g = ((uint16_t)recon[x * 6U + 2U] << 8) | recon[x * 6U + 3U];
@@ -204,11 +205,17 @@ static xx_image_status png_decode_raster(const uint8_t *deflated, size_t deflate
     if (bpp_bytes < 1) bpp_bytes = 1;
 
     if (!interlaced) {
-        size_t row_bytes = ((size_t)fw * bpp + 7U) / 8U;
-        size_t expected = (size_t)fh * (1U + row_bytes);
+        size_t row_bytes;
+        size_t expected;
+        size_t limit;
+        if ((size_t)fw > (SIZE_MAX - 7U) / bpp) return XX_IMAGE_ERR_CORRUPT;
+        row_bytes = ((size_t)fw * bpp + 7U) / 8U;
+        if (row_bytes > SIZE_MAX - 1U || (size_t)fh > SIZE_MAX / (1U + row_bytes)) return XX_IMAGE_ERR_CORRUPT;
+        expected = (size_t)fh * (1U + row_bytes);
+        limit = (expected <= SIZE_MAX - 64U) ? (expected + 64U) : expected;
         uint8_t *uncomp = NULL;
         size_t uncomp_len = 0;
-        xx_image_status st = xx_image_zlib_inflate(deflated, deflated_size, expected, 0, &uncomp, &uncomp_len);
+        xx_image_status st = xx_image_zlib_inflate(deflated, deflated_size, expected, limit, &uncomp, &uncomp_len);
         if (st != XX_IMAGE_OK) return st;
         if (uncomp_len < expected) {
             free(uncomp);
@@ -270,14 +277,21 @@ static xx_image_status png_decode_raster(const uint8_t *deflated, size_t deflate
             uint32_t ph = (fh > (uint32_t)g_adam7_start_y[p]) ?
                           (fh - (uint32_t)g_adam7_start_y[p] + (uint32_t)g_adam7_step_y[p] - 1U) / (uint32_t)g_adam7_step_y[p] : 0;
             if (pw > 0 && ph > 0) {
-                size_t p_row_bytes = ((size_t)pw * bpp + 7U) / 8U;
-                expected += (size_t)ph * (1U + p_row_bytes);
+                size_t p_row_bytes;
+                size_t pass_bytes;
+                if ((size_t)pw > (SIZE_MAX - 7U) / bpp) return XX_IMAGE_ERR_CORRUPT;
+                p_row_bytes = ((size_t)pw * bpp + 7U) / 8U;
+                if (p_row_bytes > SIZE_MAX - 1U || (size_t)ph > SIZE_MAX / (1U + p_row_bytes)) return XX_IMAGE_ERR_CORRUPT;
+                pass_bytes = (size_t)ph * (1U + p_row_bytes);
+                if (pass_bytes > SIZE_MAX - expected) return XX_IMAGE_ERR_CORRUPT;
+                expected += pass_bytes;
             }
         }
 
         uint8_t *uncomp = NULL;
         size_t uncomp_len = 0;
-        xx_image_status st = xx_image_zlib_inflate(deflated, deflated_size, expected, 0, &uncomp, &uncomp_len);
+        size_t limit = (expected <= SIZE_MAX - 64U) ? (expected + 64U) : expected;
+        xx_image_status st = xx_image_zlib_inflate(deflated, deflated_size, expected, limit, &uncomp, &uncomp_len);
         if (st != XX_IMAGE_OK) return st;
         if (uncomp_len < expected) {
             free(uncomp);
@@ -409,6 +423,14 @@ static xx_image_status png_load(const uint8_t *d, size_t n, const xx_image_load_
     }
 
     if (compression != 0 || filter != 0 || interlace > 1) return XX_IMAGE_ERR_CORRUPT;
+    if (w == 0 || w > 0x7FFFFFFFU || h == 0 || h > 0x7FFFFFFFU) return XX_IMAGE_ERR_CORRUPT;
+    {
+        bool valid_fmt = false;
+        if (color_type == 0) valid_fmt = (bit_depth == 1 || bit_depth == 2 || bit_depth == 4 || bit_depth == 8 || bit_depth == 16);
+        else if (color_type == 2 || color_type == 4 || color_type == 6) valid_fmt = (bit_depth == 8 || bit_depth == 16);
+        else if (color_type == 3) valid_fmt = (bit_depth == 1 || bit_depth == 2 || bit_depth == 4 || bit_depth == 8);
+        if (!valid_fmt) return XX_IMAGE_ERR_CORRUPT;
+    }
     st = xx_image_check_dimensions(w, h, o);
     if (st != XX_IMAGE_OK) return st;
 
@@ -425,8 +447,10 @@ static xx_image_status png_load(const uint8_t *d, size_t n, const xx_image_load_
         xx_image_add_prop_uint(img, "IHDR", "interlace method", interlace);
     }
 
+    bool seen_iend = false;
+
     /* Iterate chunks */
-    while (xx_image_in_range(n, p, 8)) {
+    while (!seen_iend && xx_image_in_range(n, p, 8)) {
         uint32_t clen = xx_image_rd_u32be(d + p);
         uint32_t ctype = xx_image_rd_u32be(d + p + 4);
         const uint8_t *cdata = d + p + 8;
@@ -676,8 +700,17 @@ static xx_image_status png_load(const uint8_t *d, size_t n, const xx_image_load_
                 uint16_t dnum = xx_image_rd_u16be(cdata + 20);
                 uint16_t dden = xx_image_rd_u16be(cdata + 22);
                 uint8_t disp = cdata[24];
+                uint8_t blend = cdata[25];
                 uint32_t den = dden ? dden : 100U;
                 uint32_t dms = (uint32_t)(((uint64_t)dnum * 1000U + den / 2U) / den);
+
+                if (disp > 2 || blend > 1 || fw == 0 || fh == 0 || fx > w || fw > w - fx || fy > h || fh > h - fy ||
+                    xx_image_check_dimensions(fw, fh, o) != XX_IMAGE_OK) {
+                    xx_image_buf_free(&idat_buf);
+                    for (size_t i = 0; i < anim_frame_count; ++i) xx_image_buf_free(&anim_frames[i].data);
+                    free(anim_frames);
+                    return XX_IMAGE_ERR_CORRUPT;
+                }
 
                 if (!in_first_idat && idat_buf.size == 0) {
                     fctl_seen_before_idat = true;
@@ -687,12 +720,14 @@ static xx_image_status png_load(const uint8_t *d, size_t n, const xx_image_load_
                     fctl0.y_offset = (int32_t)fy;
                     fctl0.delay_ms = dms;
                     fctl0.dispose = (disp == 1 ? 2 : disp == 2 ? 3 : 0);
+                    fctl0.blend = blend == 0 ? 1U : 0U;
                 } else {
                     if (anim_frame_count == anim_frame_cap) {
                         size_t ncap = anim_frame_cap ? anim_frame_cap * 2 : 4;
                         png_frame_info *narr = (png_frame_info *)realloc(anim_frames, ncap * sizeof(*narr));
                         if (!narr) {
                             xx_image_buf_free(&idat_buf);
+                            for (size_t i = 0; i < anim_frame_count; ++i) xx_image_buf_free(&anim_frames[i].data);
                             free(anim_frames);
                             return XX_IMAGE_ERR_MEMORY;
                         }
@@ -707,6 +742,7 @@ static xx_image_status png_load(const uint8_t *d, size_t n, const xx_image_load_
                     cur->y_offset = (int32_t)fy;
                     cur->delay_ms = dms;
                     cur->dispose = (disp == 1 ? 2 : disp == 2 ? 3 : 0);
+                    cur->blend = blend == 0 ? 1U : 0U;
                 }
             }
             break;
@@ -724,6 +760,7 @@ static xx_image_status png_load(const uint8_t *d, size_t n, const xx_image_load_
             break;
 
         case 0x49454E44U: /* IEND */
+            seen_iend = true;
             break;
 
         default:
@@ -731,6 +768,21 @@ static xx_image_status png_load(const uint8_t *d, size_t n, const xx_image_load_
         }
 
         p += 12U + (size_t)clen;
+    }
+
+    if (idat_buf.failed) {
+        xx_image_buf_free(&idat_buf);
+        for (size_t i = 0; i < anim_frame_count; ++i) xx_image_buf_free(&anim_frames[i].data);
+        free(anim_frames);
+        return XX_IMAGE_ERR_MEMORY;
+    }
+    for (size_t i = 0; i < anim_frame_count; ++i) {
+        if (anim_frames[i].data.failed) {
+            xx_image_buf_free(&idat_buf);
+            for (size_t k = 0; k < anim_frame_count; ++k) xx_image_buf_free(&anim_frames[k].data);
+            free(anim_frames);
+            return XX_IMAGE_ERR_MEMORY;
+        }
     }
 
     if (has_actl && !o->first_frame_only && (anim_frame_count > 0 || fctl_seen_before_idat)) {
@@ -746,6 +798,7 @@ static xx_image_status png_load(const uint8_t *d, size_t n, const xx_image_load_
             f->y = fctl0.y_offset;
             f->delay_ms = fctl0.delay_ms;
             f->dispose = fctl0.dispose;
+            f->blend = fctl0.blend;
 
             st = png_decode_raster(idat_buf.data, idat_buf.size, fctl0.width, fctl0.height,
                                    color_type, bit_depth, interlace != 0,
@@ -773,6 +826,7 @@ static xx_image_status png_load(const uint8_t *d, size_t n, const xx_image_load_
             f->y = af->y_offset;
             f->delay_ms = af->delay_ms;
             f->dispose = af->dispose;
+            f->blend = af->blend;
 
             st = png_decode_raster(af->data.data, af->data.size, af->width, af->height,
                                    color_type, bit_depth, interlace != 0,
@@ -977,7 +1031,7 @@ static xx_image_status png_save(const xx_image *img, const xx_image_save_options
             fctl[20] = (uint8_t)(dnum >> 8); fctl[21] = (uint8_t)dnum;
             fctl[22] = (uint8_t)(dden >> 8); fctl[23] = (uint8_t)dden;
             fctl[24] = disp;
-            fctl[25] = 0; /* blend op source */
+            fctl[25] = f->blend == 1 ? 0 : 1;
             png_write_chunk(out, "fcTL", fctl, 26);
 
             /* Filter and compress */

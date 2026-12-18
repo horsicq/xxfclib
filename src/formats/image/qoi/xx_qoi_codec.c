@@ -113,6 +113,13 @@ static xx_image_status qoi_load(const uint8_t *d, size_t n, const xx_image_load_
             /* QOI_OP_RUN */
             int run = (int)(b1 & 0x3FU) + 1;
             if (px_idx + (size_t)run > total_pixels) return XX_IMAGE_ERR_CORRUPT;
+            {
+                unsigned int hval = qoi_color_hash(r, g, b, a);
+                index[hval][0] = r;
+                index[hval][1] = g;
+                index[hval][2] = b;
+                index[hval][3] = a;
+            }
             for (int k = 0; k < run; ++k) {
                 uint8_t *dst = f->rgba + (px_idx++) * 4;
                 dst[0] = r;
@@ -178,6 +185,10 @@ static xx_image_status qoi_save(const xx_image *img, const xx_image_save_options
     h = f->height;
     total_pixels = (size_t)w * h;
 
+    if (!f->width || !f->height || !f->rgba) return XX_IMAGE_ERR_ARGUMENT;
+    if (total_pixels > (SIZE_MAX - 22U) / 5U || out->failed || out->size > SIZE_MAX - (22U + total_pixels * 5U)) {
+        return XX_IMAGE_ERR_MEMORY;
+    }
     has_alpha = xx_image_frame_has_alpha(f);
     channels = has_alpha ? 4 : 3;
 
