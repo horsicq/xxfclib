@@ -67,6 +67,7 @@
 #include "xxfclib/formats/executable/dotnet_bundle/xx_dotnet_bundle.h"
 #include "xxfclib/formats/installer/installshield_script_setup/xx_installshield_script_setup.h"
 #include "xxfclib/formats/installer/msi_resource/xx_msi_resource.h"
+#include "xxfclib/formats/installer/msi_package/xx_msi_package.h"
 #include "xxfclib/formats/executable/node_pkg/xx_node_pkg.h"
 #include "xxfclib/formats/installer/chromium_mini_installer/xx_chromium_mini_installer.h"
 #include "xxfclib/formats/installer/msmpi_bootstrapper/xx_msmpi_bootstrapper.h"

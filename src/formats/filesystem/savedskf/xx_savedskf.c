@@ -6,7 +6,22 @@
  * licensees to distribute installation diskettes.
  *
  * The container holds ONE thing -- a sector image of a floppy -- so the
- * record list this reader publishes always has exactly one entry.
+ * record list this reader publishes has one entry for it, "disk.img", plus a
+ * second one, "comment.txt", when the header carries a comment string.
+ *
+ * SAVEDSKF does not write a diskette's unused tail, so the file holds fewer
+ * sectors than the diskette has. The image this reader hands out is the whole
+ * diskette all the same: the stored sectors, then zero-filled sectors up to
+ * cylinders * heads * sectors-per-track. That is what LOADDSKF restores and
+ * what the boot sector's own total-sector count describes; an image cut at
+ * the last stored sector is shorter than the volume its BPB declares. The
+ * padding is applied when the header geometry is a plausible diskette
+ * (20..200 cylinders, 1..2 heads, 8..200 sectors per track, sectors of at
+ * most 2048 bytes); anything else keeps just the stored sectors.
+ *
+ * The comment is a NUL-terminated code page 437 string between the fixed
+ * header and the first sector. It is published as text: unchanged when it is
+ * plain ASCII, otherwise converted to UTF-8 behind a byte order mark.
  *
  * Header, 40 bytes at offset 0, little endian throughout. The fields this
  * reader uses were confirmed against the 50-sample reference corpus; the
@@ -87,6 +102,7 @@
 #define XX_SAVEDSKF_OFF_HEADS 0x1a
 #define XX_SAVEDSKF_OFF_SECTORS_PER_TRACK 0x1c
 #define XX_SAVEDSKF_OFF_STORED_SECTORS 0x22
+#define XX_SAVEDSKF_OFF_COMMENT 0x24
 #define XX_SAVEDSKF_OFF_DATA 0x26
 /* Floppy geometry, generously bounded. */
 #define XX_SAVEDSKF_MIN_SECTOR_SIZE 128U
@@ -97,12 +113,23 @@
 /* Decompression-bomb guard on the image the header asks for. */
 #define XX_SAVEDSKF_MAX_IMAGE ((int64_t)64 * 1024 * 1024)
 #define XX_SAVEDSKF_MAX_INPUT ((int64_t)64 * 1024 * 1024)
-#define XX_SAVEDSKF_MAX_MEMBERS 1
+/* The geometry of a plausible diskette. Inside these bounds the image is
+ * padded to the full cylinders * heads * sectors-per-track. */
+#define XX_SAVEDSKF_PAD_MIN_CYLINDERS 20U
+#define XX_SAVEDSKF_PAD_MAX_CYLINDERS 200U
+#define XX_SAVEDSKF_PAD_MAX_HEADS 2U
+#define XX_SAVEDSKF_PAD_MIN_SECTORS_PER_TRACK 8U
+#define XX_SAVEDSKF_PAD_MAX_SECTORS_PER_TRACK 200U
+#define XX_SAVEDSKF_PAD_MAX_SECTOR_SIZE 2048U
+/* A longer comment is not a comment. */
+#define XX_SAVEDSKF_MAX_COMMENT 8192
+#define XX_SAVEDSKF_MAX_MEMBERS 2
 #define XX_SAVEDSKF_METHOD_STORE 0U
 #define XX_SAVEDSKF_METHOD_LZW 1U
 /* The container stores the diskette's volume label nowhere this reader can
  * trust, and no member name at all: the image is the whole of it. */
 #define XX_SAVEDSKF_PLACEHOLDER_NAME "disk.img"
+#define XX_SAVEDSKF_COMMENT_NAME "comment.txt"
 
 /* 12-bit LZW table. */
 #define XX_SAVEDSKF_LZW_CODES 4096U
@@ -114,13 +141,17 @@ typedef struct xx_savedskf_member_s {
     int64_t header_size;
     int64_t data_offset;
     int64_t compressed_size;
+    /* What the member unpacks to: the padded diskette, or the comment text. */
     int64_t uncompressed_size;
+    /* The image only: the bytes of the sectors the file actually stores. */
+    int64_t stored_size;
     uint32_t method;
     uint32_t cylinders;
     uint32_t heads;
     uint32_t sectors_per_track;
     uint32_t sector_size;
     bool is_folder;
+    bool is_comment;
 } xx_savedskf_member;
 
 typedef struct xx_savedskf_stream_s {
@@ -333,6 +364,85 @@ static bool xx_savedskf_lzw_decode(const uint8_t *input, size_t input_size, uint
     return ok;
 }
 
+/* --------------------------------------------------------- the comment -- */
+
+/* Code page 437, upper half. */
+static const uint16_t xx_savedskf_cp437_high[128] = {
+    0x00c7, 0x00fc, 0x00e9, 0x00e2, 0x00e4, 0x00e0, 0x00e5, 0x00e7, 0x00ea, 0x00eb, 0x00e8, 0x00ef, 0x00ee, 0x00ec, 0x00c4, 0x00c5,
+    0x00c9, 0x00e6, 0x00c6, 0x00f4, 0x00f6, 0x00f2, 0x00fb, 0x00f9, 0x00ff, 0x00d6, 0x00dc, 0x00a2, 0x00a3, 0x00a5, 0x20a7, 0x0192,
+    0x00e1, 0x00ed, 0x00f3, 0x00fa, 0x00f1, 0x00d1, 0x00aa, 0x00ba, 0x00bf, 0x2310, 0x00ac, 0x00bd, 0x00bc, 0x00a1, 0x00ab, 0x00bb,
+    0x2591, 0x2592, 0x2593, 0x2502, 0x2524, 0x2561, 0x2562, 0x2556, 0x2555, 0x2563, 0x2551, 0x2557, 0x255d, 0x255c, 0x255b, 0x2510,
+    0x2514, 0x2534, 0x252c, 0x251c, 0x2500, 0x253c, 0x255e, 0x255f, 0x255a, 0x2554, 0x2569, 0x2566, 0x2560, 0x2550, 0x256c, 0x2567,
+    0x2568, 0x2564, 0x2565, 0x2559, 0x2558, 0x2552, 0x2553, 0x256b, 0x256a, 0x2518, 0x250c, 0x2588, 0x2584, 0x258c, 0x2590, 0x2580,
+    0x03b1, 0x00df, 0x0393, 0x03c0, 0x03a3, 0x03c3, 0x00b5, 0x03c4, 0x03a6, 0x0398, 0x03a9, 0x03b4, 0x221e, 0x03c6, 0x03b5, 0x2229,
+    0x2261, 0x00b1, 0x2265, 0x2264, 0x2320, 0x2321, 0x00f7, 0x2248, 0x00b0, 0x2219, 0x00b7, 0x221a, 0x207f, 0x00b2, 0x25a0, 0x00a0};
+
+/* The comment as text. A byte below 0x80 stands for itself, control
+ * characters included; the upper half is code page 437. A comment that is
+ * plain ASCII comes out unchanged, any other one as UTF-8 behind a byte order
+ * mark. Returns the text length; with output == NULL nothing is written, and
+ * the result never exceeds 3 + 3 * size. */
+static size_t xx_savedskf_comment_text(const uint8_t *raw, size_t size, uint8_t *output)
+{
+    size_t written = 0U;
+    size_t at;
+
+    for (at = 0U; at < size; ++at) {
+        if (raw[at] >= 0x80U) break;
+    }
+    if (at < size) {
+        if (output) {
+            output[0] = 0xefU;
+            output[1] = 0xbbU;
+            output[2] = 0xbfU;
+        }
+        written = 3U;
+    }
+    for (at = 0U; at < size; ++at) {
+        const uint32_t code = raw[at] < 0x80U ? (uint32_t)raw[at] : (uint32_t)xx_savedskf_cp437_high[raw[at] - 0x80U];
+
+        if (code < 0x80U) {
+            if (output) output[written] = (uint8_t)code;
+            written += 1U;
+        } else if (code < 0x800U) {
+            if (output) {
+                output[written] = (uint8_t)(0xc0U | (code >> 6));
+                output[written + 1U] = (uint8_t)(0x80U | (code & 0x3fU));
+            }
+            written += 2U;
+        } else {
+            if (output) {
+                output[written] = (uint8_t)(0xe0U | (code >> 12));
+                output[written + 1U] = (uint8_t)(0x80U | ((code >> 6) & 0x3fU));
+                output[written + 2U] = (uint8_t)(0x80U | (code & 0x3fU));
+            }
+            written += 3U;
+        }
+    }
+    return written;
+}
+
+/* Find the comment: a NUL-terminated string that starts at the offset the
+ * header names, behind the fixed header, and ends before the first sector.
+ * `raw` receives up to XX_SAVEDSKF_MAX_COMMENT bytes of it. Returns its
+ * length, or 0 when there is none (no terminator, empty, or too long). */
+static size_t xx_savedskf_find_comment(Abstractformat *self, uint32_t comment_offset, uint32_t data_offset, uint8_t *raw)
+{
+    size_t room;
+    size_t length;
+
+    if (comment_offset < XX_SAVEDSKF_HEADER_SIZE || data_offset < comment_offset || data_offset - comment_offset < 2U) return 0U;
+    /* The terminator has to lie before the first sector, and a comment longer
+     * than the ceiling is refused, so one byte past the ceiling is enough. */
+    room = (size_t)(data_offset - comment_offset);
+    if (room > (size_t)XX_SAVEDSKF_MAX_COMMENT + 1U) room = (size_t)XX_SAVEDSKF_MAX_COMMENT + 1U;
+    if (!xx_savedskf_read_at(self, self->base_address + (int64_t)comment_offset, raw, room)) return 0U;
+    for (length = 0U; length < room; ++length) {
+        if (raw[length] == 0U) return length;
+    }
+    return 0U;
+}
+
 /* ------------------------------------------------------------- parsing -- */
 
 static xx_savedskf_stream *xx_savedskf_parse(Abstractformat *self, xx_pd_struct *pd)
@@ -340,11 +450,13 @@ static xx_savedskf_stream *xx_savedskf_parse(Abstractformat *self, xx_pd_struct 
     xx_savedskf_stream *stream;
     xx_savedskf_member member;
     uint8_t header[XX_SAVEDSKF_HEADER_SIZE];
+    uint8_t *comment = NULL;
     char *name = NULL;
-    int64_t total, span, image_size, payload_size;
+    int64_t total, span, image_size, payload_size, disk_size;
     uint32_t signature, sector_size, cylinders, heads, sectors_per_track;
-    uint32_t stored_sectors, data_offset;
+    uint32_t stored_sectors, data_offset, comment_offset;
     uint32_t method;
+    size_t comment_size;
 
     if (!self || !self->device || self->base_address < 0) return NULL;
     if (pd && xx_pd_is_stopped(pd)) return NULL;
@@ -372,6 +484,7 @@ static xx_savedskf_stream *xx_savedskf_parse(Abstractformat *self, xx_pd_struct 
     heads = xx_data_get_u16(header + XX_SAVEDSKF_OFF_HEADS, 2, 0, false);
     sectors_per_track = xx_data_get_u16(header + XX_SAVEDSKF_OFF_SECTORS_PER_TRACK, 2, 0, false);
     stored_sectors = xx_data_get_u16(header + XX_SAVEDSKF_OFF_STORED_SECTORS, 2, 0, false);
+    comment_offset = xx_data_get_u16(header + XX_SAVEDSKF_OFF_COMMENT, 2, 0, false);
     data_offset = xx_data_get_u16(header + XX_SAVEDSKF_OFF_DATA, 2, 0, false);
 
     /* Sixteen bits of signature is not enough on its own, so the geometry
@@ -423,6 +536,18 @@ static xx_savedskf_stream *xx_savedskf_parse(Abstractformat *self, xx_pd_struct 
         if (payload_size < 3) return NULL;
     }
 
+    /* The file stops at the last sector SAVEDSKF found in use; the diskette
+     * does not. A plausible diskette geometry gives the size of the whole
+     * image, and the sectors the file does not hold are zero-filled. The
+     * stored count was bounded by the geometry above, so this only grows. */
+    disk_size = image_size;
+    if (cylinders >= XX_SAVEDSKF_PAD_MIN_CYLINDERS && cylinders <= XX_SAVEDSKF_PAD_MAX_CYLINDERS && heads <= XX_SAVEDSKF_PAD_MAX_HEADS &&
+        sectors_per_track >= XX_SAVEDSKF_PAD_MIN_SECTORS_PER_TRACK && sectors_per_track <= XX_SAVEDSKF_PAD_MAX_SECTORS_PER_TRACK &&
+        sector_size <= XX_SAVEDSKF_PAD_MAX_SECTOR_SIZE) {
+        const int64_t geometry_size = (int64_t)cylinders * (int64_t)heads * (int64_t)sectors_per_track * (int64_t)sector_size;
+        if (geometry_size > image_size && geometry_size <= XX_SAVEDSKF_MAX_IMAGE) disk_size = geometry_size;
+    }
+
     stream = (xx_savedskf_stream *)xx_mem_alloc(sizeof(*stream));
     if (!stream) return NULL;
     xx_mem_zero(stream, sizeof(*stream));
@@ -436,7 +561,8 @@ static xx_savedskf_stream *xx_savedskf_parse(Abstractformat *self, xx_pd_struct 
     member.header_size = XX_SAVEDSKF_HEADER_SIZE;
     member.data_offset = self->base_address + (int64_t)data_offset;
     member.compressed_size = payload_size;
-    member.uncompressed_size = image_size;
+    member.uncompressed_size = disk_size;
+    member.stored_size = image_size;
     member.method = method;
     member.cylinders = cylinders;
     member.heads = heads;
@@ -445,14 +571,73 @@ static xx_savedskf_stream *xx_savedskf_parse(Abstractformat *self, xx_pd_struct 
     member.is_folder = false;
     if (!xx_savedskf_add(stream, &member)) goto fail;
     name = NULL;
-    if (stream->count != (size_t)XX_SAVEDSKF_MAX_MEMBERS) goto fail;
+
+    /* The header comment, when there is one, is the second member. */
+    comment = (uint8_t *)xx_mem_alloc((size_t)XX_SAVEDSKF_MAX_COMMENT + 1U);
+    if (!comment) goto fail;
+    comment_size = xx_savedskf_find_comment(self, comment_offset, data_offset, comment);
+    if (comment_size != 0U) {
+        name = xx_str_dup(XX_SAVEDSKF_COMMENT_NAME);
+        if (!name || !xx_savedskf_path_safe(name)) goto fail;
+        xx_mem_zero(&member, sizeof(member));
+        member.name = name;
+        member.header_offset = self->base_address;
+        member.header_size = XX_SAVEDSKF_HEADER_SIZE;
+        member.data_offset = self->base_address + (int64_t)comment_offset;
+        member.compressed_size = (int64_t)comment_size;
+        member.uncompressed_size = (int64_t)xx_savedskf_comment_text(comment, comment_size, NULL);
+        member.stored_size = (int64_t)comment_size;
+        member.method = XX_SAVEDSKF_METHOD_STORE;
+        member.is_folder = false;
+        member.is_comment = true;
+        if (!xx_savedskf_add(stream, &member)) goto fail;
+        name = NULL;
+    }
+    xx_mem_free(comment);
+    comment = NULL;
+
+    if (stream->count < 1U || stream->count > (size_t)XX_SAVEDSKF_MAX_MEMBERS) goto fail;
     stream->archive_size = span;
     return stream;
 
 fail:
+    xx_mem_free(comment);
     xx_str_free(name);
     xx_savedskf_stream_free(stream);
     return NULL;
+}
+
+/* The comment member: the string parse measured, read again and converted. */
+static bool xx_savedskf_decode_comment(Abstractformat *self, const xx_savedskf_member *member, uint8_t **out, size_t *out_size)
+{
+    uint8_t *raw;
+    uint8_t *text;
+    size_t size;
+    size_t at;
+
+    if (member->stored_size < 1 || member->stored_size > XX_SAVEDSKF_MAX_COMMENT) return false;
+    size = (size_t)member->stored_size;
+    raw = (uint8_t *)xx_mem_alloc(size);
+    text = (uint8_t *)xx_mem_alloc(3U + 3U * size);
+    if (!raw || !text || !xx_savedskf_read_at(self, member->data_offset, raw, size)) {
+        xx_mem_free(raw);
+        xx_mem_free(text);
+        return false;
+    }
+    /* The string must still be what parse saw: no terminator inside it and
+     * the same text length. */
+    for (at = 0U; at < size; ++at) {
+        if (raw[at] == 0U) break;
+    }
+    if (at != size || xx_savedskf_comment_text(raw, size, NULL) != (size_t)member->uncompressed_size) {
+        xx_mem_free(raw);
+        xx_mem_free(text);
+        return false;
+    }
+    *out_size = xx_savedskf_comment_text(raw, size, text);
+    *out = text;
+    xx_mem_free(raw);
+    return true;
 }
 
 static bool xx_savedskf_decode(Abstractformat *self, const xx_savedskf_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
@@ -464,17 +649,21 @@ static bool xx_savedskf_decode(Abstractformat *self, const xx_savedskf_member *m
     *out_size = 0U;
     if (!self || !member) return false;
     if (pd && xx_pd_is_stopped(pd)) return false;
+    if (member->is_comment) return xx_savedskf_decode_comment(self, member, out, out_size);
     if (member->compressed_size < 1 || member->compressed_size > XX_SAVEDSKF_MAX_INPUT) {
         return false;
     }
-    if (member->uncompressed_size < 1 || member->uncompressed_size > XX_SAVEDSKF_MAX_IMAGE) {
+    if (member->stored_size < 1 || member->uncompressed_size < member->stored_size || member->uncompressed_size > XX_SAVEDSKF_MAX_IMAGE) {
         return false;
     }
 
+    /* The stored sectors are decoded into the front of the image; whatever
+     * the diskette has beyond them stays zero. */
     output = (uint8_t *)xx_mem_alloc((size_t)member->uncompressed_size);
     if (!output) return false;
+    xx_mem_zero(output + member->stored_size, (size_t)(member->uncompressed_size - member->stored_size));
     if (member->method == XX_SAVEDSKF_METHOD_STORE) {
-        if (member->compressed_size != member->uncompressed_size || !xx_savedskf_read_at(self, member->data_offset, output, (size_t)member->uncompressed_size)) {
+        if (member->compressed_size != member->stored_size || !xx_savedskf_read_at(self, member->data_offset, output, (size_t)member->stored_size)) {
             xx_mem_free(output);
             return false;
         }
@@ -485,7 +674,7 @@ static bool xx_savedskf_decode(Abstractformat *self, const xx_savedskf_member *m
             return false;
         }
         if (!xx_savedskf_read_at(self, member->data_offset, input, (size_t)member->compressed_size) ||
-            !xx_savedskf_lzw_decode(input, (size_t)member->compressed_size, output, (size_t)member->uncompressed_size, pd)) {
+            !xx_savedskf_lzw_decode(input, (size_t)member->compressed_size, output, (size_t)member->stored_size, pd)) {
             xx_mem_free(input);
             xx_mem_free(output);
             return false;

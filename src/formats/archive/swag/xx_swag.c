@@ -52,6 +52,7 @@
 #include "../../xx_archive_unpack_helpers.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_archive_name_policy.h"
+#include "../../xx_archive_unique_names.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/swag/xx_swag.h"
 #include "../../common/xx_format_options.h"
@@ -74,7 +75,6 @@ typedef struct xx_swag_member_s {
     int64_t data_offset;
     int64_t compressed_size;
     int64_t uncompressed_size;
-    int64_t extracted_size;
     uint32_t method;
     uint64_t timestamp;
     bool is_folder;
@@ -325,7 +325,6 @@ static xx_swag_stream *xx_swag_parse(Abstractformat *self, xx_pd_struct *pd)
             member.method = XX_SWAG_METHOD_LZH1_P;
             member.uncompressed_size = uncompressed_size;
         }
-        member.extracted_size = -1;
         /* Raw MS-DOS time and date, packed time | (date << 16). */
         member.timestamp = (uint64_t)xx_data_get_u16(header + 0x0F, 2, 0, false) | ((uint64_t)xx_data_get_u16(header + 0x11, 2, 0, false) << 16);
         member.is_folder = false;
@@ -341,6 +340,11 @@ static xx_swag_stream *xx_swag_parse(Abstractformat *self, xx_pd_struct *pd)
      * format once: no member means nothing verified the tag or checksum. */
     if (stream->count == 0U) goto fail;
     if (pd && xx_pd_is_stopped(pd)) goto fail;
+    /* The update collections that ship as self-extractors hold several
+     * members under one name (SWAG9411.EXE: 268 members, 151 names). Every
+     * member gets a path of its own: the later ones become "0017_2.PAS",
+     * "0017_3.PAS" (xx_archive_unique_names.h). */
+    if (!xx_archive_unique_names(stream->items, stream->count, sizeof(stream->items[0]), offsetof(xx_swag_member, name))) goto fail;
 
     stream->incomplete_tail = stream->count != (size_t)declared_count;
     if (stream->count < (size_t)declared_count && span - offset == XX_SWAG_FOOTER_SIZE + 1 && xx_swag_canonical_footer(footer)) {
@@ -374,52 +378,13 @@ fail:
  * varies is the uncompressed size: zero means the stream was kept verbatim.
  * parse turns that pair into these two values. */
 
-/* SWAG's Pascal snippets retain the DOS text EOF/padding in their decoded
- * LZHUF stream and CRC. The reader used by the reference extractor writes only the source text:
- * either the first Ctrl-Z before a space-padded final Ctrl-Z, or the text
- * before terminal blank CRLF lines and a single Ctrl-Z. Keep the full decode
- * for header-size validation and change only the bytes written to disk. */
-static bool xx_swag_pascal_name(const char *name)
-{
-    size_t name_size;
-    if (!name) return false;
-    name_size = xx_str_len(name);
-    return name_size >= 4U && name[name_size - 4U] == '.' && ((uint8_t)name[name_size - 3U] | 0x20U) == 'p' && ((uint8_t)name[name_size - 2U] | 0x20U) == 'a' &&
-           ((uint8_t)name[name_size - 1U] | 0x20U) == 's';
-}
-
-static size_t xx_swag_pascal_text_size(const char *name, const uint8_t *plain, size_t size)
-{
-    size_t index;
-    size_t first_eof = size;
-    if (!plain || size == 0U || plain[size - 1U] != 0x1aU || !xx_swag_pascal_name(name)) return size;
-    for (index = 0U; index < size; ++index) {
-        if (plain[index] == 0x1aU) {
-            first_eof = index;
-            break;
-        }
-    }
-    if (first_eof + 1U < size) {
-        for (index = first_eof + 1U; index + 1U < size; ++index)
-            if (plain[index] != (uint8_t)' ') return size;
-        return first_eof;
-    }
-    /* With only a terminal EOF marker, the SWAG text writer drops the
-     * trailing run of spaces and blank CRLF lines in either order. The
-     * earlier-EOF branch above preserves its intentional space padding. */
-    index = size - 1U;
-    while (index > 0U) {
-        if (plain[index - 1U] == (uint8_t)' ') {
-            --index;
-        } else if (index >= 2U && plain[index - 2U] == '\r' && plain[index - 1U] == '\n') {
-            index -= 2U;
-        } else {
-            break;
-        }
-    }
-    return index;
-}
-
+/* The member is the whole decoded stream: the length the header states at
+ * 0x0B, the bytes its CRC-16 covers. SWAG's Pascal snippets end in the DOS
+ * text terminator and padding the archiver stored with them (0x1A, spaces,
+ * 0x1A in the stock collections); that tail belongs to the member and is
+ * written as it is, like the reference reader (XSWAG) does. Cutting it off
+ * would publish a file that is shorter than the header says and no longer
+ * matches the stored CRC-16. */
 static bool xx_swag_decode(Abstractformat *self, const xx_swag_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t *packed = NULL;
@@ -497,7 +462,7 @@ static bool xx_swag_decode(Abstractformat *self, const xx_swag_member *member, u
          * including otherwise CRC16-valid stock SWAG releases. */
     }
     *out = plain;
-    *out_size = xx_swag_pascal_text_size(member->name, plain, written);
+    *out_size = written;
     return true;
 }
 
@@ -563,17 +528,8 @@ uint64_t xx_swag_get_number_of_archive_records(Abstractformat *self, xx_pd_struc
 
 /* ------------------------------------------------------------- records -- */
 
-static bool xx_swag_set_record(Abstractformat *self, xx_archive_record *record, xx_swag_member *member, xx_pd_struct *pd)
+static bool xx_swag_set_record(xx_archive_record *record, const xx_swag_member *member)
 {
-    if (member->extracted_size < 0) {
-        member->extracted_size = member->uncompressed_size;
-        if (xx_swag_pascal_name(member->name)) {
-            uint8_t *plain = NULL;
-            size_t plain_size = 0U;
-            if (xx_swag_decode(self, member, &plain, &plain_size, pd)) member->extracted_size = (int64_t)plain_size;
-            xx_mem_free(plain);
-        }
-    }
     xx_archive_record_cleanup(record);
     xx_archive_record_init(record);
     record->header_offset = member->header_offset;
@@ -582,7 +538,7 @@ static bool xx_swag_set_record(Abstractformat *self, xx_archive_record *record, 
     record->compressed_size = member->compressed_size;
     return xx_archive_record_set_original_name(record, member->name) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, (uint64_t)member->compressed_size) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, (uint64_t)member->extracted_size) &&
+           xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, (uint64_t)member->uncompressed_size) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, member->method) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_TIMESTAMP, member->timestamp) &&
            /* Also the packed DOS words: the listing reads TIMESTAMP as Unix seconds. */
@@ -608,7 +564,7 @@ xx_archive_record_state *xx_swag_create_archive_records_reading(Abstractformat *
     state->internal_state = stream;
     state->free_internal = xx_swag_stream_free;
     state->total_records = (int64_t)stream->count;
-    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_swag_set_record(self, &state->current_record, &stream->items[0], pd))) {
+    if (!xx_format_append_options(&state->options, options) || (stream->count != 0U && !xx_swag_set_record(&state->current_record, &stream->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }
@@ -647,7 +603,7 @@ bool xx_swag_archive_record_move_to_next(Abstractformat *self, xx_archive_record
     }
     ++stream->index;
     ++state->current_index;
-    state->has_record = xx_swag_set_record(self, &state->current_record, &stream->items[stream->index], pd);
+    state->has_record = xx_swag_set_record(&state->current_record, &stream->items[stream->index]);
     return state->has_record;
 }
 

@@ -36,6 +36,7 @@
 #include "../../xx_archive_record_helpers.h"
 #include "../../xx_archive_names.h"
 #include "../../xx_archive_name_policy.h"
+#include "../../xx_archive_unique_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/teacy/xx_teacy.h"
@@ -244,6 +245,10 @@ static xx_teacy_stream *xx_teacy_parse(Abstractformat *self, xx_pd_struct *pd)
         stream->items[1].data_offset != stream->items[0].data_offset + stream->items[0].packed_size) {
         goto fail;
     }
+    /* The directory does not keep names apart: one name can be recorded
+     * twice.  The later record becomes "NAME_2.EXT" instead of replacing the
+     * earlier one in the output folder. */
+    if (!xx_archive_unique_names(stream->items, stream->count, sizeof(stream->items[0]), offsetof(xx_teacy_member, name))) goto fail;
 
     xx_mem_free(table);
     stream->archive_size = archive_end < span ? archive_end : span;

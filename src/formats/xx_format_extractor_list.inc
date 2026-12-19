@@ -1445,6 +1445,7 @@ extern xx_format_extractor xx_squirrel_extractor;
 extern xx_format_extractor xx_dotnet_bundle_extractor;
 extern xx_format_extractor xx_installshield_script_setup_extractor;
 extern xx_format_extractor xx_msi_resource_extractor;
+extern xx_format_extractor xx_msi_package_extractor;
 extern xx_format_extractor xx_node_pkg_extractor;
 extern xx_format_extractor xx_chromium_mini_installer_extractor;
 extern xx_format_extractor xx_msmpi_bootstrapper_extractor;
@@ -2974,6 +2975,7 @@ static const struct {
     { XX_FILE_TYPE_DOTNET_BUNDLE, &xx_dotnet_bundle_extractor },
     { XX_FILE_TYPE_INSTALLSHIELD_SCRIPT_SETUP, &xx_installshield_script_setup_extractor },
     { XX_FILE_TYPE_MSI_RESOURCE, &xx_msi_resource_extractor },
+    { XX_FILE_TYPE_MSI_PACKAGE, &xx_msi_package_extractor },
     { XX_FILE_TYPE_NODE_PKG, &xx_node_pkg_extractor },
     { XX_FILE_TYPE_CHROMIUM_MINI_INSTALLER, &xx_chromium_mini_installer_extractor },
     { XX_FILE_TYPE_MSMPI_BOOTSTRAPPER, &xx_msmpi_bootstrapper_extractor },

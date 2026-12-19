@@ -1679,3 +1679,38 @@ done:
     xx_cab_destroy(&cab);
     return ok;
 }
+
+bool xx_cab_unpack_record_to_device(Abstractformat *f, xx_archive_record_state *s, size_t index, xx_io_device *out, xx_pd_struct *p)
+{
+    cab_context *c;
+    const cab_file *x;
+    cab_limits limits;
+    cab_budget budget;
+    cab_budget *decode_budget = NULL;
+    size_t at = 0;
+
+    if (!f || !s || s->format != f || !(c = (cab_context *)s->internal_state) || index >= c->file_count || (p && xx_pd_is_stopped(p))) return false;
+    x = &c->files[index];
+    if (!cab_resolve_limits(f, &s->options, &limits, p)) return false;
+    if (limits.limits_active && !cab_resource_limits_allow(&limits, c, x, &budget, &decode_budget, p)) return false;
+    /* The iteration's folder cache, as in xx_cab_unpack_current_archive_record:
+     * records of one folder asked for in any order decode it once. */
+    if (c->decoded_folder && c->decoded_index != x->folder) {
+        xx_mem_free(c->decoded_folder);
+        c->decoded_folder = NULL;
+        c->decoded_size = 0;
+    }
+    if (!c->decoded_folder) {
+        if (!cab_decode_folder(f, c, x->folder, p, decode_budget, NULL, &c->decoded_folder, &c->decoded_size)) return false;
+        c->decoded_index = x->folder;
+    }
+    if (x->folder_offset > c->decoded_size || x->size > c->decoded_size - x->folder_offset) return false;
+    while (out && at < x->size) {
+        ssize_t n;
+        if (p && xx_pd_is_stopped(p)) return false;
+        n = xx_io_write(out, c->decoded_folder + x->folder_offset + at, x->size - at);
+        if (n <= 0 || (size_t)n > x->size - at) return false;
+        at += (size_t)n;
+    }
+    return !(p && xx_pd_is_stopped(p));
+}

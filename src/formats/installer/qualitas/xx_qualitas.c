@@ -54,6 +54,7 @@
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_archive_record_helpers.h"
 #include "../../xx_archive_name_policy.h"
+#include "../../xx_archive_unique_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/qualitas/xx_qualitas.h"
@@ -332,6 +333,11 @@ static xx_qualitas_stream *xx_qualitas_parse(Abstractformat *self, xx_pd_struct 
      * headerless container this adjacency is the structural check that stops
      * arbitrary data from parsing as an archive. */
     if (first_data_offset != directory_end) goto fail;
+    /* One disk can carry a file name twice with different contents (386MAX
+     * disk 1 has two MAXIMIZE.EXE, two README and two DOSHELP.ADD).  The
+     * later one becomes "MAXIMIZE_2.EXE" / "README_2" instead of replacing
+     * the earlier one in the output folder. */
+    if (!xx_archive_unique_names(stream->items, stream->count, sizeof(stream->items[0]), offsetof(xx_qualitas_member, name))) goto fail;
     stream->archive_size = (archive_end < span) ? archive_end : span;
     return stream;
 

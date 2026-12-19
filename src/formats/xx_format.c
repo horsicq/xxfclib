@@ -110,6 +110,9 @@ xx_file_type_t xx_format_get_parent_file_type(xx_file_type_t type)
 {
     switch (type) {
         case XX_FILE_TYPE_SFX_INFTOOL: return XX_FILE_TYPE_PE32;
+        /* An installer database is a compound file: the validated package
+         * reader is a more specific view of a detected CFBF. */
+        case XX_FILE_TYPE_MSI_PACKAGE: return XX_FILE_TYPE_CFBF;
         /* ZIP containers. */
         case XX_FILE_TYPE_ZIP64:
         case XX_FILE_TYPE_JAR:

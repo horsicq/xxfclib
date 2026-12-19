@@ -47,6 +47,7 @@
 #include "../../xx_archive_reader_common.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_archive_name_policy.h"
+#include "../../xx_archive_unique_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/trdos/xx_trdos.h"
@@ -144,9 +145,10 @@ static bool xx_trdos_add(xx_trdos_stream *stream, const xx_trdos_member *member)
  * reference keeps them.  Here they are trimmed as well, because the reference
  * unpacker does and because a filename that starts with a space is
  * unopenable through the Win32 path APIs.  The trim only affects the published
- * name; the member bytes are unchanged, and two records that differ only by
- * padding then extract to the same path, exactly as the reference unpacker
- * does. */
+ * name; the member bytes are unchanged.  Two records that then have the same
+ * name - or names that differ only by letter case, which TR-DOS keeps apart
+ * ("demoDUNE" and "DEMODUNE" on one disk) - are told apart at the end of the
+ * parse: the later one becomes "NAME_2.$B" (xx_archive_unique_names.h). */
 static bool xx_trdos_is_trailing_space(uint8_t value)
 {
     return value == 0x20U || (value >= 0x09U && value <= 0x0DU) || value == 0x85U || value == 0xA0U;
@@ -299,6 +301,9 @@ static xx_trdos_stream *xx_trdos_parse(Abstractformat *self, xx_pd_struct *pd)
 
     /* A catalogue with no live record is not a TR-DOS archive. */
     if (stream->count == 0U) goto fail;
+    /* TR-DOS names are case sensitive and may repeat; the output folder is
+     * not.  Without this the later record silently replaces the earlier. */
+    if (!xx_archive_unique_names(stream->items, stream->count, sizeof(stream->items[0]), offsetof(xx_trdos_member, name))) goto fail;
     /* The image is the format: members are scattered over the sector grid, so
      * the extent is the whole dump rather than the end of the last member. */
     stream->archive_size = span;

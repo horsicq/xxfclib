@@ -116,6 +116,7 @@ static const xxfc_reader_alias aliases[] = {
     {"dotnet_bundle", XX_FILE_TYPE_DOTNET_BUNDLE},
     {"installshield_script_setup", XX_FILE_TYPE_INSTALLSHIELD_SCRIPT_SETUP},
     {"msi_resource", XX_FILE_TYPE_MSI_RESOURCE},
+    {"msi_package", XX_FILE_TYPE_MSI_PACKAGE},
     {"node_pkg", XX_FILE_TYPE_NODE_PKG},
     {"chromium_mini_installer", XX_FILE_TYPE_CHROMIUM_MINI_INSTALLER},
     {"msmpi_bootstrapper", XX_FILE_TYPE_MSMPI_BOOTSTRAPPER},

@@ -1383,6 +1383,7 @@ const char *xx_format_file_type_to_string(xx_file_type_t type)
         case XX_FILE_TYPE_DOTNET_BUNDLE: return "DotNet single-file bundle";
         case XX_FILE_TYPE_INSTALLSHIELD_SCRIPT_SETUP: return "InstallShield InstallScript setup.exe";
         case XX_FILE_TYPE_MSI_RESOURCE: return "MSI in executable resources";
+        case XX_FILE_TYPE_MSI_PACKAGE: return "Windows Installer package";
         case XX_FILE_TYPE_NODE_PKG: return "Node pkg bundle";
         case XX_FILE_TYPE_CHROMIUM_MINI_INSTALLER: return "Chromium mini_installer";
         case XX_FILE_TYPE_MSMPI_BOOTSTRAPPER: return "MS-MPI setup bootstrapper";

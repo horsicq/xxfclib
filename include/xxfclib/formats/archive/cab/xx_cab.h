@@ -32,6 +32,13 @@ XXFC_API void xx_cab_free_archive_records_reading(Abstractformat *, xx_archive_r
  * is a one-file cabinet. */
 XXFC_API bool xx_cab_unpack_file_to_device(xx_io_device *device, int64_t base_address, size_t index, xx_io_device *out,
                                            char *name, size_t name_size);
+/* Writes record number `index` (0 = the first) of an open record iteration
+ * to out, wherever the iteration stands; out may be NULL to decode and check
+ * the record only. The iteration's decoded-folder cache is used and refilled,
+ * so the records of one folder decode it once, and the iteration's options
+ * give the member-size and memory limits. For readers that present cabinet
+ * members under names of their own (Windows Installer packages). */
+XXFC_API bool xx_cab_unpack_record_to_device(Abstractformat *, xx_archive_record_state *, size_t index, xx_io_device *out, xx_pd_struct *);
 /* BEGIN GENERATED ABSTRACT EXTRACTOR */
 #ifdef __cplusplus
 extern "C" {

@@ -1448,6 +1448,7 @@ extern Abstractextractor *xx_squirrel_get_abstract_extractor(void);
 extern Abstractextractor *xx_dotnet_bundle_get_abstract_extractor(void);
 extern Abstractextractor *xx_installshield_script_setup_get_abstract_extractor(void);
 extern Abstractextractor *xx_msi_resource_get_abstract_extractor(void);
+extern Abstractextractor *xx_msi_package_get_abstract_extractor(void);
 extern Abstractextractor *xx_node_pkg_get_abstract_extractor(void);
 extern Abstractextractor *xx_chromium_mini_installer_get_abstract_extractor(void);
 extern Abstractextractor *xx_msmpi_bootstrapper_get_abstract_extractor(void);
@@ -2963,6 +2964,7 @@ extern Abstractdetector *xx_squirrel_get_abstract_detector(void);
 extern Abstractdetector *xx_dotnet_bundle_get_abstract_detector(void);
 extern Abstractdetector *xx_installshield_script_setup_get_abstract_detector(void);
 extern Abstractdetector *xx_msi_resource_get_abstract_detector(void);
+extern Abstractdetector *xx_msi_package_get_abstract_detector(void);
 extern Abstractdetector *xx_node_pkg_get_abstract_detector(void);
 extern Abstractdetector *xx_chromium_mini_installer_get_abstract_detector(void);
 extern Abstractdetector *xx_msmpi_bootstrapper_get_abstract_detector(void);
@@ -5302,6 +5304,7 @@ static const struct {
     { &xx_dotnet_bundle_extractor, xx_dotnet_bundle_get_abstract_extractor, xx_dotnet_bundle_get_abstract_detector },
     { &xx_installshield_script_setup_extractor, xx_installshield_script_setup_get_abstract_extractor, xx_installshield_script_setup_get_abstract_detector },
     { &xx_msi_resource_extractor, xx_msi_resource_get_abstract_extractor, xx_msi_resource_get_abstract_detector },
+    { &xx_msi_package_extractor, xx_msi_package_get_abstract_extractor, xx_msi_package_get_abstract_detector },
     { &xx_node_pkg_extractor, xx_node_pkg_get_abstract_extractor, xx_node_pkg_get_abstract_detector },
     { &xx_chromium_mini_installer_extractor, xx_chromium_mini_installer_get_abstract_extractor, xx_chromium_mini_installer_get_abstract_detector },
     { &xx_msmpi_bootstrapper_extractor, xx_msmpi_bootstrapper_get_abstract_extractor, xx_msmpi_bootstrapper_get_abstract_detector },

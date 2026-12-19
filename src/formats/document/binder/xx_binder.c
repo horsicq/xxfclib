@@ -1002,3 +1002,6 @@ void xx_binder_free_archive_records_reading(Abstractformat *format, xx_archive_r
     (void)format;
     xx_archive_record_state_free(state);
 }
+
+/* Stream access for readers layered on a compound file (xx_cfbf_streams.h). */
+#include "xx_cfbf_streams.inc"

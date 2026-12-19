@@ -341,6 +341,9 @@ static unsigned xx_handle_priority(xx_unpack_handle_t handle)
         /* A validated PFX chain exposes decoded members inside the Atari
          * executable, while GEMDOS_LHA exposes its compressed LHA payload. */
         case XX_FILE_TYPE_LARC_PFX: return 2U;
+        /* A Windows Installer package's installed files follow the stream
+         * view (CFBF) of the same compound file. */
+        case XX_FILE_TYPE_MSI_PACKAGE: return 2U;
         case XX_FILE_TYPE_NPM: return 3U;
         default: return 1U;
     }
@@ -381,6 +384,14 @@ xx_list_t *xx_format_get_unpack_handle_types_device(xx_io_device *dev, bool deep
         signature = xx_handle_signature(row->file_type, dev);
         if (signature != 1 && (!executable || !xx_handle_has_carrier_reader(row->file_type))) continue;
         if (xx_io_seek64(dev, saved, SEEK_SET) != 0 || !xx_handle_probe(dev, row->file_type, types)) goto failed;
+    }
+
+    /* A Windows Installer package is a compound file. The cfbf reader has no
+     * fixed signature rule and is otherwise reached by the deep pass only,
+     * which a found handle skips: keep its stream view selectable. */
+    {
+        xx_unpack_handle_t package = {XX_FILE_TYPE_MSI_PACKAGE, XX_UNPACK_CARRIER_NONE};
+        if (xx_list_contains(types, &package, NULL) && (xx_io_seek64(dev, saved, SEEK_SET) != 0 || !xx_handle_probe(dev, XX_FILE_TYPE_CFBF, types))) goto failed;
     }
 
     /* A suffix is considered only if content yielded no unpacking handle.

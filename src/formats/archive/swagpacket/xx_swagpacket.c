@@ -32,10 +32,21 @@
  * begins count blocks on. The chain has to land exactly on end of file.
  *
  * SWAGOLX stores no member name, so members are numbered NNNN.pas, matching
- * the reference reader. Snippets are stored verbatim; the reference trims the
- * 0x1A terminator and the block padding and maps the 0xE3 line separator to
- * CR for display, but the bytes on disk are the whole trailing blocks and
- * that is what is published here.
+ * the reference reader.
+ *
+ * The snippet is text, and the blocks are only its storage:
+ *
+ *   - the text ends at the first 0x1A of the region. SWAGOLX writes whole
+ *     blocks, so the rest of the last block is filler (0x1A and spaces in
+ *     every known packet) and is not part of the member;
+ *   - spaces directly in front of that end are block padding as well and are
+ *     dropped (a region without a 0x1A is trimmed the same way);
+ *   - lines end with the single byte 0xE3, which is published as CR (0x0D),
+ *     one byte for one byte.
+ *
+ * This is the reference reader's rule (XSwagPacket::trimmedTextSize and
+ * decodeMember). The member's unpacked size is the text length; its packed
+ * size is the block region on disk.
  */
 
 #include "../../xx_archive_reader_common.h"
@@ -111,24 +122,72 @@ static bool xx_swagpacket_add(xx_swagpacket_stream *stream, const xx_swagpacket_
     return true;
 }
 
-/* Every member is stored verbatim, so extraction is a bounded copy. */
+#define XX_SWAGPACKET_TEXT_END 0x1AU
+#define XX_SWAGPACKET_TEXT_EOL 0xE3U
+#define XX_SWAGPACKET_TEXT_EOL_OUT 0x0DU
+
+/* Length of the snippet text inside its block region: up to the first 0x1A,
+ * without the spaces directly in front of it. The region is read in pieces,
+ * so nothing is allocated from the block count. `region` has been checked
+ * against the file by the caller. */
+static bool xx_swagpacket_text_size(Abstractformat *self, int64_t offset, int64_t region, uint8_t *chunk, int64_t *text_size, xx_pd_struct *pd)
+{
+    int64_t done = 0;
+    int64_t size = 0;
+
+    while (done < region) {
+        size_t amount = (size_t)(region - done < (int64_t)XX_SWAGPACKET_COPY_CHUNK ? region - done : (int64_t)XX_SWAGPACKET_COPY_CHUNK);
+        size_t i;
+
+        if (pd && xx_pd_is_stopped(pd)) return false;
+        if (!xx_swagpacket_read_at(self, offset + done, chunk, amount)) return false;
+        for (i = 0U; i < amount; ++i) {
+            if (chunk[i] == XX_SWAGPACKET_TEXT_END) {
+                *text_size = size;
+                return true;
+            }
+            /* `size` stays behind the last byte that is not a space. */
+            if (chunk[i] != (uint8_t)' ') size = done + (int64_t)i + 1;
+        }
+        done += (int64_t)amount;
+    }
+    *text_size = size;
+    return true;
+}
+
+/* The member is the snippet text: the region up to the length the parse
+ * measured, with the 0xE3 line ends published as CR. */
 static bool xx_swagpacket_decode(Abstractformat *self, const xx_swagpacket_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t *buffer;
+    size_t size;
+    size_t i;
 
     *out = NULL;
     *out_size = 0U;
     if (member->compressed_size < 0 || (uint64_t)member->compressed_size > (uint64_t)SIZE_MAX) {
         return false;
     }
-    buffer = (uint8_t *)xx_mem_alloc(member->compressed_size != 0 ? (size_t)member->compressed_size : 1U);
+    /* The text lies inside its region; the parse capped the region. */
+    if (member->uncompressed_size < 0 || member->uncompressed_size > member->compressed_size) return false;
+    size = (size_t)member->uncompressed_size;
+    buffer = (uint8_t *)xx_mem_alloc(size != 0U ? size : 1U);
     if (!buffer) return false;
-    if (member->compressed_size != 0 && ((pd && xx_pd_is_stopped(pd)) || !xx_swagpacket_read_at(self, member->data_offset, buffer, (size_t)member->compressed_size))) {
+    if (size != 0U && ((pd && xx_pd_is_stopped(pd)) || !xx_swagpacket_read_at(self, member->data_offset, buffer, size))) {
         xx_mem_free(buffer);
         return false;
     }
+    for (i = 0U; i < size; ++i) {
+        /* The text cannot hold its own terminator: a 0x1A here means the
+         * file is not the one the parse measured. */
+        if (buffer[i] == XX_SWAGPACKET_TEXT_END) {
+            xx_mem_free(buffer);
+            return false;
+        }
+        if (buffer[i] == XX_SWAGPACKET_TEXT_EOL) buffer[i] = XX_SWAGPACKET_TEXT_EOL_OUT;
+    }
     *out = buffer;
-    *out_size = (size_t)member->compressed_size;
+    *out_size = size;
     return true;
 }
 
@@ -382,6 +441,7 @@ static xx_swagpacket_stream *xx_swagpacket_parse(Abstractformat *self, xx_pd_str
         member.header_size = XX_SWAGPACKET_BLOCK_SIZE;
         member.data_offset = self->base_address + offset + XX_SWAGPACKET_BLOCK_SIZE;
         member.compressed_size = region;
+        /* Replaced by the text length once the whole chain has been accepted. */
         member.uncompressed_size = region;
         /* The stamp is validated above but not published: the packet records
          * only "MM-DD-YY HH:MM" with a two-digit year and no zone, so there is
@@ -404,6 +464,21 @@ static xx_swagpacket_stream *xx_swagpacket_parse(Abstractformat *self, xx_pd_str
      * and this is the check that makes a banner embedded in a larger file fail
      * instead of listing whatever follows it. */
     if (offset != span) goto fail;
+    /* Only now, with the chain accepted, are the regions read: each member is
+     * as long as its text, not as its blocks. One bounded buffer serves all
+     * of them, and the regions together are smaller than the file. */
+    {
+        uint8_t *chunk = (uint8_t *)xx_mem_alloc(XX_SWAGPACKET_COPY_CHUNK);
+        size_t index;
+        bool measured = chunk != NULL;
+
+        for (index = 0U; measured && index < stream->count; ++index) {
+            xx_swagpacket_member *member = &stream->items[index];
+            measured = xx_swagpacket_text_size(self, member->data_offset, member->compressed_size, chunk, &member->uncompressed_size, pd);
+        }
+        xx_mem_free(chunk);
+        if (!measured) goto fail;
+    }
     stream->archive_size = span;
     return stream;
 
