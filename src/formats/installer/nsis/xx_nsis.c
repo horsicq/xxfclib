@@ -528,7 +528,18 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
         uint32_t check_start = start ? 512U : 0U;
         actual = method == 5U ? ns_adler(b->p, start + size - 4U, 0U) :
             (ac_crc32(b->p + check_start, start + size - 4U - check_start, UINT32_MAX) ^ UINT32_MAX);
-        if (actual != expected) {
+        /* An uninstaller (FH_FLAGS_UNINSTALL, bit 0 of a modern first header)
+         * is not written by the compiler but by the installer at install
+         * time, from the installer's own PE stub plus patch blocks, and it is
+         * often changed again afterwards (re-signed, resources edited), so its
+         * stored CRC can disagree with the bytes in front of it while the
+         * script and every member still decode and verify.  Two such corpus
+         * uninstallers carry the same data and the same stored CRC, and neither
+         * matches any plain range of the file.  The reference reader does not
+         * check this CRC at all.  For an uninstaller the mismatch is tolerated;
+         * the decoded header layout and the member framing and codecs below
+         * still have to hold.  An installer's CRC stays authoritative. */
+        if (actual != expected && !(layout.modern && (flags & 1U))) {
             failure = "NSIS archive checksum mismatch";
             goto fail;
         }

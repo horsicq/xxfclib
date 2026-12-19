@@ -253,6 +253,70 @@ static bool sp_installus_members(Abstractformat *f, pm_stream *s, int64_t begin,
     return segment_count != 0U && summed == declared && at == end;
 }
 
+static bool sp_name_equal(const char *a, const char *b)
+{
+    for (;; ++a, ++b) {
+        char x = (*a >= 'a' && *a <= 'z') ? (char)(*a - 'a' + 'A') : *a;
+        char y = (*b >= 'a' && *b <= 'z') ? (char)(*b - 'a' + 'A') : *b;
+        if (x != y) return false;
+        if (!x) return true;
+    }
+}
+
+static bool sp_name_used(const pm_stream *s, size_t before, const char *name)
+{
+    size_t i;
+    for (i = 0U; i < before; ++i)
+        if (sp_name_equal(s->items[i].name, name)) return true;
+    return false;
+}
+
+/* InstallUs sets may store one file name twice (Topics.exe: MVIEWER2.EXE).
+ * As in the reference reader, the first keeps its name and each later one
+ * becomes "<stem>_<n><.ext>" with the smallest n >= 2 that no earlier member
+ * uses, names compared case-insensitively.  The names are printable ASCII
+ * without separators (checked when read), at most 128 members. */
+static bool sp_installus_dedupe(pm_stream *s, xx_pd_struct *pd)
+{
+    size_t i;
+    for (i = 1U; i < s->count; ++i) {
+        char original[sizeof(s->items[0].name)], candidate[sizeof(s->items[0].name)];
+        size_t length, dot, k;
+        unsigned n;
+        bool found = false;
+        if (carrier_stop(pd)) return false;
+        if (!sp_name_used(s, i, s->items[i].name)) continue;
+        xx_rt_snprintf(original, sizeof(original), "%s", s->items[i].name);
+        length = xx_rt_strlen(original);
+        dot = length;
+        for (k = length; k > 1U; --k)
+            if (original[k - 1U] == '.') {
+                dot = k - 1U;
+                break;
+            }
+        for (n = 2U; !found && n < (unsigned)s->count + 2U; ++n) {
+            char suffix[16];
+            size_t suffix_length = (size_t)xx_rt_snprintf(suffix, sizeof(suffix), "_%u", n), stem = dot;
+            if (suffix_length >= sizeof(suffix)) return false;
+            /* Shorten the stem rather than the extension if the field is full. */
+            if (stem + suffix_length + (length - dot) >= sizeof(candidate)) {
+                /* No room for a suffix even with a one-byte stem: the member
+                 * keeps its stored name, as before this rule. */
+                if (suffix_length + (length - dot) + 1U >= sizeof(candidate)) break;
+                stem = sizeof(candidate) - 1U - suffix_length - (length - dot);
+            }
+            xx_rt_memcpy(candidate, original, stem);
+            xx_rt_memcpy(candidate + stem, suffix, suffix_length);
+            xx_rt_memcpy(candidate + stem + suffix_length, original + dot, length - dot);
+            candidate[stem + suffix_length + (length - dot)] = 0;
+            found = !sp_name_used(s, i, candidate);
+        }
+        if (!found) continue;
+        xx_rt_memcpy(s->items[i].name, candidate, xx_rt_strlen(candidate) + 1U);
+    }
+    return true;
+}
+
 static bool sp_blob(Abstractformat *f, int64_t at, int64_t end, xx_pd_struct *pd)
 {
     uint8_t h[25];
@@ -470,6 +534,7 @@ installus: {
         }
         at += (int64_t)sizes[i];
     }
+    if (blobs == 2 && !installus_pe && !sp_installus_dedupe(s, pd)) return false;
 }
     s->size = physical;
     return true;

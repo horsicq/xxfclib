@@ -2241,6 +2241,10 @@ reader_opened:
          * base information, including readers opened by the extension hint. */
         extension_opened = false;
     }
+    /* Only an error set by this call may be printed below; a reader opened
+     * through the extension hint or a fallback has already been validated,
+     * so an error left by an earlier, discarded probe is stale there too. */
+    xx_pd_clear_error(pd);
     if (!extension_opened && !xx_format_is_valid(opened.format, pd)) {
 #if XFU_FORMAT_SUPPORT_FULL
         uint64_t limit = 0;
@@ -2315,10 +2319,14 @@ reader_opened:
         else if (is_compressed_tar_type(opened.type)) damaged_stream(request, opened.type, hint);
 #endif
 
+        else if (pd && pd->last_error == XXFC_ERR_IO && pd->error_string[0])
+            emit(request, true, "%s: %s header does not hold up: %s", archive_path, opened.reader_name, pd->error_string);
         else emit(request, true, "%s: %s header does not hold up", archive_path, opened.reader_name);
         status = xx_pd_is_stopped(pd) ? 1 : 2;
         goto done;
     }
+    /* Only an error set by this call may be printed below. */
+    if (!extension_opened) xx_pd_clear_error(pd);
     if (!extension_opened && !xx_format_handle_base_info(opened.format, pd)) {
         bool encrypted_format = opened.format && opened.format->is_crypted;
         xx_file_type_t failed_type = opened.type;
@@ -2342,7 +2350,12 @@ reader_opened:
                      request->password ? "%s: archive is encrypted; the password may be incorrect or the encrypted metadata may be damaged"
                                        : "%s: archive metadata is encrypted; a password is needed",
                      archive_path);
-        } else emit(request, true, "%s: %s could not be parsed", archive_path, opened.reader_name);
+        }
+        /* A reader that could not reach a companion file (a missing volume)
+         * says which one; other reasons keep the generic message. */
+        else if (pd && pd->last_error == XXFC_ERR_IO && pd->error_string[0])
+            emit(request, true, "%s: %s could not be parsed: %s", archive_path, opened.reader_name, pd->error_string);
+        else emit(request, true, "%s: %s could not be parsed", archive_path, opened.reader_name);
         status = xx_pd_is_stopped(pd) ? 1 : 2;
         goto done;
     }

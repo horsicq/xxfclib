@@ -24,10 +24,13 @@
  *
  * There is no signature, no directory and no end marker, so identification
  * has to be structural: every header in the chain must be well formed and the
- * chain must land exactly on end of file.  A file that ends mid-member is
- * rejected outright rather than truncated to the last good member -- a
- * partial match on a format this weakly marked is far more likely to be some
- * other file that happens to start with hex digits.
+ * chain must land exactly on end of file, unless at least
+ * LIFKD_MIN_CHAIN_FOR_TAIL records chain back to back, after which the first
+ * header that does not decode (or does not fit) ends the library and what
+ * follows is trailing data.  A single record that does not end exactly at end
+ * of file is rejected outright -- a partial match on a format this weakly
+ * marked is far more likely to be some other file that happens to start with
+ * hex digits.
  *
  * The first header alone is still distinctive enough to gate the detector:
  * 34 hex digits, a method of "01" or "02", then a printable name that is
@@ -78,6 +81,15 @@
 /* A crafted file cannot be made to iterate forever: every step advances by
  * at least the 54-byte header, and the walk stops at this many members. */
 #define LIFKD_MAX_MEMBERS 200000U
+/* Some installers append other data to a LIF library: a Knowledge Dynamics
+ * RED archive ("RR\x01\x29", SOCCER.003), or bytes that are no LIF header at
+ * all (ACAD.LIF, VCAD.LIF).  deark stops at the first header that does not
+ * decode and keeps the members before it; this reader does the same, but only
+ * after at least this many well-formed records chained back to back, which a
+ * file of another kind does not produce by accident.  A lone record followed
+ * by anything still has to end exactly at end of file.  The format size is
+ * then the end of the chain, not the end of the file. */
+#define LIFKD_MIN_CHAIN_FOR_TAIL 2U
 /* LZD decodes in memory, packed input and plaintext both, so the plaintext
  * is capped.  KDC LIF is an MS-DOS installer format: the largest LZD member
  * in the corpus is 1.9 MB, so 64 MB leaves a wide margin while keeping the
@@ -412,10 +424,19 @@ static bool lifkd_walk(Abstractformat *format, lifkd_stream *stream, uint64_t *c
     while (cursor < size) {
         const uint8_t *bytes;
         lifkd_header header;
-        if (records >= LIFKD_MAX_MEMBERS || size - cursor < LIFKD_HEADER_SIZE ||
-            !(bytes = lifkd_window_header(format->device, &window, format->base_address + cursor, total, fill)) || !lifkd_decode_header(bytes, &header) ||
-            (int64_t)header.packed > size - cursor - LIFKD_HEADER_SIZE)
+        if (records >= LIFKD_MAX_MEMBERS) goto cleanup;
+        bytes = NULL;
+        if (size - cursor >= LIFKD_HEADER_SIZE) {
+            /* The header lies inside the file, so a failed read here is an
+             * I/O error and never counts as trailing data. */
+            bytes = lifkd_window_header(format->device, &window, format->base_address + cursor, total, fill);
+            if (!bytes) goto cleanup;
+        }
+        if (!bytes || !lifkd_decode_header(bytes, &header) || (int64_t)header.packed > size - cursor - LIFKD_HEADER_SIZE) {
+            /* Trailing data: see LIFKD_MIN_CHAIN_FOR_TAIL. */
+            if (records >= LIFKD_MIN_CHAIN_FOR_TAIL && count != 0U) break;
             goto cleanup;
+        }
         ++records;
         if (header.method == LIFKD_METHOD_DELETED) {
             cursor += LIFKD_HEADER_SIZE + (int64_t)header.packed;
@@ -446,9 +467,9 @@ static bool lifkd_walk(Abstractformat *format, lifkd_stream *stream, uint64_t *c
         /* A full refill only pays off when the next header is close. */
         fill = header.packed < LIFKD_WINDOW_SIZE - LIFKD_HEADER_SIZE;
     }
-    if (cursor != size || count == 0U) goto cleanup;
+    if (cursor > size || count == 0U) goto cleanup;
     if (count_out) *count_out = count;
-    if (size_out) *size_out = size;
+    if (size_out) *size_out = cursor;
     result = true;
 cleanup:
     return result;

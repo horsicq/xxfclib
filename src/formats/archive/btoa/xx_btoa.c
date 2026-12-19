@@ -389,8 +389,11 @@ static void btoa_decoder_reset(btoa_work *w, uint32_t variant, uint8_t y_byte, x
 /* ---------------------------------------------------------------------- */
 /* Header and trailer lines                                                */
 
-/* "xbtoa Begin", or "xbtoa5 <width> <name> Begin".  `name` receives the
- * raw name (empty when it does not fit). */
+/* "xbtoa Begin", "xbtoa Begin <name>", or "xbtoa5 <width> <name> Begin".
+ * `name` receives the raw name (empty when there is none or it does not
+ * fit).  The named old-format header is what some 4.x front ends write (a
+ * corpus file opens "xbtoa Begin AVAIL"); its body and trailer are plain
+ * 4.x, so it is the old variant. */
 static bool btoa_parse_header(const uint8_t *line, size_t length, uint32_t *variant, uint32_t *width, char *name)
 {
     size_t position, name_start, name_end, digits = 0U;
@@ -398,7 +401,21 @@ static bool btoa_parse_header(const uint8_t *line, size_t length, uint32_t *vari
     while (length > 0U && btoa_is_blank(line[length - 1U])) --length;
     name[0] = 0;
     *width = 0U;
-    if (length == 11U && xx_rt_memcmp(line, "xbtoa Begin", 11U) == 0) {
+    if (length >= 11U && xx_rt_memcmp(line, "xbtoa Begin", 11U) == 0) {
+        if (length == 11U) {
+            *variant = XX_BTOA_VARIANT_OLD;
+            return true;
+        }
+        if (!btoa_is_blank(line[11])) return false;
+        name_start = 11U;
+        while (name_start < length && btoa_is_blank(line[name_start])) ++name_start;
+        /* Trailing blanks were trimmed above, so the name is not empty. */
+        for (position = name_start; position < length; ++position)
+            if (line[position] < 0x20U || line[position] > 0x7eU) return false;
+        if (length - name_start <= BTOA_NAME_MAX) {
+            xx_rt_memcpy(name, line + name_start, length - name_start);
+            name[length - name_start] = 0;
+        }
         *variant = XX_BTOA_VARIANT_OLD;
         return true;
     }

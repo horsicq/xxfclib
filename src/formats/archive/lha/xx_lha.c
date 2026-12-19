@@ -10,7 +10,9 @@
  *
  * There is no archive-wide header. Members are laid end to end from the start
  * of the format; each is a header followed by its payload, and the chain ends
- * at EOF or at a single 0x00 byte where the next header size would be.
+ * at EOF or at a single 0x00 byte where the next header size would be.  After
+ * at least two complete members, anything that is not a member also ends it
+ * and is treated as trailing data (see XX_LHA_MIN_CHAIN_FOR_TAIL).
  *
  * Every header, at every level, shares these fields:
  *
@@ -175,6 +177,7 @@ static bool xx_lha_add(xx_lha_stream *stream, const xx_lha_member *member)
 #define XX_LHA_MAX_NAME 1024      /* directory + name, assembled */
 #define XX_LHA_PREFIX 32          /* enough to reach the level-3 total-size field at 0x18 */
 #define XX_LHA_MIN_PREFIX 22      /* through the level-0/1 name-length byte */
+#define XX_LHA_MIN_CHAIN_FOR_TAIL 2 /* complete members before trailing data is tolerated */
 #define XX_LHA_MAX_DECODED (256 * 1024 * 1024)
 #define XX_LHA_TAG3(a, b, c) (((uint32_t)(a) << 16) | ((uint32_t)(b) << 8) | (uint32_t)(c))
 #define XX_LHA_M_LH0 XX_LHA_TAG3('l', 'h', '0') /* stored */
@@ -273,11 +276,13 @@ static bool xx_lha_selected_tag_ok(const xx_lha *archive, const uint8_t *prefix)
 /* LHA is a Japanese format and genuinely permits names outside ASCII: they
  * are raw Shift-JIS (or the writer's local code page) with nothing in the
  * container to say which, so high bytes are passed through unchanged. What
- * cannot appear in a name is a control byte, and rejecting those is what
- * catches a header walk that has wandered into payload. */
+ * cannot appear in a name is a control byte below 0x20, and rejecting those
+ * is what catches a header walk that has wandered into payload.  0x7F is a
+ * legal name byte on AmigaOS: Amiga LhA archives of synthesizer patches
+ * store names such as "FINE EMU\x7f1", and Windows accepts the byte too. */
 static bool xx_lha_name_byte_ok(uint8_t byte)
 {
-    return (byte >= 0x20U) && (byte != 0x7FU);
+    return byte >= 0x20U;
 }
 
 static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
@@ -428,10 +433,9 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
                 break;
             }
             /* Too little left for any header. Only the end-of-archive marker
-             * may live here; trailing junk is a malformed archive, not an
-             * archive with an overlay, because a member chain that stops
-             * mid-header means the walk was wrong. */
-            if (prefix[0] != 0U) goto fail;
+             * may live here; anything else is trailing data, accepted only
+             * after a chain long enough to trust (see reject below). */
+            if (prefix[0] != 0U) goto reject;
             terminated = true;
             break;
         }
@@ -444,7 +448,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
                 terminated = true;
                 break;
             }
-            goto fail;
+            goto reject;
         }
 
         method = ((xx_lha *)self)->sar_tags ? XX_LHA_TAG3('l', 'h', prefix[5]) : XX_LHA_TAG3(prefix[3], prefix[4], prefix[5]);
@@ -461,41 +465,43 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
              * word. A header too short for its own fixed fields is the
              * cheapest way to catch a mis-parse. */
             min_base = (level == 0U) ? 24 : 27;
-            if (base_size < min_base) goto fail;
+            if (base_size < min_base) goto reject;
         } else if (level == 2U) {
-            if (avail < 26) goto fail;
+            if (avail < 26) goto reject;
             /* Levels 2 and 3 have no checksum byte: byte 1 is the high half
              * of the size field instead. */
             base_size = (int32_t)xx_data_get_u16(prefix, 2, 0, false);
-            if (base_size < 26) goto fail;
+            if (base_size < 26) goto reject;
             /* OS-9/68K writers leave two bytes out of the size field. */
             if (prefix[23] == (uint8_t)'K') base_size += 2;
         } else if (level == 3U) {
-            if (avail < 32) goto fail;
+            if (avail < 32) goto reject;
             /* Level 3's first word is a chain word size, and 4 is the only
              * legal value. It is this level's entire magic. */
-            if (xx_data_get_u16(prefix, 2, 0, false) != 4U) goto fail;
+            if (xx_data_get_u16(prefix, 2, 0, false) != 4U) goto reject;
             total32 = xx_data_get_u32(prefix + 24, 4, 0, false);
-            if (total32 > (uint32_t)XX_LHA_MAX_HEADER) goto fail;
+            if (total32 > (uint32_t)XX_LHA_MAX_HEADER) goto reject;
             base_size = (int32_t)total32;
-            if (base_size < 32) goto fail;
+            if (base_size < 32) goto reject;
             word_size = 4;
         } else {
-            goto fail;
+            goto reject;
         }
-        if (base_size > XX_LHA_MAX_HEADER) goto fail;
-        if ((int64_t)base_size > remaining) goto fail;
+        if (base_size > XX_LHA_MAX_HEADER) goto reject;
+        if ((int64_t)base_size > remaining) goto reject;
+        /* The extent was range-checked above, so a failed read is an I/O
+         * error, not trailing data: it never ends the chain quietly. */
         if (!xx_lha_read_at(self, self->base_address + offset, header, (size_t)base_size)) {
             goto fail;
         }
         header_total = base_size;
 
         if (level <= 1U) {
-            if (!xx_lha_checksum_ok(header, base_size)) goto fail;
+            if (!xx_lha_checksum_ok(header, base_size)) goto reject;
             name_length = (int32_t)header[21];
             /* The name and everything the level puts behind it have to fit
              * inside the header the size byte declared. */
-            if ((min_base + name_length) > base_size) goto fail;
+            if ((min_base + name_length) > base_size) goto reject;
             name_pos = 22;
             name_size = name_length;
             if (level == 1U) {
@@ -511,18 +517,18 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
                     next_size = (int32_t)xx_data_get_u16(header + header_total - 2, 2, 0, false);
                     if (next_size == 0) break;
                     /* type byte plus the next chain word is the minimum. */
-                    if (next_size < 3) goto fail;
+                    if (next_size < 3) goto reject;
                     if (next_size > (XX_LHA_MAX_HEADER - header_total)) {
-                        goto fail;
+                        goto reject;
                     }
                     /* The chain is accounted inside the compressed size; a
                      * header claiming more than what is left of it would eat
                      * into the payload. */
                     if ((int64_t)next_size > (compressed_size - ext_total)) {
-                        goto fail;
+                        goto reject;
                     }
                     if ((int64_t)next_size > (remaining - (int64_t)header_total)) {
-                        goto fail;
+                        goto reject;
                     }
                     if (!xx_lha_read_at(self, self->base_address + offset + (int64_t)header_total, header + header_total, (size_t)next_size)) {
                         goto fail;
@@ -552,11 +558,11 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
                  * header. Running off the end is a rejection: an unterminated
                  * chain means the declared header size and the chain disagree
                  * about where the payload begins. */
-                if (ext_pos > (header_total - word_size)) goto fail;
+                if (ext_pos > (header_total - word_size)) goto reject;
                 ext_size = (word_size == 4) ? (int32_t)xx_data_get_u32(header + ext_pos, 4, 0, false) : (int32_t)xx_data_get_u16(header + ext_pos, 2, 0, false);
                 if (ext_size == 0) break;
-                if (ext_size < (word_size + 1)) goto fail;
-                if (ext_size > (header_total - ext_pos - word_size)) goto fail;
+                if (ext_size < (word_size + 1)) goto reject;
+                if (ext_size > (header_total - ext_pos - word_size)) goto reject;
                 type = header[ext_pos + word_size];
                 data_pos = ext_pos + word_size + 1;
                 /* The trailing chain word of this entry is counted in
@@ -566,7 +572,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
                     /* Common header: a CRC16 over the whole header. Two of
                      * them would make "which one is authoritative"
                      * undefined. */
-                    if (data_size < 2 || crc_pos >= 0) goto fail;
+                    if (data_size < 2 || crc_pos >= 0) goto reject;
                     crc_pos = data_pos;
                     common_crc = xx_data_get_u16(header + data_pos, 2, 0, false);
                 } else if (type == 0x01U) {
@@ -576,7 +582,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
                     dir_pos = data_pos;
                     dir_size = data_size;
                 } else if (type == 0x50U) {
-                    if (data_size < 2) goto fail;
+                    if (data_size < 2) goto reject;
                     unix_mode = xx_data_get_u16(header + data_pos, 2, 0, false);
                 } else if (type == 0x42U) {
                     /* The 64-bit restatement of the two sizes. The member
@@ -584,14 +590,14 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
                      * value that disagrees -- or one that needs the upper
                      * word -- would make the extent this reader publishes a
                      * lie about the file. */
-                    if (data_size < 16) goto fail;
-                    if (xx_data_get_u32(header + data_pos + 4, 4, 0, false) != 0U) goto fail;
-                    if (xx_data_get_u32(header + data_pos + 12, 4, 0, false) != 0U) goto fail;
+                    if (data_size < 16) goto reject;
+                    if (xx_data_get_u32(header + data_pos + 4, 4, 0, false) != 0U) goto reject;
+                    if (xx_data_get_u32(header + data_pos + 12, 4, 0, false) != 0U) goto reject;
                     if ((int64_t)xx_data_get_u32(header + data_pos, 4, 0, false) != compressed_size) {
-                        goto fail;
+                        goto reject;
                     }
                     if ((int64_t)xx_data_get_u32(header + data_pos + 8, 4, 0, false) != uncompressed_size) {
-                        goto fail;
+                        goto reject;
                     }
                 }
                 ext_pos += ext_size;
@@ -600,7 +606,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
 
         if (crc_pos >= 0) {
             if (xx_lha_crc16(header, (size_t)header_total, (size_t)crc_pos) != common_crc) {
-                goto fail;
+                goto reject;
             }
         } else if (level >= 2U) {
             /* Unix-compatible level-2 writers may omit the optional common
@@ -609,11 +615,11 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
             bool unix_level2 = level == 2U && os_id == (uint8_t)'U' && ext_pos + word_size == header_total;
             /* The exact inline GEMDOS carrier independently identifies its
              * Atari writer, whose OS-id 'a' headers can also omit this CRC. */
-            if (!unix_level2 && (level != 2U || (os_id != (uint8_t)'a' && os_id != (uint8_t)'U') || self->priv != &atari_inline_context || ext_pos + word_size != header_total)) goto fail;
+            if (!unix_level2 && (level != 2U || (os_id != (uint8_t)'a' && os_id != (uint8_t)'U') || self->priv != &atari_inline_context || ext_pos + word_size != header_total)) goto reject;
         }
 
         /* Level 1's subtraction can underflow a lying size field. */
-        if (compressed_size < 0 || uncompressed_size < 0) goto fail;
+        if (compressed_size < 0 || uncompressed_size < 0) goto reject;
 
         is_symlink = ((unix_mode & 0170000U) == 0120000U);
         is_dir = (method == XX_LHA_M_LHD) && !is_symlink;
@@ -627,11 +633,11 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
         /* A stored member states the same number twice; a disagreement means
          * the header is not describing the bytes that follow it. */
         if ((method == XX_LHA_M_LH0 || method == XX_LHA_M_LZ4) && (compressed_size != uncompressed_size)) {
-            goto fail;
+            goto reject;
         }
         /* A member whose extent runs past EOF is a rejection. */
         if (!xx_lha_range_within(span, offset + (int64_t)header_total, compressed_size)) {
-            goto fail;
+            goto reject;
         }
 
         /* Directory, then name. The directory extended header separates its
@@ -640,15 +646,15 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
             for (index = 0; index < dir_size; ++index) {
                 uint8_t byte = header[dir_pos + index];
 
-                if (out >= (size_t)(XX_LHA_MAX_NAME - 2)) goto fail;
+                if (out >= (size_t)(XX_LHA_MAX_NAME - 2)) goto reject;
                 if (byte == 0xFFU || byte == (uint8_t)'\\') {
                     byte = (uint8_t)'/';
                 }
-                if (!xx_lha_name_byte_ok(byte)) goto fail;
+                if (!xx_lha_name_byte_ok(byte)) goto reject;
                 name[out++] = (char)byte;
             }
             if (out > 0U && name[out - 1U] != '/') {
-                if (out >= (size_t)(XX_LHA_MAX_NAME - 2)) goto fail;
+                if (out >= (size_t)(XX_LHA_MAX_NAME - 2)) goto reject;
                 name[out++] = '/';
             }
         }
@@ -659,9 +665,9 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
              * field. The field's length and the header CRC still cover it;
              * only the name ends here. */
             if (byte == 0U) break;
-            if (out >= (size_t)(XX_LHA_MAX_NAME - 1)) goto fail;
+            if (out >= (size_t)(XX_LHA_MAX_NAME - 1)) goto reject;
             if (byte == (uint8_t)'\\') byte = (uint8_t)'/';
-            if (!xx_lha_name_byte_ok(byte)) goto fail;
+            if (!xx_lha_name_byte_ok(byte)) goto reject;
             name[out++] = (char)byte;
         }
         name[out] = '\0';
@@ -686,7 +692,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
          * the reference reader exposes it as "_"; apply that fallback only for the validated
          * SFX wrapper.  A plain LHA archive still needs a stored name. */
         if (out == 0U) {
-            if (!((xx_lha *)self)->sanitize_sfx_drive || is_dir) goto fail;
+            if (!((xx_lha *)self)->sanitize_sfx_drive || is_dir) goto reject;
             name[0] = '_';
             name[1] = '\0';
             out = 1U;
@@ -722,6 +728,18 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
         }
 
         offset += (int64_t)header_total + compressed_size;
+        continue;
+
+    reject:
+        /* What is at offset is not a member.  Once XX_LHA_MIN_CHAIN_FOR_TAIL
+         * complete, checksummed members chain back to back, the archive ends
+         * here and the rest is trailing data (the format size stops at
+         * offset): some writers append junk, and a cut archive ends in a
+         * member whose payload runs past EOF.  The reference reader keeps
+         * every member before the first one it cannot read the same way.
+         * Fewer members than that, and the walk is taken to be wrong. */
+        if (!((xx_lha *)self)->sar_tags && stream->count >= (size_t)XX_LHA_MIN_CHAIN_FOR_TAIL) break;
+        goto fail;
     }
 
     if (stream->count == 0U) goto fail;
@@ -786,8 +804,19 @@ static bool xx_lha_decode(Abstractformat *self, const xx_lha_member *member, uin
     if (stored && member->compressed_size != member->uncompressed_size) {
         return false;
     }
-    /* Only a stored member can be empty: every LZH bitstream emits at least
-     * one code, so a zero-length compressed member is malformed. */
+    /* Every LZH bitstream emits at least one code, so a compressed member
+     * with only one of the two sizes zero is malformed.  Amiga LhA, though,
+     * keeps the method tag of an empty file and writes no bitstream at all:
+     * both sizes zero (and the CRC of nothing, 0, checked below) is an empty
+     * file, as the reference reader extracts it. */
+    if (!stored && member->uncompressed_size == 0 && member->compressed_size == 0) {
+        if (member->payload_crc != 0U) return false;
+        plain = (uint8_t *)xx_mem_alloc(1U);
+        if (!plain) return false;
+        *out = plain;
+        *out_size = 0U;
+        return true;
+    }
     if (!stored && (member->uncompressed_size == 0 || member->compressed_size == 0)) {
         return false;
     }

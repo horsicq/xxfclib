@@ -8,6 +8,8 @@
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/formats/installer/smart_install_maker/xx_smart_install_maker.h"
 #include "../../xx_payload_members.h"
+#include "../../xx_format_io_helpers.h"
+#include "../../../io/xx_io_policy.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/lzx/xx_lzx.h"
 #include "xxfclib/algo/quantum/xx_quantum.h"
@@ -823,6 +825,139 @@ static uint64_t sim_option_bytes(const xx_list_s *o)
     }
     return n;
 }
+/* Split builds ("custom split" volume size) keep the content cabinet out of
+ * the EXE: the footer's content offset is the footer itself, and the chunk
+ * fields (chunks x chunk_size + rest) describe companion files beside the
+ * setup instead of a region inside it.  The companions are named by the one
+ * descriptor string of the form <prefix>@$&%NN<suffix ending in .pak>, NN
+ * being the volume-number macro: "disk@$&%19.pak" gives disk2.pak for the
+ * first part, disk3.pak for the next.  Ported from XArchive
+ * installers/xsmartinstall.cpp (siVolumePattern, siCompanionCabRegions).
+ * Each part is opened read-only by that exact name from the directory of the
+ * input file (a plain file at base address 0), must be a regular file there
+ * (no link) of exactly the size its chunk field declares, and the parts are
+ * joined in memory under the same budget as the EXE image. */
+#define SIM_MAX_VOLUMES 64U
+static bool sim_volume_pattern(const uint8_t *config, size_t n, sim_string *prefix, sim_string *suffix)
+{
+    sim_reader r = {config, n, 0};
+    sim_string field;
+    bool found = false;
+    while (r.at < n) {
+        size_t macro, at, k;
+        if (!sim_string_read(&r, &field)) break;
+        for (macro = 1; macro + 4 <= field.n; ++macro)
+            if (!xx_rt_memcmp(field.p + macro, "@$&%", 4)) break;
+        if (macro + 4 > field.n) continue;
+        for (at = macro + 4; at < field.n && field.p[at] >= '0' && field.p[at] <= '9'; ++at) {
+        }
+        if (at == macro + 4 || at >= field.n || field.n - at < 4) continue;
+        {
+            const uint8_t *t = field.p + field.n - 4;
+            if (t[0] != '.' || (t[1] | 32) != 'p' || (t[2] | 32) != 'a' || (t[3] | 32) != 'k') continue;
+        }
+        if (found) {
+            /* The same pattern may be repeated; a different one is ambiguous. */
+            bool same = prefix->n == macro && suffix->n == field.n - at;
+            for (k = 0; same && k < macro; ++k) same = ((prefix->p[k] | 32) == (field.p[k] | 32));
+            for (k = 0; same && k < suffix->n; ++k) same = ((suffix->p[k] | 32) == (field.p[at + k] | 32));
+            if (!same) return false;
+            continue;
+        }
+        prefix->p = field.p;
+        prefix->n = macro;
+        suffix->p = field.p + at;
+        suffix->n = field.n - at;
+        found = true;
+    }
+    return found;
+}
+static bool sim_companions(Abstractformat *f, const uint8_t *config, size_t config_size, uint32_t chunks, uint32_t chunk_size, uint32_t rest, uint64_t span,
+                           uint8_t **out, sim_budget *b, xx_pd_struct *pd, bool *reported)
+{
+    sim_string prefix, suffix;
+    const char *source, *cursor;
+    char message[128], name[300];
+    size_t directory = 0, count = (size_t)chunks + (rest != 0U), k;
+    uint64_t at = 0, declared = 0;
+    uint8_t *data = NULL;
+    xx_io_device *volumes[SIM_MAX_VOLUMES];
+    bool ok = false, charged = false;
+    *out = NULL;
+    if (!count || count > SIM_MAX_VOLUMES || span > SIM_CAP - 65536U || !sim_volume_pattern(config, config_size, &prefix, &suffix) || prefix.n + suffix.n + 12 > sizeof(name))
+        return false;
+    if (f->base_address != 0 || !(source = xx_io_source_path(f->device)) || xx_rt_strlen(source) > 4094U) {
+        xx_pd_set_error(pd, XXFC_ERR_IO, "split Smart Install Maker setup: its volumes are only read beside a plain file");
+        *reported = true;
+        return false;
+    }
+    for (cursor = source; *cursor; ++cursor)
+        if (*cursor == '/' || *cursor == '\\') directory = (size_t)(cursor - source) + 1U;
+    xx_mem_zero(volumes, sizeof(volumes));
+    /* First open every part and prove its exact declared size, so a tiny
+     * crafted setup cannot make the reader reserve the joined buffer before
+     * one companion has been seen. */
+    for (k = 0; k < count; ++k) {
+        uint32_t want = k < chunks ? chunk_size : rest;
+        char *path = NULL;
+        char number[12];
+        int digits = xx_rt_snprintf(number, sizeof(number), "%u", (unsigned)(k + 2U));
+        size_t length;
+        if (sim_stop(b) || digits <= 0 || (size_t)digits >= sizeof(number)) goto done;
+        length = prefix.n + (size_t)digits + suffix.n;
+        xx_rt_memcpy(name, prefix.p, prefix.n);
+        xx_rt_memcpy(name + prefix.n, number, (size_t)digits);
+        xx_rt_memcpy(name + prefix.n + (size_t)digits, suffix.p, suffix.n);
+        name[length] = 0;
+        /* The descriptor bytes must form a plain base name, never the setup. */
+        if (xx_rt_strlen(name) != length || !sim_safe(name) || xx_rt_strchr(name, '/') || xx_rt_strchr(name, '\\') || sim_equal(source + directory, name)) goto done;
+        path = (char *)xx_mem_alloc(directory + length + 1U);
+        if (!path) goto done;
+        xx_rt_memcpy(path, source, directory);
+        xx_rt_memcpy(path + directory, name, length + 1U);
+        /* One no-follow, non-blocking open that verifies the handle is a
+         * regular non-reparse file: no FIFO, device or link, no race. */
+        volumes[k] = xx_io_file_open_regular_ro(path);
+        xx_mem_free(path);
+        if (!volumes[k]) {
+            xx_rt_snprintf(message, sizeof(message), "split Smart Install Maker setup: its volume %s is missing", name);
+            xx_pd_set_error(pd, XXFC_ERR_IO, message);
+            *reported = true;
+            goto done;
+        }
+        if (xx_io_total_size(volumes[k]) != (int64_t)want || want > span - declared) {
+            xx_rt_snprintf(message, sizeof(message), "split Smart Install Maker setup: its volume %s has the wrong size", name);
+            xx_pd_set_error(pd, XXFC_ERR_IO, message);
+            *reported = true;
+            goto done;
+        }
+        declared += want;
+    }
+    if (declared != span || !sim_take(b, span)) goto done;
+    charged = true;
+    data = (uint8_t *)xx_mem_alloc((size_t)span);
+    if (!data) goto done;
+    for (k = 0; k < count; ++k) {
+        uint32_t want = k < chunks ? chunk_size : rest;
+        size_t done_bytes = 0;
+        while (done_bytes < want) {
+            size_t part = want - done_bytes > 65536U ? 65536U : want - done_bytes;
+            if (sim_stop(b) || !xx_format_read_exact_abs(volumes[k], (int64_t)done_bytes, data + at + done_bytes, part, part)) goto done;
+            done_bytes += part;
+        }
+        at += want;
+    }
+    if (at != span) goto done;
+    *out = data;
+    data = NULL;
+    ok = true;
+done:
+    for (k = 0; k < SIM_MAX_VOLUMES; ++k)
+        if (volumes[k]) xx_io_close(volumes[k]);
+    xx_mem_free(data);
+    if (!ok && charged) b->used -= span;
+    return ok;
+}
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
     static const unsigned widths[] = {4, 7, 3, 2, 8, 3, 2, 6, 6, 6, 2, 2, 4}, indices[] = {98, 50, 96, 31, 54, 67, 93, 40, 25, 24, 45, 20, 26};
@@ -830,7 +965,8 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     const xx_var *v;
     int64_t length = pm_available(f);
     sim_budget b = {SIM_FIXED, SIM_BUDGET, UINT64_MAX, pd};
-    uint8_t *image = NULL;
+    uint8_t *image = NULL, *companion = NULL;
+    bool volume_error = false;
     sim_string header[255], *names = NULL, t;
     uint64_t so, ro, co, rl;
     size_t end, i, j, k, at, name_count = 0, footer_size;
@@ -962,10 +1098,22 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         if (at != end) goto done;
     } else {
         uint64_t span = (uint64_t)chunks * chunk_size + rest;
-        if (span != end - co || !span) goto done;
-        if (chunks > 1U || (chunks && rest)) {
-            if (!sim_cab_set(f, s, image + (size_t)co, (size_t)span, chunks, chunk_size, rest, names, name_count, cp, &b)) goto done;
-        } else if (!sim_cab(f, s, image + (size_t)co, (size_t)span, "content", names, name_count, cp, &b)) goto done;
+        const uint8_t *content = image + (size_t)co;
+        bool cab_ok;
+        if (!span) goto done;
+        if (co == end) {
+            /* Split build: every part lives in a companion diskN.pak. */
+            if (!sim_companions(f, image + (size_t)so, (size_t)(ro - so), chunks, chunk_size, rest, span, &companion, &b, pd, &volume_error)) goto done;
+            content = companion;
+        } else if (span != end - co) goto done;
+        if (chunks > 1U || (chunks && rest)) cab_ok = sim_cab_set(f, s, content, (size_t)span, chunks, chunk_size, rest, names, name_count, cp, &b);
+        else cab_ok = sim_cab(f, s, content, (size_t)span, "content", names, name_count, cp, &b);
+        if (companion) {
+            xx_mem_free(companion);
+            companion = NULL;
+            b.used -= span;
+        }
+        if (!cab_ok) goto done;
     }
     b.used -= (uint64_t)length + name_count * sizeof(*names);
     for (i = 0; i < s->count; ++i) ((sim_context *)s->items[i].context)->retained = b.used;
@@ -974,7 +1122,8 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 done:
     xx_mem_free(names);
     xx_mem_free(image);
-    if (!ok && !xx_pd_is_stopped(pd)) xx_pd_set_error(pd, XXFC_ERR_GENERIC, "Unsupported, malformed or over-budget Smart Install Maker package");
+    xx_mem_free(companion);
+    if (!ok && !volume_error && !xx_pd_is_stopped(pd)) xx_pd_set_error(pd, XXFC_ERR_GENERIC, "Unsupported, malformed or over-budget Smart Install Maker package");
     return ok;
 }
 static xx_archive_record_state *sim_create_records(Abstractformat *f, const xx_list_s *options, xx_pd_struct *pd)

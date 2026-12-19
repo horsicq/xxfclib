@@ -629,6 +629,7 @@ static bool tz_payload_start(Abstractformat *format, int64_t size, int64_t *posi
 }
 
 #include "xx_tarma_legacy.h"
+#include "xx_tarma_v9.h"
 
 /* Walk the section chain.  @p out (may be NULL) receives up to
  * TZ_MAX_SECTIONS entries. */
@@ -955,6 +956,18 @@ void xx_tarma_installer_init(xx_tarma_installer *archive, xx_io_device *device, 
             archive->format.handle_base_info = xx_tarma_installer_handle_base_info;
             archive->payload_offset = legacy_offset;
             archive->payload_end = xx_io_total_size(device) - base_address;
+            return;
+        }
+    }
+    {
+        /* InstallMate 9: the package is the .tsuarch section, not overlay. */
+        int64_t section_offset, section_size;
+        if (t9_locate(&archive->format, &section_offset, &section_size)) {
+            pm_init(&archive->format, device, base_address, XX_TARMA_INSTALLER_FILE_TYPE, "exe");
+            archive->format.check_is_valid = xx_tarma_installer_check_is_valid;
+            archive->format.handle_base_info = xx_tarma_installer_handle_base_info;
+            archive->payload_offset = section_offset;
+            archive->payload_end = section_offset + section_size;
             return;
         }
     }

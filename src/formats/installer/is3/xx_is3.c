@@ -40,7 +40,8 @@
  * that crosses a volume boundary. Each volume's packed data runs from 0xFF to
  * its directory table; the u32 at 0x25 is where the tail of a file continued
  * from the previous volume ends, i.e. where this volume's own first file
- * begins. When the whole set is present it is joined (xx_is3_volumes.h). A
+ * begins (on the first volume that word is not meaningful and 0xFF is used).
+ * When the whole set is present it is joined (xx_is3_volumes.h). A
  * volume found on its own still holds complete files: those that start and
  * end on it. They are published; files that need another volume are not.
  *
@@ -108,8 +109,6 @@
 #define IS3_MAX_NAME 1024U
 /* Refuse to materialise a member larger than this in one piece. */
 #define IS3_MAX_MEMBER_SIZE UINT64_C(0x40000000)
-/* How far a member's DCL stream may run past its declared length. */
-#define IS3_LONGER_STREAM ((size_t)4096U)
 
 #define IS3_METHOD_STORE 0U
 #define IS3_METHOD_DCL 1U
@@ -449,29 +448,15 @@ static bool is3_decode_member(Abstractformat *format, const is3_member *member, 
          * marker and the entire packed extent before publishing the file. */
         decoded = xx_dcl_scan_memory(packed, (size_t)member->packed_size, 1U, &consumed, &produced) && consumed == (size_t)member->packed_size && produced == 0U;
     } else {
+        /* A stream that runs past the declared length is damaged, not a
+         * longer file: the one INST32I member seen doing so (lzwserv.exe,
+         * 20,656 declared, 20,722 decoded) differs from an intact copy of the
+         * same packed stream in four bytes, and its decode diverges there
+         * (byte 14,650 on) into a VERSIONINFO with garbage block lengths. */
         decoded = xx_dcl_decode_memory(packed, (size_t)member->packed_size, output, output_size, &written);
-        if (!decoded) {
-            /* Some INST32I directories record a length a little short of
-             * what was packed (lzwserv.exe: 20,656 declared, the stream ends
-             * 66 bytes later in the tail of its own VERSIONINFO resource).
-             * A stream that runs cleanly to its end marker over exactly the
-             * packed extent, at most IS3_LONGER_STREAM bytes past the
-             * declared length, is the file. A shorter stream stays refused. */
-            size_t consumed = 0U;
-            size_t produced = 0U;
-            if (xx_dcl_scan_memory(packed, (size_t)member->packed_size, output_size + IS3_LONGER_STREAM, &consumed, &produced) &&
-                consumed == (size_t)member->packed_size && produced > output_size && produced - output_size <= IS3_LONGER_STREAM) {
-                uint8_t *longer = (uint8_t *)xx_mem_realloc(output, produced);
-                if (!longer) goto fail;
-                output = longer;
-                output_size = produced;
-                decoded = xx_dcl_decode_memory(packed, (size_t)member->packed_size, output, output_size, &written);
-            }
-        }
     }
     /* The stored plaintext length is the only integrity anchor the format
-     * offers; a decode that does not reach it exactly is rejected (bar the
-     * longer-stream case above, which is measured first). */
+     * offers; a decode that does not reach it exactly is rejected. */
     if (!decoded || written != output_size) goto fail;
     xx_mem_free(packed);
     *plain = output;
@@ -502,6 +487,10 @@ static bool is3_lone_volume(Abstractformat *format, is3_stream *stream)
     part = header[0x1FU];
     cursor = xx_data_get_u32(header + 0x25U, 4, 0, false);
     directory = xx_data_get_u32(header + 0x29U, 4, 0, false);
+    /* No file can continue onto the first volume, so its own data always
+     * starts at 0xFF. Its continuation mark is not maintained: 0 in one
+     * observed first volume, the offset of the second file in another. */
+    if (part == 1U) cursor = 0xFFU;
     if (part == 0U || cursor < 0xFFU || cursor > directory) return false;
     for (index = 0U; index < stream->count; ++index) {
         const is3_member *member = &stream->items[index];

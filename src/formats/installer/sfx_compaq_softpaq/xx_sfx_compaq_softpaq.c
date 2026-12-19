@@ -326,7 +326,10 @@ static bool spq1_parse(Abstractformat *format, spq1_stream **result, xx_pd_struc
     *result = NULL;
     xx_rt_memset(&layout, 0, sizeof(layout));
     if (!spq1_locate(format, &layout, &table, pd)) return false;
-    members = layout.records - 1U;
+    /* Every directory entry is a member, the first one (the extractor
+     * itself, "US_PCU.DOS" at offset 0) included, as in the reference
+     * reader: it is a real file of the set with its own name and extent. */
+    members = layout.records;
     stream = (spq1_stream *)xx_mem_alloc(sizeof(*stream));
     if (!stream) goto fail;
     xx_rt_memset(stream, 0, sizeof(*stream));
@@ -336,13 +339,12 @@ static bool spq1_parse(Abstractformat *format, spq1_stream **result, xx_pd_struc
     xx_rt_memset(stream->items, 0, members * sizeof(spq1_member));
 
     for (index = 0U; index < members; ++index) {
-        /* Entry 0 is the extractor itself. */
-        const uint8_t *entry = table + (index + 1U) * layout.record_size;
+        const uint8_t *entry = table + index * layout.record_size;
         spq1_member *member = &stream->items[index];
         char original[SPQ1_NAME_CAPACITY];
         uint32_t tries;
         if (pd && xx_pd_is_stopped(pd)) goto fail;
-        member->header_offset = format->base_address + layout.directory + (int64_t)((index + 1U) * layout.record_size);
+        member->header_offset = format->base_address + layout.directory + (int64_t)(index * layout.record_size);
         member->size = spq1_le32s(entry + 13);
         member->data_offset = format->base_address + spq1_le32s(entry + 17);
         if (layout.record_size == SPQ1_LONG) {
@@ -451,7 +453,7 @@ bool xx_sfx_compaq_softpaq_handle_base_info(Abstractformat *format, xx_pd_struct
     xx_sfx_compaq_softpaq *archive;
     if (!format || !spq1_locate(format, &layout, NULL, pd)) return false;
     archive = (xx_sfx_compaq_softpaq *)format;
-    archive->number_of_records = (uint64_t)(layout.records - 1U);
+    archive->number_of_records = (uint64_t)layout.records;
     archive->directory_offset = layout.directory;
     archive->trailer_offset = layout.trailer;
     archive->record_size = layout.record_size;

@@ -28,7 +28,9 @@
  * The magic makes identification cheap, but the chain is still validated to
  * the byte: every member header must carry the 0x01 tag and method 0, every
  * body must fit inside the file, and the last body must end exactly at
- * end-of-file.  All 10 corpus samples do.  A non-zero packing method makes the
+ * end-of-file or at a record that does not carry the 0x01 tag (deark's
+ * rule; the bytes from there on are trailing data).  All 10 corpus
+ * samples end exactly at end-of-file.  A non-zero packing method makes the
  * file invalid rather than producing a member this reader could not decode.
  */
 
@@ -169,7 +171,15 @@ static xx_pcxlib_stream *xx_pcxlib_parse(Abstractformat *self, xx_pd_struct *pd)
         if (!xx_pcxlib_read_at(self, self->base_address + cursor, entry, sizeof(entry))) {
             goto fail;
         }
-        if (entry[0] != XX_PCXLIB_TAG) goto fail;
+        /* A record without the 0x01 tag ends the chain once at least one
+         * member was read: deark stops there too, and two corpus files
+         * (HAPPY.PLB, GULF.PLB) end in an 84-byte record tagged 0x21 whose
+         * name and size fields are scrambled.  What follows is trailing
+         * data, not a member, and the format size stops before it. */
+        if (entry[0] != XX_PCXLIB_TAG) {
+            if (count != 0U) break;
+            goto fail;
+        }
         size = (int64_t)xx_data_get_u32(entry + 14, 4, 0, false);
         method = xx_data_get_u16(entry + 22, 2, 0, false);
         /* Method 0 is the only one this container ever defines.  Anything
@@ -200,16 +210,17 @@ static xx_pcxlib_stream *xx_pcxlib_parse(Abstractformat *self, xx_pd_struct *pd)
         cursor += XX_PCXLIB_ENTRY_SIZE + size;
     }
 
-    /* The chain has to consume the file exactly; a short or long tail means
-     * the walk went wrong and the result cannot be trusted. */
-    if (count == 0U || cursor != span) goto fail;
+    /* The chain has to consume the file exactly up to end-of-file or to an
+     * untagged record; a header that does not fit means the walk went
+     * wrong and the result cannot be trusted. */
+    if (count == 0U || cursor > span) goto fail;
 
     stream = (xx_pcxlib_stream *)xx_mem_alloc(sizeof(*stream));
     if (!stream) goto fail;
     xx_mem_zero(stream, sizeof(*stream));
     stream->items = items;
     stream->count = count;
-    stream->archive_size = span;
+    stream->archive_size = cursor;
     return stream;
 
 fail:

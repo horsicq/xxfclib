@@ -25,6 +25,10 @@
  * payload starts.  The chain must tile the file exactly: the last member ends
  * at end of file, every other one ends exactly at its next_offset.  That is
  * what makes detection safe -- a coincidental magic match cannot survive it.
+ * The one tolerance: up to 127 bytes of a single filler (0x1A or 0x00) after
+ * the last member, as left by transfers that round a file up to 128-byte
+ * records (two TSComp INSTALL.EX$ copies of the same archive, 27 x 0x1A and
+ * 1 x 0x00).
  *
  * Nothing stores the plaintext length, so it is discovered by decoding.
  * Generation 1 uses a headerless 12-bit block-mode Unix-compress LZW stream;
@@ -67,6 +71,8 @@
  * large allocation. */
 #define IS11_MAX_UNCOMPRESSED (64 * 1024 * 1024)
 #define IS11_MAX_NAME 255U
+/* Longest filler run accepted after the last member (one 128-byte record). */
+#define IS11_MAX_PADDING 127U
 
 /* LZW parameters: LSB-first codes, 9..12 bits, clear code 256, first
  * assignable slot 257, codes emitted in groups of eight. */
@@ -446,6 +452,21 @@ static bool is11_decode_member(Abstractformat *format, uint32_t generation, cons
     return result;
 }
 
+/* Copies that went through a record-oriented transfer carry the archive
+ * rounded up to a 128-byte record: after the last member only a short run of
+ * one filler byte (0x1A, the CP/M end-of-file mark, or 0x00) is accepted.
+ * Anything else still breaks the tiling rule. */
+static bool is11_padding_only(xx_io_device *device, int64_t offset, int64_t size)
+{
+    uint8_t slack[IS11_MAX_PADDING];
+    int64_t index;
+    if (size <= 0 || size > (int64_t)IS11_MAX_PADDING || !is11_read_at(device, offset, slack, (size_t)size)) return false;
+    if (slack[0] != 0x00U && slack[0] != 0x1AU) return false;
+    for (index = 1; index < size; ++index)
+        if (slack[index] != slack[0]) return false;
+    return true;
+}
+
 static bool is11_parse(Abstractformat *format, is11_stream **result, bool resolve_sizes)
 {
     uint8_t header[IS11_HEADER_SIZE];
@@ -517,7 +538,7 @@ static bool is11_parse(Abstractformat *format, is11_stream **result, bool resolv
          * makes the detector safe: a coincidental magic match cannot survive
          * it. */
         if (next_offset == 0) {
-            if (end != available) goto fail;
+            if (end != available && !is11_padding_only(format->device, base + end, available - end)) goto fail;
             break;
         }
         if ((int64_t)next_offset != end) goto fail;

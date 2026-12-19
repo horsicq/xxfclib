@@ -88,6 +88,8 @@
 #include "xxfclib/data/xx_data.h"
 #include "xx_gentee_gea.h"
 #include "xx_gentee_later.h"
+#include "../../../fs/platforms/xx_fs_platform.h"
+#include "../../../io/xx_io_policy.h"
 
 #ifdef GENTEE_INSTALLER
 #define XX_GENTEE_INSTALLER_FILE_TYPE XX_FILE_TYPE_GENTEE_INSTALLER
@@ -635,7 +637,11 @@ typedef struct gi_list_s {
     xx_gea_archive *gea; /**< Early GEA1 variant; borrows gea_input. */
     uint8_t *gea_input;
     xx_later_archive *later; /**< Later GEA, reads bounded ranges on demand. */
+    struct gi_volumes_s *volumes; /**< Companion files read by later; owned. */
+    bool detached; /**< The later GEA lives in a companion volume-1 file. */
 } gi_list;
+
+static void gi_volumes_free(struct gi_volumes_s *volumes);
 
 static void gi_list_free(void *opaque)
 {
@@ -653,6 +659,7 @@ static void gi_list_free(void *opaque)
     if (list->replay.out_buffer) xx_mem_free(list->replay.out_buffer);
     xx_gea_close(list->gea);
     xx_later_close(list->later);
+    gi_volumes_free(list->volumes);
     if (list->gea_input) xx_mem_free(list->gea_input);
     xx_mem_free(list);
 }
@@ -1201,22 +1208,343 @@ static bool gi_gea_probe(xx_io_device *device, int64_t base, int64_t total)
     return mark[0] == 0x02U && mark[1] == 0x06U && mark[2] == 0x0aU && mark[3] == 0x04U && mark[4] == 0x05U;
 }
 
+/* ---------------------------------------------------------------------- */
+/* Companion volumes of the later GEA                                      */
+/*
+ * A later GEA names its continuation volumes by the pattern stored after its
+ * 73-byte header ("disk%i.pak": volume index k is the file for k + 1).  A
+ * CreateInstall "volume" build goes one step further: the setup exe carries
+ * no GEA at all, and volume 1 (disk1.pak) is a complete GEA of its own whose
+ * self-size field equals its file size.  Ported from XArchive
+ * installers/xcreateinstall.cpp (ciFindExternalGeaFile, ciIsMainGeaFile,
+ * ciFormatVolumeName).
+ *
+ * Every companion is opened read-only, only from the directory of the input
+ * file itself (a plain file, base address 0), and only by a name that passes
+ * the same base-name check as the Qt reader: no separator, drive colon,
+ * wildcard, control byte, trailing dot or space, or device name.  Links and
+ * reparse points are not followed.  The volume-1 file of a detached setup is
+ * the one regular file in that directory that is a GEA whose own pattern,
+ * formatted for volume 1, gives its own name; none or more than one fails.
+ */
+
+#define GI_VOLUME_NAME_MAX 255U
+#define GI_VOLUME_SCAN_LIMIT 100000U
+#define GI_VOLUME_FILE_MAX (INT64_C(256) * 1024 * 1024)
+#define GI_GEA_HEADER 73U
+/* Largest header or table xx_later_open() takes (its LT_TABLE). */
+#define GI_GEA_TABLE_MAX 0x1000000U
+
+typedef struct gi_volumes_s {
+    Abstractformat *format;
+    char *directory;      /**< Directory of the input, ending in a separator. */
+    const char *self;     /**< Borrowed file name of the input. */
+    xx_io_device *primary; /**< Owned detached volume-1 file, or NULL. */
+    char primary_name[GI_VOLUME_NAME_MAX + 1U];
+    xx_io_device *cached; /**< Last continuation volume opened. */
+    char cached_name[GI_VOLUME_NAME_MAX + 1U];
+} gi_volumes;
+
+static void gi_volumes_free(gi_volumes *volumes)
+{
+    if (!volumes) return;
+    if (volumes->primary) xx_io_close(volumes->primary);
+    if (volumes->cached) xx_io_close(volumes->cached);
+    if (volumes->directory) xx_str_free(volumes->directory);
+    xx_mem_free(volumes);
+}
+
+/* ASCII case fold: the companions sit on case-insensitive file systems. */
+static bool gi_same_name(const char *a, const char *b)
+{
+    while (*a && *b && gi_upper(*a) == gi_upper(*b)) ++a, ++b;
+    return *a == 0 && *b == 0;
+}
+
+static bool gi_volume_name_safe(const char *name)
+{
+    size_t length = xx_str_len(name), index;
+    bool meaningful = false;
+    if (length == 0U || length > GI_VOLUME_NAME_MAX || name[length - 1U] == '.' || name[length - 1U] == ' ') return false;
+    for (index = 0U; index < length; ++index) {
+        uint8_t c = (uint8_t)name[index];
+        if (c < 0x20U || c == 0x7FU || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return false;
+        if (c != '.' && c != ' ') meaningful = true;
+    }
+    return meaningful && !gi_is_device((const uint8_t *)name, length);
+}
+
+/* The volume name for a 1-based volume number: one '%', an optional '0'
+ * fill flag, at most two width digits (<= 10), then 'i' or 'd'. */
+static bool gi_format_volume(const char *pattern, unsigned volume, char *out, size_t capacity)
+{
+    const char *percent = NULL, *p;
+    char number[16];
+    size_t digits = 0U, width = 0U, width_digits = 0U, prefix, o = 0U, k;
+    bool zero = false;
+    unsigned v = volume;
+    if (!pattern || !out || capacity == 0U || volume == 0U || !gi_volume_name_safe(pattern)) return false;
+    for (p = pattern; *p; ++p)
+        if (*p == '%') {
+            if (percent) return false;
+            percent = p;
+        }
+    if (!percent) return false;
+    p = percent + 1;
+    if (*p == '0') {
+        zero = true;
+        ++p;
+    }
+    while (*p >= '0' && *p <= '9') {
+        if (++width_digits > 2U) return false;
+        width = width * 10U + (size_t)(*p - '0');
+        if (width > 10U) return false;
+        ++p;
+    }
+    if (*p != 'i' && *p != 'd') return false;
+    do {
+        number[digits++] = (char)('0' + v % 10U);
+        v /= 10U;
+    } while (v && digits < sizeof(number));
+    prefix = (size_t)(percent - pattern);
+    if (prefix + (width > digits ? width : digits) + xx_str_len(p + 1) + 1U > capacity) return false;
+    for (k = 0U; k < prefix; ++k) out[o++] = pattern[k];
+    for (k = digits; k < width; ++k) out[o++] = zero ? '0' : ' ';
+    for (k = digits; k > 0U; --k) out[o++] = number[k - 1U];
+    for (p = p + 1; *p; ++p) out[o++] = *p;
+    out[o] = 0;
+    return gi_volume_name_safe(out);
+}
+
+/* Opens <directory><name> read-only when it is a regular file there. */
+static xx_io_device *gi_volume_open(const gi_volumes *volumes, const char *name)
+{
+    xx_io_device *device;
+    char *path;
+    if (!volumes || !volumes->directory || !gi_volume_name_safe(name) || (volumes->self && gi_same_name(name, volumes->self))) return NULL;
+    path = xx_str_concat(volumes->directory, name);
+    if (!path) return NULL;
+    /* One no-follow, non-blocking open that verifies the handle is a regular
+     * non-reparse file: no FIFO, device or link, and no check/open race. */
+    device = xx_io_file_open_regular_ro(path);
+    xx_str_free(path);
+    return device;
+}
+
+static xx_io_device *gi_volume_device(gi_volumes *volumes, const char *name)
+{
+    if (volumes->cached && !xx_rt_strcmp(volumes->cached_name, name)) return volumes->cached;
+    if (volumes->cached) xx_io_close(volumes->cached);
+    volumes->cached = NULL;
+    volumes->cached_name[0] = 0;
+    if (xx_str_len(name) > GI_VOLUME_NAME_MAX || !(volumes->cached = gi_volume_open(volumes, name))) return NULL;
+    xx_rt_memcpy(volumes->cached_name, name, xx_str_len(name) + 1U);
+    return volumes->cached;
+}
+
 static int gi_later_read(void *context, const char *volume, uint64_t offset, void *buffer, size_t size)
 {
-    Abstractformat *format = (Abstractformat *)context;
-    /* The generic device API has no sibling-volume resolver. The container
-     * lists absent diskN.pak spans and refuses their extraction. */
-    if (volume || !format || format->base_address < 0 || offset > (uint64_t)INT64_MAX - (uint64_t)format->base_address) return 0;
-    return gi_read_at(format->device, format->base_address + (int64_t)offset, buffer, size);
+    gi_volumes *volumes = (gi_volumes *)context;
+    Abstractformat *format = volumes ? volumes->format : NULL;
+    xx_io_device *device;
+    if (!format || format->base_address < 0 || offset > (uint64_t)INT64_MAX - (uint64_t)format->base_address) return 0;
+    if (!volume) {
+        if (volumes->primary) return gi_read_at(volumes->primary, (int64_t)offset, buffer, size);
+        return gi_read_at(format->device, format->base_address + (int64_t)offset, buffer, size);
+    }
+    /* Continuation volumes exist only beside a plain input file. Without
+     * one the container lists their spans as missing and refuses them. */
+    device = gi_volume_device(volumes, volume);
+    return device && gi_read_at(device, (int64_t)offset, buffer, size);
 }
 
 static uint64_t gi_later_size(void *context, const char *volume)
 {
-    Abstractformat *format = (Abstractformat *)context;
+    gi_volumes *volumes = (gi_volumes *)context;
+    Abstractformat *format = volumes ? volumes->format : NULL;
+    xx_io_device *device;
     int64_t size;
-    if (volume || !format || format->base_address < 0) return 0;
-    size = xx_io_total_size(format->device);
-    return size < format->base_address ? 0 : (uint64_t)(size - format->base_address);
+    if (!format || format->base_address < 0) return 0;
+    if (!volume) {
+        if (volumes->primary) {
+            size = xx_io_total_size(volumes->primary);
+            return size < 0 ? 0 : (uint64_t)size;
+        }
+        size = xx_io_total_size(format->device);
+        return size < format->base_address ? 0 : (uint64_t)(size - format->base_address);
+    }
+    device = gi_volume_device(volumes, volume);
+    size = device ? xx_io_total_size(device) : 0;
+    return size < 0 || size > GI_VOLUME_FILE_MAX ? 0 : (uint64_t)size;
+}
+
+/* Companions are looked for only next to a plain file read from offset 0. */
+static gi_volumes *gi_volumes_create(Abstractformat *format)
+{
+    gi_volumes *volumes = (gi_volumes *)xx_mem_calloc(1U, sizeof(*volumes));
+    const char *source, *cursor;
+    size_t prefix = 0U;
+    if (!volumes) return NULL;
+    volumes->format = format;
+    source = format->base_address == 0 ? xx_io_source_path(format->device) : NULL;
+    if (!source || xx_str_len(source) > 4094U) return volumes;
+    for (cursor = source; *cursor; ++cursor)
+        if (*cursor == '/' || *cursor == '\\') prefix = (size_t)(cursor - source) + 1U;
+    volumes->directory = prefix ? xx_str_create_len(prefix) : xx_str_dup("./");
+    if (!volumes->directory) {
+        xx_mem_free(volumes);
+        return NULL;
+    }
+    if (prefix) {
+        xx_rt_memcpy(volumes->directory, source, prefix);
+        volumes->directory[prefix] = 0;
+    }
+    volumes->self = source + prefix;
+    return volumes;
+}
+
+/* A setup built for "volume" output: the Gentee launcher PE with its one
+ * .gentee section, but no GEA signature in the overlay window the later
+ * reader searches.  A damaged embedded GEA is therefore never taken for a
+ * detached setup. */
+static bool gi_later_detached(Abstractformat *format)
+{
+    uint8_t mz[0x40], nt[24], sections[GI_MAX_SECTIONS * 40U];
+    uint8_t *window;
+    int64_t base, total, table, overlay = 0, length, index;
+    uint32_t lfanew, nsec, optsz, s, gentee = 0U;
+    bool found = false;
+    if (!format || !format->device || format->base_address < 0) return false;
+    base = format->base_address;
+    total = xx_io_total_size(format->device) - base;
+    if (total < (int64_t)sizeof(mz) || !gi_read_at(format->device, base, mz, sizeof(mz)) || mz[0] != 'M' || mz[1] != 'Z') return false;
+    lfanew = xx_data_get_u32(mz + 0x3C, 4, 0, false);
+    if (lfanew < 0x40U || lfanew > GI_MAX_LFANEW || (int64_t)lfanew + (int64_t)sizeof(nt) > total || !gi_read_at(format->device, base + lfanew, nt, sizeof(nt)) ||
+        xx_rt_memcmp(nt, "PE\0\0", 4) != 0)
+        return false;
+    nsec = xx_data_get_u16(nt + 6, 2, 0, false);
+    optsz = xx_data_get_u16(nt + 20, 2, 0, false);
+    table = (int64_t)lfanew + 24 + (int64_t)optsz;
+    if (nsec == 0U || nsec > GI_MAX_SECTIONS || table + (int64_t)nsec * 40 > total || !gi_read_at(format->device, base + table, sections, nsec * 40U)) return false;
+    for (s = 0U; s < nsec; ++s) {
+        const uint8_t *h = sections + s * 40U;
+        int64_t raw_size = (int64_t)xx_data_get_u32(h + 16, 4, 0, false), raw_ptr = (int64_t)xx_data_get_u32(h + 20, 4, 0, false);
+        if (!xx_rt_memcmp(h, ".gentee\0", 8)) ++gentee;
+        if (raw_size != 0 && raw_ptr + raw_size > overlay) overlay = raw_ptr + raw_size;
+    }
+    if (gentee != 1U || overlay <= 0 || overlay > total) return false;
+    length = total - overlay < 65536 ? total - overlay : 65536;
+    if (length < 6) return true;
+    window = (uint8_t *)xx_mem_alloc((size_t)length);
+    if (!window) return false;
+    if (!gi_read_at(format->device, base + overlay, window, (size_t)length)) {
+        xx_mem_free(window);
+        return false;
+    }
+    /* The same test as the search of xx_later_open(): magic, version 1 or
+     * 2, a header longer than its fixed part and an end inside the file. */
+    for (index = 0; index + (int64_t)GI_GEA_HEADER <= length && !found; ++index) {
+        const uint8_t *b = window + index;
+        uint32_t version, header_size;
+        if (b[0] != 'G' || xx_rt_memcmp(b, "GEA\0\0\0", 6) != 0) continue;
+        version = xx_data_get_u16(b + 10, 2, 0, false);
+        header_size = xx_data_get_u32(b + 26, 4, 0, false);
+        if ((version == 1U || version == 2U) && header_size > GI_GEA_HEADER && header_size <= GI_GEA_TABLE_MAX &&
+            xx_data_get_u64(b + 42, 8, 0, false) <= (uint64_t)total)
+            found = true;
+    }
+    xx_mem_free(window);
+    return !found;
+}
+
+typedef struct gi_scan_s {
+    gi_volumes *volumes;
+    xx_pd_struct *pd;
+    uint32_t seen;
+    uint32_t matches;
+    char name[GI_VOLUME_NAME_MAX + 1U];
+} gi_scan;
+
+/* A volume-1 GEA: magic, version 1 or 2, 1..1024 volumes, a header longer
+ * than its 73 fixed bytes and inside the file, a self-size equal to the file
+ * size, the fixed fields xx_later_open() also insists on (flags, table size,
+ * memory, block and solid sizes, moved bytes), and a pattern that formats to
+ * the file's own name.  The pattern grammar (%[0][w]i|d) is the one
+ * xx_later_open accepts too. */
+static bool gi_volume_candidate(void *opaque, const char *name, bool directory)
+{
+    gi_scan *scan = (gi_scan *)opaque;
+    uint8_t head[GI_GEA_HEADER + GI_VOLUME_NAME_MAX + 1U];
+    char expected[GI_VOLUME_NAME_MAX + 1U];
+    xx_io_device *device;
+    int64_t size;
+    size_t take, end;
+    uint32_t header_size, count, version;
+    if (++scan->seen > GI_VOLUME_SCAN_LIMIT || gi_stopped(scan->pd)) return false;
+    if (directory || !gi_volume_name_safe(name) || (scan->volumes->self && gi_same_name(name, scan->volumes->self))) return true;
+    device = gi_volume_open(scan->volumes, name);
+    if (!device) return true;
+    size = xx_io_total_size(device);
+    take = size > (int64_t)sizeof(head) ? sizeof(head) : (size_t)(size < 0 ? 0 : size);
+    if (size < (int64_t)GI_GEA_HEADER || size > GI_VOLUME_FILE_MAX || !gi_read_at(device, 0, head, take) || xx_rt_memcmp(head, "GEA\0\0\0", 6) != 0) {
+        xx_io_close(device);
+        return true;
+    }
+    xx_io_close(device);
+    header_size = xx_data_get_u32(head + 26, 4, 0, false);
+    count = xx_data_get_u16(head + 24, 2, 0, false);
+    /* Versions 1 and 2 only: the ones xx_later_open decodes (Qt takes any
+     * nonzero version byte, but nothing else could be read afterwards). */
+    version = xx_data_get_u16(head + 10, 2, 0, false);
+    if ((version != 1U && version != 2U) || count == 0U || count > 1024U || header_size <= GI_GEA_HEADER || header_size > GI_GEA_TABLE_MAX ||
+        (int64_t)header_size > size || xx_data_get_u64(head + 42, 8, 0, false) != (uint64_t)size)
+        return true;
+    {
+        uint32_t flags = xx_data_get_u32(head + 20, 4, 0, false), table = xx_data_get_u32(head + 38, 4, 0, false);
+        uint32_t moved = xx_data_get_u32(head + 66, 4, 0, false);
+        if ((flags & ~6U) != 0U || (version == 2U) != ((flags & 4U) != 0U) || table == 0U || table > GI_GEA_TABLE_MAX || head[70] == 0U || head[70] > 64U ||
+            head[71] == 0U || head[71] > 32U || head[72] > 32U || (uint64_t)moved > (uint64_t)size - header_size)
+            return true;
+    }
+    if (take > header_size) take = header_size;
+    for (end = GI_GEA_HEADER; end < take && head[end] != 0U; ++end) {
+    }
+    if (end >= take || end == GI_GEA_HEADER || end - GI_GEA_HEADER > GI_VOLUME_NAME_MAX) return true;
+    head[end] = 0;
+    if (!gi_format_volume((const char *)head + GI_GEA_HEADER, 1U, expected, sizeof(expected)) || !gi_same_name(expected, name)) return true;
+    if (++scan->matches == 1U) xx_rt_memcpy(scan->name, name, xx_str_len(name) + 1U);
+    return true;
+}
+
+/* Finds and opens the volume-1 file of a detached setup; sets the reason on
+ * failure. */
+static bool gi_open_detached(gi_volumes *volumes, xx_pd_struct *pd)
+{
+    gi_scan scan;
+    if (!volumes->directory) {
+        xx_pd_set_error(pd, XXFC_ERR_IO, "detached Gentee/CreateInstall setup: its GEA volume (disk1.pak) is only read beside a plain file");
+        return false;
+    }
+    xx_mem_zero(&scan, sizeof(scan));
+    scan.volumes = volumes;
+    scan.pd = pd;
+    if (!xx_fs_platform_enumerate(volumes->directory, gi_volume_candidate, &scan) || gi_stopped(pd)) {
+        if (!gi_stopped(pd)) xx_pd_set_error(pd, XXFC_ERR_IO, "detached Gentee/CreateInstall setup: its directory could not be searched for disk1.pak");
+        return false;
+    }
+    if (scan.matches != 1U) {
+        xx_pd_set_error(pd, XXFC_ERR_IO,
+                        scan.matches ? "detached Gentee/CreateInstall setup: more than one GEA volume-1 file (disk1.pak) beside it"
+                                     : "detached Gentee/CreateInstall setup: its data volume disk1.pak (GEA volume 1) is missing");
+        return false;
+    }
+    volumes->primary = gi_volume_open(volumes, scan.name);
+    if (!volumes->primary) {
+        xx_pd_set_error(pd, XXFC_ERR_IO, "detached Gentee/CreateInstall setup: its data volume could not be opened");
+        return false;
+    }
+    xx_rt_memcpy(volumes->primary_name, scan.name, xx_str_len(scan.name) + 1U);
+    return true;
 }
 
 static bool gi_later_walk(Abstractformat *format, gi_list **result, xx_pd_struct *pd)
@@ -1225,16 +1553,43 @@ static bool gi_later_walk(Abstractformat *format, gi_list **result, xx_pd_struct
     gi_names set;
     size_t i, slots = 16U;
     bool ok = false;
-    uint64_t total = gi_later_size(format, NULL);
+    gi_volumes *volumes;
+    uint64_t total;
     xx_mem_zero(&set, sizeof(set));
-    if (!format || !result || !total || !xx_later_probe(gi_later_read, format, total) || gi_stopped(pd)) return false;
+    if (!format || !result || gi_stopped(pd) || !(volumes = gi_volumes_create(format))) return false;
+    total = gi_later_size(volumes, NULL);
+    if (!total || !xx_later_probe(gi_later_read, volumes, total)) {
+        gi_volumes_free(volumes);
+        return false;
+    }
     list = (gi_list *)xx_mem_calloc(1U, sizeof(*list));
-    if (!list) return false;
-    list->later = xx_later_open(gi_later_read, gi_later_size, format);
+    if (!list) {
+        gi_volumes_free(volumes);
+        return false;
+    }
+    list->volumes = volumes;
+    list->later = xx_later_open(gi_later_read, gi_later_size, volumes);
+    if (!list->later && !gi_stopped(pd) && gi_later_detached(format)) {
+        /* The setup itself holds no GEA: read the volume-1 file instead and
+         * keep this file's own extent as the format size. */
+        if (!gi_open_detached(volumes, pd)) goto done;
+        list->later = xx_later_open(gi_later_read, gi_later_size, volumes);
+        if (!list->later) {
+            xx_pd_set_error(pd, XXFC_ERR_GENERIC, "detached Gentee/CreateInstall setup: its GEA volume does not hold up");
+            goto done;
+        }
+        list->detached = true;
+    }
     if (!list->later) goto done;
     list->location.total = (int64_t)total;
     list->location.payload = (int64_t)list->later->gea;
     list->end = (int64_t)list->later->end;
+    if (list->detached) {
+        int64_t own = xx_io_total_size(format->device) - format->base_address;
+        list->location.total = own;
+        list->location.payload = -1;
+        list->end = own;
+    }
     list->complete = true;
     while (slots < list->later->count * 2U) slots *= 2U;
     set.slots = (const char **)xx_mem_calloc(slots, sizeof(char *));
@@ -1255,8 +1610,9 @@ static bool gi_later_walk(Abstractformat *format, gi_list **result, xx_pd_struct
         m.broken = m.encrypted || lm->missing;
         m.safe = gi_name_safe(raw, length);
         m.name = gi_make_name(raw, length, 0U);
-        m.command_offset = format->base_address + (int64_t)list->later->gea;
-        m.command_size = (int64_t)(list->later->data_start - list->later->gea);
+        /* A detached setup's table lies in its volume-1 file, not here. */
+        m.command_offset = list->detached ? -1 : format->base_address + (int64_t)list->later->gea;
+        m.command_size = list->detached ? 0 : (int64_t)(list->later->data_start - list->later->gea);
         /* Logical offsets may rotate or cross volumes. Do not claim one
          * contiguous physical source span in the public record. */
         m.data_offset = -1;
@@ -1507,7 +1863,14 @@ bool xx_gentee_installer_check_is_valid(Abstractformat *format, xx_pd_struct *pd
     gi_location location;
     gi_list *list = NULL;
     if (gi_locate(format, &location)) return true;
-    if (!gi_gea_walk(format, &list, false, pd)) return false;
+    if (!gi_gea_walk(format, &list, false, pd)) {
+        /* A detached setup stays this format without its volume-1 file, so
+         * that opening it reports the missing volume by name. */
+        gi_volumes probe;
+        xx_mem_zero(&probe, sizeof(probe));
+        probe.format = format;
+        return !gi_stopped(pd) && format && format->device && xx_later_probe(gi_later_read, &probe, gi_later_size(&probe, NULL)) && gi_later_detached(format);
+    }
     gi_list_free(list);
     return true;
 }
@@ -1526,7 +1889,7 @@ bool xx_gentee_installer_handle_base_info(Abstractformat *format, xx_pd_struct *
     }
     archive = (xx_gentee_installer *)format;
     archive->number_of_records = list->count;
-    archive->payload_offset = format->base_address + list->location.payload;
+    archive->payload_offset = list->location.payload < 0 ? -1 : format->base_address + list->location.payload;
     archive->runtime_size = list->location.runtime_size;
     archive->complete = list->complete;
     format->number_of_archive_records = list->count;

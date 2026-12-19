@@ -206,20 +206,53 @@ static bool xx_nintendo_u8_decode(Abstractformat *self, const xx_nintendo_u8_mem
     return true;
 }
 
+static bool xx_nintendo_u8_magic_at(Abstractformat *self, int64_t span, int64_t offset)
+{
+    uint8_t m[8];
+    /* big-endian magic followed by the fixed root node offset 0x20 */
+    return xx_nintendo_u8_read_rel(self, span, offset, m, sizeof(m)) && m[0] == 0x55U && m[1] == 0xAAU && m[2] == 0x38U && m[3] == 0x2DU &&
+           xx_data_get_u32(m + 4, 4, 0, true) == 0x20U;
+}
+/* Banner wrappers (U8_WRAPPERS). A channel banner stores its U8 archive behind an IMD5 header
+ * (32 bytes: magic, payload size, 8 zero bytes, MD5) or behind an IMET header (0x600 hashed bytes:
+ * magic at 0x40 for a disc opening.bnr -> U8 at 0x600, magic at 0x80 after a build tag for a NAND
+ * 00000000.app -> U8 at 0x640). Every offset stored inside the U8 structure is relative to the U8
+ * magic, so the reader only has to shift its base. Returns -1 when the file is none of the shapes;
+ * an IMD5 header whose payload is an LZ77 stream belongs to the LZ77 reader and is refused here. */
+static int64_t xx_nintendo_u8_wrapper_size(Abstractformat *self, int64_t span)
+{
+    uint8_t b[8];
+    if (!xx_nintendo_u8_read_rel(self, span, 0, b, 4U)) return -1;
+    if ((b[0] == 0x55U && b[1] == 0xAAU && b[2] == 0x38U && b[3] == 0x2DU) || (b[0] == 0x2DU && b[1] == 0x38U && b[2] == 0xAAU && b[3] == 0x55U)) return 0;
+    if (b[0] == 'I' && b[1] == 'M' && b[2] == 'D' && b[3] == '5') return xx_nintendo_u8_magic_at(self, span, 0x20) ? 0x20 : -1;
+    if (xx_nintendo_u8_read_rel(self, span, 0x40, b, sizeof(b)) && b[0] == 'I' && b[1] == 'M' && b[2] == 'E' && b[3] == 'T' &&
+        xx_data_get_u32(b + 4, 4, 0, true) == 0x600U && xx_nintendo_u8_magic_at(self, span, 0x600))
+        return 0x600;
+    if (xx_nintendo_u8_read_rel(self, span, 0x80, b, sizeof(b)) && b[0] == 'I' && b[1] == 'M' && b[2] == 'E' && b[3] == 'T' &&
+        xx_data_get_u32(b + 4, 4, 0, true) == 0x600U && xx_nintendo_u8_magic_at(self, span, 0x640))
+        return 0x640;
+    return -1;
+}
+
 static xx_nintendo_u8_stream *xx_nintendo_u8_parse(Abstractformat *self, xx_pd_struct *pd)
 {
-    int64_t total, span;
+    int64_t total, span, wrap;
     xx_nintendo_u8_stream *s;
     if (!self || !self->device || self->base_address < 0 || (pd && xx_pd_is_stopped(pd))) return NULL;
     total = xx_io_total_size(self->device);
     if (total < self->base_address) return NULL;
     span = total - self->base_address;
+    wrap = xx_nintendo_u8_wrapper_size(self, span);
+    if (wrap < 0) return NULL;
     s = (xx_nintendo_u8_stream *)xx_mem_alloc(sizeof(*s));
     if (!s) return NULL;
     xx_mem_zero(s, sizeof(*s));
+    /* Parse relative to the U8 magic; restored on every exit so repeated parses do not accumulate. */
+    self->base_address += wrap;
+    span -= wrap;
     {
         uint8_t h[32], node[12];
-        bool be;
+        bool be, no_data;
         uint32_t root_off, count, i;
         int64_t fst_end, pool, pool_size, data_start;
         uint32_t *parents = NULL, *ends = NULL;
@@ -231,7 +264,10 @@ static xx_nintendo_u8_stream *xx_nintendo_u8_parse(Abstractformat *self, xx_pd_s
         root_off = xx_data_get_u32(h + 4, 4, 0, be);
         fst_end = (int64_t)root_off + xx_data_get_u32(h + 8, 4, 0, be);
         data_start = xx_data_get_u32(h + 12, 4, 0, be);
-        if (root_off < 32 || fst_end > data_start || data_start > span || !xx_nintendo_u8_read_rel(self, span, root_off, node, sizeof(node)) ||
+        /* A directory-only tree may leave the data offset at 0 (seen from homebrew writers); it is then
+         * legal only as long as no member carries a payload. */
+        no_data = data_start == 0;
+        if (root_off < 32 || (fst_end > data_start && !no_data) || fst_end > span || data_start > span || !xx_nintendo_u8_read_rel(self, span, root_off, node, sizeof(node)) ||
             (xx_data_get_u32(node, 4, 0, be) >> 24) != 1U || xx_data_get_u32(node + 4, 4, 0, be) != 0U)
             goto fail;
         count = xx_data_get_u32(node + 8, 4, 0, be);
@@ -252,7 +288,7 @@ static xx_nintendo_u8_stream *xx_nintendo_u8_parse(Abstractformat *self, xx_pd_s
         paths[0] = xx_str_dup("");
         depth = 1;
         if (!paths[0]) goto u8_fail;
-        s->archive_size = data_start;
+        s->archive_size = data_start > fst_end ? data_start : fst_end;
         for (i = 1; i < count; ++i) {
             uint32_t field, type, off, size;
             char leaf[1024];
@@ -271,7 +307,9 @@ static xx_nintendo_u8_stream *xx_nintendo_u8_parse(Abstractformat *self, xx_pd_s
                 goto u8_fail;
             }
             if (type) {
-                if (off != parents[depth - 1U] || size <= i || size > ends[depth - 1U] ||
+                /* +4 of a directory node is the parent index in Nintendo files and a nesting depth in
+                 * files from other writers: never used for nesting, so never validated. */
+                if (size <= i || size > ends[depth - 1U] ||
                     !xx_nintendo_u8_add_member(self, s, name, (int64_t)root_off + (int64_t)i * 12, 12, 0, 0, true)) {
                     xx_str_free(name);
                     goto u8_fail;
@@ -280,7 +318,8 @@ static xx_nintendo_u8_stream *xx_nintendo_u8_parse(Abstractformat *self, xx_pd_s
                 ends[depth] = size;
                 paths[depth++] = name;
             } else {
-                bool added = off >= data_start && xx_nintendo_u8_range_within(span, off, size) &&
+                bool placed = size == 0U ? (int64_t)off <= span : (!no_data && off >= data_start && xx_nintendo_u8_range_within(span, off, size));
+                bool added = placed &&
                              xx_nintendo_u8_add_member(self, s, name, (int64_t)root_off + (int64_t)i * 12, 12, off, size, false);
                 xx_str_free(name);
                 if (!added) goto u8_fail;
@@ -300,8 +339,11 @@ static xx_nintendo_u8_stream *xx_nintendo_u8_parse(Abstractformat *self, xx_pd_s
         goto fail;
     u8_done:;
     }
+    self->base_address -= wrap;
+    s->archive_size += wrap;
     return s;
 fail:
+    self->base_address -= wrap;
     xx_nintendo_u8_stream_free(s);
     return NULL;
 }

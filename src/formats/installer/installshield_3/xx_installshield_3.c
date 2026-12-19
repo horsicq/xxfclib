@@ -29,6 +29,8 @@
 #include "xxfclib/formats/installer/installshield_3/xx_installshield_3.h"
 #include "../../common/xx_format_options.h"
 
+#include "xxfclib/algo/crc/xx_crc.h"
+#include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -104,8 +106,12 @@ typedef struct is3_member_s {
     int64_t header_offset;
     int64_t header_size;
     int64_t data_offset;
-    int64_t size;
+    int64_t size;     /* stored bytes at data_offset */
+    int64_t raw_size; /* bytes the member expands to */
+    uint32_t crc;     /* CRC-32 of the expanded bytes when zipped */
     uint32_t index;
+    uint16_t method;  /* 0 stored, 8 deflated (inside a one-member ZIP) */
+    bool zipped;      /* the record holds a one-member ZIP; crc is valid */
     uint16_t dos_date;
     uint16_t dos_time;
     bool pending; /* to be renamed in the current pass */
@@ -494,6 +500,99 @@ static const uint8_t *is3_window_get(is3_window *window, int64_t limit, int64_t 
     return window->buffer;
 }
 
+/* True when the ZIP extra field at @p offset (@p size bytes) is malformed or
+ * holds a ZIP64 record (id 1), which a one-member wrapper never needs. */
+static bool is3_zip_extra_bad(xx_io_device *device, int64_t offset, uint32_t size)
+{
+    uint8_t *extra;
+    uint32_t at = 0U;
+    bool bad = false;
+    if (size == 0U) return false;
+    if (size > 0xFFFFU || !(extra = (uint8_t *)xx_mem_alloc(size))) return true;
+    if (!is3_read_at(device, offset, extra, size)) bad = true;
+    while (!bad && at < size) {
+        uint32_t id, field;
+        if (size - at < 4U) {
+            bad = true;
+            break;
+        }
+        id = xx_data_get_u16(extra + at, 2, 0, false);
+        field = xx_data_get_u16(extra + at + 2U, 2, 0, false);
+        at += 4U;
+        if (field > size - at || id == 0x0001U) bad = true;
+        else at += field;
+    }
+    xx_mem_free(extra);
+    return bad;
+}
+
+/* The local and the central name of a wrapper: equal and without a NUL. */
+static bool is3_zip_names_ok(xx_io_device *device, int64_t local, int64_t central, uint32_t size)
+{
+    uint8_t *names;
+    bool ok;
+    if (size == 0U || size > 0xFFFFU || !(names = (uint8_t *)xx_mem_alloc((size_t)size * 2U))) return false;
+    ok = is3_read_at(device, local, names, size) && is3_read_at(device, central, names + size, size) && xx_rt_memchr(names, 0, size) == NULL &&
+         xx_rt_memcmp(names, names + size, size) == 0;
+    xx_mem_free(names);
+    return ok;
+}
+
+/* Many self-extractors store each record as a complete one-member ZIP file:
+ * local header, the stored or deflated data, one central directory record
+ * and the end record, filling the record exactly.  Following the reference
+ * module, the wrapper is taken only when every field agrees: local and
+ * central header (flags without encryption or a data descriptor, method 0 or
+ * 8, CRC, sizes, name), central record at local offset 0 on disk 0/1, an end
+ * record for one entry on disk 0 that points back at the central record, no
+ * ZIP64 extra and no comment.  Anything else is kept as stored bytes.
+ * @p data and @p size are absolute offset and size of the record payload. */
+static void is3_check_zip(xx_io_device *device, int64_t data, int64_t size, is3_member *member)
+{
+    uint8_t local[30], central[46], eocd[22];
+    uint32_t flags, method, crc, packed, raw, name_size, extra_size, central_size;
+    int64_t inner_header, central_rel, eocd_rel;
+    if (size < 30 + 46 + 22 || !is3_read_at(device, data, local, sizeof(local)) || xx_data_get_u32(local, 4, 0, false) != 0x04034B50U) return;
+    flags = xx_data_get_u16(local + 6U, 2, 0, false);
+    method = xx_data_get_u16(local + 8U, 2, 0, false);
+    crc = xx_data_get_u32(local + 14U, 4, 0, false);
+    packed = xx_data_get_u32(local + 18U, 4, 0, false);
+    raw = xx_data_get_u32(local + 22U, 4, 0, false);
+    name_size = xx_data_get_u16(local + 26U, 2, 0, false);
+    extra_size = xx_data_get_u16(local + 28U, 2, 0, false);
+    inner_header = 30 + (int64_t)name_size + (int64_t)extra_size;
+    central_rel = inner_header + (int64_t)packed;
+    eocd_rel = size - 22;
+    /* Deflate expands at most about 1032 times: a wrapper that declares more
+     * (or deflated data of no bytes) is not taken. */
+    if (method == 8U && (packed == 0U || (uint64_t)raw > (uint64_t)packed * 1032U + 1024U)) return;
+    if (name_size == 0U || (flags & 0x0009U) != 0U || (method != 0U && method != 8U) || (method == 0U && packed != raw) || packed == 0xFFFFFFFFU ||
+        raw == 0xFFFFFFFFU || !is3_range_within(size, inner_header, (int64_t)packed) || central_rel >= eocd_rel || eocd_rel - central_rel < 46 ||
+        !is3_read_at(device, data + central_rel, central, sizeof(central)) || !is3_read_at(device, data + eocd_rel, eocd, sizeof(eocd)) ||
+        xx_data_get_u32(central, 4, 0, false) != 0x02014B50U || xx_data_get_u32(eocd, 4, 0, false) != 0x06054B50U)
+        return;
+    central_size = 46U + xx_data_get_u16(central + 28U, 2, 0, false) + xx_data_get_u16(central + 30U, 2, 0, false) + xx_data_get_u16(central + 32U, 2, 0, false);
+    if (xx_data_get_u16(central + 28U, 2, 0, false) != name_size || (xx_data_get_u16(central + 8U, 2, 0, false) & 0x0009U) != 0U ||
+        xx_data_get_u16(central + 10U, 2, 0, false) != method || xx_data_get_u32(central + 16U, 4, 0, false) != crc ||
+        xx_data_get_u32(central + 20U, 4, 0, false) != packed || xx_data_get_u32(central + 24U, 4, 0, false) != raw || xx_data_get_u16(central + 34U, 2, 0, false) > 1U ||
+        xx_data_get_u32(central + 42U, 4, 0, false) != 0U || central_rel + (int64_t)central_size != eocd_rel)
+        return;
+    if (is3_zip_extra_bad(device, data + 30 + (int64_t)name_size, extra_size) ||
+        is3_zip_extra_bad(device, data + central_rel + 46 + (int64_t)name_size, xx_data_get_u16(central + 30U, 2, 0, false)))
+        return;
+    if (!is3_zip_names_ok(device, data + 30, data + central_rel + 46, name_size)) return;
+    if (xx_data_get_u16(eocd + 4U, 2, 0, false) != 0U || xx_data_get_u16(eocd + 6U, 2, 0, false) != 0U || xx_data_get_u16(eocd + 8U, 2, 0, false) != 1U ||
+        xx_data_get_u16(eocd + 10U, 2, 0, false) != 1U || xx_data_get_u32(eocd + 12U, 4, 0, false) != central_size ||
+        xx_data_get_u32(eocd + 16U, 4, 0, false) != (uint32_t)central_rel || xx_data_get_u16(eocd + 20U, 2, 0, false) != 0U)
+        return;
+    member->data_offset = data + inner_header;
+    member->size = (int64_t)packed;
+    member->raw_size = (int64_t)raw;
+    member->crc = crc;
+    member->method = (uint16_t)method;
+    member->zipped = true;
+}
+
 /* Walk the record chain.  With @p stream, also collect the members. */
 static bool is3_walk(xx_io_device *device, int64_t base, const is3_layout *layout, is3_stream *stream, xx_pd_struct *pd)
 {
@@ -544,6 +643,9 @@ static bool is3_walk(xx_io_device *device, int64_t base, const is3_layout *layou
             member->header_size = data - position;
             member->data_offset = base + data;
             member->size = (int64_t)size;
+            member->raw_size = (int64_t)size;
+            is3_check_zip(device, base + data, (int64_t)size, member);
+            member->header_size = member->data_offset - member->header_offset;
             member->index = index;
             member->dos_date = xx_data_get_u16(buffer + length, 2, 0, false);
             member->dos_time = xx_data_get_u16(buffer + length + 2U, 2, 0, false);
@@ -793,9 +895,10 @@ static bool is3_set_record(xx_archive_record *record, const is3_member *member)
     record->header_size = member->header_size;
     record->data_offset = member->data_offset;
     record->compressed_size = member->size;
+    if (member->zipped && !xx_archive_record_set_meta_u64(record, XX_META_ID_CRC32, member->crc)) return false;
     return xx_archive_record_set_original_name(record, member->name) && xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, (uint64_t)member->size) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, (uint64_t)member->size) &&
-           xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, 0U) &&
+           xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, (uint64_t)member->raw_size) &&
+           xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, member->method) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_LAST_MOD_DATE, member->dos_date) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_LAST_MOD_TIME, member->dos_time) &&
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, false);
@@ -928,6 +1031,48 @@ bool xx_installshield_3_archive_record_move_to_next(Abstractformat *format, xx_a
     return state->has_record;
 }
 
+/* A write-only device that counts, caps, checksums and forwards (or
+ * discards) what a zipped member expands to. */
+typedef struct is3_sink_s {
+    xx_io_device device;
+    xx_io_device *target;
+    uint64_t limit;
+    uint64_t written;
+    uint32_t crc;
+} is3_sink;
+
+static ssize_t is3_sink_write(xx_io_device *self, const void *buffer, size_t n)
+{
+    is3_sink *sink = self ? (is3_sink *)self->priv : NULL;
+    size_t done = 0U;
+    if (!sink || (!buffer && n != 0U)) return -1;
+    if ((uint64_t)n > sink->limit - sink->written) return -1;
+    while (sink->target && done < n) {
+        ssize_t amount = xx_io_write(sink->target, (const uint8_t *)buffer + done, n - done);
+        if (amount <= 0 || (size_t)amount > n - done) return -1;
+        done += (size_t)amount;
+    }
+    sink->crc = xx_crc32_calc(sink->crc, buffer, n);
+    sink->written += (uint64_t)n;
+    return (ssize_t)n;
+}
+
+/* Expand a zipped member into @p destination (NULL only verifies); succeeds
+ * only with exactly the declared size and a matching CRC-32. */
+static bool is3_extract_zipped(xx_io_device *device, const is3_member *member, xx_io_device *destination, xx_pd_struct *pd)
+{
+    is3_sink sink;
+    bool ok;
+    xx_mem_zero(&sink, sizeof(sink));
+    sink.device.write = is3_sink_write;
+    sink.device.priv = &sink;
+    sink.target = destination;
+    sink.limit = (uint64_t)member->raw_size;
+    if (member->method == 8U) ok = member->size > 0 && xx_deflate_unpack_device(device, member->data_offset, member->size, &sink.device, false, pd);
+    else ok = xx_store_unpack_device(device, member->data_offset, member->size, &sink.device, pd);
+    return ok && sink.written == (uint64_t)member->raw_size && sink.crc == member->crc;
+}
+
 bool xx_installshield_3_unpack_current_archive_record(Abstractformat *format, xx_archive_record_state *state, xx_pd_struct *pd)
 {
     is3_stream *stream;
@@ -943,7 +1088,9 @@ bool xx_installshield_3_unpack_current_archive_record(Abstractformat *format, xx
     member = &stream->items[stream->index];
     if (member->refused || !is3_safe_output_name(member->name)) return false;
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
-    if (!path_option) return true; /* A dry run: the member is readable. */
+    /* A dry run: a stored member is readable; a zipped one is expanded and
+     * checked against its CRC-32. */
+    if (!path_option) return member->zipped ? is3_extract_zipped(format->device, member, NULL, pd) : true;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {
@@ -954,7 +1101,15 @@ bool xx_installshield_3_unpack_current_archive_record(Abstractformat *format, xx
     path = (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') ? xx_str_concat3(base, "/", member->name)
                                                                                                   : xx_str_concat(base, member->name);
     if (!path || !xx_store_create_dirs_a(path, false)) goto done;
-    result = xx_store_unpack_device_to_file(format->device, member->data_offset, member->size, path, pd);
+    if (member->zipped) {
+        xx_io_device *destination = xx_io_file_open(path, "wb");
+        if (!destination) goto done;
+        result = is3_extract_zipped(format->device, member, destination, pd);
+        if (xx_io_close(destination) != 0) result = false;
+        if (!result) (void)xx_rt_remove(path);
+    } else {
+        result = xx_store_unpack_device_to_file(format->device, member->data_offset, member->size, path, pd);
+    }
     if (result && (member->dos_date || member->dos_time)) (void)xx_store_apply_dos_time_and_attrs_a(path, member->dos_date, member->dos_time, 0U);
 done:
     if (path) xx_str_free(path);

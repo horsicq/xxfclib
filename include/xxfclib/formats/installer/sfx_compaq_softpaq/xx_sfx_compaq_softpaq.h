@@ -56,9 +56,10 @@ extern "C" {
  * directory, and record +0x0c must be 0.
  *
  * The first directory record always describes the extractor itself
- * ("US_PCU.DOS", offset 0, the stub size) and is not published as a member.
+ * ("US_PCU.DOS", offset 0, the stub size); like every other entry it is
+ * published as a member, as the reference reader does.
  *
- * Records: the remaining directory entries in order.  Every member is stored
+ * Records: all directory entries in order.  Every member is stored
  * (XX_META_ID_COMPRESSION_METHOD 0); layout 2 records with a non-zero date
  * carry XX_META_ID_LAST_MOD_DATE / XX_META_ID_LAST_MOD_TIME, which are also
  * applied to the extracted file.
@@ -74,7 +75,7 @@ extern "C" {
  */
 typedef struct xx_sfx_compaq_softpaq {
     Abstractformat format;
-    uint64_t number_of_records; /**< Published members (stub record excluded). */
+    uint64_t number_of_records; /**< Published members (stub record included). */
     int64_t directory_offset;   /**< Directory start, relative to the base. */
     int64_t trailer_offset;     /**< Closing FIT record, relative to the base. */
     uint32_t record_size;       /**< 21 or 25. */

@@ -158,7 +158,8 @@ fail:
     return -1;
 }
 
-static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
+/* pm_parse() (xx_tarma_v9.h) picks this parser when tl_locate() matches. */
+static bool tl_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
     int64_t at, total = pm_available(f), consumed;
     uint8_t header[2], trailer[4];
@@ -204,5 +205,7 @@ static bool tl_to_device(Abstractformat *f, xx_archive_record_state *state, xx_i
 {
     pm_stream *s;
     if (!f || !state || state->format != f || !state->has_record || !(s = (pm_stream *)state->internal_state) || s->index >= s->count) return false;
-    return tl_read_all(f, &s->items[s->index], destination, pd);
+    /* Each member carries its reader: tl_read_all here, t9_read_all for
+     * InstallMate 9 views. */
+    return s->items[s->index].read_all && s->items[s->index].read_all(f, &s->items[s->index], destination, pd);
 }

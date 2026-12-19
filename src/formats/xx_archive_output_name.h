@@ -122,7 +122,9 @@ static char *xx_archive_output_name(const char *raw, unsigned codepage, unsigned
     for (start = p = s;; ++p) {
         unsigned char c = (unsigned char)*p;
         if (c && c < 32) return NULL;
-        if (c == 127) return NULL;
+        /* DEL (0x7F) is a legal name byte on AmigaOS and in real LHA archives
+         * ("FINE EMU\x7f1"); it is kept, percent-escaped below, instead of
+         * making the whole member unextractable. */
         if (!c || c == '/' || c == '\\') {
             if (p - start == 2 && start[0] == '.' && start[1] == '.') return NULL;
             if (!c) break;
@@ -162,7 +164,7 @@ static char *xx_archive_output_name(const char *raw, unsigned codepage, unsigned
                 if (at) out[at++] = '/';
                 for (i = 0; i < n; ++i) {
                     unsigned char c = (unsigned char)start[i];
-                    bool escape = (!(flags & XX_ARCHIVE_NAME_NATIVE_TAR) && (c == '%' || c == '~')) || (c == ':' && (flags & XX_ARCHIVE_NAME_ESCAPE_COLON));
+                    bool escape = (!(flags & XX_ARCHIVE_NAME_NATIVE_TAR) && (c == '%' || c == '~')) || (c == ':' && (flags & XX_ARCHIVE_NAME_ESCAPE_COLON)) || c == 127;
 #ifdef _WIN32
                     escape = escape || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || ((c == '.' || c == ' ') && i + 1 == n) ||
                              (device && i == 0);

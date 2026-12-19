@@ -38,6 +38,10 @@
  * A .JIF member can contain a 554-byte Second Nature picture wrapper before
  * its JPEG stream. In that case the image payload starts at the JPEG marker,
  * which is what the reference extractor publishes under the .JIF name.
+ * .REF and .BMX pictures carry a shorter (42-byte) header tagged
+ * 18 30 00 31 at +16; it is stripped the same way, up to the JPEG start.
+ * A member whose extent runs past end of file (a truncated module) is
+ * listed with its declared size and fails extraction.
  * Member offsets are absolute and unordered, so the archive ends at the
  * furthest member extent rather than at the last entry.
  *
@@ -76,6 +80,7 @@ typedef struct xx_secondnature_member_s {
     uint32_t method;
     uint64_t timestamp;
     bool is_folder;
+    bool truncated; /* extent runs past EOF: listed, never extracted */
 } xx_secondnature_member;
 
 typedef struct xx_secondnature_stream_s {
@@ -128,7 +133,8 @@ static bool xx_secondnature_decode(Abstractformat *self, const xx_secondnature_m
 
     *out = NULL;
     *out_size = 0U;
-    if (member->compressed_size < 0 || (uint64_t)member->compressed_size > (uint64_t)SIZE_MAX) {
+    /* A member cut by end of file is damaged, not short. */
+    if (member->truncated || member->compressed_size < 0 || (uint64_t)member->compressed_size > (uint64_t)SIZE_MAX) {
         return false;
     }
     buffer = (uint8_t *)xx_mem_alloc(member->compressed_size != 0 ? (size_t)member->compressed_size : 1U);
@@ -183,6 +189,32 @@ static bool xx_secondnature_wrapped_jpeg(Abstractformat *self, int64_t offset, i
     return xx_secondnature_read_at(self, offset, header, sizeof(header)) && xx_rt_memcmp(header, wrapper_magic, sizeof(header)) == 0 &&
            xx_secondnature_read_at(self, offset + XX_SECONDNATURE_JIF_WRAPPER_SIZE, jpeg_start, sizeof(jpeg_start)) && jpeg_start[0] == 0xffU && jpeg_start[1] == 0xd8U &&
            xx_secondnature_read_at(self, offset + size - 2, jpeg_end, sizeof(jpeg_end)) && jpeg_end[0] == 0xffU && jpeg_end[1] == 0xd9U;
+}
+
+/* The other Second Nature picture header, the one .REF and .BMX members
+ * carry (42 bytes on every known sample): it starts with 0x18 and holds the
+ * tag 18 30 00 31 at +16, and the JFIF stream follows it.  As in the
+ * reference reader, the JPEG start (FF D8 FF) is searched for inside the
+ * first 1 KiB instead of being assumed at +42.  Returns the number of
+ * wrapper bytes to skip, or 0 when the member is not wrapped this way. */
+#define XX_SECONDNATURE_JIF_MIN_HEADER 20
+#define XX_SECONDNATURE_JIF_TAG_OFFSET 16
+#define XX_SECONDNATURE_JIF_SCAN_WINDOW 1024
+static int64_t xx_secondnature_jif_header_size(Abstractformat *self, int64_t offset, int64_t size)
+{
+    static const uint8_t tag[4] = {0x18U, 0x30U, 0x00U, 0x31U};
+    uint8_t probe[XX_SECONDNATURE_JIF_SCAN_WINDOW];
+    size_t probe_size;
+    size_t index;
+
+    if (size < XX_SECONDNATURE_JIF_MIN_HEADER) return 0;
+    probe_size = size > XX_SECONDNATURE_JIF_SCAN_WINDOW ? (size_t)XX_SECONDNATURE_JIF_SCAN_WINDOW : (size_t)size;
+    if (!xx_secondnature_read_at(self, offset, probe, probe_size)) return 0;
+    if (probe[0] != 0x18U || xx_rt_memcmp(probe + XX_SECONDNATURE_JIF_TAG_OFFSET, tag, sizeof(tag)) != 0) return 0;
+    for (index = 0U; index + 3U <= probe_size; ++index) {
+        if (probe[index] == 0xffU && probe[index + 1U] == 0xd8U && probe[index + 2U] == 0xffU) return (int64_t)index;
+    }
+    return 0;
 }
 
 /* .SNX and .REF store the whole header/directory region as its one's
@@ -339,6 +371,7 @@ static xx_secondnature_stream *xx_secondnature_parse(Abstractformat *self, xx_pd
         int64_t value_offset;
         int64_t data_offset;
         int64_t data_size;
+        bool truncated;
 
         if (pd && xx_pd_is_stopped(pd)) goto fail;
         entry_offset = dir_offset + (index * entry_size);
@@ -384,11 +417,13 @@ static xx_secondnature_stream *xx_secondnature_parse(Abstractformat *self, xx_pd
          * overlapping its own table is the strongest structural check the
          * directory offers once the banner has matched. */
         if (data_offset < dir_end) goto fail;
-        /* The reference implementation tolerates a truncated payload area;
-         * this contract does not - an extent past EOF is a rejection. */
-        if (!xx_secondnature_range_within(span, data_offset, data_size)) {
-            goto fail;
-        }
+        /* A truncated file keeps its original directory (one corpus .REF is
+         * the first 518 bytes of a 19417-byte module).  The reference reader
+         * lists such a file and so does this one, but a member whose extent
+         * runs past EOF is marked truncated: it is listed with its declared
+         * size and its extraction fails, instead of producing a silently
+         * shortened (or empty) file the way the reference reader does. */
+        truncated = !xx_secondnature_range_within(span, data_offset, data_size);
 
         copy = name_length;
         name = (char *)xx_mem_alloc(copy + 1U);
@@ -405,10 +440,18 @@ static xx_secondnature_stream *xx_secondnature_parse(Abstractformat *self, xx_pd
         member.data_offset = self->base_address + data_offset;
         member.compressed_size = data_size;
         member.uncompressed_size = data_size;
-        if (xx_secondnature_wrapped_jpeg(self, member.data_offset, data_size, name)) {
+        member.truncated = truncated;
+        if (truncated) {
+            /* Nothing is probed past EOF: no wrapper is stripped. */
+        } else if (xx_secondnature_wrapped_jpeg(self, member.data_offset, data_size, name)) {
             member.data_offset += XX_SECONDNATURE_JIF_WRAPPER_SIZE;
             member.compressed_size -= XX_SECONDNATURE_JIF_WRAPPER_SIZE;
             member.uncompressed_size -= XX_SECONDNATURE_JIF_WRAPPER_SIZE;
+        } else {
+            int64_t skip = xx_secondnature_jif_header_size(self, member.data_offset, data_size);
+            member.data_offset += skip;
+            member.compressed_size -= skip;
+            member.uncompressed_size -= skip;
         }
         if (!xx_secondnature_add(stream, &member)) {
             xx_str_free(name);

@@ -235,8 +235,12 @@ XX_FORMAT_READER_PROBE(cri_awb, XX_FILE_TYPE_CRI_AWB,
     (header_size >= 4U && ((header[0] == 0x41 && header[1] == 0x46 && header[2] == 0x53 && header[3] == 0x32))))
 XX_FORMAT_READER_PROBE(valve_vpk, XX_FILE_TYPE_VALVE_VPK,
     (header_size >= 4U && ((header[0] == 0x34 && header[1] == 0x12 && header[2] == 0xAA && header[3] == 0x55))))
+/* U8 behind a banner wrapper: IMD5 + U8 at 0x20, or IMET at 0x40 / 0x80 (the reader checks the magic at 0x600 / 0x640). */
 XX_FORMAT_READER_PROBE(nintendo_u8, XX_FILE_TYPE_NINTENDO_U8,
-    (header_size >= 4U && ((header[0] == 0x55 && header[1] == 0xAA && header[2] == 0x38 && header[3] == 0x2D) || (header[0] == 0x2D && header[1] == 0x38 && header[2] == 0xAA && header[3] == 0x55))))
+    (header_size >= 4U && ((header[0] == 0x55 && header[1] == 0xAA && header[2] == 0x38 && header[3] == 0x2D) || (header[0] == 0x2D && header[1] == 0x38 && header[2] == 0xAA && header[3] == 0x55) ||
+                           (header_size >= 0x24U && !xx_rt_memcmp(header, "IMD5", 4U) && header[0x20] == 0x55 && header[0x21] == 0xAA && header[0x22] == 0x38 && header[0x23] == 0x2D) ||
+                           (header_size >= 0x48U && !xx_rt_memcmp(header + 0x40, "IMET\x00\x00\x06\x00", 8U)) ||
+                           (header_size >= 0x88U && !xx_rt_memcmp(header + 0x80, "IMET\x00\x00\x06\x00", 8U)))))
 XX_FORMAT_READER_PROBE(nintendo_rarc, XX_FILE_TYPE_NINTENDO_RARC,
     (header_size >= 4U && ((header[0] == 0x52 && header[1] == 0x41 && header[2] == 0x52 && header[3] == 0x43) || (header[0] == 0x43 && header[1] == 0x52 && header[2] == 0x41 && header[3] == 0x52))))
 XX_FORMAT_READER_PROBE(android_ab, XX_FILE_TYPE_ANDROID_AB,

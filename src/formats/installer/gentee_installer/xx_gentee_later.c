@@ -107,17 +107,43 @@ static int lt_trailer(xx_later_read_fn read, void *ctx, uint64_t end, uint64_t s
     }
     return 1;
 }
+/* The volume-number field of the pattern, as CreateInstall and the XArchive
+ * reader (ciFormatVolumeName) take it: one '%', an optional '0' fill flag,
+ * at most two width digits (<= 10), then 'i' or 'd'.  On success *start and
+ * *end bound the field and *width/*zero describe it. */
+static int lt_field(const char *pattern, size_t *start, size_t *end, unsigned *width, int *zero)
+{
+    const char *pct=strchr(pattern,'%'), *p;
+    unsigned w=0, digits=0;
+    if (!pct || strchr(pct+1,'%')) return 0;
+    p=pct+1; *zero=0;
+    if (*p=='0') { *zero=1; ++p; }
+    while (*p>='0' && *p<='9') {
+        if (++digits>2) return 0;
+        w=w*10+(unsigned)(*p-'0');
+        if (w>10) return 0;
+        ++p;
+    }
+    if (*p!='i' && *p!='d') return 0;
+    *start=(size_t)(pct-pattern); *end=(size_t)(p+1-pattern); *width=w;
+    return 1;
+}
 static int lt_volume(const xx_later_archive *a, unsigned index, char *out)
 {
-    const char *p=strstr(a->pattern,"%i");
-    size_t left;
-    int n;
+    size_t start, end, o, k, digits=0;
+    unsigned width, v;
+    int zero;
+    char number[16];
     if (!index) { out[0]=0; return 1; }
-    if (!p) return 0;
-    left=(size_t)(p-a->pattern);
-    memcpy(out,a->pattern,left);
-    n=snprintf(out+left,4097-left,"%u%s",index+1,p+2);
-    return n>=0 && (size_t)n<4097-left;
+    if (!lt_field(a->pattern,&start,&end,&width,&zero)) return 0;
+    v=index+1;
+    do { number[digits++]=(char)('0'+v%10); v/=10; } while (v && digits<sizeof(number));
+    if (start+(width>digits ? width : digits)+strlen(a->pattern+end)+1>4097) return 0;
+    memcpy(out,a->pattern,start); o=start;
+    for (k=digits; k<width; ++k) out[o++]=zero ? '0' : ' ';
+    for (k=digits; k>0; --k) out[o++]=number[k-1];
+    memcpy(out+o,a->pattern+end,strlen(a->pattern+end)+1);
+    return 1;
 }
 static int lt_read(xx_later_archive *a, uint64_t offset, void *out, size_t n)
 {
@@ -245,8 +271,8 @@ xx_later_archive *xx_later_open(xx_later_read_fn read, xx_later_size_fn get_size
     if (!lt_descriptions(a,raw,db)) goto done;
     if (a->volumes==1 && last_end!=main_end) goto done;
     if (a->volumes>1) {
-        const char *pct=strchr(a->pattern,'%');
-        if (!pct || pct[1]!='i' || strchr(pct+2,'%') || strpbrk(a->pattern,"/\\:")) goto done;
+        size_t fs, fe; unsigned fw; int fz;
+        if (!lt_field(a->pattern,&fs,&fe,&fw,&fz) || strpbrk(a->pattern,"/\\:")) goto done;
     }
     s->segments=(lt_segment *)xx_mem_alloc(((size_t)a->volumes+1)*sizeof(*s->segments));
     if (!s->segments) goto done;
@@ -257,8 +283,12 @@ xx_later_archive *xx_later_open(xx_later_read_fn read, xx_later_size_fn get_size
         if (expected<physical || !lt_volume(a,index,name)) goto done;
         bytes=get_size(ctx,index ? name : NULL);
         seg->missing=bytes==0;
-        if (bytes && bytes!=(index ? expected : size)) goto done;
-        if (index && bytes && (!read(ctx,name,0,prefix,10) || memcmp(prefix,"GEA\0",4) || lt_u16(prefix+4)!=index || lt_u32(prefix+6)!=unique)) goto done;
+        if (!index && bytes && bytes!=size) goto done;
+        /* A continuation volume of the wrong size, or whose 10-byte header
+         * names another volume or archive, is a stale file: its members are
+         * listed as missing, as when no file is there, and never read. */
+        if (index && bytes && (bytes!=expected || !read(ctx,name,0,prefix,10) || memcmp(prefix,"GEA\0",4) || lt_u16(prefix+4)!=index || lt_u32(prefix+6)!=unique))
+            seg->missing=1;
         seg->start=cursor; seg->physical=physical; seg->volume=index;
         if (expected-physical>a->packed-cursor) goto done;
         cursor+=expected-physical; seg->end=cursor;
