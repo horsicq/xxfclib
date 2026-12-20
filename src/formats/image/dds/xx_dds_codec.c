@@ -2,15 +2,22 @@
  * SPDX-License-Identifier: MIT
  *
  * DirectDraw Surface (DDS) image format codec.
- * Load: uncompressed RGB / RGBA / luminance masks (8..32 bpp), DXT1 (BC1 with
- * 1-bit alpha), DXT3 (BC2), DXT5 (BC3), BC4 and BC5 (ATI1 / ATI2), DX10 header
- * with DXGI_FORMAT_R8G8B8A8_UNORM, B8G8R8A8_UNORM, and BC1..BC5 UNORM.
- * Top mip level of first face as frame 0; mipmaps, cubemap flags, fourcc in props.
- * Save: uncompressed 32-bit BGRA (A8R8G8B8 masks), no mipmaps.
+ * Load: uncompressed RGB / RGBA / luminance masks (8..32 bpp), 8-bit palette,
+ * DXT1 (BC1 with 1-bit alpha), DXT2 / DXT3 (BC2), DXT4 / DXT5 (BC3), BC4 and
+ * BC5 (ATI1 / ATI2, unsigned and signed), DX10 header with R8G8B8A8, B8G8R8A8,
+ * B8G8R8X8, R8, R8G8 and BC1..BC7.  The block formats are decoded by the
+ * shared decoders of xx_image_blocks.h.
+ * Every face / array slice and mip level is a frame (face 0 level 0 first,
+ * then its smaller levels, then the next face); mipmaps, cubemap flag and
+ * fourcc go to the props.
+ * Save: uncompressed 32-bit BGRA (A8R8G8B8 masks).  With options->all_frames
+ * the frames are written as mip levels and array slices when their sizes
+ * form such a set (see dds_save_shape; several slices need the DX10 header,
+ * then R8G8B8A8), else only the selected frame.
  */
 
 #include "xxfclib/formats/image/xx_image_codec.h"
-#include "xx_dds_bc67.inc"
+#include "../xx_image_blocks.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,315 +64,17 @@ static uint8_t dds_scale(uint32_t v, unsigned bits)
     return (uint8_t)((v * 255U + ((1U << bits) - 1) / 2) / ((1U << bits) - 1));
 }
 
-static void dds_decode_bc1_block(const uint8_t *src, uint8_t *dst_rgba, uint32_t w, uint32_t h,
-                                 uint32_t bx, uint32_t by)
+/* Premultiplied alpha (DXT2 / DXT4) back to straight alpha. */
+static void dds_unpremultiply(uint8_t *rgba, size_t px_count)
 {
-    uint16_t c0 = xx_image_rd_u16le(src);
-    uint16_t c1 = xx_image_rd_u16le(src + 2);
-    uint32_t code = xx_image_rd_u32le(src + 4);
-    uint8_t pal[4][4];
-
-    /* Unpack 565 colors */
-    pal[0][0] = (uint8_t)((((c0 >> 11) & 31) << 3) | (((c0 >> 11) & 31) >> 2));
-    pal[0][1] = (uint8_t)((((c0 >> 5) & 63) << 2) | (((c0 >> 5) & 63) >> 4));
-    pal[0][2] = (uint8_t)((((c0) & 31) << 3) | (((c0) & 31) >> 2));
-    pal[0][3] = 255;
-
-    pal[1][0] = (uint8_t)((((c1 >> 11) & 31) << 3) | (((c1 >> 11) & 31) >> 2));
-    pal[1][1] = (uint8_t)((((c1 >> 5) & 63) << 2) | (((c1 >> 5) & 63) >> 4));
-    pal[1][2] = (uint8_t)((((c1) & 31) << 3) | (((c1) & 31) >> 2));
-    pal[1][3] = 255;
-
-    if (c0 > c1) {
-        pal[2][0] = (uint8_t)((2 * pal[0][0] + pal[1][0]) / 3);
-        pal[2][1] = (uint8_t)((2 * pal[0][1] + pal[1][1]) / 3);
-        pal[2][2] = (uint8_t)((2 * pal[0][2] + pal[1][2]) / 3);
-        pal[2][3] = 255;
-
-        pal[3][0] = (uint8_t)((pal[0][0] + 2 * pal[1][0]) / 3);
-        pal[3][1] = (uint8_t)((pal[0][1] + 2 * pal[1][1]) / 3);
-        pal[3][2] = (uint8_t)((pal[0][2] + 2 * pal[1][2]) / 3);
-        pal[3][3] = 255;
-    } else {
-        pal[2][0] = (uint8_t)((pal[0][0] + pal[1][0]) / 2);
-        pal[2][1] = (uint8_t)((pal[0][1] + pal[1][1]) / 2);
-        pal[2][2] = (uint8_t)((pal[0][2] + pal[1][2]) / 2);
-        pal[2][3] = 255;
-
-        pal[3][0] = pal[3][1] = pal[3][2] = pal[3][3] = 0; /* 1-bit alpha: transparent black */
-    }
-
-    for (uint32_t py = 0; py < 4; ++py) {
-        uint32_t y = by * 4 + py;
-        if (y >= h) break;
-        for (uint32_t px = 0; px < 4; ++px) {
-            uint32_t x = bx * 4 + px;
-            if (x >= w) continue;
-            uint32_t idx = (code >> (2 * (py * 4 + px))) & 3;
-            uint8_t *d = dst_rgba + ((size_t)y * w + x) * 4;
-            d[0] = pal[idx][0];
-            d[1] = pal[idx][1];
-            d[2] = pal[idx][2];
-            d[3] = pal[idx][3];
-        }
-    }
-}
-
-static void dds_decode_bc2_block(const uint8_t *src, uint8_t *dst_rgba, uint32_t w, uint32_t h,
-                                 uint32_t bx, uint32_t by)
-{
-    uint16_t c0 = xx_image_rd_u16le(src + 8);
-    uint16_t c1 = xx_image_rd_u16le(src + 10);
-    uint32_t code = xx_image_rd_u32le(src + 12);
-    uint8_t pal[4][3];
-
-    pal[0][0] = (uint8_t)((((c0 >> 11) & 31) << 3) | (((c0 >> 11) & 31) >> 2));
-    pal[0][1] = (uint8_t)((((c0 >> 5) & 63) << 2) | (((c0 >> 5) & 63) >> 4));
-    pal[0][2] = (uint8_t)((((c0) & 31) << 3) | (((c0) & 31) >> 2));
-
-    pal[1][0] = (uint8_t)((((c1 >> 11) & 31) << 3) | (((c1 >> 11) & 31) >> 2));
-    pal[1][1] = (uint8_t)((((c1 >> 5) & 63) << 2) | (((c1 >> 5) & 63) >> 4));
-    pal[1][2] = (uint8_t)((((c1) & 31) << 3) | (((c1) & 31) >> 2));
-
-    pal[2][0] = (uint8_t)((2 * pal[0][0] + pal[1][0]) / 3);
-    pal[2][1] = (uint8_t)((2 * pal[0][1] + pal[1][1]) / 3);
-    pal[2][2] = (uint8_t)((2 * pal[0][2] + pal[1][2]) / 3);
-
-    pal[3][0] = (uint8_t)((pal[0][0] + 2 * pal[1][0]) / 3);
-    pal[3][1] = (uint8_t)((pal[0][1] + 2 * pal[1][1]) / 3);
-    pal[3][2] = (uint8_t)((pal[0][2] + 2 * pal[1][2]) / 3);
-
-    for (uint32_t py = 0; py < 4; ++py) {
-        uint32_t y = by * 4 + py;
-        if (y >= h) break;
-        uint16_t alpha_row = xx_image_rd_u16le(src + py * 2);
-        for (uint32_t px = 0; px < 4; ++px) {
-            uint32_t x = bx * 4 + px;
-            if (x >= w) continue;
-            uint32_t idx = (code >> (2 * (py * 4 + px))) & 3;
-            uint8_t a = (uint8_t)(((alpha_row >> (px * 4)) & 0x0F) * 17);
-            uint8_t *d = dst_rgba + ((size_t)y * w + x) * 4;
-            d[0] = pal[idx][0];
-            d[1] = pal[idx][1];
-            d[2] = pal[idx][2];
-            d[3] = a;
-        }
-    }
-}
-
-static void dds_decode_bc3_alpha(const uint8_t *src, uint8_t alpha_out[16])
-{
-    uint8_t a0 = src[0];
-    uint8_t a1 = src[1];
-    uint8_t pal[8];
-    uint64_t bits = 0;
-
-    pal[0] = a0;
-    pal[1] = a1;
-    if (a0 > a1) {
-        pal[2] = (uint8_t)((6 * a0 + 1 * a1) / 7);
-        pal[3] = (uint8_t)((5 * a0 + 2 * a1) / 7);
-        pal[4] = (uint8_t)((4 * a0 + 3 * a1) / 7);
-        pal[5] = (uint8_t)((3 * a0 + 4 * a1) / 7);
-        pal[6] = (uint8_t)((2 * a0 + 5 * a1) / 7);
-        pal[7] = (uint8_t)((1 * a0 + 6 * a1) / 7);
-    } else {
-        pal[2] = (uint8_t)((4 * a0 + 1 * a1) / 5);
-        pal[3] = (uint8_t)((3 * a0 + 2 * a1) / 5);
-        pal[4] = (uint8_t)((2 * a0 + 3 * a1) / 5);
-        pal[5] = (uint8_t)((1 * a0 + 4 * a1) / 5);
-        pal[6] = 0;
-        pal[7] = 255;
-    }
-
-    for (int i = 0; i < 6; ++i) {
-        bits |= (uint64_t)src[2 + i] << (i * 8);
-    }
-
-    for (int i = 0; i < 16; ++i) {
-        uint8_t idx = (uint8_t)((bits >> (i * 3)) & 7);
-        alpha_out[i] = pal[idx];
-    }
-}
-
-static void dds_decode_bc3_block(const uint8_t *src, uint8_t *dst_rgba, uint32_t w, uint32_t h,
-                                 uint32_t bx, uint32_t by)
-{
-    uint16_t c0 = xx_image_rd_u16le(src + 8);
-    uint16_t c1 = xx_image_rd_u16le(src + 10);
-    uint32_t code = xx_image_rd_u32le(src + 12);
-    uint8_t pal[4][3];
-    uint8_t alpha[16];
-
-    dds_decode_bc3_alpha(src, alpha);
-
-    pal[0][0] = (uint8_t)((((c0 >> 11) & 31) << 3) | (((c0 >> 11) & 31) >> 2));
-    pal[0][1] = (uint8_t)((((c0 >> 5) & 63) << 2) | (((c0 >> 5) & 63) >> 4));
-    pal[0][2] = (uint8_t)((((c0) & 31) << 3) | (((c0) & 31) >> 2));
-
-    pal[1][0] = (uint8_t)((((c1 >> 11) & 31) << 3) | (((c1 >> 11) & 31) >> 2));
-    pal[1][1] = (uint8_t)((((c1 >> 5) & 63) << 2) | (((c1 >> 5) & 63) >> 4));
-    pal[1][2] = (uint8_t)((((c1) & 31) << 3) | (((c1) & 31) >> 2));
-
-    pal[2][0] = (uint8_t)((2 * pal[0][0] + pal[1][0]) / 3);
-    pal[2][1] = (uint8_t)((2 * pal[0][1] + pal[1][1]) / 3);
-    pal[2][2] = (uint8_t)((2 * pal[0][2] + pal[1][2]) / 3);
-
-    pal[3][0] = (uint8_t)((pal[0][0] + 2 * pal[1][0]) / 3);
-    pal[3][1] = (uint8_t)((pal[0][1] + 2 * pal[1][1]) / 3);
-    pal[3][2] = (uint8_t)((pal[0][2] + 2 * pal[1][2]) / 3);
-
-    for (uint32_t py = 0; py < 4; ++py) {
-        uint32_t y = by * 4 + py;
-        if (y >= h) break;
-        for (uint32_t px = 0; px < 4; ++px) {
-            uint32_t x = bx * 4 + px;
-            if (x >= w) continue;
-            uint32_t idx = (code >> (2 * (py * 4 + px))) & 3;
-            uint8_t *d = dst_rgba + ((size_t)y * w + x) * 4;
-            d[0] = pal[idx][0];
-            d[1] = pal[idx][1];
-            d[2] = pal[idx][2];
-            d[3] = alpha[py * 4 + px];
-        }
-    }
-}
-
-static void dds_decode_bc4_block(const uint8_t *src, uint8_t *dst_rgba, uint32_t w, uint32_t h,
-                                 uint32_t bx, uint32_t by)
-{
-    uint8_t vals[16];
-    dds_decode_bc3_alpha(src, vals);
-    for (uint32_t py = 0; py < 4; ++py) {
-        uint32_t y = by * 4 + py;
-        if (y >= h) break;
-        for (uint32_t px = 0; px < 4; ++px) {
-            uint32_t x = bx * 4 + px;
-            if (x >= w) continue;
-            uint8_t v = vals[py * 4 + px];
-            uint8_t *d = dst_rgba + ((size_t)y * w + x) * 4;
-            d[0] = d[1] = d[2] = v;
-            d[3] = 255;
-        }
-    }
-}
-
-static void dds_decode_bc5_block(const uint8_t *src, uint8_t *dst_rgba, uint32_t w, uint32_t h,
-                                 uint32_t bx, uint32_t by)
-{
-    uint8_t r_vals[16];
-    uint8_t g_vals[16];
-    dds_decode_bc3_alpha(src, r_vals);
-    dds_decode_bc3_alpha(src + 8, g_vals);
-
-    for (uint32_t py = 0; py < 4; ++py) {
-        uint32_t y = by * 4 + py;
-        if (y >= h) break;
-        for (uint32_t px = 0; px < 4; ++px) {
-            uint32_t x = bx * 4 + px;
-            if (x >= w) continue;
-            uint8_t *d = dst_rgba + ((size_t)y * w + x) * 4;
-            d[0] = r_vals[py * 4 + px];
-            d[1] = g_vals[py * 4 + px];
-            d[2] = 0;
-            d[3] = 255;
-        }
-    }
-}
-
-static void dds_unpremultiply_block(uint8_t *dst_rgba, uint32_t w, uint32_t h, uint32_t bx, uint32_t by)
-{
-    for (uint32_t py = 0; py < 4U; ++py) {
-        uint32_t y = by * 4U + py;
-        if (y >= h) break;
-        for (uint32_t px = 0; px < 4U; ++px) {
-            uint32_t x = bx * 4U + px;
-            if (x >= w) continue;
-            uint8_t *d = dst_rgba + ((size_t)y * w + x) * 4U;
-            uint8_t a = d[3];
-            if (a > 0U && a < 255U) {
-                for (int ch = 0; ch < 3; ++ch) {
-                    uint32_t v = ((uint32_t)d[ch] * 255U) / a;
-                    d[ch] = (uint8_t)(v > 255U ? 255U : v);
-                }
+    for (size_t i = 0; i < px_count; ++i) {
+        uint8_t *d = rgba + i * 4U;
+        uint8_t a = d[3];
+        if (a > 0U && a < 255U) {
+            for (int ch = 0; ch < 3; ++ch) {
+                uint32_t v = ((uint32_t)d[ch] * 255U) / a;
+                d[ch] = (uint8_t)(v > 255U ? 255U : v);
             }
-        }
-    }
-}
-
-static void dds_decode_bc3_alpha_signed(const uint8_t *src, uint8_t vals_out[16])
-{
-    int32_t a0 = (int8_t)src[0];
-    int32_t a1 = (int8_t)src[1];
-    int32_t pal[8];
-    uint64_t bits = 0;
-
-    if (a0 == -128) a0 = -127;
-    if (a1 == -128) a1 = -127;
-
-    pal[0] = a0;
-    pal[1] = a1;
-    if (a0 > a1) {
-        for (int i = 1; i <= 6; ++i) {
-            int32_t num = (7 - i) * a0 + i * a1;
-            pal[i + 1] = (num >= 0) ? ((num + 3) / 7) : ((num - 3) / 7);
-        }
-    } else {
-        for (int i = 1; i <= 4; ++i) {
-            int32_t num = (5 - i) * a0 + i * a1;
-            pal[i + 1] = (num >= 0) ? ((num + 2) / 5) : ((num - 2) / 5);
-        }
-        pal[6] = -127;
-        pal[7] = 127;
-    }
-
-    for (int i = 0; i < 6; ++i) {
-        bits |= (uint64_t)src[2 + i] << (i * 8);
-    }
-    for (int i = 0; i < 16; ++i) {
-        int32_t sv = pal[(bits >> (i * 3)) & 7U];
-        if (sv < -127) sv = -127;
-        if (sv > 127) sv = 127;
-        vals_out[i] = (uint8_t)(((sv + 127) * 255 + 127) / 254);
-    }
-}
-
-static void dds_decode_bc4s_block(const uint8_t *src, uint8_t *dst_rgba, uint32_t w, uint32_t h,
-                                  uint32_t bx, uint32_t by)
-{
-    uint8_t vals[16];
-    dds_decode_bc3_alpha_signed(src, vals);
-    for (uint32_t py = 0; py < 4U; ++py) {
-        uint32_t y = by * 4U + py;
-        if (y >= h) break;
-        for (uint32_t px = 0; px < 4U; ++px) {
-            uint32_t x = bx * 4U + px;
-            if (x >= w) continue;
-            uint8_t v = vals[py * 4U + px];
-            uint8_t *d = dst_rgba + ((size_t)y * w + x) * 4U;
-            d[0] = d[1] = d[2] = v;
-            d[3] = 255U;
-        }
-    }
-}
-
-static void dds_decode_bc5s_block(const uint8_t *src, uint8_t *dst_rgba, uint32_t w, uint32_t h,
-                                  uint32_t bx, uint32_t by)
-{
-    uint8_t r_vals[16], g_vals[16];
-    dds_decode_bc3_alpha_signed(src, r_vals);
-    dds_decode_bc3_alpha_signed(src + 8, g_vals);
-    for (uint32_t py = 0; py < 4U; ++py) {
-        uint32_t y = by * 4U + py;
-        if (y >= h) break;
-        for (uint32_t px = 0; px < 4U; ++px) {
-            uint32_t x = bx * 4U + px;
-            if (x >= w) continue;
-            uint8_t *d = dst_rgba + ((size_t)y * w + x) * 4U;
-            d[0] = r_vals[py * 4U + px];
-            d[1] = g_vals[py * 4U + px];
-            d[2] = 128U;
-            d[3] = 255U;
         }
     }
 }
@@ -393,6 +102,25 @@ typedef enum dds_pix_fmt {
     DDS_FMT_MASK
 } dds_pix_fmt;
 
+static xx_image_block_format dds_block_format(dds_pix_fmt fmt)
+{
+    switch (fmt) {
+    case DDS_FMT_BC1: return XX_IMAGE_BLOCK_BC1;
+    case DDS_FMT_BC2:
+    case DDS_FMT_BC2_PREMUL: return XX_IMAGE_BLOCK_BC2;
+    case DDS_FMT_BC3:
+    case DDS_FMT_BC3_PREMUL: return XX_IMAGE_BLOCK_BC3;
+    case DDS_FMT_BC4U: return XX_IMAGE_BLOCK_BC4U;
+    case DDS_FMT_BC4S: return XX_IMAGE_BLOCK_BC4S;
+    case DDS_FMT_BC5U: return XX_IMAGE_BLOCK_BC5U;
+    case DDS_FMT_BC5S: return XX_IMAGE_BLOCK_BC5S;
+    case DDS_FMT_BC6U: return XX_IMAGE_BLOCK_BC6H_UF;
+    case DDS_FMT_BC6S: return XX_IMAGE_BLOCK_BC6H_SF;
+    case DDS_FMT_BC7: return XX_IMAGE_BLOCK_BC7;
+    default: return XX_IMAGE_BLOCK_NONE;
+    }
+}
+
 static bool dds_surface_size(dds_pix_fmt fmt, uint32_t w, uint32_t h, uint32_t rgb_bits, size_t *out_bytes)
 {
     if (fmt >= DDS_FMT_BC1 && fmt <= DDS_FMT_BC7) {
@@ -415,70 +143,21 @@ static bool dds_surface_size(dds_pix_fmt fmt, uint32_t w, uint32_t h, uint32_t r
     }
 }
 
-static void dds_decode_surface(dds_pix_fmt fmt, const uint8_t *src, uint32_t w, uint32_t h,
+static xx_image_status dds_decode_surface(dds_pix_fmt fmt, const uint8_t *src, size_t src_size, uint32_t w, uint32_t h,
                                uint32_t pf_flags, uint32_t rgb_bits,
                                uint32_t r_mask, uint32_t g_mask, uint32_t b_mask, uint32_t a_mask,
                                const uint32_t pal[256], uint8_t *dst_rgba)
 {
-    uint32_t bx = (w + 3U) / 4U;
-    uint32_t by = (h + 3U) / 4U;
     size_t px_count = (size_t)w * h;
 
+    if (fmt >= DDS_FMT_BC1 && fmt <= DDS_FMT_BC7) {
+        xx_image_status st = xx_image_block_decode(dds_block_format(fmt), src, src_size, w, h, 0, dst_rgba);
+        if (st != XX_IMAGE_OK) return st;
+        if (fmt == DDS_FMT_BC2_PREMUL || fmt == DDS_FMT_BC3_PREMUL) dds_unpremultiply(dst_rgba, px_count);
+        return XX_IMAGE_OK;
+    }
+
     switch (fmt) {
-    case DDS_FMT_BC1:
-        for (uint32_t y = 0; y < by; ++y)
-            for (uint32_t x = 0; x < bx; ++x)
-                dds_decode_bc1_block(src + ((size_t)y * bx + x) * 8U, dst_rgba, w, h, x, y);
-        break;
-    case DDS_FMT_BC2:
-    case DDS_FMT_BC2_PREMUL:
-        for (uint32_t y = 0; y < by; ++y) {
-            for (uint32_t x = 0; x < bx; ++x) {
-                dds_decode_bc2_block(src + ((size_t)y * bx + x) * 16U, dst_rgba, w, h, x, y);
-                if (fmt == DDS_FMT_BC2_PREMUL) dds_unpremultiply_block(dst_rgba, w, h, x, y);
-            }
-        }
-        break;
-    case DDS_FMT_BC3:
-    case DDS_FMT_BC3_PREMUL:
-        for (uint32_t y = 0; y < by; ++y) {
-            for (uint32_t x = 0; x < bx; ++x) {
-                dds_decode_bc3_block(src + ((size_t)y * bx + x) * 16U, dst_rgba, w, h, x, y);
-                if (fmt == DDS_FMT_BC3_PREMUL) dds_unpremultiply_block(dst_rgba, w, h, x, y);
-            }
-        }
-        break;
-    case DDS_FMT_BC4U:
-        for (uint32_t y = 0; y < by; ++y)
-            for (uint32_t x = 0; x < bx; ++x)
-                dds_decode_bc4_block(src + ((size_t)y * bx + x) * 8U, dst_rgba, w, h, x, y);
-        break;
-    case DDS_FMT_BC4S:
-        for (uint32_t y = 0; y < by; ++y)
-            for (uint32_t x = 0; x < bx; ++x)
-                dds_decode_bc4s_block(src + ((size_t)y * bx + x) * 8U, dst_rgba, w, h, x, y);
-        break;
-    case DDS_FMT_BC5U:
-        for (uint32_t y = 0; y < by; ++y)
-            for (uint32_t x = 0; x < bx; ++x)
-                dds_decode_bc5_block(src + ((size_t)y * bx + x) * 16U, dst_rgba, w, h, x, y);
-        break;
-    case DDS_FMT_BC5S:
-        for (uint32_t y = 0; y < by; ++y)
-            for (uint32_t x = 0; x < bx; ++x)
-                dds_decode_bc5s_block(src + ((size_t)y * bx + x) * 16U, dst_rgba, w, h, x, y);
-        break;
-    case DDS_FMT_BC6U:
-    case DDS_FMT_BC6S:
-        for (uint32_t y = 0; y < by; ++y)
-            for (uint32_t x = 0; x < bx; ++x)
-                dds_decode_bc6h_block(src + ((size_t)y * bx + x) * 16U, dst_rgba, w, h, x, y, fmt == DDS_FMT_BC6S);
-        break;
-    case DDS_FMT_BC7:
-        for (uint32_t y = 0; y < by; ++y)
-            for (uint32_t x = 0; x < bx; ++x)
-                dds_decode_bc7_block(src + ((size_t)y * bx + x) * 16U, dst_rgba, w, h, x, y);
-        break;
     case DDS_FMT_RGBA8:
         memcpy(dst_rgba, src, px_count * 4U);
         break;
@@ -564,6 +243,7 @@ static void dds_decode_surface(dds_pix_fmt fmt, const uint8_t *src, uint32_t w, 
         }
         break;
     }
+    return XX_IMAGE_OK;
 }
 
 static xx_image_status dds_load(const uint8_t *d, size_t n, const xx_image_load_options *o, xx_image *img)
@@ -726,8 +406,9 @@ static xx_image_status dds_load(const uint8_t *d, size_t n, const xx_image_load_
                 xx_image_frame *f = xx_image_add_frame(img, mw, mh);
                 if (!f) return XX_IMAGE_ERR_MEMORY;
 
-                dds_decode_surface(fmt, d + pos, mw, mh, pf_flags, rgb_bits,
-                                   r_mask, g_mask, b_mask, a_mask, pal, f->rgba);
+                st = dds_decode_surface(fmt, d + pos, surf_bytes, mw, mh, pf_flags, rgb_bits,
+                                        r_mask, g_mask, b_mask, a_mask, pal, f->rgba);
+                if (st != XX_IMAGE_OK) return st;
                 pos += surf_bytes;
 
                 if (o->first_frame_only) {
@@ -763,60 +444,105 @@ static xx_image_status dds_load(const uint8_t *d, size_t n, const xx_image_load_
     return XX_IMAGE_OK;
 }
 
+/* How the frames of an image fit a DDS, in the order the loader gives them:
+ * *slices array slices, each one a full-size frame followed by its *mips - 1
+ * halved levels (a level is max(1, previous / 2) on both sides).  One slice
+ * is a plain texture with mipmaps; several need the DX10 header.  False when
+ * the frame sizes are not such a set (DDS cannot hold them). */
+static bool dds_save_shape(const xx_image *img, uint32_t *slices, uint32_t *mips)
+{
+    size_t n = img->frame_count, m = 1;
+    const xx_image_frame *fr = img->frames;
+    if (n < 1) return false;
+    while (m < n && (fr[m - 1].width > 1U || fr[m - 1].height > 1U) && fr[m].width == (fr[m - 1].width > 1U ? fr[m - 1].width >> 1 : 1U) &&
+           fr[m].height == (fr[m - 1].height > 1U ? fr[m - 1].height >> 1 : 1U))
+        ++m;
+    if (n % m != 0 || n / m > 256U) return false; /* 256: the loader's array limit */
+    for (size_t i = m; i < n; ++i)
+        if (fr[i].width != fr[i % m].width || fr[i].height != fr[i % m].height) return false;
+    *slices = (uint32_t)(n / m);
+    *mips = (uint32_t)m;
+    return true;
+}
+
 static xx_image_status dds_save(const xx_image *img, const xx_image_save_options *o, xx_image_buffer *out)
 {
     const xx_image_frame *f = xx_image_save_frame(img, o);
-    uint32_t w, h;
-    size_t pitch;
-    size_t total_data;
+    uint32_t w, h, slices = 1, mips = 1;
+    size_t first = 0, count = 1;
+    uint64_t total_data = 0;
+    bool dx10;
 
     if (!f) return XX_IMAGE_ERR_ARGUMENT;
+    if (o && o->all_frames && img->frame_count > 1 && dds_save_shape(img, &slices, &mips)) {
+        f = &img->frames[0];
+        count = img->frame_count;
+    } else {
+        first = (size_t)(f - img->frames);
+        slices = mips = 1;
+    }
+    dx10 = slices > 1;
     w = f->width;
     h = f->height;
     if (w == 0 || h == 0 || (uint64_t)w * h > 0x7FFFFFFF) return XX_IMAGE_ERR_LIMIT;
-
-    pitch = (size_t)w * 4;
-    total_data = pitch * h;
-    if (total_data > 0xFFFFFFFFULL - 128) return XX_IMAGE_ERR_LIMIT;
+    for (size_t i = 0; i < count; ++i) total_data += (uint64_t)img->frames[first + i].width * img->frames[first + i].height * 4U;
+    if (total_data > 0xFFFFFFFFULL - 148 || total_data > SIZE_MAX - 148) return XX_IMAGE_ERR_LIMIT;
 
     /* 128-byte DDS Header */
     xx_image_buf_u32le(out, DDS_MAGIC);          /* dwMagic */
     xx_image_buf_u32le(out, 124);                /* dwSize */
-    xx_image_buf_u32le(out, 0x100F);             /* dwFlags: CAPS|HEIGHT|WIDTH|PITCH|PIXELFORMAT */
+    xx_image_buf_u32le(out, 0x100F | (mips > 1 ? 0x20000U : 0U)); /* dwFlags: CAPS|HEIGHT|WIDTH|PITCH|PIXELFORMAT [|MIPMAPCOUNT] */
     xx_image_buf_u32le(out, h);                  /* dwHeight */
     xx_image_buf_u32le(out, w);                  /* dwWidth */
-    xx_image_buf_u32le(out, (uint32_t)pitch);    /* dwPitchOrLinearSize */
+    xx_image_buf_u32le(out, w * 4U);             /* dwPitchOrLinearSize */
     xx_image_buf_u32le(out, 0);                  /* dwDepth */
-    xx_image_buf_u32le(out, 0);                  /* dwMipMapCount */
+    xx_image_buf_u32le(out, mips > 1 ? mips : 0);/* dwMipMapCount */
     xx_image_buf_fill(out, 0, 11 * 4);           /* dwReserved1 */
 
     /* DDS_PIXELFORMAT (32 bytes) */
     xx_image_buf_u32le(out, 32);                 /* dwSize */
-    xx_image_buf_u32le(out, 0x41);               /* dwFlags: DDPF_RGB | DDPF_ALPHAPIXELS */
-    xx_image_buf_u32le(out, 0);                  /* dwFourCC */
-    xx_image_buf_u32le(out, 32);                 /* dwRGBBitCount */
-    xx_image_buf_u32le(out, 0x00FF0000);         /* dwRBitMask */
-    xx_image_buf_u32le(out, 0x0000FF00);         /* dwGBitMask */
-    xx_image_buf_u32le(out, 0x000000FF);         /* dwBBitMask */
-    xx_image_buf_u32le(out, 0xFF000000);         /* dwABitMask */
+    if (dx10) {
+        xx_image_buf_u32le(out, 0x04);           /* dwFlags: DDPF_FOURCC */
+        xx_image_buf_u32le(out, 0x30315844U);    /* dwFourCC "DX10" */
+        xx_image_buf_fill(out, 0, 5 * 4);        /* bit count and masks: unused */
+    } else {
+        xx_image_buf_u32le(out, 0x41);           /* dwFlags: DDPF_RGB | DDPF_ALPHAPIXELS */
+        xx_image_buf_u32le(out, 0);              /* dwFourCC */
+        xx_image_buf_u32le(out, 32);             /* dwRGBBitCount */
+        xx_image_buf_u32le(out, 0x00FF0000);     /* dwRBitMask */
+        xx_image_buf_u32le(out, 0x0000FF00);     /* dwGBitMask */
+        xx_image_buf_u32le(out, 0x000000FF);     /* dwBBitMask */
+        xx_image_buf_u32le(out, 0xFF000000);     /* dwABitMask */
+    }
 
-    xx_image_buf_u32le(out, 0x1000);             /* dwCaps: DDSCAPS_TEXTURE */
+    /* dwCaps: DDSCAPS_TEXTURE [| COMPLEX] [| MIPMAP] */
+    xx_image_buf_u32le(out, 0x1000U | (count > 1 ? 0x08U : 0U) | (mips > 1 ? 0x400000U : 0U));
     xx_image_buf_fill(out, 0, 4 * 4);            /* dwCaps2..dwReserved2 */
 
-    /* Write 32-bit BGRA uncompressed pixels (top-down) */
-    if (!xx_image_buf_reserve(out, out->size + total_data)) return XX_IMAGE_ERR_MEMORY;
+    if (dx10) {                                  /* DDS_HEADER_DXT10 */
+        xx_image_buf_u32le(out, 28);             /* DXGI_FORMAT_R8G8B8A8_UNORM */
+        xx_image_buf_u32le(out, 3);              /* D3D10_RESOURCE_DIMENSION_TEXTURE2D */
+        xx_image_buf_u32le(out, 0);              /* miscFlag */
+        xx_image_buf_u32le(out, slices);         /* arraySize */
+        xx_image_buf_u32le(out, 0);              /* miscFlags2 */
+    }
 
-    for (uint32_t y = 0; y < h; ++y) {
-        const uint8_t *src = f->rgba + (size_t)y * w * 4;
+    /* Write 32-bit uncompressed pixels (top-down): BGRA for the mask header, RGBA for DX10 */
+    if (!xx_image_buf_reserve(out, out->size + (size_t)total_data)) return XX_IMAGE_ERR_MEMORY;
+
+    for (size_t i = 0; i < count; ++i) {
+        const xx_image_frame *fi = &img->frames[first + i];
+        size_t px_count = (size_t)fi->width * fi->height;
         uint8_t *dst = out->data + out->size;
-        for (uint32_t x = 0; x < w; ++x) {
-            const uint8_t *px = src + (size_t)x * 4;
-            dst[x * 4]     = px[2]; /* B */
-            dst[x * 4 + 1] = px[1]; /* G */
-            dst[x * 4 + 2] = px[0]; /* R */
-            dst[x * 4 + 3] = px[3]; /* A */
+        if (dx10) memcpy(dst, fi->rgba, px_count * 4);
+        for (size_t k = 0; !dx10 && k < px_count; ++k) {
+            const uint8_t *px = fi->rgba + k * 4;
+            dst[k * 4]     = px[2]; /* B */
+            dst[k * 4 + 1] = px[1]; /* G */
+            dst[k * 4 + 2] = px[0]; /* R */
+            dst[k * 4 + 3] = px[3]; /* A */
         }
-        out->size += pitch;
+        out->size += px_count * 4;
     }
 
     return out->failed ? XX_IMAGE_ERR_MEMORY : XX_IMAGE_OK;

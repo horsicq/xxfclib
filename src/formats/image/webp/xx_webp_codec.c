@@ -11,8 +11,9 @@
  *
  * Animation frames are composed the way the container specifies (blend or
  * replace, dispose to background) and every xx_image frame is the complete
- * canvas as it is shown, with its duration: frame x / y are 0 and dispose is
- * 0, so a viewer shows the frames one after another without knowing WebP's
+ * canvas as it is shown, with its duration: frame x / y are 0, dispose is 0
+ * and blend is 1 (replace), so a viewer shows the frames one after another
+ * (and xxvis_compose_frame returns them unchanged) without knowing WebP's
  * blending rules.  The canvas starts transparent and "dispose to background"
  * clears to transparent, as the reference decoder does; the ANIM background
  * colour is reported in xx_image.background.
@@ -256,6 +257,7 @@ static xx_image_status webp_load(const uint8_t *d, size_t n, const xx_image_load
                 }
                 memcpy(f->rgba, canvas, count * 4);
                 f->delay_ms = duration;
+                f->blend = 1; /* the whole canvas: replaces the previous frame */
                 total += count;
                 px = fx;
                 py = fy;

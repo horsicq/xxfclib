@@ -6,6 +6,7 @@
 #include "xxfclib/algo/aes/xx_aes.h"
 #include "xxfclib/algo/sha/xx_sha.h"
 #include "../../xx_payload_members.h"
+#include "../../../io/xx_io_policy.h"
 
 typedef struct wad_content {
     uint8_t encrypted_key[16], title_id[8], sha1[20];
@@ -64,6 +65,43 @@ static int wad_hex(unsigned char c)
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
 }
+/* The companion key: common-key.bin in the WAD's own folder, an ordinary
+ * file of exactly 16 bytes (the WWPacker / wadder convention XArchive's
+ * XWiiWAD follows). Only a WAD read from its own file has a folder. */
+static bool wad_companion_key(Abstractformat *f, uint8_t key[16])
+{
+    static const char name[] = "common-key.bin";
+    const char *path = f->base_address == 0 ? xx_io_source_path(f->device) : NULL;
+    size_t folder = 0, i, done = 0;
+    char *candidate;
+    xx_io_device *input;
+    if (!path) return false;
+    for (i = 0; path[i]; ++i)
+        if (path[i] == '/' || path[i] == '\\') folder = i + 1U;
+    if (folder > 65536U || !(candidate = (char *)xx_mem_alloc(folder + sizeof(name)))) return false;
+    xx_rt_memcpy(candidate, path, folder);
+    xx_rt_memcpy(candidate + folder, name, sizeof(name));
+    input = xx_io_file_open_regular_ro(candidate);
+    xx_mem_free(candidate);
+    if (!input) return false;
+    while (xx_io_size(input) == 16 && done < 16U) {
+        ssize_t got = xx_io_read(input, key + done, 16U - done);
+        if (got <= 0 || (size_t)got > 16U - done) break;
+        done += (size_t)got;
+    }
+    xx_io_close(input);
+    if (done == 16U) return true;
+    wad_wipe(key, 16U);
+    return false;
+}
+
+/* The common key, in the order of XArchive's XWiiWAD::resolveCommonKey:
+ * password bytes (-H) must be exactly the 16-byte key, and any other length,
+ * empty included, is no key and no fallthrough to the companion (XWiiWAD
+ * reports "must be exactly 16 bytes": the user meant those bytes as the key);
+ * a password of exactly 32 hex digits is the key; another password cannot be
+ * a key and is passed over; then the companion file. This source holds no
+ * key. */
 static bool wad_key(Abstractformat *f, uint8_t key[16])
 {
     const xx_var *v = xx_format_resolve_extra_parameter(f, NULL, XX_META_ID_OPT_PASSWORD);
@@ -71,7 +109,7 @@ static bool wad_key(Abstractformat *f, uint8_t key[16])
     char *owned = NULL;
     size_t i, size = 0;
     bool result = false;
-    if (!v) return false;
+    if (!v) return wad_companion_key(f, key);
     if (v->type == XX_VAR_TYPE_BYTES || v->type == XX_VAR_TYPE_BYTES_VIEW) {
         const void *bytes = xx_var_get_bytes(v, &size);
         if (bytes && size == 16U) {
@@ -98,7 +136,8 @@ static bool wad_key(Abstractformat *f, uint8_t key[16])
         wad_wipe(owned, xx_rt_strlen(owned));
         xx_str_free(owned);
     }
-    return result;
+    if (!result) wad_wipe(key, 16U);
+    return result || wad_companion_key(f, key);
 }
 
 static bool wad_decode(Abstractformat *f, pm_member *m, xx_io_device *output, xx_pd_struct *pd)

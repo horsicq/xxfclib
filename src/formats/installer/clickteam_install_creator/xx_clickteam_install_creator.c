@@ -32,6 +32,7 @@
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
+#include "../../../io/xx_io_policy.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
 
@@ -501,6 +502,8 @@ typedef struct cic_scan {
     int64_t region;
     int64_t region_size;
     uint32_t chunk_count;
+    bool separate;      /* 2.x: the member region is in the .D01 file */
+    xx_io_device *data; /* separate: the open .D01 file (NULL: not open) */
     cic_chunk chunks[CIC_MAX_CHUNKS];
 } cic_scan;
 
@@ -554,6 +557,48 @@ static bool cic_pe_overlay(xx_io_device *device, int64_t base, int64_t total, in
     return *end > *overlay;
 }
 
+/* The member region of a separate-data build: the file next to the setup
+ * named after it with the extension .D01 (its last extension replaced, as
+ * XArchive's XClickteam derives it), holding {u32 size, region}.  Only the
+ * input's own folder is used and only an ordinary file of exactly that size
+ * is read.  Opens scan->data; false when the file does not hold up. */
+static bool cic_open_data(xx_io_device *device, int64_t base, cic_scan *scan)
+{
+    const char *path = base == 0 ? xx_io_source_path(device) : NULL;
+    size_t leaf = 0U, stem, i;
+    char *name;
+    uint8_t head[4];
+    if (!scan->separate) return true;
+    if (!path) return false;
+    for (i = 0U; path[i]; ++i)
+        if (path[i] == '/' || path[i] == '\\') leaf = i + 1U;
+    stem = i;
+    for (i = leaf; path[i]; ++i)
+        if (path[i] == '.') stem = i;
+    /* An input that is itself named *.D01 would name itself. */
+    if (i - stem == 4U && path[stem + 1U] && (path[stem + 1U] == 'D' || path[stem + 1U] == 'd') && path[stem + 2U] == '0' && path[stem + 3U] == '1')
+        return false;
+    if (!path[leaf] || stem > 65536U) return false;
+    name = (char *)xx_mem_alloc(stem + 5U);
+    if (!name) return false;
+    xx_rt_memcpy(name, path, stem);
+    xx_rt_memcpy(name + stem, ".D01", 5U);
+    scan->data = xx_io_file_open_regular_ro(name);
+    xx_mem_free(name);
+    if (scan->data && xx_io_size(scan->data) == scan->region_size + 4 && cic_read_at(scan->data, 0, head, sizeof(head)) &&
+        (int64_t)xx_data_get_u32(head, 4, 0, false) == scan->region_size)
+        return true;
+    if (scan->data) xx_io_close(scan->data);
+    scan->data = NULL;
+    return false;
+}
+
+static void cic_close_data(cic_scan *scan)
+{
+    if (scan && scan->data) xx_io_close(scan->data);
+    if (scan) scan->data = NULL;
+}
+
 /* Walk the chunk chain from the overlay to the 0x7F7F data chunk.  Bounded
  * reads only: this is the whole detection probe. */
 static bool cic_walk(xx_io_device *device, int64_t base, cic_scan *scan)
@@ -583,9 +628,17 @@ static bool cic_walk(xx_io_device *device, int64_t base, cic_scan *scan)
         flags = xx_data_get_u16(head + 2, 2, 0, false);
         size = xx_data_get_u32(head + 4, 4, 0, false);
         if (id == CIC_DATA_ID) {
-            /* {7F7F, 0, size} then the size again, then the members. */
-            if (index == 0U || flags != 0U || got < 12U || xx_data_get_u32(head + 8, 4, 0, false) != size || (uint64_t)size > (uint64_t)(room - 12)) return false;
-            scan->region = p + 12;
+            /* {7F7F, 0, size} then the size again, then the members.  A
+             * separate-data build ends the payload with {7F7F, 0, size, 0}
+             * instead: the members are in its .D01 file (cic_open_data). */
+            if (index == 0U || flags != 0U || got < 12U) return false;
+            if (scan->generation == 2U && size != 0U && room == 12 && xx_data_get_u32(head + 8, 4, 0, false) == 0U) {
+                scan->separate = true;
+                scan->region = 4;
+            } else {
+                if (xx_data_get_u32(head + 8, 4, 0, false) != size || (uint64_t)size > (uint64_t)(room - 12)) return false;
+                scan->region = p + 12;
+            }
             scan->region_size = (int64_t)size;
             scan->chunk_count = index;
             return true;
@@ -1254,6 +1307,7 @@ static bool cic_record_ok(xx_io_device *device, const cic_scan *scan, uint64_t o
 {
     uint8_t head[3];
     if (packed == 0U || offset + packed > (uint64_t)scan->region_size) return false;
+    if (scan->separate) device = scan->data;
     if (!cic_read_at(device, scan->region + (int64_t)offset, head, packed < 3U ? packed : 3U)) return false;
     switch (head[0]) {
         case 0: return true;
@@ -1917,7 +1971,7 @@ static uint32_t cic_entry_method(xx_io_device *device, const cic_scan *scan, con
     uint8_t method = 0U;
     if (scan->generation == 1U)
         return e->is_chunk && e->chunk < scan->chunk_count && scan->chunks[e->chunk].flags == 0U ? XX_CLICKTEAM_METHOD_STORED : XX_CLICKTEAM_METHOD_CTDEFLATE;
-    if (e->packed == 0U || !cic_read_at(device, scan->region + (int64_t)e->offset, &method, 1U)) return XX_CLICKTEAM_METHOD_STORED;
+    if (e->packed == 0U || !cic_read_at(scan->separate ? scan->data : device, scan->region + (int64_t)e->offset, &method, 1U)) return XX_CLICKTEAM_METHOD_STORED;
     return method;
 }
 
@@ -1928,6 +1982,7 @@ static bool cic_unpack_entry(xx_io_device *device, const cic_scan *scan, cic_lis
     uint8_t method = 0U;
     cic_sink_init(&sink, destination, NULL, e->unpacked);
     if (scan->generation == 1U) return e->is_chunk ? cic1_unpack_chunk(device, scan, e, &sink, pd) : cic1_member(device, scan, list, e, &sink, 0U, pd);
+    if (scan->separate) device = scan->data;
     if (e->packed == 0U) return e->unpacked == 0U;
     if (e->shared) return false;
     if (e->offset + e->packed > (uint64_t)scan->region_size) return false;
@@ -1968,6 +2023,7 @@ static void cic_stream_free(void *opaque)
     cic_stream *stream = (cic_stream *)opaque;
     if (!stream) return;
     cic_list_free(&stream->list);
+    cic_close_data(&stream->scan);
     xx_mem_free(stream);
 }
 
@@ -1978,7 +2034,10 @@ static bool cic_set_record(xx_archive_record *record, xx_io_device *device, cons
     xx_archive_record_init(record);
     record->header_offset = -1;
     record->header_size = 0;
-    record->data_offset = e->is_chunk && e->chunk < stream->scan.chunk_count ? stream->scan.chunks[e->chunk].body : stream->scan.region + (int64_t)e->offset;
+    /* A separate-data member is not on this device. */
+    record->data_offset = e->is_chunk && e->chunk < stream->scan.chunk_count ? stream->scan.chunks[e->chunk].body
+                          : stream->scan.separate                            ? -1
+                                                                             : stream->scan.region + (int64_t)e->offset;
     record->compressed_size = (int64_t)e->packed;
     return xx_archive_record_set_original_name(record, e->name) && xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, e->packed) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, e->unpacked) &&
@@ -2033,7 +2092,8 @@ bool xx_clickteam_install_creator_check_is_valid(Abstractformat *format, xx_pd_s
     if (!format || !format->device || format->base_address < 0) return false;
     scan = (cic_scan *)xx_mem_alloc(sizeof(*scan));
     if (!scan) return false;
-    result = cic_walk(format->device, format->base_address, scan);
+    result = cic_walk(format->device, format->base_address, scan) && cic_open_data(format->device, format->base_address, scan);
+    cic_close_data(scan);
     xx_mem_free(scan);
     return result;
 }
@@ -2047,7 +2107,8 @@ bool xx_clickteam_install_creator_handle_base_info(Abstractformat *format, xx_pd
     if (!format || !format->device || format->base_address < 0) return false;
     stream = (cic_stream *)xx_mem_calloc(1U, sizeof(*stream));
     if (!stream) return false;
-    if (!cic_walk(format->device, format->base_address, &stream->scan) || !cic_read_list(format->device, &stream->scan, &stream->list, pd)) {
+    if (!cic_walk(format->device, format->base_address, &stream->scan) || !cic_open_data(format->device, format->base_address, &stream->scan) ||
+        !cic_read_list(format->device, &stream->scan, &stream->list, pd)) {
         cic_stream_free(stream);
         return false;
     }
@@ -2056,12 +2117,14 @@ bool xx_clickteam_install_creator_handle_base_info(Abstractformat *format, xx_pd
     archive->generation = stream->scan.generation;
     archive->list_version = stream->list.version;
     archive->overlay_offset = stream->scan.overlay;
-    archive->data_offset = stream->scan.region;
+    /* A separate-data region is in the .D01 file: no device offset, and the
+     * setup ends with its declaration. */
+    archive->data_offset = stream->scan.separate ? -1 : stream->scan.region;
     archive->data_size = stream->scan.region_size;
     archive->number_of_records = stream->list.count;
     archive->unpacked_size = sum;
     format->number_of_archive_records = stream->list.count;
-    format->format_size = stream->scan.region + stream->scan.region_size - format->base_address;
+    format->format_size = (stream->scan.separate ? stream->scan.end : stream->scan.region + stream->scan.region_size) - format->base_address;
     format->is_valid = true;
     format->base_info_handled = true;
     cic_stream_free(stream);
@@ -2087,7 +2150,8 @@ xx_archive_record_state *xx_clickteam_install_creator_create_archive_records_rea
     if (!format || !format->device || format->base_address < 0) return NULL;
     stream = (cic_stream *)xx_mem_calloc(1U, sizeof(*stream));
     if (!stream) return NULL;
-    if (!cic_walk(format->device, format->base_address, &stream->scan) || !cic_read_list(format->device, &stream->scan, &stream->list, pd) || stream->list.count == 0U) {
+    if (!cic_walk(format->device, format->base_address, &stream->scan) || !cic_open_data(format->device, format->base_address, &stream->scan) ||
+        !cic_read_list(format->device, &stream->scan, &stream->list, pd) || stream->list.count == 0U) {
         cic_stream_free(stream);
         return NULL;
     }

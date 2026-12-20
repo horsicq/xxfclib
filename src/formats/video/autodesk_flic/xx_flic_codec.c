@@ -215,6 +215,7 @@ static xx_image_status flic_emit(xx_image *img, const flic_state *s, uint32_t de
     if (!f) return XX_IMAGE_ERR_MEMORY;
     for (i = 0; i < count; ++i) xx_image_put_rgba(f->rgba + i * 4, s->pal[s->pix[i]]);
     f->delay_ms = delay;
+    f->blend = 1; /* the whole screen after this frame's deltas: replaces the previous frame */
     return XX_IMAGE_OK;
 }
 

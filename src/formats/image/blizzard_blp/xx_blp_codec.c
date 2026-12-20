@@ -7,7 +7,7 @@
  *    alpha_bits (1: LSB-first bits, 4: low nibble first, 8: bytes) when the
  *    mip holds it; without the plane the palette alpha is used when
  *    alpha_bits != 0 (what PIL writes and reads), else alpha is 255.
- *  - BLP2 DXT1 / DXT3 / DXT5 (alpha encoding 0 / 1 / 7) via xx_bcn_lite.h;
+ *  - BLP2 DXT1 / DXT3 / DXT5 (alpha encoding 0 / 1 / 7) via xx_image_blocks.h;
  *    DXT1 with alpha depth 0 is opaque.
  *  - BLP2 encoding 3: BGRA8888 pixels.
  *  - JPEG (compression 0): the shared header (after the offset tables) joined with the mip data,
@@ -19,7 +19,7 @@
 
 #include "xxfclib/formats/image/xx_image_codec.h"
 #include "xx_blizzard_blp_format.h"
-#include "../xx_bcn_lite.h"
+#include "../xx_image_blocks.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -92,7 +92,8 @@ static xx_image_status blp_load(const uint8_t *d, size_t n, const xx_image_load_
     if (h.version == 2 && h.encoding == 2) {
         int fmt = h.alpha_encoding == 0 ? 1 : h.alpha_encoding == 1 ? 2 : h.alpha_encoding == 7 ? 3 : 0;
         if (!fmt) return XX_IMAGE_ERR_UNSUPPORTED;
-        if (!xx_bcl_decode(fmt, src, h.len[0], h.w, h.h, f->rgba)) return XX_IMAGE_ERR_CORRUPT;
+        st = xx_image_block_decode(fmt == 1 ? XX_IMAGE_BLOCK_BC1 : fmt == 2 ? XX_IMAGE_BLOCK_BC2 : XX_IMAGE_BLOCK_BC3, src, h.len[0], h.w, h.h, 0, f->rgba);
+        if (st != XX_IMAGE_OK) return st;
         if (fmt == 1 && h.alpha_bits == 0)
             for (i = 0; i < count; ++i) f->rgba[i * 4 + 3] = 255;
         comp = fmt == 1 ? "DXT1" : fmt == 2 ? "DXT3" : "DXT5";

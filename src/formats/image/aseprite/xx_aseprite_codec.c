@@ -180,6 +180,7 @@ static xx_image_status as_load(const uint8_t *d, size_t n, const xx_image_load_o
             xx_image_frame *f = xx_image_add_frame(img, w, h);
             if (!f) { st = XX_IMAGE_ERR_MEMORY; goto done; }
             f->delay_ms = duration;
+            f->blend = 1; /* the flattened canvas of this frame: replaces the previous one */
             for (unsigned li = 0; li < count_layers; ++li) {
                 as_cel *c = cels + (size_t)fi * AS_LAYERS + li;
                 unsigned opacity = as_mul(layers[li].opacity, c->opacity);

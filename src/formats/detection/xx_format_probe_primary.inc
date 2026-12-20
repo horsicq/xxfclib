@@ -203,6 +203,10 @@ XX_FORMAT_READER_PROBE(gif, XX_FILE_TYPE_GIF,
     (header_size >= 6U && (xx_rt_memcmp(header + 0U, "\x47\x49\x46\x38\x37\x61", 6U) == 0 || xx_rt_memcmp(header + 0U, "\x47\x49\x46\x38\x39\x61", 6U) == 0)))
 XX_FORMAT_READER_PROBE(jpeg_ls, XX_FILE_TYPE_JPEG_LS,
     (header_size >= 4U && header[0] == 0xFF && header[1] == 0xD8 && header[2] == 0xFF && (header[3] == 0xF7 || header[3] == 0xF8)))
+/* lane fu/detect: an MPO is a JPEG whose MP index lists more than one image.  Any APPn may come first (Pillow's
+ * frame_size.mpo has a 20-byte JFIF segment, which the jpeg magic refuses); the reader walks to the APP2 MPF. */
+XX_FORMAT_READER_PROBE(cipa_mpo, XX_FILE_TYPE_CIPA_MPO,
+    (header_size >= 4U && header[0] == 0xFFU && header[1] == 0xD8U && header[2] == 0xFFU && (header[3] & 0xF0U) == 0xE0U))
 XX_FORMAT_READER_PROBE(jpeg, XX_FILE_TYPE_JPEG,
     (xx_jpeg_check_magic(header, header_size)))
 XX_FORMAT_READER_PROBE(linuxarm64, XX_FILE_TYPE_LINUX_ARM64,
@@ -338,7 +342,8 @@ XX_FORMAT_READER_PROBE(tiff, XX_FILE_TYPE_TIFF,
 XX_FORMAT_READER_PROBE(openexr, XX_FILE_TYPE_OPENEXR,
     (magic_size >= 8 && magic[0]==0x76 && magic[1]==0x2F && magic[2]==0x31 && magic[3]==1 && magic[4]==2))
 XX_FORMAT_READER_PROBE(jpeg2000_jp2, XX_FILE_TYPE_JPEG2000_JP2,
-    (magic_size >= 12 && magic[0]==0 && magic[1]==0 && magic[2]==0 && magic[3]==12 && !xx_rt_memcmp(magic+4,"jP  ",4) && magic[8]==13 && magic[9]==10 && magic[10]==0x87 && magic[11]==10))
+    ((magic_size >= 12 && magic[0]==0 && magic[1]==0 && magic[2]==0 && magic[3]==12 && !xx_rt_memcmp(magic+4,"jP  ",4) && magic[8]==13 && magic[9]==10 && magic[10]==0x87 && magic[11]==10) ||
+     (magic_size >= 16 && magic[0]==0xFF && magic[1]==0x4F && magic[2]==0xFF && magic[3]==0x51)))
 XX_FORMAT_READER_PROBE(android_vendor_boot, XX_FILE_TYPE_ANDROID_VENDOR_BOOT,
     (header_size >= 8 && header[0] == 86 && header[1] == 78 && header[2] == 68 && header[3] == 82 && header[4] == 66 && header[5] == 79 && header[6] == 79 && header[7] == 84))
 XX_FORMAT_READER_PROBE(android_dtbo, XX_FILE_TYPE_ANDROID_DTBO,
@@ -687,7 +692,9 @@ XX_FORMAT_READER_PROBE(adobe_ase, XX_FILE_TYPE_ADOBE_ASE,
 XX_FORMAT_READER_PROBE(adobe_aco, XX_FILE_TYPE_ADOBE_ACO,
     (header_size>=14 && header[0]==0 && header[1]==1 && (header[2] || header[3]) && header[2]<=16 && header[4]==0 && (header[5]<=2 || header[5]==7 || header[5]==8)))
 XX_FORMAT_READER_PROBE(gimp_gbr, XX_FILE_TYPE_GIMP_GBR,
-    (header_size>=28 && header[4]==0 && header[5]==0 && header[6]==0 && header[7]==2 && !xx_rt_memcmp(header+20,"GIMP",4)))
+    ((header_size>=28 && header[4]==0 && header[5]==0 && header[6]==0 && header[7]==2 && !xx_rt_memcmp(header+20,"GIMP",4)) ||
+     (header_size>=20 && !header[0] && !header[1] && header[2]<=0x10 && !header[4] && !header[5] && !header[6] && header[7]==1 && !header[8] && !header[12] &&
+      !header[16] && !header[17] && !header[18] && (header[19]==1 || header[19]==4))))
 XX_FORMAT_READER_PROBE(gimp_gih, XX_FILE_TYPE_GIMP_GIH,
     (xx_gimp_gih_probe_header(header,header_size)))
 XX_FORMAT_READER_PROBE(gimp_pat, XX_FILE_TYPE_GIMP_PAT,
@@ -1343,7 +1350,7 @@ XX_FORMAT_READER_PROBE(rtsp_message, XX_FILE_TYPE_RTSP_MESSAGE,
 XX_FORMAT_READER_PROBE(age_encrypted, XX_FILE_TYPE_AGE_ENCRYPTED,
     (header_size >= 32 && header[21] == 10 && !xx_rt_memcmp(header,"age-encryption.org/v1",21)))
 XX_FORMAT_READER_PROBE(dec_sixel, XX_FILE_TYPE_DEC_SIXEL,
-    (total_size >= 12 && header_size >= 2U && !xx_rt_memcmp(header,"\x1b\x50",2U)))
+    (total_size >= 8 && header_size >= 2U && (!xx_rt_memcmp(header,"\x1b\x50",2U) || (header[0] == 0x90U && ((header[1] >= '0' && header[1] <= '9') || header[1] == ';' || header[1] == 'q')))))
 XX_FORMAT_READER_PROBE(ogre_skeleton, XX_FILE_TYPE_OGRE_SKELETON,
     (total_size >= 24 && header_size >= 2U && !xx_rt_memcmp(header,"\x00\x10",2U)))
 XX_FORMAT_READER_PROBE(cal3d_skeleton, XX_FILE_TYPE_CAL3D_SKELETON,

@@ -605,10 +605,8 @@ xx_data_struct_record_state *xx_format_create_data_struct_records_reading(Abstra
     if (!xx_format_handle_split_format(f, pd)) {
         return NULL;
     }
-    if (!f->base_info_handled) {
-        /* Physical structures can remain readable when full format parsing fails. */
-        xx_format_handle_base_info(f, pd);
-    }
+    /* The base info is not tried here: the provider tries it once per reader (a reader that rejects a
+     * damaged file would otherwise be parsed again for every record list; see xx_xxds.c). */
     const StreamDataStructs *stream = xx_format_get_stream_datastructs(f);
     if (stream && stream->create_data_struct_records_reading) {
         return (stream->create_data_struct_records_reading)(f, ds, pd);

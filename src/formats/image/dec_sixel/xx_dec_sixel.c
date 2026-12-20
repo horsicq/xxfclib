@@ -5,6 +5,9 @@
  * DEC SIXEL RGB subset: complete DCS/ST framing, declared bounded raster, checked RGB color registers/repeats/carriage returns/newlines and pixel extents. Original
  * descriptor/color program plus RGB raster exported using literal declared dimensions and black opaque background for unpainted pixels; no aspect-ratio resampling.
  * Transparent backgrounds, HLS, animation and other terminal controls declined. Bounded32MiB input,4096 components and bounded work.
+ * Every other SIXEL file (8-bit DCS/ST, P2 transparency, HLS registers, no raster attributes, wrapped lines, several
+ * images) is validated by sixel_general: complete DCS ... ST framing and the full sixel command grammar with bounded
+ * numbers; those files export each DCS sequence as one member (no raster).
  */
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/dec_sixel/xx_dec_sixel.h"
@@ -16,7 +19,7 @@ XX_COMPONENT_CHUNKED_READ_DRIVER(scene_bitmap, 33554432, if (ok) s->size = avail
 static bool scene_bitmap_quick(Abstractformat *f, uint64_t n)
 {
     uint8_t b[2];
-    return n >= 12 && pm_read(f, 0, b, 2) && b[0] == 27 && b[1] == 'P';
+    return n >= 8 && pm_read(f, 0, b, 2) && ((b[0] == 27 && b[1] == 'P') || (b[0] == 0x90 && ((b[1] >= '0' && b[1] <= '9') || b[1] == ';' || b[1] == 'q')));
 }
 static bool scene_bitmap_six_num(const uint8_t *b, uint64_t *p, uint64_t n, uint32_t *value)
 {
@@ -31,7 +34,7 @@ static bool scene_bitmap_six_num(const uint8_t *b, uint64_t *p, uint64_t n, uint
     *value = v;
     return true;
 }
-static bool scene_bitmap_parse(Abstractformat *f, pm_stream *s, const uint8_t *b, uint64_t n, xx_pd_struct *pd)
+static bool scene_bitmap_parse_rgb(Abstractformat *f, pm_stream *s, const uint8_t *b, uint64_t n, xx_pd_struct *pd)
 {
     uint64_t p = 2, header = 0, x = 0, y = 0, paint = 0, z;
     uint32_t width = 0, height = 0, values[4], color = 0;
@@ -110,6 +113,102 @@ static bool scene_bitmap_parse(Abstractformat *f, pm_stream *s, const uint8_t *b
 done:
     if (pixels) xx_mem_free(pixels);
     return ok;
+}
+
+/* General SIXEL grammar (see the file comment). */
+#define SIXEL_GEN_IMAGES 4000U
+static bool sixel_gen_space(uint8_t c)
+{
+    return c == 32 || c == 9 || c == 10 || c == 13;
+}
+/* Optional ";"-separated numbers after a command; at most max of them. */
+static bool sixel_gen_numbers(const uint8_t *b, uint64_t *p, uint64_t n, uint32_t *v, unsigned max, unsigned *count)
+{
+    unsigned k = 0;
+    for (;;) {
+        if (*p < n && b[*p] >= '0' && b[*p] <= '9') {
+            if (k >= max || !scene_bitmap_six_num(b, p, n, &v[k])) return false;
+        } else if (k < max) v[k] = 0;
+        ++k;
+        if (*p < n && b[*p] == ';') {
+            ++*p;
+            continue;
+        }
+        break;
+    }
+    *count = k;
+    return k <= max;
+}
+static bool sixel_gen_image(const uint8_t *b, uint64_t n, uint64_t *pp, xx_pd_struct *pd)
+{
+    uint64_t p = *pp, data = 0, x = 0, bands = 0;
+    uint32_t v[5];
+    unsigned count, params = 0;
+    if (p + 1 < n && b[p] == 27 && b[p + 1] == 'P') p += 2;
+    else if (p < n && b[p] == 0x90) ++p;
+    else return false;
+    while (p < n && b[p] != 'q') {
+        if (!((b[p] >= '0' && b[p] <= '9') || b[p] == ';') || ++params > 32) return false;
+        ++p;
+    }
+    if (p >= n) return false;
+    ++p;
+    while (p < n) {
+        uint8_t c = b[p++];
+        if (xx_component_parser_stopped(pd)) return false;
+        if (c == 27) {
+            if (p >= n || b[p] != '\\') return false;
+            ++p;
+            break;
+        }
+        if (c == 0x9C) break;
+        if (sixel_gen_space(c)) continue;
+        if (c == '"') {
+            if (!sixel_gen_numbers(b, &p, n, v, 4, &count)) return false;
+        } else if (c == '#') {
+            if (!sixel_gen_numbers(b, &p, n, v, 5, &count) || v[0] > 65535 || (count != 1 && count != 5)) return false;
+            if (count == 5 && !((v[1] == 1 && v[2] <= 360 && v[3] <= 100 && v[4] <= 100) || (v[1] == 2 && v[2] <= 100 && v[3] <= 100 && v[4] <= 100)))
+                return false;
+        } else if (c == '$') x = 0;
+        else if (c == '-') {
+            x = 0;
+            if (++bands > 65536) return false;
+        } else {
+            uint32_t repeat = 1;
+            if (c == '!') {
+                if (!scene_bitmap_six_num(b, &p, n, &repeat) || p >= n) return false;
+                if (!repeat) repeat = 1;
+                c = b[p++];
+            }
+            if (c < '?' || c > '~') return false;
+            x += repeat;
+            if (x > 65536) return false;
+            ++data;
+        }
+    }
+    if (!data || p > n || (b[p - 1] != '\\' && b[p - 1] != 0x9C)) return false;
+    *pp = p;
+    return true;
+}
+static bool sixel_general(Abstractformat *f, pm_stream *s, const uint8_t *b, uint64_t n, xx_pd_struct *pd)
+{
+    uint64_t p = 0;
+    unsigned images = 0;
+    char label[40];
+    while (p < n) {
+        uint64_t start = p;
+        if (images >= SIXEL_GEN_IMAGES || !sixel_gen_image(b, n, &p, pd)) return false;
+        xx_rt_snprintf(label, sizeof(label), "image-%u.six", images);
+        if (!component_emit(f, s, label, start, p - start, n)) return false;
+        ++images;
+        while (p < n && sixel_gen_space(b[p])) ++p;
+    }
+    return images > 0;
+}
+static bool scene_bitmap_parse(Abstractformat *f, pm_stream *s, const uint8_t *b, uint64_t n, xx_pd_struct *pd)
+{
+    if (n >= 12 && b[0] == 27 && scene_bitmap_parse_rgb(f, s, b, n, pd)) return true;
+    return !s->count && !xx_component_parser_stopped(pd) && sixel_general(f, s, b, n, pd);
 }
 
 void xx_dec_sixel_init(xx_dec_sixel *r, xx_io_device *d, int64_t at)

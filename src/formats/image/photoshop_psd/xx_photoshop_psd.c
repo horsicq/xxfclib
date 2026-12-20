@@ -42,8 +42,9 @@ static bool ps_layers(Abstractformat *f, int64_t start, int64_t end, bool large)
             unsigned n, j;
             uint64_t extra;
             int64_t extra_end;
-            if (info_end - at < 18 || !pm_read(f, at, h, 18) || (int32_t)xx_data_get_u32(h, 4, 0, true) > (int32_t)xx_data_get_u32(h + 8, 4, 0, true) ||
-                (int32_t)xx_data_get_u32(h + 4, 4, 0, true) > (int32_t)xx_data_get_u32(h + 12, 4, 0, true) || (n = xx_data_get_u16(h + 16, 2, 0, true)) > 56) {
+            /* The layer rectangle is not checked: an empty or inverted one is
+             * an empty layer to readers (Pillow's psd-oob-write-overflow). */
+            if (info_end - at < 18 || !pm_read(f, at, h, 18) || (n = xx_data_get_u16(h + 16, 2, 0, true)) > 56) {
                 return false;
             }
             at += 18;
@@ -65,17 +66,25 @@ static bool ps_layers(Abstractformat *f, int64_t start, int64_t end, bool large)
                 return false;
             }
             extra_end = at + (int64_t)extra;
-            for (j = 0; j < 2; ++j) {
-                uint64_t nbytes;
-                if (!ps_length(f, &at, extra_end, false, &nbytes)) return false;
-                at += (int64_t)nbytes;
+            /* Writers may leave the extra data out entirely (length 0). */
+            if (extra) {
+                for (j = 0; j < 2; ++j) {
+                    uint64_t nbytes;
+                    if (!ps_length(f, &at, extra_end, false, &nbytes)) return false;
+                    at += (int64_t)nbytes;
+                }
+                if (at >= extra_end || !pm_read(f, at, h, 1) || ((uint32_t)h[0] + 4U) / 4U * 4U > (uint64_t)(extra_end - at)) return false;
             }
-            if (at >= extra_end || !pm_read(f, at, h, 1) || ((uint32_t)h[0] + 4U) / 4U * 4U > (uint64_t)(extra_end - at)) return false;
             at = extra_end;
         }
-        if (channels_size > (uint64_t)(info_end - at) || (uint64_t)(info_end - at) - channels_size > 1) return false;
+        /* The layer info is padded to an even length, or to a multiple of 4
+         * (Photoshop, hopper.psd). */
+        if (channels_size > (uint64_t)(info_end - at) || (uint64_t)(info_end - at) - channels_size > 3) return false;
     }
     at = info_end;
+    /* The global layer mask info may be missing when the section ends with
+     * the layer info (seen in 6 of Pillow's test PSDs). */
+    if (at == end) return true;
     if (end - at < 4) return false;
     {
         uint64_t mask;

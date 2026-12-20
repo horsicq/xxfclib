@@ -2,13 +2,16 @@
  * SPDX-License-Identifier: MIT
  * Layout references: https://raw.githubusercontent.com/uclouvain/openjpeg/master/src/lib/openjp2/jp2.c,
  * https://raw.githubusercontent.com/uclouvain/openjpeg/master/src/lib/openjp2/j2k.c Independently implemented; extracts stored encoded components without media decoding.
+ * A bare Part 1 codestream (.j2k/.j2c: SOC, SIZ first) is the same file type: its marker grammar is checked with the
+ * dimensions SIZ declares and it is carved as one member.
  */
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/formats/image/jpeg2000_jp2/xx_jpeg2000_jp2.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
 
-static bool jp_stream(Abstractformat *f, int64_t at, int64_t end, uint32_t width, uint32_t height, uint16_t channels)
+/* raw: a bare codestream; SIZ gives the dimensions instead of the ihdr box. */
+static bool jp_stream(Abstractformat *f, int64_t at, int64_t end, uint32_t width, uint32_t height, uint16_t channels, bool raw)
 {
     uint8_t h[40];
     bool siz = false, tile = false;
@@ -41,6 +44,12 @@ static bool jp_stream(Abstractformat *f, int64_t at, int64_t end, uint32_t width
             ys = xx_data_get_u32(h + 8, 4, 0, true);
             xo = xx_data_get_u32(h + 12, 4, 0, true);
             yo = xx_data_get_u32(h + 16, 4, 0, true);
+            if (raw) {
+                width = xs - xo;
+                height = ys - yo;
+                channels = xx_data_get_u16(h + 36, 2, 0, true);
+                if (xs <= xo || ys <= yo || !channels || channels > 16384) return false;
+            }
             if (xs <= xo || ys <= yo || xs - xo != width || ys - yo != height || xx_data_get_u16(h + 36, 2, 0, true) != channels || n != 38U + 3U * channels ||
                 !xx_data_get_u32(h + 20, 4, 0, true) || !xx_data_get_u32(h + 24, 4, 0, true) || xx_data_get_u32(h + 28, 4, 0, true) > xo ||
                 xx_data_get_u32(h + 32, 4, 0, true) > yo) {
@@ -49,7 +58,11 @@ static bool jp_stream(Abstractformat *f, int64_t at, int64_t end, uint32_t width
             siz = true;
         } else if (marker == 0xFF90) {
             uint32_t length;
-            if (n != 10 || !pm_read(f, at, h, 10) || (length = xx_data_get_u32(h + 4, 4, 0, true)) < 14 || length > (uint64_t)(end - (at - 2))) return false;
+            if (n != 10 || !pm_read(f, at, h, 10)) return false;
+            length = xx_data_get_u32(h + 4, 4, 0, true);
+            /* Psot 0: the last tile-part, running up to the EOC marker. */
+            if (!length && end - at <= 0xFFFFFFFFLL) length = (uint32_t)(end - at); /* (end - 2) - (at - 2) */
+            if (length < 14 || length > (uint64_t)(end - (at - 2))) return false;
             tile_end = at - 2 + length;
             tile = true;
         }
@@ -96,7 +109,7 @@ static bool jp_boxes(Abstractformat *f, pm_stream *s, int64_t at, int64_t end, b
                 ++*color;
             }
             if (!xx_rt_memcmp(h + 4, "jp2c", 4)) {
-                if (header || !*ihdr || !*color || !jp_stream(f, body, at + (int64_t)size, *width, *height, *channels)) return false;
+                if (header || !*ihdr || !*color || !jp_stream(f, body, at + (int64_t)size, *width, *height, *channels, false)) return false;
                 ++*streams;
             }
             for (i = 0; i < 4; ++i) {
@@ -117,6 +130,11 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     uint16_t channels = 0;
     unsigned ihdr = 0, color = 0, streams = 0;
     int64_t limit = pm_available(f);
+    if (limit >= 16 && pm_read(f, 0, h, 4) && h[0] == 0xFF && h[1] == 0x4F && h[2] == 0xFF && h[3] == 0x51) {
+        if (!jp_stream(f, 0, limit, 0, 0, 0, true) || !pm_add(f, s, "codestream.j2c", 0, limit)) return false;
+        s->size = limit;
+        return true;
+    }
     if (!pm_read(f, 0, h, 24) || xx_rt_memcmp(h, "\x00\x00\x00\x0CjP  \x0D\x0A\x87\x0A", 12) || xx_rt_memcmp(h + 16, "ftyp", 4) ||
         (n = xx_data_get_u32(h + 12, 4, 0, true)) < 20 || n > (uint64_t)(limit - 12) || ((n - 16) & 3) || xx_rt_memcmp(h + 20, "jp2 ", 4))
         return false;

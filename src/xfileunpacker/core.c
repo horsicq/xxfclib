@@ -64,6 +64,9 @@
 #if defined(XFU_SUPPORT_FORMAT_TAR) && !XFU_FORMAT_SUPPORT_FULL
 #include <xxfclib/formats/archive/tar/xx_tar.h>
 #endif
+#if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_SFX_CAB)
+#include <xxfclib/formats/archive/sfx_cab/xx_sfx_cab.h>
+#endif
 #if XFU_FORMAT_SUPPORT_FULL
 #include <xxfclib/formats/archive/xorarchive/xx_xorarchive.h>
 #include <xxfclib/formats/installer/lifkd/xx_lifkd.h>
@@ -764,6 +767,14 @@ static bool is_compressed_tar_type(xx_file_type_t type)
     }
 }
 
+/* The "sfx <archive>" family: a generic "archive appended to an executable"
+ * reader. */
+static bool handle_sfx_carrier(xx_file_type_t type)
+{
+    const char *name = xx_format_file_type_to_string(type);
+    return name && (name[0] == 's' || name[0] == 'S') && (name[1] == 'f' || name[1] == 'F') && (name[2] == 'x' || name[2] == 'X') && name[3] == ' ';
+}
+
 /* Detections that name only a carrier, not the payload's own format: a
  * generic "archive appended to an executable" reader (the "sfx <archive>"
  * family) or a bare compression stream. Any validated handle may refine them
@@ -771,7 +782,6 @@ static bool is_compressed_tar_type(xx_file_type_t type)
  * with a zlib stream). */
 static bool handle_generic_carrier(xx_file_type_t type)
 {
-    const char *name;
     switch (type) {
         case XX_FILE_TYPE_ZLIB:
         case XX_FILE_TYPE_GZ:
@@ -785,8 +795,7 @@ static bool handle_generic_carrier(xx_file_type_t type)
         case XX_FILE_TYPE_UNIX_COMPRESS: return true;
         default: break;
     }
-    name = xx_format_file_type_to_string(type);
-    return name && (name[0] == 's' || name[0] == 'S') && (name[1] == 'f' || name[1] == 'F') && (name[2] == 'x' || name[2] == 'X') && name[3] == ' ';
+    return handle_sfx_carrier(type);
 }
 
 /* May a validated unpack handle of type candidate replace the detected type?
@@ -831,6 +840,89 @@ static bool handle_may_replace(xx_io_device *device, xx_file_type_t detected, xx
         cache->valid = valid;
     }
     return !valid;
+}
+
+/* Where in the file the archive of an "sfx" reader opened at 0 starts, or -1
+ * when the reader does not tell. Only the cabinet one needs to so far: it
+ * lists no member offsets. */
+static int64_t nested_archive_start(const xxfc_opened *opened)
+{
+#if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_SFX_CAB)
+    if (opened->format->file_type == XX_FILE_TYPE_SFX_CAB) return ((const xx_sfx_cab *)opened->format)->payload_offset;
+#endif
+    (void)opened;
+    return -1;
+}
+
+/* An "sfx <archive>" reader looks for its archive anywhere in the
+ * executable, so it also accepts an archive that is a member of the archive
+ * an earlier validated handle reads: an ARJ self-extractor that holds an
+ * SZDD-compressed file is a valid "sfx szdd" too, a ZIP after a stub that
+ * holds a cabinet a valid "sfx cab". The outer archive is the file's content.
+ * The candidate is nested when its archive ends (its format size) where the
+ * bytes of one stored member of the detected reader end (as many bytes
+ * packed as unpacked, not encrypted), and it is proven to lie within that
+ * member: the archive starts there, where its reader tells the start
+ * (nested_archive_start), or else every member it lists has a known place and
+ * size. Whatever place a member has (its data's, and its header's when it has
+ * one) must be in the stored member too; one without a place (a cabinet
+ * member inside a compressed folder) counts only with a known start. An exact
+ * end, not mere overlap, so that a reader whose member offsets count from its
+ * own archive rather than the file never passes for an outer container. Every
+ * offset is checked against the file's size, the inner archive must list a
+ * member, and each walk stops after NESTED_RECORD_LIMIT members. Without
+ * proof, or on a stop request, the candidate stays. The device cursor is
+ * preserved. */
+#define NESTED_RECORD_LIMIT 65536U
+static bool handle_nested_carrier(xx_io_device *device, xx_file_type_t detected, xx_file_type_t candidate, xx_pd_struct *pd)
+{
+    xxfc_opened outer, inner;
+    xx_archive_record_state *state;
+    const xx_archive_record *record;
+    int64_t saved = xx_io_tell(device), size = xx_io_size(device), start = -1, end = -1, lo = -1, hi = -1;
+    unsigned visited;
+    bool nested = false;
+    memset(&outer, 0, sizeof(outer));
+    memset(&inner, 0, sizeof(inner));
+    if (saved < 0 || size <= 0 || !handle_sfx_carrier(candidate)) return false;
+    if (xxfc_open_type(&inner, device, 0, candidate) && xx_format_is_valid(inner.format, pd) && xx_format_handle_base_info(inner.format, pd) &&
+        inner.format->format_size > 0 && inner.format->format_size <= size) {
+        start = nested_archive_start(&inner);
+        end = inner.format->format_size;
+    }
+    if (end > 0 && xxfc_open_type(&outer, device, 0, detected) && xx_format_is_valid(outer.format, pd) && xx_format_handle_base_info(outer.format, pd) &&
+        (state = xx_format_create_archive_records_reading(outer.format, NULL, pd)) != NULL) {
+        for (visited = 0; visited < NESTED_RECORD_LIMIT && (record = xx_format_get_current_archive_record(outer.format, state)) != NULL; ++visited) {
+            resolve_zip_record(&outer, record);
+            if (record->data_offset >= 0 && record->data_offset < end && record->compressed_size > 0 && record->compressed_size <= size - record->data_offset &&
+                end == record->data_offset + record->compressed_size &&
+                xx_archive_record_get_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, UINT64_MAX) == (uint64_t)record->compressed_size &&
+                !xx_archive_record_get_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false)) {
+                lo = record->data_offset;
+                hi = lo + record->compressed_size;
+                break;
+            }
+            if (!xx_format_archive_record_move_to_next(outer.format, state, pd)) break;
+        }
+        xx_format_free_archive_records_reading(outer.format, state);
+    }
+    if (lo >= 0 && (start < 0 || (start >= lo && start < hi)) && (state = xx_format_create_archive_records_reading(inner.format, NULL, pd)) != NULL) {
+        for (visited = 0; (record = xx_format_get_current_archive_record(inner.format, state)) != NULL; ++visited) {
+            int64_t at, packed;
+            resolve_zip_record(&inner, record);
+            at = record->data_offset;
+            packed = record->compressed_size;
+            nested = visited < NESTED_RECORD_LIMIT && (start >= 0 || (at >= 0 && packed >= 0)) && (at < 0 || (at >= lo && at <= hi && packed <= hi - at)) &&
+                     (record->header_size <= 0 || (record->header_offset >= lo && record->header_offset <= hi));
+            if (!nested || !xx_format_archive_record_move_to_next(inner.format, state, pd)) break;
+        }
+        xx_format_free_archive_records_reading(inner.format, state);
+    }
+    nested = nested && !xx_pd_is_stopped(pd);
+    xxfc_close(&inner);
+    xxfc_close(&outer);
+    (void)xx_io_seek64(device, saved, SEEK_SET);
+    return nested;
 }
 
 static bool handle_confirms_inferred_archive(xx_io_device *device, xx_file_type_t candidate, const char *path)
@@ -1981,6 +2073,7 @@ layers:
     {
         xx_list_t *handles = xx_format_get_unpack_handle_types_device(device, true);
         handle_validation validation = {XX_FILE_TYPE_UNKNOWN, false};
+        bool by_handle = false; /* detected is a validated handle of this list */
         size_t i;
         /* The handle detector orders a stream before its compound archive,
          * and a generic reader before a more specific one. Reader selection
@@ -2001,7 +2094,11 @@ layers:
                      * later checksum is damaged. Keep that reader so it can
                      * diagnose the archive, rather than changing to its raw
                      * stream parent after full compound validation fails. */
-                    if (candidate == detected || (j == known_count && handle_may_replace(device, detected, candidate, &validation))) detected = candidate;
+                    if (candidate == detected || (j == known_count && handle_may_replace(device, detected, candidate, &validation) &&
+                                                  !(by_handle && handle_nested_carrier(device, detected, candidate, pd)))) {
+                        detected = candidate;
+                        by_handle = true;
+                    }
                 }
             }
         if (request->handle.type != XX_FILE_TYPE_UNKNOWN) type_matches = handle_contains(handles, request->handle);

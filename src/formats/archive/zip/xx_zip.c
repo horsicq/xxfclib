@@ -24,6 +24,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/zip/xx_zip.h"
 #include "../../common/xx_format_options.h"
+#include "../../common/xx_utf8_validation.h"
 #include "xx_zip_defs.h"
 #include "xx_zip_legacy_encoder.h"
 #include "xxfclib/io/xx_io.h"
@@ -182,6 +183,8 @@ void xx_zip_destroy(xx_zip *zip)
     }
     xx_mem_free(zip->unpack_dir_cache);
     zip->unpack_dir_cache = NULL;
+    xx_mem_free(zip->format.priv); /* the local run found last (xx_zip_run) */
+    zip->format.priv = NULL;
     if (zip->format.close) {
         zip->format.close(&zip->format);
     }
@@ -337,9 +340,19 @@ typedef struct xx_zip_entry_values {
     uint32_t disk;
 } xx_zip_entry_values;
 
+/* `size` bytes at `offset` of the extra field held in memory, or of the device. */
+static bool xx_zip_extra_bytes(xx_io_device *device, const uint8_t *extra, int64_t offset, void *buffer, size_t size)
+{
+    if (!extra) return xx_zip_split_read(device, offset, buffer, size);
+    xx_rt_memcpy(buffer, extra + offset, size);
+    return true;
+}
+
 /* ZIP64 fields are conditional and ordered, not a fixed-width structure.
- * Keep values unsigned until range checks have proved they fit int64_t. */
-static bool xx_zip_read_zip64_extra(xx_io_device *device, int64_t offset, uint16_t size, xx_zip_entry_values *values, bool local)
+ * Keep values unsigned until range checks have proved they fit int64_t.
+ * The extra field is `size` bytes at `offset` of the device, or of `extra`
+ * when that is given. */
+static bool xx_zip_parse_zip64_extra(xx_io_device *device, const uint8_t *extra, int64_t offset, uint16_t size, xx_zip_entry_values *values, bool local)
 {
     bool need_unpacked = values->unpacked == UINT32_MAX;
     bool need_packed = values->packed == UINT32_MAX;
@@ -352,7 +365,7 @@ static bool xx_zip_read_zip64_extra(xx_io_device *device, int64_t offset, uint16
         uint8_t header[4], extended[28];
         uint16_t block;
         size_t needed = 0, position = 0;
-        if (left < 4 || !xx_zip_split_read(device, offset, header, sizeof(header))) return false;
+        if (left < 4 || !xx_zip_extra_bytes(device, extra, offset, header, sizeof(header))) return false;
         block = xx_zip_split_u16(header + 2);
         if (block > left - 4) return false;
         if (xx_zip_split_u16(header) == 1) {
@@ -360,7 +373,7 @@ static bool xx_zip_read_zip64_extra(xx_io_device *device, int64_t offset, uint16
             found = true;
             /* A local ZIP64 size pair always includes both size fields. */
             needed = local ? 16 : (need_unpacked ? 8 : 0) + (need_packed ? 8 : 0) + (need_relative ? 8 : 0) + (need_disk ? 4 : 0);
-            if (block < needed || !xx_zip_split_read(device, offset + 4, extended, needed)) return false;
+            if (block < needed || !xx_zip_extra_bytes(device, extra, offset + 4, extended, needed)) return false;
             if (local || need_unpacked) {
                 values->unpacked = xx_zip_split_u64(extended + position);
                 position += 8;
@@ -379,6 +392,11 @@ static bool xx_zip_read_zip64_extra(xx_io_device *device, int64_t offset, uint16
         left -= 4 + block;
     }
     return found && values->packed <= INT64_MAX && values->unpacked <= INT64_MAX && values->relative <= INT64_MAX;
+}
+
+static bool xx_zip_read_zip64_extra(xx_io_device *device, int64_t offset, uint16_t size, xx_zip_entry_values *values, bool local)
+{
+    return xx_zip_parse_zip64_extra(device, NULL, offset, size, values, local);
 }
 
 /* General-purpose flag bits that change how an entry is read: encryption (0),
@@ -673,6 +691,251 @@ static bool xx_zip_find_leading_data(xx_zip *zip)
     return true;
 }
 
+/* Bytes of the device where a walk over records stands. After a small record
+ * the next fill takes the whole window, so that small records share one read;
+ * after a large one, whose data the walk skips, just the start of the next.
+ * So a walk reads at most about twice the bytes it passes, and the number of
+ * reads follows their amount (about one per 32 KiB), not the number of
+ * records. A stop request is seen at every fill. */
+typedef struct xx_zip_window {
+    uint8_t *data; /* owned, XX_ZIP_WINDOW bytes from the first fill on */
+    int64_t offset;
+    size_t size;
+    bool whole; /* the next fill takes the whole window */
+} xx_zip_window;
+
+/* The longest fixed local header, name and extra field. */
+#define XX_ZIP_WINDOW ((size_t)30 + 2U * (size_t)UINT16_MAX)
+
+/* `need` bytes at `at`, valid until the next call, or NULL. */
+static const uint8_t *xx_zip_window_at(xx_zip_window *window, xx_io_device *device, int64_t at, int64_t total, size_t need, xx_pd_struct *pd)
+{
+    size_t want = window->whole ? XX_ZIP_WINDOW : need > 512U ? need : 512U;
+    if (at < 0 || at > total || need > XX_ZIP_WINDOW || (uint64_t)need > (uint64_t)(total - at)) return NULL;
+    if (at >= window->offset && at - window->offset <= (int64_t)window->size && need <= window->size - (size_t)(at - window->offset))
+        return window->data + (size_t)(at - window->offset);
+    if (xx_pd_is_stopped(pd) || (!window->data && !(window->data = (uint8_t *)xx_mem_alloc(XX_ZIP_WINDOW)))) return NULL;
+    if ((uint64_t)want > (uint64_t)(total - at)) want = (size_t)(total - at);
+    window->size = 0;
+    if (!xx_zip_read_exact_at(device, at, window->data, want)) return NULL;
+    window->offset = at;
+    window->size = want;
+    return window->data;
+}
+
+/* A ZIP without end records: a run of complete local records from the
+ * start, as a volume of a split set that was cut at member boundaries holds
+ * them (XArchive's XZip reads such deliberately central-directory-less
+ * streams). A record is a local header, its name, extra field and packed
+ * data, all within the file, and it must be plausible: a name without NUL
+ * (valid UTF-8 when flagged so), a compression method APPNOTE 4.4.5 assigns,
+ * and sizes that method allows (stored data is as long as the file, longer
+ * only when encrypted; nothing packed unpacks to nothing). A size held as
+ * 0xFFFFFFFF comes from the ZIP64 extra block by the local-header rule of
+ * xx_zip_parse_zip64_extra. The run stops at the first record that is not
+ * one, or that defers its sizes to a data descriptor (bit 3: only a central
+ * directory gives them). The run walk and the record reader share this test. */
+typedef struct xx_zip_local_info {
+    const uint8_t *head; /* the fixed header, name and extra field, in the window */
+    uint64_t packed, unpacked;
+    bool zip64;
+} xx_zip_local_info;
+
+static bool xx_zip_local_method_known(uint16_t method)
+{
+    return (method <= 10U && method != 7U) || method == 12U || method == 14U || method == 16U || (method >= 18U && method <= 20U) ||
+           (method >= 93U && method <= 99U);
+}
+
+/* The size of the record at `at`, or 0 where the run stops. */
+static int64_t xx_zip_local_record(xx_io_device *device, xx_zip_window *window, int64_t at, int64_t total, xx_zip_local_info *info, xx_pd_struct *pd)
+{
+    const uint8_t *h = xx_zip_window_at(window, device, at, total, 30, pd);
+    uint16_t flags, method, name, extra;
+    xx_zip_entry_values values;
+    int64_t head, size;
+    if (!h || xx_zip_split_u32(h) != XX_ZIP_LOCAL_FILE_HEADER_SIGNATURE) return 0;
+    flags = xx_zip_split_u16(h + 6);
+    method = xx_zip_split_u16(h + 8);
+    name = xx_zip_split_u16(h + 26);
+    extra = xx_zip_split_u16(h + 28);
+    head = 30 + (int64_t)name + (int64_t)extra;
+    if ((flags & 0x0008U) || !name || head > total - at || !xx_zip_local_method_known(method)) return 0;
+    h = xx_zip_window_at(window, device, at, total, (size_t)head, pd);
+    if (!h) return 0;
+    values.packed = xx_zip_split_u32(h + 18);
+    values.unpacked = xx_zip_split_u32(h + 22);
+    values.relative = 0;
+    values.disk = 0;
+    info->zip64 = values.packed == UINT32_MAX || values.unpacked == UINT32_MAX;
+    if (info->zip64 && !xx_zip_parse_zip64_extra(NULL, h + 30 + name, 0, extra, &values, true)) return 0;
+    if (values.packed > (uint64_t)(total - at - head) ||
+        (method == 0U ? ((flags & 0x0001U) ? values.packed < values.unpacked : values.packed != values.unpacked) : (!values.packed && values.unpacked)))
+        return 0;
+    if (xx_rt_memchr(h + 30, 0, name) || ((flags & 0x0800U) && !bounded_utf8(h + 30, name, NULL))) return 0;
+    info->head = h;
+    info->packed = values.packed;
+    info->unpacked = values.unpacked;
+    size = head + (int64_t)values.packed;
+    window->whole = size <= (int64_t)(XX_ZIP_WINDOW / 2U);
+    return size;
+}
+
+/* The records of the ZIP are a local run: no central directory (cd_offset
+ * and eocd_offset are -1), number_of_records local records from the base,
+ * ending at format_size. Set by xx_zip_handle_base_info only. */
+static bool xx_zip_is_local_run(const xx_zip *zip)
+{
+    return zip->eocd_offset < 0 && zip->cd_offset < 0 && zip->number_of_records > 0 && !zip->is_split;
+}
+
+/* Bytes searched for an end record signature after the run and in the tail:
+ * as many as a tail search reads, an end record and the longest comment. */
+#define XX_ZIP_LOCAL_RUN_WINDOW 65557
+
+static bool xx_zip_end_signature_in(xx_io_device *device, int64_t from, int64_t to, xx_pd_struct *pd)
+{
+    static const uint8_t eocd[4] = {0x50U, 0x4BU, 0x05U, 0x06U};
+    return to - from >= 4 && xx_io_find_bytes_buffer_optimize_ex(device, from, to - from, eocd, sizeof(eocd), xx_get_file_buffer_size(), pd) >= 0;
+}
+
+/* The local run a walk found, owned by the reader in format.priv, for the
+ * next call on that reader (handle_base_info after check_is_valid, or a
+ * repeated handle_base_info). It holds for the device, its size and the base
+ * the walk had: xx_format_set_base_address moves the base and leaves what
+ * belongs to the concrete reader alone. */
+typedef struct xx_zip_run {
+    const xx_io_device *device;
+    int64_t total, base;
+    int64_t end; /* where the run stops */
+    uint64_t records;
+    bool zip64;
+} xx_zip_run;
+
+/* The local run of the ZIP at its base, accepted when at least one record
+ * holds up and no end record follows the run: an end record means a central
+ * directory that did not hold up, a damaged archive rather than a stream.
+ * XArchive searches every byte after the run for the signature; this looks
+ * where an end record of these records can be, so detection reads a bounded
+ * amount: right after the central directory entries that follow the run (a
+ * whole archive with data appended), in the window after the run, and in the
+ * tail window. NULL when there is none, or on a stop request.
+ *
+ * What stops the run is deliberately not judged: a local header that is cut
+ * off, or whose data runs past the end of the file, leaves the complete
+ * records before it as the archive and itself as overlay. Such a file is most
+ * often a truncated ZIP, and XArchive lists and extracts the members of one
+ * before the cut too; only its end records are gone for certain. */
+static const xx_zip_run *xx_zip_local_run(xx_zip *zip, xx_pd_struct *pd)
+{
+    xx_io_device *device = zip->format.device;
+    int64_t total = xx_io_total_size(device), base = zip->format.base_address, at = base, size, cd, after, tail;
+    xx_zip_run *run = (xx_zip_run *)zip->format.priv;
+    xx_zip_window window;
+    xx_zip_local_info info;
+    const uint8_t *entry;
+    uint64_t n = 0, i;
+    bool zip64 = false;
+    if (zip->is_split || zip->split_marker_size) return NULL;
+    if (run && run->device == device && run->total == total && run->base == base) return run;
+    xx_mem_free(run);
+    zip->format.priv = NULL;
+    if (base < 0 || total < base) return NULL;
+    xx_mem_zero(&window, sizeof(window));
+    while (n < (uint64_t)INT32_MAX && (size = xx_zip_local_record(device, &window, at, total, &info, pd)) > 0) {
+        zip64 = zip64 || info.zip64;
+        ++n;
+        at += size;
+    }
+    /* Central directory entries that follow the run, at most one per record. */
+    for (cd = at, i = 0; i < n && (entry = xx_zip_window_at(&window, device, cd, total, 46, pd)) != NULL; ++i) {
+        size = 46 + (int64_t)xx_zip_split_u16(entry + 28) + (int64_t)xx_zip_split_u16(entry + 30) + (int64_t)xx_zip_split_u16(entry + 32);
+        if (xx_zip_split_u32(entry) != XX_ZIP_CENTRAL_DIRECTORY_HEADER_SIGNATURE || size > total - cd) break;
+        window.whole = true;
+        cd += size;
+    }
+    xx_mem_free(window.data);
+    if (!n || xx_pd_is_stopped(pd)) return NULL;
+    after = total - at > XX_ZIP_LOCAL_RUN_WINDOW ? at + XX_ZIP_LOCAL_RUN_WINDOW : total;
+    tail = total - after > XX_ZIP_LOCAL_RUN_WINDOW ? total - XX_ZIP_LOCAL_RUN_WINDOW : after;
+    if ((cd > at && total - cd >= 4 &&
+         (xx_io_get_u32(device, cd, false) == XX_ZIP_EOCD_SIGNATURE || xx_io_get_u32(device, cd, false) == XX_ZIP_ZIP64_EOCD_SIGNATURE)) ||
+        xx_zip_end_signature_in(device, at, after, pd) || xx_zip_end_signature_in(device, tail, total, pd) || xx_pd_is_stopped(pd))
+        return NULL;
+    run = (xx_zip_run *)xx_mem_alloc(sizeof(*run));
+    if (!run) return NULL;
+    run->device = device;
+    run->total = total;
+    run->base = base;
+    run->end = at;
+    run->records = n;
+    run->zip64 = zip64;
+    zip->format.priv = run;
+    return run;
+}
+
+/* The record of the local run entry at `offset`: the fields a central
+ * directory entry would give, from its local header (no attributes or
+ * comment), with the data offset known. *entry_size is the whole record. */
+static bool xx_zip_parse_local_entry(xx_zip *zip, xx_zip_window *window, int64_t offset, xx_archive_record *rec, int64_t *entry_size, xx_pd_struct *pd)
+{
+    xx_io_device *device = zip->format.device;
+    xx_zip_local_info info;
+    const uint8_t *h;
+    char stack[256], *name;
+    int64_t size;
+    uint16_t flags, length, extra;
+    bool ok;
+    xx_archive_record_init(rec);
+    size = xx_zip_local_record(device, window, offset, xx_io_total_size(device), &info, pd);
+    if (size <= 0) return false;
+    h = info.head;
+    flags = xx_zip_split_u16(h + 6);
+    length = xx_zip_split_u16(h + 26);
+    extra = xx_zip_split_u16(h + 28);
+    rec->header_offset = offset;
+    rec->header_size = 30 + (int64_t)length + extra;
+    rec->data_offset = offset + rec->header_size;
+    rec->compressed_size = (int64_t)info.packed;
+    name = length < sizeof(stack) ? stack : (char *)xx_mem_alloc((size_t)length + 1U);
+    ok = name != NULL;
+    if (ok) {
+        wchar_t *wide;
+        xx_rt_memcpy(name, h + 30, length);
+        name[length] = 0;
+        ok = xx_archive_record_set_original_name(rec, name) &&
+             xx_archive_record_set_meta_bool(rec, XX_META_ID_IS_FOLDER, name[length - 1] == '/' || name[length - 1] == '\\');
+        wide = ok ? ((flags & 0x0800U) ? xx_str_utf8_to_unicode(name) : xx_zip_cp437_to_unicode(name, length)) : NULL;
+        if (wide) {
+            (void)xx_archive_record_set_original_name_w(rec, wide);
+            xx_str_wfree(wide);
+        }
+    }
+    if (name != stack) xx_mem_free(name);
+    ok = ok && xx_archive_record_set_meta_u64(rec, XX_META_ID_UNCOMPRESSED_SIZE, info.unpacked) &&
+         xx_archive_record_set_meta_u64(rec, XX_META_ID_COMPRESSED_SIZE, info.packed) &&
+         xx_archive_record_set_meta_u64(rec, XX_META_ID_CRC32, xx_zip_split_u32(h + 14)) &&
+         xx_archive_record_set_meta_u64(rec, XX_META_ID_COMPRESSION_METHOD, xx_zip_split_u16(h + 8)) && xx_archive_record_set_meta_u64(rec, XX_META_ID_FLAGS, flags) &&
+         xx_archive_record_set_meta_u64(rec, XX_META_ID_VERSION_NEEDED, xx_zip_split_u16(h + 4)) &&
+         xx_archive_record_set_meta_i64(rec, XX_META_ID_RELATIVE_OFFSET_LOCAL_HEADER, offset - zip->format.base_address) &&
+         xx_archive_record_set_meta_u64(rec, XX_META_ID_LAST_MOD_TIME, xx_zip_split_u16(h + 10)) &&
+         xx_archive_record_set_meta_u64(rec, XX_META_ID_LAST_MOD_DATE, xx_zip_split_u16(h + 12)) &&
+         xx_archive_record_set_meta_bool(rec, XX_META_ID_IS_ENCRYPTED, (flags & 1U) != 0);
+    if (ok && extra) {
+        xx_var value;
+        xx_var_init(&value);
+        ok = xx_var_set_bytes(&value, h + 30 + length, extra) && xx_archive_record_set_meta(rec, XX_META_ID_EXTRA_FIELD, &value);
+        xx_var_cleanup(&value);
+    }
+    if (!ok) {
+        xx_archive_record_cleanup(rec);
+        xx_archive_record_init(rec);
+        return false;
+    }
+    *entry_size = size;
+    return true;
+}
+
 bool xx_zip_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
     if (!self || !self->device || !xx_format_handle_split_format(self, pd)) {
@@ -695,7 +958,8 @@ bool xx_zip_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
         return true;
     }
 
-    return xx_zip_find_tail_record(self->device, false, 0) >= 0;
+    if (xx_zip_find_tail_record(self->device, false, 0) >= 0) return true;
+    return xx_zip_local_run((xx_zip *)self, pd) != NULL;
 }
 
 bool xx_zip_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
@@ -706,6 +970,15 @@ bool xx_zip_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
 
     xx_zip *zip = (xx_zip *)self;
     int64_t total_size = xx_io_total_size(self->device);
+    if (xx_zip_is_local_run(zip)) {
+        /* A run of another base or device: nothing of it counts here. */
+        zip->number_of_records = 0;
+        zip->is_zip64 = false;
+        self->number_of_archive_records = 0;
+        self->format_size = -1;
+        self->overlay_offset = -1;
+        self->overlay_size = 0;
+    }
     if (total_size < 22) {
         self->is_valid = false;
         return false;
@@ -720,6 +993,32 @@ bool xx_zip_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
     }
 
     int64_t eocd_found_pos = xx_zip_find_tail_record(self->device, false, 1);
+
+    if (eocd_found_pos < 0 && magic == XX_ZIP_LOCAL_FILE_HEADER_SIGNATURE) {
+        const xx_zip_run *run = xx_zip_local_run(zip, pd);
+        if (!run) {
+            self->is_valid = false;
+            return false;
+        }
+        /* The local run takes the central directory's place. */
+        zip->eocd_offset = -1;
+        zip->cd_offset = -1;
+        zip->cd_size = 0;
+        zip->number_of_records = run->records;
+        zip->is_zip64 = run->zip64;
+        zip->comment[0] = '\0';
+        self->format_size = run->end;
+        self->overlay_offset = total_size > run->end ? run->end : -1;
+        self->overlay_size = total_size > run->end ? total_size - run->end : 0;
+        self->file_type = zip->is_zip64 ? XX_FILE_TYPE_ZIP64 : XX_FILE_TYPE_ZIP;
+        self->endian = XX_ENDIAN_LITTLE;
+        self->is_archive = true;
+        self->is_executable = false;
+        self->format_type = XX_TYPE_ARCHIVE;
+        self->number_of_archive_records = zip->number_of_records;
+        self->is_valid = true;
+        return true;
+    }
 
     if (eocd_found_pos < self->base_address || eocd_found_pos > total_size - 22) {
         self->is_valid = false;
@@ -1278,12 +1577,14 @@ typedef struct xx_zip_stream_state {
     uint64_t current_index;
     uint64_t total_records;
     bool annotate_zipcrypto;
+    xx_zip_window window; /* local headers of a local run */
 } xx_zip_stream_state;
 
 static void xx_zip_stream_state_free(void *ptr)
 {
     xx_zip_stream_state *state = (xx_zip_stream_state *)ptr;
     if (!state) return;
+    xx_mem_free(state->window.data);
     xx_mem_free(state);
 }
 
@@ -1338,7 +1639,7 @@ static xx_archive_record_state *xx_zip_create_archive_records_reading_impl(Abstr
         return NULL;
     }
     xx_mem_zero(zstate, sizeof(xx_zip_stream_state));
-    zstate->curr_offset = zip->cd_offset;
+    zstate->curr_offset = xx_zip_is_local_run(zip) ? self->base_address : zip->cd_offset;
     zstate->current_index = 0;
     zstate->total_records = zip->number_of_records;
     zstate->annotate_zipcrypto = annotate_zipcrypto;
@@ -1365,10 +1666,11 @@ static xx_archive_record_state *xx_zip_create_archive_records_reading_impl(Abstr
         }
     }
 
-    if (zip->number_of_records > 0 && zip->cd_offset >= 0) {
+    if (zip->number_of_records > 0 && (zip->cd_offset >= 0 || xx_zip_is_local_run(zip))) {
         int64_t dev_size = xx_io_total_size(self->device);
         int64_t entry_size = 0;
-        if (!xx_zip_parse_cd_entry(zip, self->device, dev_size, zstate->curr_offset, &state->current_record, &entry_size)) {
+        if (!(xx_zip_is_local_run(zip) ? xx_zip_parse_local_entry(zip, &zstate->window, zstate->curr_offset, &state->current_record, &entry_size, pd)
+                                       : xx_zip_parse_cd_entry(zip, self->device, dev_size, zstate->curr_offset, &state->current_record, &entry_size))) {
             xx_pd_leave_level(pd, pd_level);
             xx_archive_record_state_free(state);
             return NULL;
@@ -1440,7 +1742,10 @@ bool xx_zip_archive_record_move_to_next(Abstractformat *self, xx_archive_record_
         {
             int64_t dev_size = xx_io_total_size(self->device);
             int64_t entry_size = 0;
-            if (!xx_zip_parse_cd_entry((xx_zip *)self, self->device, dev_size, zstate->curr_offset, &state->current_record, &entry_size)) {
+            if (!(xx_zip_is_local_run((xx_zip *)self) ? xx_zip_parse_local_entry((xx_zip *)self, &zstate->window, zstate->curr_offset, &state->current_record,
+                                                                                 &entry_size, pd)
+                                                      : xx_zip_parse_cd_entry((xx_zip *)self, self->device, dev_size, zstate->curr_offset, &state->current_record,
+                                                                              &entry_size))) {
                 if (!xx_pd_is_stopped(pd)) ((xx_zip *)self)->directory_damaged = true;
                 xx_pd_leave_level(pd, pd_level);
                 return false;
@@ -4383,7 +4688,9 @@ static bool xx_zip_read_bounded_record(xx_zip *zip, const xx_archive_record *rec
     uint8_t local[30];
     uint64_t packed_size, declared_size;
     uint16_t flags, method;
-    int64_t data_offset, cd_offset = zip->cd_offset;
+    /* Member data ends where the central directory starts, or at the end of
+     * a local run, which has no central directory. */
+    int64_t data_offset, cd_offset = xx_zip_is_local_run(zip) ? zip->format.format_size : zip->cd_offset;
     size_t input_size, output_limit, written = 0;
     uint8_t *input, *output;
     bool ok;

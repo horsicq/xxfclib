@@ -82,7 +82,8 @@ typedef struct xx_image_frame {
     int32_t y;
     uint32_t delay_ms;  /**< display time for animations, 0 for stills */
     uint32_t dispose;   /**< codec-specific disposal method, 0 = none */
-    uint32_t blend;     /**< 0 = alpha-over (default), 1 = replace, including transparent pixels */
+    uint32_t blend;     /**< 0 = alpha-over (default), 1 = replace, including transparent pixels
+                             (animation codecs whose frames are each the whole picture set 1) */
     uint8_t *rgba;      /**< width * height * 4 bytes, R G B A, top row first */
 } xx_image_frame;
 
@@ -97,7 +98,9 @@ typedef struct xx_image_info {
     uint32_t channels;             /**< stored channels */
     bool has_alpha;                /**< stored alpha or transparency */
     bool is_interlaced;
-    bool is_animated;
+    bool is_animated;              /**< a timed animation whose frames are composed in order
+                                        (GIF, APNG, WebP, FLIC, ANI, ...); false for still
+                                        multi-image files (icon sizes, pages, mipmaps, layers) */
     bool is_compressed;
     bool is_lossy;
     uint32_t frame_count;          /**< frames in the source (may exceed decoded ones) */

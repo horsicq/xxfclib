@@ -148,6 +148,7 @@ static xx_image_status ani_load(const uint8_t *d, size_t n, const xx_image_load_
         memcpy(f->rgba, src->rgba, (size_t)src->width * src->height * 4);
         jiffies = (rate && s < rate_n) ? xx_image_rd_u32le(rate + (size_t)s * 4) : disp_rate;
         f->delay_ms = ani_ms(jiffies);
+        f->blend = 1; /* each step is a whole cursor image: it replaces the previous one */
         if (o->first_frame_only) break;
     }
 

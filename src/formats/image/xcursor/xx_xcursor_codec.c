@@ -90,6 +90,7 @@ static xx_image_status xcur_load(const uint8_t *d, size_t n, const xx_image_load
             if (!f) return XX_IMAGE_ERR_MEMORY;
             used += (uint64_t)w * h;
             f->delay_ms = delay;
+            f->blend = 1; /* each image is a whole cursor: animation steps replace each other */
             for (size_t k = 0; k < (size_t)w * h; ++k) {
                 uint32_t v = xx_image_rd_u32le(d + px + k * 4);
                 uint32_t a = v >> 24;

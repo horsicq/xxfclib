@@ -6297,6 +6297,19 @@ if(XXFC_BUILD_TESTS)
     add_executable(test_macho_import_export tests/test_macho_import_export.c)
     target_link_libraries(test_macho_import_export PRIVATE xxfclib::xxfclib)
     add_test(NAME xxfc.macho.import_export COMMAND test_macho_import_export)
+
+    # Image encoders: XX_IMAGE_CODEC_MULTIFRAME means options->all_frames writes every frame.
+    add_executable(test_image_multiframe tests/test_image_multiframe.c)
+    target_link_libraries(test_image_multiframe PRIVATE xxfclib::xxfclib)
+    add_test(NAME xxfc.image.multiframe COMMAND test_image_multiframe)
+    set_tests_properties(xxfc.image.multiframe PROPERTIES TIMEOUT 60)
+    # lane fu/detect: image file-type detection (fixtures written by tests/make_image_detect_fixtures.py)
+    add_executable(test_image_detect tests/test_image_detect.c)
+    target_link_libraries(test_image_detect PRIVATE xxfclib::xxfclib)
+    if(MSVC)
+        target_compile_definitions(test_image_detect PRIVATE _CRT_SECURE_NO_WARNINGS)
+    endif()
+    add_test(NAME xxfc.image.detect COMMAND test_image_detect "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/image_detect")
 endif()
 
 # -------------------------------------------------------------------- CPack Packaging

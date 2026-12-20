@@ -40,8 +40,13 @@
  * and the bootstrapper's .ini.  Members are extracted as stored (after the
  * XOR is undone); nested MSI / CAB / 7z payloads are left to their own
  * readers.  External-file bootstrappers list their embedded table (normally
- * only the .ini); the first external file name is reported by
- * xx_advanced_installer_bootstrapper_get_external_name() and never opened.
+ * only the .ini) and then, as companion members, the external packages
+ * that lie beside a plain input file: bare *.msi / *.msp names of the
+ * external name block, each .msi followed by the cabinets Advanced
+ * Installer writes beside it ("<msi stem><n>.cab", n = 1.. up to the first
+ * missing one).  Names with a folder part are not opened.  The first
+ * external file name is also reported by
+ * xx_advanced_installer_bootstrapper_get_external_name().
  *
  * The executable is parsed only as far as needed to find the trailer: the
  * DOS header, the PE signature and the security data directory.

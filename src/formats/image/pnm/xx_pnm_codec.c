@@ -4,7 +4,8 @@
  * Netpbm: PBM (P1/P4), PGM (P2/P5), PPM (P3/P6), PAM (P7), 8 and 16 bit
  * samples, any maxval up to 65535, several images per file (each one a frame).
  * Save: P4 for black and white, P5 for gray, P6 for colour, P7 when the frame
- * has alpha; options->ascii selects P1/P2/P3.
+ * has alpha; options->ascii selects P1/P2/P3; options->all_frames writes
+ * every frame (raw types and PAM only, see pnm_save).
  */
 
 #include "xxfclib/formats/image/xx_image_codec.h"
@@ -232,21 +233,20 @@ static xx_image_status pnm_load(const uint8_t *d, size_t n, const xx_image_load_
     return XX_IMAGE_OK;
 }
 
-static xx_image_status pnm_save(const xx_image *img, const xx_image_save_options *o, xx_image_buffer *out)
+/* What a frame needs: alpha (PAM), colour, more than black and white. */
+static void pnm_classify(const xx_image_frame *f, bool *alpha, bool *gray, bool *bw)
 {
-    const xx_image_frame *f = xx_image_save_frame(img, o);
-    bool alpha, gray, bw = true;
-    uint32_t w, h;
-    size_t n;
-    if (!f) return XX_IMAGE_ERR_ARGUMENT;
-    w = f->width;
-    h = f->height;
-    n = (size_t)w * h;
-    alpha = xx_image_frame_has_alpha(f);
-    gray = xx_image_frame_is_gray(f);
-    for (size_t i = 0; i < n && bw; ++i)
-        if (f->rgba[i * 4] != 0 && f->rgba[i * 4] != 255) bw = false;
-    bw = bw && gray && !alpha;
+    size_t n = (size_t)f->width * f->height;
+    if (xx_image_frame_has_alpha(f)) *alpha = true;
+    if (!xx_image_frame_is_gray(f)) *gray = false;
+    for (size_t i = 0; i < n && *bw; ++i)
+        if (f->rgba[i * 4] != 0 && f->rgba[i * 4] != 255) *bw = false;
+}
+
+static void pnm_save_one(const xx_image_frame *f, bool alpha, bool gray, bool bw, bool ascii, xx_image_buffer *out)
+{
+    uint32_t w = f->width, h = f->height;
+    size_t n = (size_t)w * h;
     if (alpha) {
         uint32_t depth = gray ? 2 : 4;
         xx_image_buf_printf(out, "P7\nWIDTH %u\nHEIGHT %u\nDEPTH %u\nMAXVAL 255\nTUPLTYPE %s\nENDHDR\n", w, h, depth, gray ? "GRAYSCALE_ALPHA" : "RGB_ALPHA");
@@ -258,12 +258,12 @@ static xx_image_status pnm_save(const xx_image *img, const xx_image_save_options
             } else
                 xx_image_buf_append(out, p, 4);
         }
-        return out->failed ? XX_IMAGE_ERR_MEMORY : XX_IMAGE_OK;
+        return;
     }
     if (bw) {
-        xx_image_buf_printf(out, "P%c\n%u %u\n", o->ascii ? '1' : '4', w, h);
+        xx_image_buf_printf(out, "P%c\n%u %u\n", ascii ? '1' : '4', w, h);
         for (uint32_t y = 0; y < h; ++y) {
-            if (o->ascii) {
+            if (ascii) {
                 for (uint32_t x = 0; x < w; ++x) {
                     xx_image_buf_u8(out, f->rgba[((size_t)y * w + x) * 4] ? '0' : '1');
                     if ((x + 1) % 70 == 0 || x + 1 == w) xx_image_buf_u8(out, '\n');
@@ -277,12 +277,12 @@ static xx_image_status pnm_save(const xx_image *img, const xx_image_save_options
                 }
             }
         }
-        return out->failed ? XX_IMAGE_ERR_MEMORY : XX_IMAGE_OK;
+        return;
     }
-    xx_image_buf_printf(out, "P%c\n%u %u\n255\n", gray ? (o->ascii ? '2' : '5') : (o->ascii ? '3' : '6'), w, h);
+    xx_image_buf_printf(out, "P%c\n%u %u\n255\n", gray ? (ascii ? '2' : '5') : (ascii ? '3' : '6'), w, h);
     for (size_t i = 0; i < n; ++i) {
         const uint8_t *p = f->rgba + i * 4;
-        if (o->ascii) {
+        if (ascii) {
             if (gray) xx_image_buf_printf(out, "%u%c", p[0], (i + 1) % w == 0 ? '\n' : ' ');
             else xx_image_buf_printf(out, "%u %u %u%c", p[0], p[1], p[2], (i + 1) % w == 0 ? '\n' : ' ');
         } else if (gray)
@@ -290,6 +290,30 @@ static xx_image_status pnm_save(const xx_image *img, const xx_image_save_options
         else
             xx_image_buf_append(out, p, 3);
     }
+}
+
+/* options->all_frames writes the frames one after another: a raw PBM / PGM /
+ * PPM file and a PAM file are a sequence of images (Netpbm since July 2000).
+ * All of them get one type, the smallest that holds every frame, so the file
+ * is a valid .pbm / .pgm / .ppm / .pam whatever its name.  The plain (ASCII)
+ * types hold exactly one image, so with options->ascii only the selected
+ * frame is written (unless alpha forces PAM, which has no plain variant). */
+static xx_image_status pnm_save(const xx_image *img, const xx_image_save_options *o, xx_image_buffer *out)
+{
+    const xx_image_frame *f = xx_image_save_frame(img, o);
+    bool alpha = false, gray = true, bw = true;
+    if (!f) return XX_IMAGE_ERR_ARGUMENT;
+    if (o->all_frames && img->frame_count > 1) {
+        for (size_t i = 0; i < img->frame_count; ++i) pnm_classify(&img->frames[i], &alpha, &gray, &bw);
+        if (alpha || !o->ascii) {
+            for (size_t i = 0; i < img->frame_count; ++i) pnm_save_one(&img->frames[i], alpha, gray, bw && gray, false, out);
+            return out->failed ? XX_IMAGE_ERR_MEMORY : XX_IMAGE_OK;
+        }
+        alpha = false;
+        gray = bw = true;
+    }
+    pnm_classify(f, &alpha, &gray, &bw);
+    pnm_save_one(f, alpha, gray, bw && gray, o->ascii, out);
     return out->failed ? XX_IMAGE_ERR_MEMORY : XX_IMAGE_OK;
 }
 

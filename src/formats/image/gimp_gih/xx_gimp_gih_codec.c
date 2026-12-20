@@ -61,6 +61,8 @@ static xx_image_status gih_load(const uint8_t *d, size_t n, const xx_image_load_
         if (st != XX_IMAGE_OK) return st;
         p += used;
     }
+    /* every cell is a whole brush: shown on its own, never over another one */
+    for (size_t k = 0; k < img->frame_count; ++k) img->frames[k].blend = 1;
     img->info.frame_count = count; img->info.has_alpha = alpha;
     img->info.color_model = alpha ? XX_IMAGE_COLOR_RGBA : XX_IMAGE_COLOR_GRAY;
     img->info.channels = alpha ? 4 : 1;

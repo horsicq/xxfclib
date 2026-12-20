@@ -36,7 +36,50 @@
  * extracted; duplicate names (compared ASCII case-insensitively) get a
  * "_<record number>" suffix, and without the overwrite option an existing
  * file is never replaced.
+ *
+ * Companion files (an "EXE with the MSI outside" build: mode > 0).  The
+ * bootstrapper then carries only its .ini; the packages it launches are
+ * named in the external name block and lie beside it.  XArchive opens the
+ * first one (mode 1, a bare *.msi name, found beside the input) and lists
+ * the MSI's files; here each package stays one member, for the MSI reader
+ * to open in a second step:
+ *   - only for an input file read from offset 0 (xx_io_source_path), from
+ *     the input's own folder, resolved to an absolute path once when the
+ *     members are listed (xx_advanced_installer_bootstrapper_folder.h);
+ *   - only external names that are one bare base name ending in .msi or
+ *     .msp, that pass the member-name rules above, are at most 255 bytes,
+ *     and are not the input's own name; a name with a folder part
+ *     (AutoForm's "MSI_Packages\...") is not opened, so no directory link
+ *     can lead the open out of the input's folder;
+ *   - for every such .msi found beside the input (also one whose name a
+ *     table member already has) the cabinets Advanced Installer writes
+ *     beside it, "<msi name without .msi><n>.cab" for n = 1, 2, ... up to
+ *     the first one that is missing (at most AIB_MAX_COMPANION_CABS), so
+ *     that the extracted package finds them in the second step as it does
+ *     beside the bootstrapper; a cabinet whose name a member already has is
+ *     not listed again, and the search goes on past it;
+ *   - each file through xx_io_file_open_regular_ro() (one no-follow open of
+ *     a regular file), its size taken there and checked again when it is
+ *     extracted; a file that cannot be opened is simply not listed;
+ *   - the search honours a stop of pd like the table read: it ends the
+ *     parse.
+ * At most AIB_MAX_COMPANIONS companions are listed, after the table's own
+ * members; a companion never takes a name a member already has.
  */
+
+/* realpath() for the companion folder (xx_advanced_installer_bootstrapper_
+ * folder.h); feature-test macros must precede every system header. */
+#if !defined(_WIN32)
+#if !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
+#if defined(__linux__) && !defined(_DEFAULT_SOURCE)
+#define _DEFAULT_SOURCE
+#endif
+#endif
 
 #include "../../xx_archive_reader_common.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -50,6 +93,8 @@
 
 #include <stdio.h>
 #include "xxfclib/data/xx_data.h"
+#include "../../../io/xx_io_policy.h"
+#include "xx_advanced_installer_bootstrapper_folder.h"
 
 /* Registration placeholder: xxfc_defs.h is shared and not edited from here,
  * so the alias macro that sits next to the enumerator is tested instead. */
@@ -76,9 +121,14 @@
 #define AIB_RENAME_PASSES 4U
 #define AIB_PE_MAGIC32 0x10BU
 #define AIB_PE_MAGIC64 0x20BU
+#define AIB_MAX_COMPANIONS 4096U
+#define AIB_MAX_COMPANION_CABS 255U
+#define AIB_MAX_COMPANION_NAME 255U
+#define AIB_MAX_SOURCE_PATH 4094U
 
 typedef struct aib_member_s {
     char *name;            /* UTF-8, '/'-separated, after renaming */
+    char *companion;       /* absolute path of a file beside the input, or NULL for a stored member */
     int64_t header_offset; /* absolute */
     int64_t header_size;
     int64_t data_offset; /* absolute */
@@ -88,6 +138,7 @@ typedef struct aib_member_s {
     uint32_t xor_flag;
     size_t slot; /* position in the table */
     bool extractable;
+    bool cabinets_probed; /* a .msi name whose "<stem><n>.cab" were looked for */
 } aib_member;
 
 typedef struct aib_stream_s {
@@ -103,6 +154,9 @@ typedef struct aib_stream_s {
     bool is_pe64;
     char guid[AIB_HEX_SIZE + 1U];
     char *external_name;
+    char **externals; /* every external name (UTF-8, '/'-separated), NULL where unsafe */
+    uint32_t external_count;
+    size_t capacity; /* of items */
 } aib_stream;
 
 typedef struct aib_pe_s {
@@ -138,20 +192,35 @@ static bool aib_is_hex(uint8_t c)
 
 #include "xx_sort_advanced_installer_bootstrapper_advanced_installer_bootstrapper_01.inc"
 
-static void aib_stream_free(void *pointer)
+/* Everything the stream owns; the stream itself stays. */
+static void aib_stream_release(aib_stream *stream)
 {
-    aib_stream *stream = (aib_stream *)pointer;
     size_t index;
-    if (!stream) return;
     if (stream->items) {
         for (index = 0U; index < stream->count; ++index) {
             if (stream->items[index].name) {
                 xx_str_free(stream->items[index].name);
             }
+            if (stream->items[index].companion) {
+                xx_str_free(stream->items[index].companion);
+            }
         }
         xx_mem_free(stream->items);
     }
+    if (stream->externals) {
+        for (index = 0U; index < stream->external_count; ++index) {
+            if (stream->externals[index]) xx_str_free(stream->externals[index]);
+        }
+        xx_mem_free(stream->externals);
+    }
     if (stream->external_name) xx_str_free(stream->external_name);
+}
+
+static void aib_stream_free(void *pointer)
+{
+    aib_stream *stream = (aib_stream *)pointer;
+    if (!stream) return;
+    aib_stream_release(stream);
     xx_mem_free(stream);
 }
 
@@ -515,7 +584,9 @@ static bool aib_check_footer(const uint8_t *raw, int64_t footer, const aib_pe *p
 /* `mode` is the external file count, not a 0/1 enum.  Each entry is
  * {u32 type, u32 n, UTF-16LE name[n]}; the primary has type 0 and the
  * additional MSI/MSP entries observed on AutoForm have type 4.  Keep the
- * primary name for the existing getter; never open an external file. */
+ * primary name for the existing getter and every name for the companion
+ * members (a name with an unpaired surrogate is kept as NULL); nothing is
+ * opened here. */
 static bool aib_read_external(xx_io_device *device, int64_t base, const aib_footer *footer, int64_t footer_offset, aib_stream *stream)
 {
     uint8_t header[8];
@@ -524,6 +595,12 @@ static bool aib_read_external(xx_io_device *device, int64_t base, const aib_foot
     int64_t position = footer->external;
     bool result = false;
     if (!units) return false;
+    stream->externals = (char **)xx_mem_calloc(footer->mode, sizeof(*stream->externals));
+    if (!stream->externals) {
+        xx_mem_free(units);
+        return false;
+    }
+    stream->external_count = footer->mode;
     for (entry = 0U; entry < footer->mode; ++entry) {
         uint32_t count;
         size_t index;
@@ -543,6 +620,13 @@ static bool aib_read_external(xx_io_device *device, int64_t base, const aib_foot
         if (entry == 0U) {
             stream->external_name = aib_name_to_utf8(units, count, &unsafe);
             if (!stream->external_name) goto done;
+            unsafe = false;
+        }
+        stream->externals[entry] = aib_name_to_utf8(units, count, &unsafe);
+        if (!stream->externals[entry]) goto done;
+        if (unsafe) {
+            xx_str_free(stream->externals[entry]);
+            stream->externals[entry] = NULL;
         }
         position += 8 + (int64_t)count * 2;
     }
@@ -566,6 +650,7 @@ static bool aib_read_table(xx_io_device *device, int64_t base, const aib_footer 
         if (units) xx_mem_free(units);
         return false;
     }
+    stream->capacity = footer->count;
     for (index = 0U; index < footer->count; ++index) {
         aib_member *member = &stream->items[index];
         uint32_t name_units;
@@ -656,16 +741,7 @@ static bool aib_try_trailer(xx_io_device *device, int64_t base, const aib_pe *pe
 
 static void aib_stream_reset(aib_stream *stream)
 {
-    size_t index;
-    if (stream->items) {
-        for (index = 0U; index < stream->count; ++index) {
-            if (stream->items[index].name) {
-                xx_str_free(stream->items[index].name);
-            }
-        }
-        xx_mem_free(stream->items);
-    }
-    if (stream->external_name) xx_str_free(stream->external_name);
+    aib_stream_release(stream);
     xx_mem_zero(stream, sizeof(*stream));
 }
 
@@ -709,6 +785,178 @@ static aib_stream *aib_parse(Abstractformat *self, xx_pd_struct *pd)
     }
     aib_stream_free(stream);
     return NULL;
+}
+
+/* ---------------------------------------------------------- companions -- */
+
+/* ASCII case-insensitive "ends with". */
+static bool aib_ends_with(const char *name, const char *suffix)
+{
+    size_t length = xx_str_len(name);
+    size_t tail = xx_str_len(suffix);
+    if (length < tail) return false;
+    return aib_name_compare(name + length - tail, suffix) == 0;
+}
+
+/* One bare base name a companion may have (see the header comment). */
+static bool aib_companion_name_ok(const char *name, const char *self)
+{
+    size_t index;
+    if (!name || !aib_name_safe(name)) return false;
+    for (index = 0U; name[index] != '\0'; ++index) {
+        if (name[index] == '/' || name[index] == '\\') return false;
+    }
+    return index <= AIB_MAX_COMPANION_NAME && aib_name_compare(name, self) != 0;
+}
+
+/* What aib_add_companion did with one name. */
+typedef enum aib_companion_e {
+    AIB_COMPANION_LISTED = 0, /* the file was listed as a member */
+    AIB_COMPANION_MISSING,    /* no regular file of that name beside the input */
+    AIB_COMPANION_TAKEN,      /* the file is there; a table member has the name */
+    AIB_COMPANION_REPEATED,   /* an earlier companion has the name: listed already, not opened again */
+    AIB_COMPANION_CAP,        /* AIB_MAX_COMPANIONS are listed already */
+    AIB_COMPANION_INVALID,    /* not a name a companion may have */
+    AIB_COMPANION_STOPPED,    /* pd was stopped: a cancellation */
+    AIB_COMPANION_NO_MEMORY
+} aib_companion;
+
+/* Lists <folder><name> as a companion member when it opens as a regular
+ * file and no member has the name yet (ASCII case folded).  *hit receives
+ * the member listed (LISTED) or the one that has the name (TAKEN,
+ * REPEATED). */
+static aib_companion aib_add_companion(aib_stream *stream, const char *folder, const char *self_name, const char *name, size_t *companions, size_t *hit,
+                                       xx_pd_struct *pd)
+{
+    aib_member *member;
+    xx_io_device *device;
+    char *path;
+    int64_t size;
+    size_t index;
+    if (pd && xx_pd_is_stopped(pd)) return AIB_COMPANION_STOPPED;
+    if (!aib_companion_name_ok(name, self_name)) return AIB_COMPANION_INVALID;
+    for (index = 0U; index < stream->count && aib_name_compare(stream->items[index].name, name) != 0; ++index) {
+    }
+    if (index < stream->count && stream->items[index].companion) {
+        *hit = index;
+        return AIB_COMPANION_REPEATED;
+    }
+    if (*companions >= AIB_MAX_COMPANIONS) return AIB_COMPANION_CAP;
+    path = xx_str_concat(folder, name);
+    if (!path) return AIB_COMPANION_NO_MEMORY;
+    device = xx_io_file_open_regular_ro(path);
+    size = device ? xx_io_total_size(device) : -1;
+    if (device) xx_io_close(device);
+    if (size < 0) {
+        xx_str_free(path);
+        return AIB_COMPANION_MISSING;
+    }
+    if (index < stream->count) {
+        xx_str_free(path);
+        *hit = index;
+        return AIB_COMPANION_TAKEN;
+    }
+    if (stream->count == stream->capacity) {
+        size_t grown = stream->capacity + 16U;
+        aib_member *items = (aib_member *)xx_mem_realloc(stream->items, grown * sizeof(*items));
+        if (!items) {
+            xx_str_free(path);
+            return AIB_COMPANION_NO_MEMORY;
+        }
+        xx_mem_zero(items + stream->capacity, (grown - stream->capacity) * sizeof(*items));
+        stream->items = items;
+        stream->capacity = grown;
+    }
+    member = &stream->items[stream->count];
+    member->name = xx_str_dup(name);
+    if (!member->name) {
+        xx_str_free(path);
+        return AIB_COMPANION_NO_MEMORY;
+    }
+    member->companion = path;
+    member->header_offset = -1;
+    member->header_size = 0;
+    member->data_offset = -1;
+    member->size = size;
+    member->slot = stream->count;
+    member->extractable = true;
+    *hit = stream->count;
+    ++stream->count;
+    ++*companions;
+    return AIB_COMPANION_LISTED;
+}
+
+/* "<stem><n>.cab" for n = 1, 2, ... beside the input, up to the first
+ * number whose file is missing (or whose name is not a valid companion
+ * name).  A cabinet that is there but whose name a member already has is
+ * not listed again, and the search goes on with the next number. */
+static aib_companion aib_add_cabinets(aib_stream *stream, const char *folder, const char *self_name, const char *msi, size_t *companions, xx_pd_struct *pd)
+{
+    size_t stem = xx_str_len(msi) - 4U;
+    char *cabinet = xx_str_create_len(stem + 3U + 4U); /* stem, at most three digits, ".cab" */
+    aib_companion result = AIB_COMPANION_MISSING;
+    unsigned number;
+    if (!cabinet) return AIB_COMPANION_NO_MEMORY;
+    for (number = 1U; number <= AIB_MAX_COMPANION_CABS; ++number) {
+        size_t length = stem;
+        size_t hit;
+        xx_rt_memcpy(cabinet, msi, stem);
+        length += aib_put_decimal(cabinet + length, number);
+        xx_rt_memcpy(cabinet + length, ".cab", 5U);
+        result = aib_add_companion(stream, folder, self_name, cabinet, companions, &hit, pd);
+        if (result != AIB_COMPANION_LISTED && result != AIB_COMPANION_TAKEN && result != AIB_COMPANION_REPEATED) break;
+    }
+    xx_str_free(cabinet);
+    return result;
+}
+
+/* The packages of the external name block, and the cabinets beside each
+ * .msi, as members after the table's own.  Nothing is added unless the input
+ * is a file read from offset 0 whose folder resolves to an absolute path.
+ * Returns false when memory runs out while members are added, and when pd is
+ * stopped: that is a cancellation, and the caller fails the parse as
+ * aib_parse does on a stop. */
+static bool aib_add_companions(Abstractformat *self, aib_stream *stream, xx_pd_struct *pd)
+{
+    const char *source;
+    char *folder;
+    size_t prefix = 0U;
+    size_t companions = 0U;
+    uint32_t entry;
+    bool result = true;
+    if (pd && xx_pd_is_stopped(pd)) return false;
+    if (stream->external_count == 0U || self->base_address != 0) return true;
+    source = xx_io_source_path(self->device);
+    if (!source || source[0] == '\0' || xx_str_len(source) > AIB_MAX_SOURCE_PATH) return true;
+    /* Resolved once, here: every companion path is absolute, so a later
+     * change of the current directory cannot redirect an extraction. */
+    folder = aib_input_folder(source, &prefix);
+    if (!folder) return true;
+    for (entry = 0U; entry < stream->external_count && result; ++entry) {
+        const char *name = stream->externals[entry];
+        aib_companion outcome;
+        size_t hit = 0U;
+        if (pd && xx_pd_is_stopped(pd)) {
+            result = false;
+            break;
+        }
+        if (!name || !(aib_ends_with(name, ".msi") || aib_ends_with(name, ".msp"))) continue;
+        outcome = aib_add_companion(stream, folder, source + prefix, name, &companions, &hit, pd);
+        if (outcome == AIB_COMPANION_STOPPED || outcome == AIB_COMPANION_NO_MEMORY) result = false;
+        if (outcome == AIB_COMPANION_STOPPED || outcome == AIB_COMPANION_NO_MEMORY || outcome == AIB_COMPANION_CAP) break;
+        /* A .msi beside the input brings its cabinets, also when a table
+         * member already has its name; each name's cabinets once. */
+        if ((outcome != AIB_COMPANION_LISTED && outcome != AIB_COMPANION_TAKEN && outcome != AIB_COMPANION_REPEATED) || !aib_ends_with(name, ".msi") ||
+            stream->items[hit].cabinets_probed) {
+            continue;
+        }
+        stream->items[hit].cabinets_probed = true;
+        outcome = aib_add_cabinets(stream, folder, source + prefix, name, &companions, pd);
+        if (outcome == AIB_COMPANION_STOPPED || outcome == AIB_COMPANION_NO_MEMORY) result = false;
+        if (outcome == AIB_COMPANION_CAP) break;
+    }
+    xx_str_free(folder);
+    return result;
 }
 
 /* ----------------------------------------------------------- lifecycle -- */
@@ -793,6 +1041,10 @@ bool xx_advanced_installer_bootstrapper_handle_base_info(Abstractformat *self, x
     if (!self || (pd && xx_pd_is_stopped(pd))) return false;
     self->base_info_handled = true;
     stream = aib_parse(self, pd);
+    if (stream && !aib_add_companions(self, stream, pd)) {
+        aib_stream_free(stream);
+        stream = NULL;
+    }
     if (!stream) {
         self->is_valid = false;
         self->format_size = 0;
@@ -858,7 +1110,7 @@ xx_archive_record_state *xx_advanced_installer_bootstrapper_create_archive_recor
     if (!self || !self->device) return NULL;
     stream = aib_parse(self, pd);
     if (!stream) return NULL;
-    if (stream->count == 0U || !aib_make_unique(stream)) {
+    if (stream->count == 0U || !aib_add_companions(self, stream, pd) || !aib_make_unique(stream)) {
         aib_stream_free(stream);
         return NULL;
     }
@@ -915,6 +1167,24 @@ static bool aib_write_all(xx_io_device *output, const uint8_t *data, size_t size
     return true;
 }
 
+/* A companion: the file beside the input, opened again by its absolute path
+ * (no-follow, regular one-link file only) and refused when its size changed
+ * since it was listed.  Trust model: the input's folder is trusted (the
+ * caller chose it, as it chose the input); only the archive's content is
+ * not.  The archive can pick neither the folder nor a name with a folder
+ * part, so binding by path is enough; a same-size file put in place between
+ * listing and extraction by someone who can write that folder is not
+ * detected, and no file-identity check is attempted. */
+static bool aib_extract_companion(const aib_member *member, xx_io_device *output, xx_pd_struct *pd)
+{
+    xx_io_device *input = xx_io_file_open_regular_ro(member->companion);
+    bool result;
+    if (!input) return false;
+    result = xx_io_total_size(input) == member->size && (!output || xx_store_unpack_device(input, 0, member->size, output, pd));
+    xx_io_close(input);
+    return result;
+}
+
 /* Copy one member to `output`, undoing the XOR of its first 0x200 bytes. */
 static bool aib_extract(xx_io_device *device, const aib_member *member, xx_io_device *output, xx_pd_struct *pd)
 {
@@ -922,6 +1192,7 @@ static bool aib_extract(xx_io_device *device, const aib_member *member, xx_io_de
     int64_t head_size = 0;
     int64_t index;
     int64_t total = xx_io_total_size(device);
+    if (member->companion) return aib_extract_companion(member, output, pd);
     if (member->data_offset < 0 || member->size < 0 || total < 0 || member->data_offset > total || member->size > total - member->data_offset) {
         return false;
     }

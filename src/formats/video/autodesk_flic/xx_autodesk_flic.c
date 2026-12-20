@@ -13,13 +13,17 @@ static bool audiovisual_quick(Abstractformat *f, uint64_t n)
     uint8_t h[128];
     return audiovisual_probe(f, n, h, sizeof(h)) && (xx_data_get_u16(h + 4, 2, 0, false) == 0xaf11 || xx_data_get_u16(h + 4, 2, 0, false) == 0xaf12);
 }
-static bool flc_tail(const uint8_t *b, uint64_t q, uint64_t end)
+/* A chunk ends at its content or one pad byte later. Writers pad chunks to an
+ * even length with an arbitrary byte (Animator's a.fli has non-zero pads), so
+ * a non-zero pad is accepted only when it makes the chunk length even. */
+static bool flc_tail(const uint8_t *b, uint64_t start, uint64_t q, uint64_t end)
 {
-    return q <= end && end - q <= 1 && (q == end || b[q] == 0);
+    return q <= end && end - q <= 1 && (q == end || b[q] == 0 || ((end - start) & 1U) == 0);
 }
 static bool flc_image(const uint8_t *b, uint64_t q, uint64_t end, uint32_t type, uint32_t width, uint32_t height, xx_pd_struct *pd)
 {
     uint32_t rows, y = 0, i, x;
+    uint64_t start = q - 6;
     if (type == 13) return q == end;
     if (type == 16) return end - q == (uint64_t)width * height;
     if (type == 18) return end - q >= 12;
@@ -41,7 +45,7 @@ static bool flc_image(const uint8_t *b, uint64_t q, uint64_t end, uint32_t type,
             q += (uint64_t)count * 3;
             colors += count;
         }
-        return flc_tail(b, q, end);
+        return flc_tail(b, start, q, end);
     }
     if (type != 7 && type != 12 && type != 15) return false;
     if (type == 12) {
@@ -105,14 +109,18 @@ static bool flc_image(const uint8_t *b, uint64_t q, uint64_t end, uint32_t type,
         ++y;
         --rows;
     }
-    return flc_tail(b, q, end);
+    return flc_tail(b, start, q, end);
 }
 static bool audiovisual_parse(Abstractformat *f, pm_stream *s, const uint8_t *b, uint64_t n, xx_pd_struct *pd)
 {
     uint32_t frames = xx_data_get_u16(b + 6, 2, 0, false), width = xx_data_get_u16(b + 8, 2, 0, false), height = xx_data_get_u16(b + 10, 2, 0, false), seen = 0;
-    uint64_t at = 128, first = 0, second = 0;
+    uint64_t at = 128, first = 0, second = 0, declared = xx_data_get_u32(b, 4, 0, false);
     bool prefix = false;
-    if (xx_data_get_u32(b, 4, 0, false) != n || !frames || frames > 4093 || !width || width > 4096 || !height || height > 4096 ||
+    /* Some writers (Pillow's hopper.fli) drop the final pad byte: the header
+     * and the last frame chunk then declare one byte more than the file has.
+     * That is accepted only for an even last chunk whose content ends exactly
+     * at the end of the file (checked below). */
+    if ((declared != n && declared != n + 1) || !frames || frames > 4093 || !width || width > 4096 || !height || height > 4096 ||
         xx_data_get_u16(b + 12, 2, 0, false) != 8 || xx_data_get_u16(b + 14, 2, 0, false) > 3 ||
         !(xx_data_get_u16(b + 4, 2, 0, false) == 0xaf11 ? xx_data_get_u16(b + 16, 2, 0, false) : xx_data_get_u32(b + 16, 4, 0, false)) ||
         !audiovisual_emit(f, s, "flic_header.bin", 0, 128, n))
@@ -123,7 +131,9 @@ static bool audiovisual_parse(Abstractformat *f, pm_stream *s, const uint8_t *b,
         if (audiovisual_stop(pd) || !audiovisual_span(at, 6, n)) return false;
         size = xx_data_get_u32(b + at, 4, 0, false);
         type = xx_data_get_u16(b + at + 4, 2, 0, false);
-        if (size < 6 || !audiovisual_span(at, size, n)) return false;
+        if (size < 6) return false;
+        if (declared == n + 1 && at + size == n + 1 && !(size & 1U)) size -= 1U;
+        if (!audiovisual_span(at, size, n)) return false;
         end = at + size;
         if (type == 0xf100) {
             if (prefix || seen || size < 12) return false;

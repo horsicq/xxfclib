@@ -1283,7 +1283,31 @@ static bool ip_read_jpeg2000_jp2(xx_io_device *dev, int64_t base, xx_image_props
     uint8_t h[12];
     int64_t off = base + 12;
     static const uint8_t sig[12] = {0x00, 0x00, 0x00, 0x0C, 'j', 'P', ' ', ' ', 0x0D, 0x0A, 0x87, 0x0A};
-    if (!ip_read(dev, base, h, 12) || xx_rt_memcmp(h, sig, 12) != 0) return false;
+    if (!ip_read(dev, base, h, 12)) return false;
+    if (h[0] == 0xFF && h[1] == 0x4F && h[2] == 0xFF && h[3] == 0x51) {
+        /* A bare codestream: SIZ (Lsiz, Rsiz, Xsiz, Ysiz, XOsiz, YOsiz, ..., Csiz, Ssiz per component). */
+        uint8_t siz[42];
+        uint32_t xs, ys, xo, yo;
+        if (!ip_read(dev, base + 4, siz, sizeof(siz))) return false;
+        xs = ip_u32be(siz + 4);
+        ys = ip_u32be(siz + 8);
+        xo = ip_u32be(siz + 12);
+        yo = ip_u32be(siz + 16);
+        if (xs <= xo || ys <= yo) return false;
+        p->width = xs - xo;
+        p->height = ys - yo;
+        p->channels = ip_u16be(siz + 36);
+        p->bits_per_sample = (siz[38] & 0x7FU) + 1U;
+        p->bits_per_pixel = p->channels * p->bits_per_sample;
+        p->is_compressed = true;
+        p->is_lossy = true;
+        p->frame_count = 1;
+        p->color_model = p->channels == 1 ? XX_IMAGE_COLOR_GRAY : p->channels >= 4 ? XX_IMAGE_COLOR_RGBA : XX_IMAGE_COLOR_RGB;
+        if (p->channels >= 4) p->has_alpha = true;
+        IP_SET(p->compression, "JPEG 2000");
+        return p->channels > 0;
+    }
+    if (xx_rt_memcmp(h, sig, 12) != 0) return false;
 
     for (int guard = 0; guard < 1000; ++guard) {
         uint8_t b[8];

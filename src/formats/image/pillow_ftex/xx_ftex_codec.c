@@ -2,13 +2,13 @@
  * SPDX-License-Identifier: MIT
  *
  * FTEX textures (layout in xx_pillow_ftex_format.h): the first format's
- * largest mip level, DXT1 (via xx_bcn_lite.h, punch-through alpha kept) or
+ * largest mip level, DXT1 (via xx_image_blocks.h, punch-through alpha kept) or
  * 24-bit RGB.  Load only.
  */
 
 #include "xxfclib/formats/image/xx_image_codec.h"
 #include "xx_pillow_ftex_format.h"
-#include "../xx_bcn_lite.h"
+#include "../xx_image_blocks.h"
 
 static xx_image_status ftex_load(const uint8_t *d, size_t n, const xx_image_load_options *o, xx_image *img)
 {
@@ -26,7 +26,8 @@ static xx_image_status ftex_load(const uint8_t *d, size_t n, const xx_image_load
     f = xx_image_add_frame(img, h.w, h.h);
     if (!f) return XX_IMAGE_ERR_MEMORY;
     if (h.format == 0) {
-        if (!xx_bcl_decode(1, src, h.size, h.w, h.h, f->rgba)) return XX_IMAGE_ERR_CORRUPT;
+        st = xx_image_block_decode(XX_IMAGE_BLOCK_BC1, src, h.size, h.w, h.h, 0, f->rgba);
+        if (st != XX_IMAGE_OK) return st;
         img->info.color_model = XX_IMAGE_COLOR_RGBA;
         img->info.has_alpha = true;
         img->info.channels = 4;

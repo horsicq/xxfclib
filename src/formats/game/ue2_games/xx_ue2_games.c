@@ -11,7 +11,9 @@
 #include "xxfclib/algo/sha/xx_sha.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../xx_payload_members.h"
+#include "../../../io/xx_io_policy.h"
 #include "xxfclib/data/xx_data.h"
+#include "xxfclib/json/xx_json.h"
 #if XFU_FORMAT_SUPPORT_FULL
 #include "../../../algo/aes/xx_aes_internal.h"
 #endif
@@ -302,42 +304,274 @@ static bool ug_bruns(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         return true;
     }
 }
+/* A key is 32 hex digits, around which white space is ignored. */
+static bool ug_rpgmv_key(const char *text, size_t length, uint8_t key[16])
+{
+    unsigned i;
+    while (length && (*text == ' ' || (*text >= '\t' && *text <= '\r'))) {
+        ++text;
+        --length;
+    }
+    while (length && (text[length - 1] == ' ' || (text[length - 1] >= '\t' && text[length - 1] <= '\r'))) --length;
+    if (length != 32) return false;
+    for (i = 0; i < 16; ++i) {
+        unsigned a = ug_hex(text[2 * i]), b = ug_hex(text[2 * i + 1]);
+        if (a > 15 || b > 15) return false;
+        key[i] = (uint8_t)(a * 16 + b);
+    }
+    return true;
+}
+/* A backslash separates folders on Windows only. */
+static bool ug_separator(char c)
+{
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+/* How many folders lie above the folder path[0..folder) and below its root,
+ * at most four, as XCompanionFile::resolveInAncestors climbs an absolute
+ * folder until the root. A root is "/" and on Windows also "X:/", the share
+ * of a UNC path ("//server/share/") and the drive, volume or share of a path
+ * after "//?/" or "//./" ("//?/X:/", "//?/UNC/server/share/"), with either
+ * separator; elsewhere a leading "//" is the root "/". "." names no folder
+ * and ".." leaves one. A relative folder can climb into the working folder's
+ * parents, which the name does not show: four then, and the system keeps
+ * ".." at a root there. */
+static size_t ug_ancestor_levels(const char *path, size_t folder)
+{
+    size_t i = 0, start, depth = 0, shares = 0;
+#ifdef _WIN32
+    if (folder >= 2 && ug_separator(path[0]) && ug_separator(path[1])) {
+        i = 2;
+        shares = 2;
+        if (folder >= 4 && (path[2] == '?' || path[2] == '.') && ug_separator(path[3])) {
+            i = 4;
+            shares = 1;
+            if (folder >= 8 && (path[4] | 0x20) == 'u' && (path[5] | 0x20) == 'n' && (path[6] | 0x20) == 'c' && ug_separator(path[7])) {
+                i = 8;
+                shares = 2;
+            }
+        }
+    } else if (folder >= 3 && path[1] == ':' && ug_separator(path[2]) && ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')))
+        i = 3;
+    else
+#endif
+        if (folder >= 1 && ug_separator(path[0]))
+        i = 1;
+    else
+        return 4;
+    for (start = i; i < folder; ++i) {
+        size_t length;
+        if (!ug_separator(path[i])) continue;
+        length = i - start;
+        if (length == 2 && path[start] == '.' && path[start + 1] == '.') {
+            if (depth > shares) --depth;
+        } else if (length && !(length == 1 && path[start] == '.'))
+            ++depth;
+        start = i + 1;
+    }
+    depth = depth > shares ? depth - shares : 0;
+    return depth < 4 ? depth : 4;
+}
+/* The key of a game's resources is the "encryptionKey" string of its
+ * data/System.json, which lives in a sibling tree of the resources (www/data
+ * beside www/img and www/audio). As XArchive's XRpgmvResource, look for
+ * data/System.json in the resource's own folder and in up to four folders
+ * above it, never above the root; the first one found decides. Only an
+ * ordinary file is read, at most 16 MiB, and it must be one JSON object.
+ * Windows takes a path after "\\?\" as it is, without resolving ".." or
+ * "/": such a path climbs by dropping folders from its end. */
+static bool ug_rpgmv_system_key(Abstractformat *f, uint8_t key[16])
+{
+    static const char tail[] = "data/System.json";
+    const char *path = f->base_address == 0 ? xx_io_source_path(f->device) : NULL;
+    size_t folder = 0, i, level, levels;
+    char *candidate;
+    bool found = false, literal = false;
+    if (!path) return false;
+#ifdef _WIN32
+    literal = path[0] == '\\' && path[1] == '\\' && path[2] == '?' && path[3] == '\\';
+#endif
+    for (i = 0; path[i]; ++i)
+        if (ug_separator(path[i])) folder = i + 1;
+    if (folder > 65536) return false;
+    levels = ug_ancestor_levels(path, folder);
+    candidate = (char *)xx_mem_alloc(folder + 2 + 4 * 3 + sizeof(tail));
+    if (!candidate) return false;
+    for (level = 0; level <= levels; ++level) {
+        size_t at = folder;
+        xx_io_device *input;
+        int64_t size;
+        uint8_t *text;
+        if (folder) xx_rt_memcpy(candidate, path, folder);
+        else {
+            candidate[0] = '.';
+            candidate[1] = '/';
+            at = 2;
+        }
+        for (i = 0; i < level; ++i) {
+            if (literal) {
+                /* To after the separator before the last folder. */
+                do --at;
+                while (at && !ug_separator(path[at - 1]));
+            } else {
+                xx_rt_memcpy(candidate + at, "../", 3);
+                at += 3;
+            }
+        }
+        xx_rt_memcpy(candidate + at, tail, sizeof(tail));
+        if (literal) candidate[at + 4] = '\\';
+        input = xx_io_file_open_regular_ro(candidate);
+        if (!input) continue;
+        size = xx_io_size(input);
+        text = size > 0 && size <= 16 * 1024 * 1024 ? (uint8_t *)xx_mem_alloc((size_t)size) : NULL;
+        for (i = 0; text && i < (size_t)size;) {
+            ssize_t part = xx_io_read(input, text + i, (size_t)size - i);
+            if (part <= 0 || (size_t)part > (size_t)size - i) break;
+            i += (size_t)part;
+        }
+        if (text && i == (size_t)size) {
+            xx_json json;
+            bool ok = true;
+            size_t skip = size >= 3 && text[0] == 0xef && text[1] == 0xbb && text[2] == 0xbf ? 3U : 0U;
+            xx_json_init(&json, text + skip, (size_t)size - skip);
+            ok = xx_json_object_begin(&json);
+            if (ok && !xx_json_object_empty(&json)) {
+                for (;;) {
+                    char *name = NULL, *value = NULL;
+                    ok = xx_json_object_key(&json, &name);
+                    if (ok && !xx_rt_strcmp(name, "encryptionKey") && xx_json_peek(&json) == XX_JSON_TYPE_STRING) {
+                        ok = xx_json_string(&json, &value);
+                        found = ok && ug_rpgmv_key(value, xx_rt_strlen(value), key);
+                        xx_str_free(value);
+                    } else if (ok) {
+                        if (name && !xx_rt_strcmp(name, "encryptionKey")) found = false;
+                        ok = xx_json_skip(&json);
+                    }
+                    xx_str_free(name);
+                    if (!ok || !xx_json_more(&json)) break;
+                }
+            }
+            ok = ok && xx_json_object_end(&json);
+            while (ok && json.position < json.size) {
+                uint8_t c = json.data[json.position++];
+                if (c != ' ' && c != '\t' && c != '\n' && c != '\r') ok = false;
+            }
+            if (!ok) found = false;
+        }
+        xx_mem_free(text);
+        xx_io_close(input);
+        break;
+    }
+    xx_mem_free(candidate);
+    if (!found) xx_mem_zero(key, 16);
+    return found;
+}
+/* The member is named after the resource, as XArchive names it:
+ * .rpgmvp -> .png, .rpgmvo -> .ogg, .rpgmvm -> .m4a; another suffix keeps
+ * the resource's own name. Without a source file, NULL. */
+static char *ug_rpgmv_name(Abstractformat *f)
+{
+    static const char *const map[][2] = {{"rpgmvp", "png"}, {"rpgmvo", "ogg"}, {"rpgmvm", "m4a"}};
+    const char *path = f->base_address == 0 ? xx_io_source_path(f->device) : NULL, *leaf, *dot = NULL, *p;
+    size_t i;
+    if (!path) return NULL;
+    for (leaf = p = path; *p; ++p) {
+        if (*p == '/' || *p == '\\') {
+            leaf = p + 1;
+            dot = NULL;
+        } else if (*p == '.') dot = p;
+    }
+    if (!*leaf) return NULL;
+    if (dot && dot != leaf)
+        for (i = 0; i < sizeof(map) / sizeof(map[0]); ++i)
+            if (!xx_str_icmp(dot + 1, map[i][0])) {
+                char *stem = xx_str_dup(leaf), *name;
+                if (!stem) return NULL;
+                stem[dot - leaf] = 0;
+                name = xx_str_concat3(stem, ".", map[i][1]);
+                xx_str_free(stem);
+                return name;
+            }
+    return xx_str_dup(leaf);
+}
+/* Without any key the resource lists, but its bytes stay locked. */
+static bool ug_rpgmv_locked(Abstractformat *f, pm_member *m, uint64_t at, void *p, size_t n, xx_pd_struct *pd)
+{
+    (void)f;
+    (void)m;
+    (void)at;
+    (void)p;
+    (void)n;
+    (void)pd;
+    return false;
+}
+/* A 16-byte header "RPGMV\0\0\0" + version 0.3.1 + five zero bytes, then the
+ * original file whose first 16 bytes are XORed with the 16-byte key. The key
+ * is a 32-hex-digit password, else the game's data/System.json, else (for a
+ * picture) the invariant first 16 bytes of a PNG; it holds when the decoded
+ * start is a picture or sound the engine encrypts (a PNG's IHDR CRC too).
+ * Without such a key the resource lists as one locked member. */
 static bool ug_rpgmv(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
     static const uint8_t header[] = {82, 80, 71, 77, 86, 0, 0, 0, 0, 3, 1, 0, 0, 0, 0, 0};
     static const uint8_t png[] = {137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82};
     uint8_t h[49], key[16], plain[33];
     uint64_t n = (uint64_t)pm_available(f);
-    const char *password = ug_password(f), *name;
-    unsigned i;
+    const char *password = ug_password(f), *name = NULL;
+    char *own;
+    size_t got;
+    unsigned i, source;
     char hex[33];
+    bool ok;
+    pm_member probe;
     static const char digits[] = "0123456789abcdef";
-    if (n < 49 || ug_stop(pd) || !pm_read(f, 0, h, 49) || xx_rt_memcmp(h, header, 16)) return false;
-    if (password && password[0]) {
-        if (xx_rt_strlen(password) != 32) return false;
-        for (i = 0; i < 16; ++i) {
-            unsigned a = ug_hex(password[2 * i]), b = ug_hex(password[2 * i + 1]);
-            if (a > 15 || b > 15) return false;
-            key[i] = (uint8_t)(a * 16 + b);
+    if (n < 32 || ug_stop(pd)) return false;
+    got = n < sizeof(h) ? (size_t)n : sizeof(h);
+    if (!pm_read(f, 0, h, got) || xx_rt_memcmp(h, header, 16)) return false;
+    for (source = 0; source < 3 && !name; ++source) {
+        if (source == 0 && !(password && ug_rpgmv_key(password, xx_rt_strlen(password), key))) continue;
+        if (source == 1 && !ug_rpgmv_system_key(f, key)) continue;
+        if (source == 2) {
+            if (got < sizeof(h)) break;
+            for (i = 0; i < 16; ++i) key[i] = h[16 + i] ^ png[i]; /* PNG's entire first16bytes are invariant. */
+        }
+        xx_rt_memcpy(plain, h + 16, got - 16);
+        for (i = 0; i < 16; ++i) plain[i] ^= key[i];
+        name = ug_media(plain, got - 16);
+        /* A picture holds only with its whole IHDR chunk, CRC included. */
+        if (name && !xx_rt_strcmp(name, "payload.png") &&
+            (got != sizeof(h) || xx_data_get_u32(plain + 16, 4, 0, true) == 0 || xx_data_get_u32(plain + 20, 4, 0, true) == 0 || plain[26] > 1 || plain[27] > 1 || plain[28] > 1 ||
+             xx_crc32_calc(0, plain + 12, 17) != xx_data_get_u32(plain + 29, 4, 0, true)))
+            name = NULL;
+    }
+    own = ug_rpgmv_name(f);
+    xx_mem_zero(&probe, sizeof(probe));
+    if (own && !ug_name(&probe, own)) {
+        xx_str_free(own);
+        own = NULL;
+    }
+    xx_str_free(probe.display_name);
+    if (!name) {
+        ok = ug_add(f, s, own ? own : "resource.bin", 16, n - 16, n - 16);
+        if (ok) {
+            s->items[s->count - 1].read_range = ug_rpgmv_locked;
+            s->items[s->count - 1].source_encrypted = true;
         }
     } else {
-        for (i = 0; i < 16; ++i) key[i] = h[16 + i] ^ png[i]; /* PNG's entire first16bytes are invariant. */
+        for (i = 0; i < 16; ++i) {
+            hex[2 * i] = digits[key[i] >> 4];
+            hex[2 * i + 1] = digits[key[i] & 15];
+        }
+        hex[32] = 0;
+        ok = ug_xor_add(f, s, own ? own : name, 16, n - 16, key, 16, 16, false, hex);
+        xx_mem_zero(hex, sizeof(hex));
     }
-    xx_rt_memcpy(plain, h + 16, 33);
-    for (i = 0; i < 16; ++i) plain[i] ^= key[i];
-    name = ug_media(plain, 33);
-    if (!name) return false;
-    if (!xx_rt_strcmp(name, "payload.png")) {
-        if (xx_data_get_u32(plain + 16, 4, 0, true) == 0 || xx_data_get_u32(plain + 20, 4, 0, true) == 0 || plain[26] > 1 || plain[27] > 1 || plain[28] > 1 ||
-            xx_crc32_calc(0, plain + 12, 17) != xx_data_get_u32(plain + 29, 4, 0, true))
-            return false;
-    }
-    for (i = 0; i < 16; ++i) {
-        hex[2 * i] = digits[key[i] >> 4];
-        hex[2 * i + 1] = digits[key[i] & 15];
-    }
-    hex[32] = 0;
-    return ug_xor_add(f, s, name, 16, n - 16, key, 16, 16, false, hex);
+    xx_str_free(own);
+    xx_mem_zero(key, sizeof(key));
+    return ok;
 }
 static bool ug_utage(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {

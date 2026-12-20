@@ -35,6 +35,24 @@ static xx_file_type_t xx_die_music_type_for_id(const char *id)
     return XX_FILE_TYPE_UNKNOWN;
 }
 
+/* Two DIE rules have no magic in one of their branches and claim other
+ * formats when they are the last resort of general detection: the heuristic
+ * JamCracker rule (a field walk without the "BeEp" tag) took Pillow's
+ * psd-oob-write PSDs, and the Eternal SPU rule's "1D80FF in the last 6 bytes"
+ * branch took openjpeg's p1_07.j2k (a codestream ends FF D9 after such
+ * bytes).  General detection therefore requires the tag for JamCracker and,
+ * for an SPU without its "SPU" tag, at least the 512 KiB SPU RAM dump that
+ * such a file starts with.  A forced reader (expected_id) keeps DIE's rule. */
+static bool xx_die_music_general_ok(xx_io_device *device, xx_file_type_t type)
+{
+    uint8_t tag[4] = {0};
+    int64_t size = xx_io_size(device);
+    if (type != XX_FILE_TYPE_DIE_MUSIC_BETRAYAL_JAMCRACKER && type != XX_FILE_TYPE_DIE_MUSIC_PSXALT_ETERNALSPUPLUGIN) return true;
+    if (size < 4 || !xx_io_read_at(device, 0, tag, sizeof(tag))) return false;
+    if (type == XX_FILE_TYPE_DIE_MUSIC_BETRAYAL_JAMCRACKER) return memcmp(tag, "BeEp", 4) == 0;
+    return memcmp(tag, "SPU", 3) == 0 || size >= 0x80000;
+}
+
 static xx_file_type_t xx_die_music_scan(xx_io_device *device, const char *expected_id)
 {
     DBase db = {0};
@@ -64,7 +82,7 @@ static xx_file_type_t xx_die_music_scan(xx_io_device *device, const char *expect
                     xx_file_type_t type;
                     if (!record->format_id || !record->format_id[0] || (expected_id && strcmp(expected_id, record->format_id) != 0)) continue;
                     type = xx_die_music_type_for_id(record->format_id);
-                    if (type == XX_FILE_TYPE_UNKNOWN) continue;
+                    if (type == XX_FILE_TYPE_UNKNOWN || (!expected_id && !xx_die_music_general_ok(device, type))) continue;
                     if (record->is_heuristic || record->is_aggressive_heuristic) {
                         if (heuristic == XX_FILE_TYPE_UNKNOWN) heuristic = type;
                     } else if (strong == XX_FILE_TYPE_UNKNOWN) {
