@@ -27,7 +27,7 @@
  *     0x17  u16 LE   DOS time
  *     0x19  u16 LE   DOS date
  *     0x1b  u32 LE   attributes (kind 0 only)
- *     0x1f  u32 LE   ~CRC32 of the unpacked data
+ *     0x1f  u32 LE   CRC-32 (zlib) of the unpacked data; compared after decode
  *     0x23  u8       name length, never zero
  *     0x28  u8       method: 2 stored, 3 undocumented, 4 ChiefLZ
  *
@@ -47,6 +47,7 @@
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/chieflzmulti/xx_chieflzmulti.h"
 #include "../../common/xx_format_options.h"
 
@@ -68,6 +69,7 @@ typedef struct xx_chieflzmulti_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint32_t crc32; /* directory entry +0x1f */
     uint64_t timestamp;
     bool is_folder;
 } xx_chieflzmulti_member;
@@ -360,6 +362,7 @@ static xx_chieflzmulti_stream *xx_chieflzmulti_parse(Abstractformat *self, xx_pd
         member.compressed_size = packed;
         member.uncompressed_size = unpacked;
         member.method = (uint32_t)entry[0x28];
+        member.crc32 = xx_data_get_u32(entry + 0x1f, 4, 0, false);
         member.timestamp = ((uint64_t)xx_data_get_u16(entry + 0x19, 2, 0, false) << 16) | (uint64_t)xx_data_get_u16(entry + 0x17, 2, 0, false);
         /* The container marks no entry as a directory: a folder exists only
          * as something another entry names as its parent. */
@@ -397,7 +400,7 @@ fail:
 
 /* Both sizes come from the directory and are attacker-controlled. */
 
-static bool xx_chieflzmulti_decode(Abstractformat *self, const xx_chieflzmulti_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+static bool xx_chieflzmulti_decode_raw(Abstractformat *self, const xx_chieflzmulti_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t *input;
     uint8_t *output;
@@ -456,6 +459,23 @@ static bool xx_chieflzmulti_decode(Abstractformat *self, const xx_chieflzmulti_m
     xx_mem_free(input);
     *out = output;
     *out_size = (size_t)member->uncompressed_size;
+    return true;
+}
+
+/* Decode, then compare the CRC-32 the directory entry stores at +0x1f. It is
+ * the ordinary zlib CRC-32 (start 0, i.e. pre/post-conditioned with all
+ * ones) of the unpacked member, not its complement. Measured on every member
+ * of the corpus (stored and ChiefLZ): all match. */
+static bool xx_chieflzmulti_decode(Abstractformat *self, const xx_chieflzmulti_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+{
+    if (!xx_chieflzmulti_decode_raw(self, member, out, out_size, pd)) return false;
+    if (xx_crc32_calc(0U, *out, *out_size) != member->crc32) {
+        xx_mem_free(*out);
+        *out = NULL;
+        *out_size = 0U;
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "ChiefLZ member CRC-32 mismatch");
+        return false;
+    }
     return true;
 }
 

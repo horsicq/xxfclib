@@ -95,6 +95,7 @@ typedef struct cab_context_s {
     uint8_t *decoded_folder;
     size_t decoded_size, decoded_index;
     uint32_t stage_seq;
+    xx_archive_output_index outnames; /* output-path clashes, built on the first extraction */
 } cab_context;
 
 #ifndef CAB_ASYNC_MIN_OUTPUT
@@ -378,6 +379,7 @@ static void cab_free(void *p)
     }
     if (c->folders) xx_mem_free(c->folders);
     if (c->decoded_folder) xx_mem_free(c->decoded_folder);
+    xx_archive_output_index_free(&c->outnames);
     xx_mem_free(c);
 }
 static bool cab_cstring(Abstractformat *f, int64_t end, int64_t *at, char **value)
@@ -1560,7 +1562,7 @@ bool xx_cab_unpack_current_archive_record(Abstractformat *f, xx_archive_record_s
     if (!cab_resolve_limits(f, &s->options, &limits, p)) return false;
     if (limits.limits_active && !cab_resource_limits_allow(&limits, c, x, &budget, &decode_budget, p)) return false;
     relative = xx_archive_output_name(x->name, 0, XX_ARCHIVE_NAME_ROOTED);
-    XX_ARCHIVE_OUTPUT_RESOLVE(relative, c->files, c->file_count, c->index, name, 0, XX_ARCHIVE_NAME_ROOTED);
+    XX_ARCHIVE_OUTPUT_RESOLVE(relative, &c->outnames, c->files, c->file_count, c->index, name, 0, XX_ARCHIVE_NAME_ROOTED, p);
     if (!relative || !cab_safe(relative)) goto done;
     /* The output path is worked out before the folder is decoded, so that an LZX folder can be written while it
      * decodes.  Nothing is created here, and a missing path fails the record only after the decode, as before. */

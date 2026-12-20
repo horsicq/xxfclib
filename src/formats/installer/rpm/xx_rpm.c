@@ -20,6 +20,7 @@
 #include "xxfclib/formats/installer/rpm/xx_rpm.h"
 #include "../../common/xx_format_options.h"
 
+#include "xxfclib/algo/md5/xx_md5.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -62,6 +63,11 @@
 /* Signature tags. */
 #define RPM_SIGTAG_LONGSIZE 270U
 #define RPM_SIGTAG_SIZE 1000U
+/* BIN[16]: MD5 of everything the size tag covers, i.e. the main header and
+ * the payload as stored. Measured on the one corpus package; compared on
+ * extraction when the size tag is present and the package is complete. */
+#define RPM_SIGTAG_MD5 1004U
+#define RPM_MD5_SIZE 16U
 /* Main header tags. */
 #define RPM_TAG_NAME 1000U
 #define RPM_TAG_VERSION 1001U
@@ -101,6 +107,7 @@ typedef struct rpm_tag_s {
 enum {
     RPM_SIG_LONGSIZE = 0,
     RPM_SIG_SIZE,
+    RPM_SIG_MD5,
     RPM_SIG_COUNT
 };
 
@@ -130,6 +137,8 @@ typedef struct rpm_layout_s {
     int64_t package_size;  /**< Present bytes, clamped to the device. */
     bool truncated;
     bool has_build_time;
+    bool has_md5; /**< The signature's MD5 covers exactly header + payload. */
+    uint8_t md5[RPM_MD5_SIZE];
     uint32_t build_time;
     char name[256];
 } rpm_layout;
@@ -472,7 +481,7 @@ static bool rpm_parse(Abstractformat *format, rpm_layout *layout, xx_pd_struct *
     rpm_tag sig_tags[RPM_SIG_COUNT], main_tags[RPM_MAIN_COUNT];
     int64_t available, position;
     uint64_t declared = 0U, build_time = 0U;
-    bool has_declared = false;
+    bool has_declared = false, has_md5 = false;
 
     if (!format || !layout) return false;
     xx_mem_zero(layout, sizeof(*layout));
@@ -491,6 +500,7 @@ static bool rpm_parse(Abstractformat *format, rpm_layout *layout, xx_pd_struct *
     xx_mem_zero(sig_tags, sizeof(sig_tags));
     sig_tags[RPM_SIG_LONGSIZE].tag = RPM_SIGTAG_LONGSIZE;
     sig_tags[RPM_SIG_SIZE].tag = RPM_SIGTAG_SIZE;
+    sig_tags[RPM_SIG_MD5].tag = RPM_SIGTAG_MD5;
     switch (layout->signature_type) {
         case RPM_SIGTYPE_NONE: position = RPM_LEAD_SIZE; break;
         case RPM_SIGTYPE_PGP: position = RPM_LEAD_SIZE + RPM_PGP_SIGNATURE_SIZE; break;
@@ -502,6 +512,10 @@ static bool rpm_parse(Abstractformat *format, rpm_layout *layout, xx_pd_struct *
             if (rpm_tag_number(format, &signature, &sig_tags[RPM_SIG_LONGSIZE], RPM_TYPE_INT64, &declared) ||
                 rpm_tag_number(format, &signature, &sig_tags[RPM_SIG_SIZE], RPM_TYPE_INT32, &declared))
                 has_declared = true;
+            if (sig_tags[RPM_SIG_MD5].found && sig_tags[RPM_SIG_MD5].type == RPM_TYPE_BIN && sig_tags[RPM_SIG_MD5].count == RPM_MD5_SIZE &&
+                (uint64_t)sig_tags[RPM_SIG_MD5].offset + RPM_MD5_SIZE <= signature.store_size &&
+                rpm_read(format, signature.store_offset + (int64_t)sig_tags[RPM_SIG_MD5].offset, layout->md5, RPM_MD5_SIZE))
+                has_md5 = true;
             break;
         default: return false;
     }
@@ -532,6 +546,8 @@ static bool rpm_parse(Abstractformat *format, rpm_layout *layout, xx_pd_struct *
         } else {
             layout->declared_size = main.offset + (int64_t)declared;
             layout->package_size = layout->declared_size;
+            /* Only here is the digest's range known and fully present. */
+            layout->has_md5 = has_md5;
         }
     }
     layout->payload_size = layout->package_size - layout->payload_offset;
@@ -582,6 +598,19 @@ static bool rpm_unpack_payload(Abstractformat *format, const rpm_layout *layout,
     if (!format || !layout || layout->truncated || layout->payload_size <= 0 || !rpm_parse(format, &check, pd) || check.payload_offset != layout->payload_offset ||
         check.payload_size != layout->payload_size || check.truncated)
         return false;
+    /* The signature's MD5 of main header + payload, settled before a byte
+     * is written. A package without the tag, without a size tag or with a
+     * truncated payload is handed out as before. */
+    if (layout->has_md5) {
+        uint8_t digest[RPM_MD5_SIZE];
+
+        if (!xx_md5_device(format->device, format->base_address + layout->header_offset, layout->package_size - layout->header_offset, digest, sizeof(digest), pd))
+            return false;
+        if (xx_rt_memcmp(digest, layout->md5, sizeof(digest)) != 0) {
+            xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "RPM header+payload MD5 mismatch");
+            return false;
+        }
+    }
     if (!destination) return true;
     return xx_store_unpack_device_to_file(format->device, format->base_address + layout->payload_offset, layout->payload_size, destination, pd);
 }

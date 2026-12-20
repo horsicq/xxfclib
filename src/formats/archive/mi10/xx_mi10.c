@@ -57,6 +57,7 @@ typedef struct xx_mi10_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint32_t checksum;
     uint64_t timestamp;
     bool is_folder;
 } xx_mi10_member;
@@ -244,6 +245,7 @@ static xx_mi10_stream *xx_mi10_parse(Abstractformat *self, xx_pd_struct *pd)
         member.compressed_size = data_size;
         member.uncompressed_size = (int64_t)uncompressed;
         member.method = XX_MI10_METHOD_LZ;
+        member.checksum = checksum;
         /* No timestamp anywhere in the container. */
         member.timestamp = 0U;
         member.is_folder = false;
@@ -320,7 +322,8 @@ static bool xx_mi10_decode(Abstractformat *self, const xx_mi10_member *member, u
 {
     uint8_t *input;
     uint8_t *output;
-    size_t written = 0U;
+    size_t written = 0U, index;
+    uint32_t sum = 0U;
 
     *out = NULL;
     *out_size = 0U;
@@ -361,6 +364,11 @@ static bool xx_mi10_decode(Abstractformat *self, const xx_mi10_member *member, u
         return false;
     }
     xx_mem_free(input);
+    for (index = 0U; index < written; ++index) sum += output[index];
+    if (sum != member->checksum) {
+        xx_mem_free(output);
+        return false;
+    }
     *out = output;
     *out_size = (size_t)member->uncompressed_size;
     return true;

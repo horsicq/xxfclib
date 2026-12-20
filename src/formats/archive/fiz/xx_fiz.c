@@ -38,6 +38,7 @@
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
 #include "xxfclib/algo/lzh/xx_lzh.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 
 #include <stdio.h>
 #include "xxfclib/data/xx_data.h"
@@ -52,6 +53,7 @@ typedef struct xx_fiz_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint16_t crc16; /* header +0x06 */
     uint64_t timestamp;
     bool is_folder;
 } xx_fiz_member;
@@ -112,6 +114,7 @@ static bool xx_fiz_add(xx_fiz_stream *stream, const xx_fiz_member *member)
  * call into each other's helpers. */
 static xx_fiz_stream *xx_fiz_parse(Abstractformat *self, xx_pd_struct *pd);
 static bool xx_fiz_decode(Abstractformat *self, const xx_fiz_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd);
+static bool xx_fiz_decode_raw(Abstractformat *self, const xx_fiz_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd);
 
 /* No member count is stored anywhere, so this is a runaway guard rather than
  * a format limit; it matches the reference implementation's bound. */
@@ -240,7 +243,9 @@ static xx_fiz_stream *xx_fiz_parse(Abstractformat *self, xx_pd_struct *pd)
         /* The format is flat: there are no directory entries. */
         member.is_folder = false;
         /* The CRC-16 at 0x06 covers the UNPACKED member, so verifying it here
-         * would decompress the whole archive on every format probe. */
+         * would decompress the whole archive on every format probe; it is
+         * compared in xx_fiz_decode instead. */
+        member.crc16 = xx_data_get_u16(header + 6, 2, 0, false);
 
         if (!xx_fiz_add(stream, &member)) {
             xx_str_free(name);
@@ -281,7 +286,7 @@ fail:
  * -lh5- - hence the literal 5 handed to xx_lzh5_decode_memory below. Passing
  * 4, 6 or 7 there would select a different window size and decode to
  * plausible garbage instead of failing. */
-static bool xx_fiz_decode(Abstractformat *self, const xx_fiz_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+static bool xx_fiz_decode_raw(Abstractformat *self, const xx_fiz_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t *input;
     uint8_t *output;
@@ -352,6 +357,24 @@ static bool xx_fiz_decode(Abstractformat *self, const xx_fiz_member *member, uin
     xx_mem_free(input);
     *out = output;
     *out_size = (size_t)member->uncompressed_size;
+    return true;
+}
+
+/* Decode, then hold the result to the CRC-16/ARC (start 0, no final XOR) the
+ * header stores at +0x06 over the unpacked member. Measured on the corpus:
+ * the field matches on every member of every intact archive, stored and
+ * -lh5- alike, including empty members (CRC 0), so there is no "none" value
+ * and no exception. A mismatch fails this member only. */
+static bool xx_fiz_decode(Abstractformat *self, const xx_fiz_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+{
+    if (!xx_fiz_decode_raw(self, member, out, out_size, pd)) return false;
+    if (xx_crc16_arc_calc(0U, *out, *out_size) != member->crc16) {
+        xx_mem_free(*out);
+        *out = NULL;
+        *out_size = 0U;
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "FIZ member CRC-16 mismatch");
+        return false;
+    }
     return true;
 }
 

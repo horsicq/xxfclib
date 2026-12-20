@@ -326,6 +326,7 @@ typedef struct xx_ibmpack_stream_s {
     size_t index;
     int64_t archive_size;
     uint32_t variant;
+    xx_archive_output_index outnames; /* output-path clashes, built on the first extraction */
 } xx_ibmpack_stream;
 
 static void xx_ibmpack_vtable_destroy(Abstractformat *self);
@@ -415,6 +416,7 @@ static void xx_ibmpack_stream_free(void *pointer)
 
     if (!stream) return;
     for (index = 0U; index < stream->count; ++index) xx_str_free(stream->items[index].name);
+    xx_archive_output_index_free(&stream->outnames);
     xx_mem_free(stream->items);
     xx_mem_free(stream);
 }
@@ -855,7 +857,7 @@ bool xx_ibmpack_unpack_current_archive_record(Abstractformat *self, xx_archive_r
         return false;
     }
     relative = xx_archive_output_name(member->name, 0, 0);
-    if (relative) XX_ARCHIVE_OUTPUT_RESOLVE(relative, stream->items, stream->count, stream->index, name, 0, 0);
+    if (relative) XX_ARCHIVE_OUTPUT_RESOLVE(relative, &stream->outnames, stream->items, stream->count, stream->index, name, 0, 0, pd);
     target = relative ? ((base_path[0] != '\0' && base_path[xx_str_len(base_path) - 1U] != '/' && base_path[xx_str_len(base_path) - 1U] != '\\')
                              ? xx_str_concat3(base_path, "/", relative)
                              : xx_str_concat(base_path, relative))

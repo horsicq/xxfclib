@@ -85,6 +85,7 @@ typedef struct notetab_stream_s {
     size_t index;
     int64_t input_size;
     int64_t header_size;
+    xx_archive_output_index outnames; /* output-path clashes, built on the first extraction */
 } notetab_stream;
 
 static bool notetab_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
@@ -233,6 +234,7 @@ static void notetab_stream_free(void *opaque)
         if (stream->items[index].prefix) xx_mem_free(stream->items[index].prefix);
     }
     if (stream->items) xx_mem_free(stream->items);
+    xx_archive_output_index_free(&stream->outnames);
     xx_mem_free(stream);
 }
 
@@ -521,7 +523,7 @@ bool xx_notetab_unpack_current_archive_record(Abstractformat *format, xx_archive
     if (!base) goto done;
     {
         char *relative = xx_archive_output_name(clip->name, 1252, 0);
-        XX_ARCHIVE_OUTPUT_RESOLVE(relative, stream->items, stream->count, stream->index, name, 1252, 0);
+        XX_ARCHIVE_OUTPUT_RESOLVE(relative, &stream->outnames, stream->items, stream->count, stream->index, name, 1252, 0, pd);
         if (!relative) goto done;
         path =
             (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') ? xx_str_concat3(base, "/", relative) : xx_str_concat(base, relative);

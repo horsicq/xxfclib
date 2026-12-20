@@ -40,7 +40,11 @@
  *   0x0f  u16  highest cluster number
  *   0x11  u8   sectors per FAT
  *   0x12  u8   first sector of the root directory
- *   0x14  u32  checksum
+ *   0x14  u32  checksum: the 32-bit sum of the little-endian 16-bit words of
+ *              the image, i.e. of the stored sectors after decompression
+ *              (header, comment and the zero padding are not part of it).
+ *              Measured on all 49 corpus images, all three signatures:
+ *              49 of 49 match. Compared on extraction.
  *   0x18  u16  cylinders
  *   0x1a  u16  heads
  *   0x1c  u16  sectors per track
@@ -146,6 +150,7 @@ typedef struct xx_savedskf_member_s {
     /* The image only: the bytes of the sectors the file actually stores. */
     int64_t stored_size;
     uint32_t method;
+    uint32_t checksum; /* header +0x14: sum of the image's 16-bit words */
     uint32_t cylinders;
     uint32_t heads;
     uint32_t sectors_per_track;
@@ -564,6 +569,7 @@ static xx_savedskf_stream *xx_savedskf_parse(Abstractformat *self, xx_pd_struct 
     member.uncompressed_size = disk_size;
     member.stored_size = image_size;
     member.method = method;
+    member.checksum = xx_data_get_u32(header + 0x14, 4, 0, false);
     member.cylinders = cylinders;
     member.heads = heads;
     member.sectors_per_track = sectors_per_track;
@@ -692,6 +698,23 @@ static bool xx_savedskf_decode(Abstractformat *self, const xx_savedskf_member *m
      * but it is NOT enforced: one image in the corpus is a data diskette
      * whose first sector carries no signature, and refusing it would be
      * refusing a correct decode. */
+    /* What IS enforced is the header's checksum over the stored sectors (see
+     * the file comment): a plain 32-bit sum of 16-bit little-endian words.
+     * It cannot see two words swapped, but it catches the single damaged
+     * byte that the LZW decoder turns into a full-length wrong image. */
+    {
+        uint32_t sum = 0U;
+        size_t at = 0U;
+        size_t size = (size_t)member->stored_size;
+
+        for (; at + 1U < size; at += 2U) sum += (uint32_t)output[at] | ((uint32_t)output[at + 1U] << 8);
+        if (at < size) sum += (uint32_t)output[at];
+        if (sum != member->checksum) {
+            xx_mem_free(output);
+            xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "SaveDskF image checksum mismatch");
+            return false;
+        }
+    }
     *out = output;
     *out_size = (size_t)member->uncompressed_size;
     return true;

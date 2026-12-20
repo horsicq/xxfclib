@@ -520,7 +520,9 @@ static bool xx_mxs_verify_first(Abstractformat *self, const xx_mxs_member *membe
     if (!measured) return false;
     if (produced != (size_t)member->uncompressed_size) return false;
     /* The stream must end where the member ends: a real LZHUF stream runs out
-     * of bits within the reader's look-ahead of its last byte. */
+     * of bits within the reader's look-ahead of its last byte. Extraction
+     * asks for the exact byte; the slack here keeps an archive whose first
+     * member is damaged recognised, so that the damage is reported. */
     if (consumed + (size_t)XX_MXS_CONSUMED_SLACK < (size_t)member->compressed_size || consumed > (size_t)member->compressed_size + (size_t)XX_MXS_CONSUMED_SLACK) {
         return false;
     }
@@ -674,12 +676,14 @@ static bool xx_mxs_decode(Abstractformat *self, const xx_mxs_member *member, uin
         xx_mem_free(input);
         return false;
     }
-    /* Exactly the declared plaintext length, or nothing. The format has no
-     * checksum, so this equality is the whole of extraction's correctness
-     * check, and a short decode reported as success is the one failure the
-     * caller cannot detect. */
+    /* Exactly the declared plaintext length from exactly the declared packed
+     * bytes, or nothing. The format has no checksum, so these two equalities
+     * are the whole of extraction's correctness check: the writer ends a
+     * stream with fewer than eight padding bits, and damage that leaves the
+     * length alone nearly always ends the stream on another byte. Bytes that
+     * only wait in the look-ahead were not used. */
     if (!xx_mxs_lzhuf_run(state, input, (size_t)member->compressed_size, output, (size_t)member->uncompressed_size, NULL, &written) ||
-        written != (size_t)member->uncompressed_size) {
+        written != (size_t)member->uncompressed_size || state->position - (state->bits >> 3) != (size_t)member->compressed_size) {
         xx_mem_free(state);
         xx_mem_free(output);
         xx_mem_free(input);

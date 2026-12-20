@@ -30,7 +30,7 @@
  *       0x08  u8       method, 0 stored or 1 LIM (Huffman + LZ77)
  *       0x09  i32 LE   original size
  *       0x0d  i32 LE   packed size
- *       0x11  u32 LE   CRC of the plaintext
+ *       0x11  u32 LE   CRC-32 (zlib) of the plaintext; compared after decode
  *
  * There is no member count and no central directory: the next chunk head
  * sits at data_offset + packed_size. The walk ends gracefully - as the
@@ -45,6 +45,7 @@
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/lim/xx_lim.h"
 #include "../../common/xx_format_options.h"
 
@@ -66,6 +67,7 @@ typedef struct xx_lim_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint32_t crc32; /* file record +0x11 */
     uint64_t timestamp;
     bool is_folder;
 } xx_lim_member;
@@ -339,6 +341,7 @@ static xx_lim_stream *xx_lim_parse(Abstractformat *self, xx_pd_struct *pd)
         member.compressed_size = compressed_size;
         member.uncompressed_size = uncompressed_size;
         member.method = (uint32_t)record[8];
+        member.crc32 = xx_data_get_u32(record + 0x11, 4, 0, false);
         /* DOS date/time; the record stores time first, date second. */
         member.timestamp = ((uint64_t)xx_data_get_u16(record + 4, 2, 0, false) << 16) | (uint64_t)xx_data_get_u16(record + 2, 2, 0, false);
         /* A directory ENTRY is a file chunk with the DOS directory
@@ -378,7 +381,7 @@ fail:
 /* Stored members and LIM method-1 members. A method the container can
  * express but this reader does not implement must fail here: treating it as
  * stored would write out compressed bytes that look like data. */
-static bool xx_lim_decode(Abstractformat *self, const xx_lim_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+static bool xx_lim_decode_raw(Abstractformat *self, const xx_lim_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t *input;
     uint8_t *output;
@@ -443,6 +446,23 @@ static bool xx_lim_decode(Abstractformat *self, const xx_lim_member *member, uin
     xx_mem_free(input);
     *out = output;
     *out_size = (size_t)member->uncompressed_size;
+    return true;
+}
+
+/* Decode, then compare the CRC-32 (zlib polynomial, start 0) the file record
+ * stores at +0x11 over the plaintext. Measured: it matches on every file
+ * member of every corpus archive, stored and LIM-compressed. Directory
+ * entries (attribute 0x10) are never decoded and so never compared. */
+static bool xx_lim_decode(Abstractformat *self, const xx_lim_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+{
+    if (!xx_lim_decode_raw(self, member, out, out_size, pd)) return false;
+    if (!member->is_folder && xx_crc32_calc(0U, *out, *out_size) != member->crc32) {
+        xx_mem_free(*out);
+        *out = NULL;
+        *out_size = 0U;
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "LIM member CRC-32 mismatch");
+        return false;
+    }
     return true;
 }
 

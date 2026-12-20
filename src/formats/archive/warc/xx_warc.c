@@ -491,13 +491,39 @@ static bool warc_parse(Abstractformat *format, warc_stream **result, xx_pd_struc
          * name. Ordinary, unambiguous URI paths keep the established API;
          * bodies whose paths collide use unique source-record offsets. */
         bool *indexed = (bool *)xx_mem_calloc(stream->count, sizeof(bool));
+        xx_archive_output_index paths;
         size_t i, j;
         if (stream->count && !indexed) goto fail;
-        for (i = 0; i < stream->count; ++i) {
-            indexed[i] = stream->count > 2048 || stream->items[i].directory_uri || xx_archive_output_equal_prefix("records", stream->items[i].name);
-            for (j = 0; !indexed[i] && j < stream->count; ++j)
-                if (i != j && xx_archive_output_equal_prefix(stream->items[i].name, stream->items[j].name)) indexed[i] = true;
+        /* One sorted index of the paths instead of a scan per record (see
+         * xx_archive_output_name.h); without memory for it, small archives
+         * are scanned and large ones refused rather than all renamed. */
+        xx_mem_zero(&paths, sizeof(paths));
+        if (xx_archive_output_index_begin(&paths, stream->items, stream->count, 0, 0, pd)) {
+            for (j = 0; j < stream->count && xx_archive_output_index_building(&paths); ++j) xx_archive_output_index_add_copy(&paths, j, stream->items[j].name);
+            xx_archive_output_index_finish(&paths);
         }
+        for (i = 0; i < stream->count; ++i) {
+            /* 1: the body moves to records/, 0: it keeps its path, -1: not known (no memory, or stopped) */
+            int hit = stream->items[i].directory_uri ? 1 : xx_archive_output_match("records", stream->items[i].name);
+            if (pd && xx_pd_is_stopped(pd)) hit = -1;
+            else if (hit == 0) {
+                hit = xx_archive_output_index_lookup(&paths, stream->items[i].name, i);
+                if (hit < 0 && xx_archive_output_index_may_scan(&paths)) {
+                    hit = 0;
+                    for (j = 0; hit <= 0 && j < stream->count; ++j) {
+                        int other = i == j ? 0 : xx_archive_output_match(stream->items[i].name, stream->items[j].name);
+                        if (other) hit = other;
+                    }
+                }
+            }
+            if (hit < 0) {
+                xx_archive_output_index_free(&paths);
+                xx_mem_free(indexed);
+                goto fail;
+            }
+            indexed[i] = hit > 0;
+        }
+        xx_archive_output_index_free(&paths);
         for (i = 0; i < stream->count; ++i) {
             if (indexed[i]) {
                 char name[64], *copy;

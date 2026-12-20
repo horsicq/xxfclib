@@ -74,6 +74,7 @@ typedef struct xx_claylz_stream_s {
     size_t count;
     size_t index;
     int64_t archive_size;
+    xx_archive_output_index outnames; /* output-path clashes, built on the first extraction */
 } xx_claylz_stream;
 
 static void xx_claylz_vtable_destroy(Abstractformat *self);
@@ -138,6 +139,7 @@ static char *xx_claylz_name_from_field(const uint8_t *field, size_t size)
 
 static void xx_claylz_stream_free(void *pointer)
 {
+    if (pointer) xx_archive_output_index_free(&((xx_claylz_stream *)pointer)->outnames);
     XX_ARCHIVE_STREAM_FREE_BODY(xx_claylz_stream)
 }
 
@@ -454,7 +456,7 @@ bool xx_claylz_unpack_current_archive_record(Abstractformat *self, xx_archive_re
     }
     {
         char *relative = xx_archive_output_name(member->name, 437, 0);
-        XX_ARCHIVE_OUTPUT_RESOLVE(relative, stream->items, stream->count, stream->index, name, 437, 0);
+        XX_ARCHIVE_OUTPUT_RESOLVE(relative, &stream->outnames, stream->items, stream->count, stream->index, name, 437, 0, pd);
         if (!relative) {
             xx_str_free(converted_path);
             return false;

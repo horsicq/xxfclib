@@ -31,6 +31,8 @@
  *
  *   member payload at `data offset`: a 4 byte CRC word, then the PKWARE DCL
  *   implode stream. The stream is therefore `compressed size - 4` bytes.
+ *   The word is the zlib CRC-32 (u32 LE, start 0) of that COMPRESSED stream,
+ *   not of the unpacked member; it is compared on extraction.
  *
  * There is no magic. Detection rests on three things working together: the
  * constant 0x000E header-size word, the directory arithmetic (every
@@ -57,6 +59,7 @@
 #include "../../xx_archive_unique_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/installer/qualitas/xx_qualitas.h"
 #include "../../common/xx_format_options.h"
 
@@ -387,6 +390,23 @@ static bool xx_qualitas_decode(Abstractformat *self, const xx_qualitas_member *m
     if (pd && xx_pd_is_stopped(pd)) {
         xx_mem_free(packed);
         return false;
+    }
+    /* The CRC word in front of the stream. Measured: on all 265 members of
+     * the corpus (both method bytes) it is the zlib CRC-32 of the implode
+     * bytes that follow it. It covers packed bytes, so it is settled before
+     * the decoder runs. parse placed data_offset four bytes past the word. */
+    {
+        uint8_t word[XX_QUALITAS_CRC_SIZE];
+
+        if (!xx_qualitas_read_at(self, member->data_offset - XX_QUALITAS_CRC_SIZE, word, sizeof(word))) {
+            xx_mem_free(packed);
+            return false;
+        }
+        if (xx_crc32_calc(0U, packed, (size_t)member->compressed_size) != xx_data_get_u32(word, 4, 0, false)) {
+            xx_mem_free(packed);
+            xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "Qualitas member CRC-32 mismatch");
+            return false;
+        }
     }
 
     /* xx_dcl_decode_memory refuses a zero capacity, so a member that really

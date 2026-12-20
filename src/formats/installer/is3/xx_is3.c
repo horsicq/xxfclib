@@ -137,6 +137,7 @@ typedef struct is3_stream_s {
     int64_t archive_size;
     bool payload_variant;
     xx_io_device *volume_view; /* owned complete-set stream, offsets logical */
+    xx_archive_output_index outnames; /* output-path clashes, built on the first extraction */
 } is3_stream;
 
 static bool is3_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
@@ -167,6 +168,7 @@ static void is3_stream_free(void *opaque)
         if (stream->items[index].name) xx_str_free(stream->items[index].name);
     if (stream->items) xx_mem_free(stream->items);
     if (stream->volume_view) xx_io_close(stream->volume_view);
+    xx_archive_output_index_free(&stream->outnames);
     xx_mem_free(stream);
 }
 
@@ -715,7 +717,7 @@ bool xx_is3_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
     if (!base) goto done;
     {
         char *relative = xx_archive_output_name(member->name, 1252, 0);
-        XX_ARCHIVE_OUTPUT_RESOLVE(relative, stream->items, stream->count, stream->index, name, 1252, 0);
+        XX_ARCHIVE_OUTPUT_RESOLVE(relative, &stream->outnames, stream->items, stream->count, stream->index, name, 1252, 0, pd);
         if (!relative) goto done;
         path =
             (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') ? xx_str_concat3(base, "/", relative) : xx_str_concat(base, relative);

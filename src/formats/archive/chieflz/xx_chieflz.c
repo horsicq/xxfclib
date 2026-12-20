@@ -12,7 +12,7 @@
  *     0x13  u16 LE   DOS date
  *     0x15  u16 LE   DOS time
  *     0x17  4 bytes  unconstrained
- *     0x1b  u32 LE   CRC32 of the decoded bytes
+ *     0x1b  u32 LE   CRC-32 (zlib) of the decoded bytes; compared after decode
  *     0x28  u8       name length, then that many name bytes
  *     0xad  u8       compression method; only 4 is defined
  *     ...   padding to 0x101
@@ -39,6 +39,7 @@
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
 #include "xxfclib/algo/chieflz/xx_chieflz.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 
 #include <stdio.h>
 #include "xxfclib/data/xx_data.h"
@@ -53,6 +54,7 @@ typedef struct xx_chieflz_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint32_t crc32; /* header +0x1b */
     uint64_t timestamp;
     bool is_folder;
 } xx_chieflz_member;
@@ -215,6 +217,7 @@ static xx_chieflz_stream *xx_chieflz_parse(Abstractformat *self, xx_pd_struct *p
     member.compressed_size = compressed_size;
     member.uncompressed_size = uncompressed_size;
     member.method = XX_CHIEFLZ_METHOD_LZ;
+    member.crc32 = xx_data_get_u32(header + 0x1b, 4, 0, false);
     member.timestamp = ((uint64_t)dos_date << 16) | (uint64_t)dos_time;
     member.is_folder = false;
 
@@ -286,6 +289,15 @@ static bool xx_chieflz_decode(Abstractformat *self, const xx_chieflz_member *mem
         return false;
     }
     xx_mem_free(input);
+    /* The header's CRC-32 at +0x1b (zlib polynomial, start 0) covers the
+     * decoded member. Measured: it matches on every intact archive of the
+     * corpus, with no "none" value. The codec is output-driven, so without
+     * this comparison a damaged payload decodes to full-length garbage. */
+    if (xx_crc32_calc(0U, output, (size_t)member->uncompressed_size) != member->crc32) {
+        xx_mem_free(output);
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "ChiefLZ member CRC-32 mismatch");
+        return false;
+    }
     *out = output;
     *out_size = (size_t)member->uncompressed_size;
     return true;

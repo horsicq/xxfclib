@@ -1336,6 +1336,8 @@ static bool xx_ftcomp_decode_variant(Abstractformat *self, const xx_ftcomp_membe
         }
     }
     if (final_at != (size_t)member->uncompressed_size) goto done;
+    /* The same end rule as for fT19 members; measured, true for all 501 members of the known archives. */
+    if (end - cursor != 0 && end - cursor != 4) goto done;
     *plain = output;
     *plain_size = final_at;
     output = NULL;
@@ -1441,6 +1443,9 @@ static bool xx_ftcomp_decode_member(Abstractformat *self, const xx_ftcomp_member
     /* A member is complete or refused: a short decode is never reported as
      * a success. */
     if (codec->plain_at != (size_t)member->uncompressed_size) goto done;
+    /* The coded blocks end at the member's last byte or before one four-byte trailer (always 01 00 00 00, not a
+     * checksum). The format has no checksum: a decode that ended anywhere else went wrong. */
+    if (end - cursor != 0 && end - cursor != 4) goto done;
     *plain = output;
     *plain_size = codec->plain_at;
     output = NULL;

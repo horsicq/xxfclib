@@ -31,7 +31,7 @@
  *   0x0a  u32 LE    offset of this member's data
  *   0x0e  u16 LE    MS-DOS date
  *   0x10  u16 LE    MS-DOS time
- *   0x12  u16 LE    CRC-16 of the decoded member
+ *   0x12  u16 LE    CRC-16/ARC of the decoded member (compared after decode)
  *   0x14  u32 LE    original (decoded) size
  *   0x18  u32 LE    current (stored) size
  *   0x1c  u8        major version needed to extract
@@ -46,7 +46,11 @@
  *
  *   0x33  u16 LE    var_dir_len: length of everything from 0x35 on
  *   0x35  u8        timezone, 0x7F = unspecified
- *   0x36  u16 LE    CRC-16 of the directory entry
+ *   0x36  u16 LE    CRC-16/ARC of the directory entry: of the 56 +
+ *                   var_dir_len bytes that start at the entry, with these two
+ *                   bytes taken as zero (measured on every type-2 entry of
+ *                   the corpus, PC and Amiga writers alike - note the range
+ *                   is three bytes longer than the entry size given below)
  *   0x38  u8        long name length, NUL included
  *   0x39  u8        directory name length, NUL included
  *   0x3a  char[]    long name, then directory name, then a u16 system id and
@@ -66,6 +70,7 @@
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/zoo/xx_zoo.h"
 #include "../../common/xx_format_options.h"
 
@@ -87,6 +92,8 @@ typedef struct xx_zoo_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint16_t crc16;   /* entry +0x12: CRC-16/ARC of the decoded member */
+    bool dir_crc_bad; /* the entry's own CRC-16 at +0x36 does not match */
     uint64_t timestamp;
     bool is_folder;
 } xx_zoo_member;
@@ -153,6 +160,28 @@ static bool xx_zoo_name_byte_ok(uint8_t byte);
 static bool xx_zoo_append_name(char *name, size_t *used, const uint8_t *source, int32_t limit);
 static xx_zoo_stream *xx_zoo_parse(Abstractformat *self, xx_pd_struct *pd);
 static bool xx_zoo_decode(Abstractformat *self, const xx_zoo_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd);
+
+/* CRC-16/ARC of the directory entry at @p position: @p size bytes with the
+ * stored CRC word at +0x36 taken as zero. False only when the bytes cannot be
+ * read. */
+static bool xx_zoo_dir_crc(Abstractformat *self, int64_t position, int64_t size, uint16_t *crc_out)
+{
+    uint8_t chunk[256];
+    int64_t done = 0;
+    uint16_t crc = 0U;
+
+    while (done < size) {
+        size_t part = (size - done) > (int64_t)sizeof(chunk) ? sizeof(chunk) : (size_t)(size - done);
+
+        if (!xx_zoo_read_at(self, self->base_address + position + done, chunk, part)) return false;
+        if (done <= 54 && (int64_t)part > 54 - done) chunk[54 - done] = 0U;
+        if (done <= 55 && (int64_t)part > 55 - done) chunk[55 - done] = 0U;
+        crc = xx_crc16_arc_calc(crc, chunk, part);
+        done += (int64_t)part;
+    }
+    *crc_out = crc;
+    return true;
+}
 
 /* ZOO names are DOS or Unix file names written as plain ASCII; nothing in the
  * container declares a code page, and no writer emits high bytes. A byte
@@ -250,6 +279,7 @@ static xx_zoo_stream *xx_zoo_parse(Abstractformat *self, xx_pd_struct *pd)
         uint32_t method;
         uint8_t type;
         uint8_t deleted;
+        bool dir_crc_bad = false;
         size_t used = 0U;
 
         if (pd && xx_pd_is_stopped(pd)) goto fail;
@@ -315,6 +345,19 @@ static xx_zoo_stream *xx_zoo_parse(Abstractformat *self, xx_pd_struct *pd)
                 if ((2 + long_name_length + dir_name_length) > var_length) {
                     goto fail;
                 }
+                /* The entry's own CRC. zoo computes it over 56 + var_dir_len
+                 * bytes (measured: 245 of 245 type-2 entries of the corpus),
+                 * i.e. three bytes more than the entry size used for the
+                 * walk. When that range is not inside the file the check is
+                 * skipped; a mismatch does not stop the walk - it marks the
+                 * member, whose extraction then fails, so the other members
+                 * stay reachable. */
+                if (xx_zoo_range_within(span, position, (int64_t)XX_ZOO_ENTRY_VAR_LEN + 3 + (int64_t)var_length)) {
+                    uint16_t computed = 0U;
+
+                    if (!xx_zoo_dir_crc(self, position, (int64_t)XX_ZOO_ENTRY_VAR_LEN + 3 + (int64_t)var_length, &computed)) goto fail;
+                    dir_crc_bad = computed != xx_data_get_u16(entry + 54, 2, 0, false);
+                }
             }
         }
 
@@ -362,6 +405,8 @@ static xx_zoo_stream *xx_zoo_parse(Abstractformat *self, xx_pd_struct *pd)
             member.compressed_size = compressed_size;
             member.uncompressed_size = uncompressed_size;
             member.method = method;
+            member.crc16 = xx_data_get_u16(entry + 18, 2, 0, false);
+            member.dir_crc_bad = dir_crc_bad;
             /* Stored raw as an MS-DOS date|time pair: ZOO carries no other
              * clock, and the timezone byte in the variable part says only
              * how to interpret it, not what it is. */
@@ -408,6 +453,12 @@ static bool xx_zoo_decode(Abstractformat *self, const xx_zoo_member *member, uin
     *out_size = 0U;
     if (!self || !member) return false;
     if (pd && xx_pd_is_stopped(pd)) return false;
+    /* A directory entry that fails its own CRC describes nothing reliable:
+     * name, sizes, offsets and method all come from it. */
+    if (member->dir_crc_bad) {
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "ZOO directory entry CRC-16 mismatch");
+        return false;
+    }
     if (member->compressed_size < 0 || member->uncompressed_size < 0) {
         return false;
     }
@@ -479,6 +530,14 @@ static bool xx_zoo_decode(Abstractformat *self, const xx_zoo_member *member, uin
      * up, so the length is the last line of defence. */
     if (written != plain_size) {
         xx_mem_free(plain);
+        return false;
+    }
+    /* zoo's own test: CRC-16/ARC (start 0) of the decoded member against the
+     * entry's word at +0x12. Measured: it holds for every live member of the
+     * corpus, all three methods. */
+    if (xx_crc16_arc_calc(0U, plain, plain_size) != member->crc16) {
+        xx_mem_free(plain);
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "ZOO member CRC-16 mismatch");
         return false;
     }
     *out = plain;

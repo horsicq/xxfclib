@@ -111,6 +111,7 @@ typedef struct xx_shar_stream_s {
     size_t count;
     size_t index;
     int64_t archive_size;
+    xx_archive_output_index outnames; /* output-path clashes, built on the first extraction */
 } xx_shar_stream;
 
 static void xx_shar_vtable_destroy(Abstractformat *self);
@@ -187,6 +188,7 @@ static bool xx_shar_name_ok(const uint8_t *bytes, size_t length)
 
 static void xx_shar_stream_free(void *pointer)
 {
+    if (pointer) xx_archive_output_index_free(&((xx_shar_stream *)pointer)->outnames);
     XX_ARCHIVE_STREAM_FREE_BODY(xx_shar_stream)
 }
 
@@ -984,7 +986,7 @@ bool xx_shar_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
     }
     {
         char *relative = xx_shar_make_extract_name(member->name);
-        XX_ARCHIVE_OUTPUT_RESOLVE(relative, stream->items, stream->count, stream->index, name, 0, 0);
+        XX_ARCHIVE_OUTPUT_RESOLVE(relative, &stream->outnames, stream->items, stream->count, stream->index, name, 0, 0, pd);
         if (!relative) {
             xx_str_free(converted_path);
             return false;

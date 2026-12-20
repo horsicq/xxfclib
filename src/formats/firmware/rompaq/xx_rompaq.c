@@ -5,7 +5,10 @@
  *
  *   header, 0x48 bytes at offset 0, words little endian:
  *     0x00  i32      size of the whole ROM image (the plaintext length)
- *     0x04  u32      checksum over the packed bytes
+ *     0x04  u32      CRC-32 (zlib) of this header's DCL stream: the packed
+ *                    bytes after the optional two-byte pad. In a bank chain
+ *                    every bank header carries the CRC of its own stream.
+ *                    Compared on extraction (imploded payloads only).
  *     0x08  u16      ROM id; the low 12 bits are the vendor's extension
  *     0x0a  u16      version; MUST be 0x0100 or 0x0101
  *     0x0c  7 bytes  image name; every byte MUST be 0-9 A-Z a-z
@@ -49,6 +52,7 @@
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/firmware/rompaq/xx_rompaq.h"
 #include "../../common/xx_format_options.h"
 
@@ -318,6 +322,40 @@ fail:
  * part count. The count is read back from the container header here rather
  * than smuggled through member->method, so the published method stays the
  * container's own number and this function stays free of side effects. */
+/* The checksum at +0x04 of every header. Measured on the corpus: 16 of 16
+ * single-part images and 113 of 113 banks of the 23 chained images carry the
+ * zlib CRC-32 (start 0) of their imploded stream, the two-byte zero pad
+ * excluded. No stored (method 1) payload exists in the corpus, so a stored
+ * payload is not compared. The walk mirrors xx_rompaq_decode_memory; a chain
+ * it cannot follow is left for that decoder to refuse.
+ * Returns false only on a proven mismatch. */
+static bool xx_rompaq_chain_crc_ok(const uint8_t *input, size_t input_size)
+{
+    size_t offset = 0U;
+
+    while (offset < input_size) {
+        size_t payload;
+        size_t part_size;
+        uint32_t part_raw;
+
+        if (input_size < XX_ROMPAQ_HEADER_SIZE || offset > input_size - XX_ROMPAQ_HEADER_SIZE) return true;
+        part_raw = xx_data_get_u32(input + offset + XX_ROMPAQ_OFFSET_PARTSIZE, 4, 0, false);
+        if (part_raw > 0x7fffffffU) return true;
+        part_size = (size_t)part_raw;
+        payload = offset + XX_ROMPAQ_HEADER_SIZE;
+        if (input[offset + XX_ROMPAQ_OFFSET_METHOD] == (uint8_t)XX_ROMPAQ_METHOD_IMPLODE) {
+            if (payload > input_size - 2U) return true;
+            if (xx_data_get_u16(input + payload, 2, 0, false) == 0U) payload += 2U;
+            if (part_size == 0U || part_size > input_size - payload) return true;
+            if (xx_crc32_calc(0U, input + payload, part_size) != xx_data_get_u32(input + offset + 4U, 4, 0, false)) return false;
+        } else if (part_size > input_size - payload) {
+            return true;
+        }
+        offset = payload + part_size;
+    }
+    return true;
+}
+
 static bool xx_rompaq_decode(Abstractformat *self, const xx_rompaq_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t header[XX_ROMPAQ_HEADER_SIZE];
@@ -357,6 +395,16 @@ static bool xx_rompaq_decode(Abstractformat *self, const xx_rompaq_member *membe
     }
     if (pd && xx_pd_is_stopped(pd)) {
         xx_mem_free(input);
+        return false;
+    }
+    /* The stored CRC covers packed bytes, so it is settled before decoding.
+     * For a single-part image member->data_offset already points past the
+     * pad, so `input` is exactly the stream the CRC was taken over. */
+    if (part_count != 0U ? !xx_rompaq_chain_crc_ok(input, (size_t)member->compressed_size)
+                         : (member->method == XX_ROMPAQ_METHOD_IMPLODE &&
+                            xx_crc32_calc(0U, input, (size_t)member->compressed_size) != xx_data_get_u32(header + 4, 4, 0, false))) {
+        xx_mem_free(input);
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "ROMPAQ stream CRC-32 mismatch");
         return false;
     }
 

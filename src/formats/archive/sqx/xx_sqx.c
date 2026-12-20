@@ -15,7 +15,9 @@
  *
  * Every record that follows opens with the same 7-byte stub:
  *
- *   0x00  u16 LE   CRC of the record header
+ *   0x00  u16 LE   CRC of the record header: the low half of the CRC-32
+ *                  accumulator (no final inversion) over the bytes from 0x02
+ *                  to the header's end; measured, true for every known file
  *   0x02  u8       record type: 'D' (0x44) is a file, 'A'/'S'/'X' end the
  *                  archive, anything else is a record kind this reader walks
  *                  over without listing
@@ -53,7 +55,7 @@
  * Methods this reader decodes: 0, legacy 1..4 and unfiltered PPMd method 6,
  * including continued PPM models. SQX 2 LZ table changes, mixed solid PPM/LZ
  * dictionary transitions, filters and the in-block direct coder remain
- * unsupported. Method 6 is checked against its stored raw CRC accumulator.
+ * unsupported. Every member is checked against its stored raw CRC accumulator.
  */
 
 #include "../../xx_archive_reader_common.h"
@@ -65,6 +67,7 @@
 #include "xxfclib/formats/archive/sqx/xx_sqx.h"
 #include "../../common/xx_format_options.h"
 
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
@@ -85,6 +88,7 @@ typedef struct xx_sqx_member_s {
     uint32_t crc32;
     uint64_t timestamp;
     bool is_folder;
+    bool damaged; /* the record header fails its CRC, or the record chain breaks here */
 } xx_sqx_member;
 
 /* xxfclib/algo/sqx/xx_sqx.h is deliberately NOT included: it typedefs the
@@ -246,6 +250,7 @@ static bool xx_sqx_walk(Abstractformat *self, xx_pd_struct *pd, xx_sqx_stream *s
     int64_t span;
     int64_t offset;
     size_t member_index = 0U;
+    bool broken = false;
     bool result = false;
 
     if (!self || !self->device || self->base_address < 0) return false;
@@ -290,6 +295,7 @@ static bool xx_sqx_walk(Abstractformat *self, xx_pd_struct *pd, xx_sqx_stream *s
         uint16_t flags;
         uint16_t chain_flags;
         uint8_t type;
+        uint8_t record_stub[XX_SQX_RECORD_STUB];
         bool is_folder;
 
         if (pd && xx_pd_is_stopped(pd)) goto done;
@@ -297,11 +303,15 @@ static bool xx_sqx_walk(Abstractformat *self, xx_pd_struct *pd, xx_sqx_stream *s
         if (!xx_sqx_read_at(self, self->base_address + offset, stub, sizeof(stub))) {
             goto done;
         }
+        /* The extension chain below reuses stub. */
+        xx_rt_memcpy(record_stub, stub, sizeof(record_stub));
         type = stub[2];
         flags = xx_data_get_u16(stub + 3, 2, 0, false);
         header_size = (int64_t)xx_data_get_u16(stub + 5, 2, 0, false);
 
         if (xx_sqx_is_end_type(type)) break;
+        /* Cleared once this file record is complete. */
+        broken = type == XX_SQX_TYPE_FILE;
         /* A record that does not cover its own stub, or that runs past EOF,
          * ends the walk: the chain is advanced by this field alone, so a bad
          * value means every later offset is fiction. */
@@ -414,6 +424,8 @@ static bool xx_sqx_walk(Abstractformat *self, xx_pd_struct *pd, xx_sqx_stream *s
             member.crc32 = xx_data_get_u32(body + 6, 4, 0, false);
             member.timestamp = (uint64_t)xx_data_get_u32(body + 14, 4, 0, false);
             member.is_folder = is_folder;
+            member.damaged = ((xx_crc32_calc(xx_crc32_calc(0U, record_stub + 2, XX_SQX_RECORD_STUB - 2), body, (size_t)body_size) ^ UINT32_MAX) & 0xFFFFU) !=
+                             xx_data_get_u16(record_stub, 2, 0, false);
             if (!xx_sqx_add(stream, &member)) {
                 xx_str_free(member.name);
                 goto done;
@@ -435,9 +447,30 @@ static bool xx_sqx_walk(Abstractformat *self, xx_pd_struct *pd, xx_sqx_stream *s
 
         ++member_index;
         offset += packed;
+        broken = false;
     }
 
     if (member_index == 0U) goto done;
+    if (broken && stream) {
+        /* The chain breaks inside a file record: whatever follows cannot be
+         * found. One record that never extracts stands for it, so that the
+         * files missing from the list are reported. */
+        xx_sqx_member rest;
+
+        if (offset > span) offset = span; /* a crafted extension chain can leave the file */
+        xx_mem_zero(&rest, sizeof(rest));
+        xx_rt_snprintf(name, (size_t)XX_SQX_MAX_NAME + 1U, "MEMBER%u", (unsigned int)member_index);
+        rest.name = xx_str_dup(name);
+        if (!rest.name) goto done;
+        rest.header_offset = self->base_address + offset;
+        rest.data_offset = rest.header_offset;
+        rest.compressed_size = span - offset;
+        rest.damaged = true;
+        if (!xx_sqx_add(stream, &rest)) {
+            xx_str_free(rest.name);
+            goto done;
+        }
+    }
     if (pd && xx_pd_is_stopped(pd)) goto done;
     if (stream) {
         stream->archive_size = (offset < span) ? offset : span;
@@ -468,6 +501,12 @@ fail:
 /* Flag 0x0004 makes a coded member depend on preceding decoder state.
  * Cache the image and codec table per stream, replaying earlier members only
  * when the caller moves backward. Stored members take the direct path. */
+
+/* SQX stores the running CRC-32 accumulator without the final inversion. */
+static bool xx_sqx_crc_ok(const xx_sqx_member *member, const uint8_t *plain, size_t size)
+{
+    return (xx_crc32_calc(0U, plain, size) ^ UINT32_MAX) == member->crc32;
+}
 
 static bool xx_sqx_decode(Abstractformat *self, xx_sqx_stream *stream, const xx_sqx_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
@@ -501,7 +540,7 @@ static bool xx_sqx_decode(Abstractformat *self, xx_sqx_stream *stream, const xx_
         if (member->compressed_size != member->uncompressed_size) return false;
         plain = (uint8_t *)xx_mem_alloc(plain_size ? plain_size : (size_t)1);
         if (!plain) return false;
-        if (plain_size != 0U && !xx_sqx_read_at(self, member->data_offset, plain, plain_size)) {
+        if (plain_size != 0U && (!xx_sqx_read_at(self, member->data_offset, plain, plain_size) || !xx_sqx_crc_ok(member, plain, plain_size))) {
             xx_mem_free(plain);
             return false;
         }
@@ -605,21 +644,16 @@ static bool xx_sqx_decode(Abstractformat *self, xx_sqx_stream *stream, const xx_
      * plausible bytes of very nearly the right length, and the count is the
      * only thing that catches it. */
     if (written != plain_size) goto fail;
-    if (member->method == 6U) {
-        /* SQX stores the running CRC accumulator without final inversion. */
-        uint32_t crc = UINT32_MAX;
-        size_t j;
-        for (j = 0U; j < written; ++j) {
-            unsigned k;
-            crc ^= plain[j];
-            for (k = 0U; k < 8U; ++k) crc = (crc >> 1) ^ ((0U - (crc & 1U)) & 0xEDB88320U);
-        }
-        if (crc != member->crc32) goto fail;
-    }
 
     if (!stream) {
         xx_mem_free(image);
         xx_mem_free(table);
+    }
+    /* Wrong bytes, but the decoder is ready for the next member, which has a
+     * checksum of its own: keep the cached state. */
+    if (!xx_sqx_crc_ok(member, plain, written)) {
+        xx_mem_free(plain);
+        return false;
     }
     *out = plain;
     *out_size = written;
@@ -735,7 +769,8 @@ bool xx_sqx_unpack_current_archive_record(Abstractformat *self, xx_archive_recor
     stream = (xx_sqx_stream *)state->internal_state;
     if (!stream || stream->index >= stream->count) return false;
     member = &stream->items[stream->index];
-    if (!xx_sqx_path_safe(member->name)) return false;
+    /* A damaged header: the name, the sizes and the checksum are not to be trusted. */
+    if (member->damaged || !xx_sqx_path_safe(member->name)) return false;
 
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {

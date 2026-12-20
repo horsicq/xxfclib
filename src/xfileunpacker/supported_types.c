@@ -129,7 +129,7 @@ char *xfu_supported_types_text(size_t *count)
                             "Documents: native PDF streams and attachments;\n"
                             "MIME bodies and attachments;\n"
                             "gettext MO to PO; Qt QM to TS;\n"
-                            "SQLite SQL export (sqlite3 keeps raw pages).\n"
+                            "SQLite tables as UTF-16LE text; SQLite SQL export.\n"
                             "Native Python bytecode reader and PYC carving (--reader pyc).\n"
                             "\n"
                             "%s\n"

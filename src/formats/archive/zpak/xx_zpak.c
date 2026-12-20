@@ -14,8 +14,10 @@
  *     0x11   4  u32 LE   compressed size
  *     0x15   2  u16 LE   DOS date
  *     0x17   2  u16 LE   DOS time
- *     0x19   2  u16 LE   CRC, low word
- *     0x1b   2  u16 LE   CRC, high word
+ *     0x19   2  u16 LE   checksum, low word:  sum (mod 65536) of the running
+ *                        byte sum taken after every payload byte
+ *     0x1b   2  u16 LE   checksum, high word: sum (mod 65536) of the payload
+ *                        bytes
  *     0x1d   4  u32 LE   uncompressed size                 (record = 33)
  *
  * THE MAGIC PICKS THE CODEC FOR EVERY MEMBER; it is not a per-entry field.
@@ -36,10 +38,13 @@
  *     decodes short members, which is why the two are separate entry points
  *     here.
  *
- * A record's CRC high word being zero means the reference reader does not
- * check the CRC at all, so neither does this one: there is no checksum to
- * rely on for most archives and the decoders' exact-length tests carry the
- * whole of extraction's correctness.
+ * The "CRC" is not a CRC: it is a Fletcher-style pair over the COMPRESSED
+ * payload (all compressed-size bytes at the payload offset, chunk framing
+ * included), both sums starting at 0 and wrapping at 65536. Measured: of the
+ * 214 members of the corpus, 185 carry a non-zero high word and both words
+ * match on every one of them, in both revisions; the other 29 store zero in
+ * both words and no sum matches, so a zero high word means "no checksum" -
+ * the rule the reference reader states - and such a member is not compared.
  */
 
 #include "../../xx_archive_reader_common.h"
@@ -71,6 +76,8 @@ typedef struct xx_zpak_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint16_t sum_low;  /* record +0x19: running sum of the running byte sum */
+    uint16_t sum_high; /* record +0x1b: byte sum of the payload; 0 = no checksum */
     uint64_t timestamp;
     bool is_folder;
 } xx_zpak_member;
@@ -298,6 +305,8 @@ static xx_zpak_stream *xx_zpak_parse(Abstractformat *self, xx_pd_struct *pd)
         /* The magic, not the record, names the codec - every member of an
          * archive shares it. */
         member.method = method;
+        member.sum_low = xx_data_get_u16(record + 0x19, 2, 0, false);
+        member.sum_high = xx_data_get_u16(record + 0x1b, 2, 0, false);
         /* Published as (date << 16) | time; the record stores the date word
          * first, the reverse of the packed DOS order. */
         member.timestamp =
@@ -447,6 +456,24 @@ static bool xx_zpak_decode(Abstractformat *self, const xx_zpak_member *member, u
         xx_mem_free(input);
         return false;
     }
+    /* The stored checksum covers the payload as it lies in the file, so it
+     * is settled before any decoding. A zero high word means the writer
+     * stored none (see the file comment). */
+    if (member->sum_high != 0U) {
+        uint32_t sum = 0U;
+        uint32_t sum_of_sums = 0U;
+        size_t index;
+
+        for (index = 0U; index < (size_t)member->compressed_size; ++index) {
+            sum += input[index];
+            sum_of_sums += sum;
+        }
+        if ((uint16_t)(sum & 0xFFFFU) != member->sum_high || (uint16_t)(sum_of_sums & 0xFFFFU) != member->sum_low) {
+            xx_mem_free(input);
+            xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "ZPAK member checksum mismatch");
+            return false;
+        }
+    }
 
     if (member->method == XX_ZPAK_METHOD_LZW) {
         if (!xx_zpak_unchunk(input, (size_t)member->compressed_size, &unframed, &unframed_size)) {
@@ -476,11 +503,10 @@ static bool xx_zpak_decode(Abstractformat *self, const xx_zpak_member *member, u
     } else {
         ok = xx_dcl_decode_memory(input, (size_t)member->compressed_size, output, (size_t)member->uncompressed_size, &written);
     }
-    /* Exactly the declared plaintext length, or nothing. Most archives carry
-     * no usable CRC (a zero high word means the reference does not check
-     * one), so this equality is the whole of extraction's correctness check,
-     * and a short decode reported as success is the one failure the caller
-     * cannot detect. */
+    /* Exactly the declared plaintext length, or nothing. The stored checksum
+     * covers the payload only and some members carry none, so this equality
+     * stays the check on the decoder itself, and a short decode reported as
+     * success is the one failure the caller cannot detect. */
     if (!ok || written != (size_t)member->uncompressed_size) {
         xx_mem_free(output);
         xx_mem_free(unframed);

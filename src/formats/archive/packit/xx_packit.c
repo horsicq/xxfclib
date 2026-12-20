@@ -12,7 +12,9 @@
  *     +0x06  i32 LE size again
  *     +0x0a  u16 LE DOS date
  *     +0x0c  u16 LE DOS time
- *     +0x0e  u32 LE CRC-32
+ *     +0x0e  u32 LE CRC-32 register of the member bytes: zlib polynomial,
+ *            start 0xFFFFFFFF, WITHOUT the final complement (so it is the
+ *            bitwise NOT of the usual CRC-32). Compared on extraction.
  *     +0x12  u8 name length, then the name and an explicit NUL
  *   0xffff  end of archive
  *
@@ -37,6 +39,7 @@
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 
 #include <stdio.h>
 #include "xxfclib/data/xx_data.h"
@@ -51,6 +54,8 @@ typedef struct xx_packit_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint32_t crc32_register; /* header +0x0e */
+    bool truncated;          /* payload cut off by end of file */
     uint64_t timestamp;
     bool is_folder;
 } xx_packit_member;
@@ -112,6 +117,14 @@ static bool xx_packit_decode(Abstractformat *self, const xx_packit_member *membe
     if (!buffer) return false;
     if (member->compressed_size != 0 && ((pd && xx_pd_is_stopped(pd)) || !xx_packit_read_at(self, member->data_offset, buffer, (size_t)member->compressed_size))) {
         xx_mem_free(buffer);
+        return false;
+    }
+    /* The stored value is the CRC-32 register before the final complement.
+     * Measured: every complete member of the corpus matches; only a member
+     * cut off by the end of the file does not, and that one is exempt. */
+    if (!member->truncated && (xx_crc32_calc(0U, buffer, (size_t)member->compressed_size) ^ 0xFFFFFFFFU) != member->crc32_register) {
+        xx_mem_free(buffer);
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "PackIt member CRC-32 mismatch");
         return false;
     }
     *out = buffer;
@@ -211,12 +224,16 @@ static xx_packit_stream *xx_packit_parse(Abstractformat *self, xx_pd_struct *pd)
         member.header_size = XX_PACKIT_FIXED_HEADER_SIZE + (int64_t)name_length + 1;
         member.data_offset = self->base_address + name_offset + (int64_t)name_length + 1;
         member.timestamp = (uint64_t)xx_data_get_u16(header + 10, 2, 0, false) | ((uint64_t)xx_data_get_u16(header + 12, 2, 0, false) << 16);
+        member.crc32_register = xx_data_get_u32(header + 14, 4, 0, false);
 
         if (name_offset + (int64_t)name_length + 1 + size > span) {
             /* Cut off by the end of the file. The reference publishes what
              * survives and reports the archive damaged, so the member is
              * clamped to the bytes actually present and the chain stops. Its
-             * stored CRC will not match, which is how a consumer finds out. */
+             * stored CRC cannot match (measured: the one corpus member whose
+             * CRC differs is exactly such a cut-off tail), so the member is
+             * marked and the comparison is skipped for it - the published
+             * behaviour for a cut-off archive stays what it was. */
             int64_t available = span - (name_offset + (int64_t)name_length + 1);
             if (available <= 0) {
                 xx_str_free(member.name);
@@ -224,6 +241,7 @@ static xx_packit_stream *xx_packit_parse(Abstractformat *self, xx_pd_struct *pd)
             }
             member.compressed_size = available;
             member.uncompressed_size = available;
+            member.truncated = true;
             if (!xx_packit_add(stream, &member)) {
                 xx_str_free(member.name);
                 goto fail;

@@ -2660,7 +2660,10 @@ reader_opened:
         /* The 7z reader's time, like 7-Zip's (and xfu's 7z writers'), is a
          * FILETIME. */
         member_metadata(record, &entry, xxfc_reader_uses_helper(&opened) || (opened.reader_name && !strcmp(opened.reader_name, "7zip")));
-        if (!unpack_to && !testing) emit(request, false, "  %12lld  %s%s", (long long)entry.packed_size, entry.name, entry.is_encrypted ? " [encrypted]" : "");
+        /* A member of a shared compressed block (a CAB folder) has no packed size of its own: show its size. */
+        if (!unpack_to && !testing)
+            emit(request, false, "  %12lld  %s%s", (long long)(entry.packed_size < 0 ? entry.unpacked_size : entry.packed_size), entry.name,
+                 entry.is_encrypted ? " [encrypted]" : "");
         if (request->callbacks.entry) {
             resolve_zip_record(&opened, record);
             if (!xfu_record_properties(record, opened.type == XX_FILE_TYPE_ZIP || opened.type == XX_FILE_TYPE_ZIP64, &properties, &entry.property_count)) {

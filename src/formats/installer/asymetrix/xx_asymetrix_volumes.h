@@ -238,16 +238,14 @@ static xx_asymetrix_stream *xx_asymetrix_parse(Abstractformat *self, xx_pd_struc
     if (!self || !self->device || (saved = xx_io_tell(self->device)) < 0) return NULL;
     stream = xx_asymetrix_parse_single(self, pd);
     if (stream && xx_io_read_at(self->device, self->base_address, header, sizeof(header)) &&
-        (xx_asymetrix_le16(header + 40U) != 1U || stream->count < xx_asymetrix_le16(header + 42U)) && (view = asym_volume_view(self, pd)) != NULL) {
+        (xx_asymetrix_le16(header + 40U) != 1U || stream->missing != 0U) && (view = asym_volume_view(self, pd)) != NULL) {
         logical = *self;
         logical.device = view;
         logical.base_address = 0;
         joined = xx_asymetrix_parse_single(&logical, pd);
-        if (joined && joined->count == xx_asymetrix_le16(header + 42U)) {
-            size_t i;
+        if (joined && joined->missing == 0U && joined->count == xx_asymetrix_le16(header + 42U)) {
             joined->volumes = view;
             joined->archive_size = stream->archive_size;
-            for (i = 0; i < joined->count; ++i) joined->items[i].check_crc = true;
             xx_asymetrix_stream_free(stream);
             stream = joined;
         } else {

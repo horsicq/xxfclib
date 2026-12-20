@@ -33,7 +33,8 @@
  *     0x00  "QD", u16 LE 0
  *     0x04  u32 LE compressed size
  *     0x08  u16 LE sequence
- *     0x0a  u32 LE CRC-32 (EDB88320) of the UNPACKED member
+ *     0x0a  u32 LE CRC-32 (EDB88320) of the UNPACKED member; compared after
+ *           decode
  *     0x0e  u8  DOS attributes
  *     0x0f  u16 LE DOS time
  *     0x11  u16 LE DOS date
@@ -62,6 +63,7 @@
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/installer/quarterdeckqp/xx_quarterdeckqp.h"
 #include "../../common/xx_format_options.h"
 
@@ -83,6 +85,7 @@ typedef struct xx_quarterdeckqp_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint32_t crc32; /* member record +0x0a */
     uint64_t timestamp;
     bool is_folder;
 } xx_quarterdeckqp_member;
@@ -378,6 +381,7 @@ static xx_quarterdeckqp_stream *xx_quarterdeckqp_parse(Abstractformat *self, xx_
         member.compressed_size = compressed_size;
         member.uncompressed_size = uncompressed_size;
         member.method = XX_QUARTERDECKQP_METHOD_DCL;
+        member.crc32 = xx_data_get_u32(record + 0x0a, 4, 0, false);
         /* DOS date in the high half, DOS time in the low half, exactly as
          * the record stores the two words. */
         member.timestamp = ((uint64_t)xx_data_get_u16(record + 0x11, 2, 0, false) << 16) | (uint64_t)xx_data_get_u16(record + 0x0f, 2, 0, false);
@@ -413,7 +417,7 @@ fail:
  * stream, and parse proves it by checking the stream prelude, so this is the
  * single value that can reach the switch below. */
 
-static bool xx_quarterdeckqp_decode(Abstractformat *self, const xx_quarterdeckqp_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+static bool xx_quarterdeckqp_decode_raw(Abstractformat *self, const xx_quarterdeckqp_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t *packed = NULL;
     uint8_t *plain = NULL;
@@ -463,6 +467,23 @@ static bool xx_quarterdeckqp_decode(Abstractformat *self, const xx_quarterdeckqp
     }
     *out = plain;
     *out_size = written;
+    return true;
+}
+
+/* Decode, then compare the record's CRC-32 at +0x0a (zlib, start 0) with the
+ * unpacked member. Measured on the corpus: every member of every intact
+ * package matches. The Qt reader publishes the same field as the member's
+ * result CRC. */
+static bool xx_quarterdeckqp_decode(Abstractformat *self, const xx_quarterdeckqp_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+{
+    if (!xx_quarterdeckqp_decode_raw(self, member, out, out_size, pd)) return false;
+    if (xx_crc32_calc(0U, *out, *out_size) != member->crc32) {
+        xx_mem_free(*out);
+        *out = NULL;
+        *out_size = 0U;
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "Quarterdeck QP member CRC-32 mismatch");
+        return false;
+    }
     return true;
 }
 

@@ -96,6 +96,7 @@ typedef struct xx_amigalzx_stream_s {
      * Member coordinates then address this logical view plus base_address. */
     xx_io_device *restored_io;
     uint8_t *restored_bytes;
+    xx_archive_output_index outnames; /* output-path clashes, built on the first extraction */
 } xx_amigalzx_stream;
 
 static void xx_amigalzx_vtable_destroy(Abstractformat *self);
@@ -130,6 +131,7 @@ static void xx_amigalzx_stream_free(void *pointer)
     xx_mem_free(stream->cache);
     if (stream->restored_io) xx_io_close(stream->restored_io);
     xx_mem_free(stream->restored_bytes);
+    xx_archive_output_index_free(&stream->outnames);
     xx_mem_free(stream->items);
     xx_mem_free(stream);
 }
@@ -1157,7 +1159,7 @@ bool xx_amigalzx_unpack_current_archive_record(Abstractformat *self, xx_archive_
     }
     {
         char *relative = xx_archive_output_name(member->name, 28591, 0);
-        if (!member->is_folder) XX_ARCHIVE_OUTPUT_RESOLVE(relative, stream->items, stream->count, stream->index, name, 28591, 0);
+        if (!member->is_folder) XX_ARCHIVE_OUTPUT_RESOLVE(relative, &stream->outnames, stream->items, stream->count, stream->index, name, 28591, 0, pd);
         if (!relative) {
             xx_str_free(converted_path);
             return false;

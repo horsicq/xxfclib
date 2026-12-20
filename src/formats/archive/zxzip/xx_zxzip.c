@@ -20,7 +20,11 @@
  *   +0x0b  u16  "length"
  *   +0x0d  u8   sector count
  *   +0x0e  u16  packed size
- *   +0x10  u32  checksum of the decompressed data (opaque; not verified here)
+ *   +0x10  u32  CRC-32 register of the decompressed data: zlib polynomial,
+ *               start 0xFFFFFFFF, no final complement. It covers the member's
+ *               data size as xx_zxzip_member_size() reports it (the bytes
+ *               after the HOBETA header, before the sector padding). Compared
+ *               on extraction for methods 0 and 3 - see xx_zxzip_decode.
  *   +0x14  u8   method: 0 store, 1 unsupported, 2 PKZIP Shrink, 3 ZXZIP LZH
  *   +0x15  u8   sub-method, used by method 3
  *
@@ -40,6 +44,7 @@
 
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/algo/zxzip/xx_zxzip.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/io/xx_io.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
@@ -331,6 +336,24 @@ static bool xx_zxzip_decode(Abstractformat *self, const xx_zxzip_member *member,
         return false;
     }
     xx_mem_free(input);
+    /* The entry's checksum at +0x10. Measured on all 15 members of the corpus
+     * (stored and ZXZIP LZH, BASIC and code files, with and without the
+     * sector-count override): it is the CRC-32 register without the final
+     * complement over exactly data_size bytes of member data. No Shrink
+     * (method 2) member exists in the corpus, so that method is left
+     * uncompared rather than held to an unmeasured rule. */
+    if (member->method == 0U || member->method == 3U) {
+        size_t data_size = 0U;
+        size_t padded_size = 0U;
+
+        if (!xx_zxzip_member_size(member->entry, sizeof(member->entry), &data_size, &padded_size) ||
+            data_size > output_size - (size_t)XX_ZXZIP_HOBETA_SIZE ||
+            (xx_crc32_calc(0U, output + XX_ZXZIP_HOBETA_SIZE, data_size) ^ 0xFFFFFFFFU) != member->crc) {
+            xx_mem_free(output);
+            xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "ZXZIP member CRC-32 mismatch");
+            return false;
+        }
+    }
     *out = output;
     *out_size = output_size;
     return true;

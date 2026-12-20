@@ -119,6 +119,7 @@ typedef struct xx_lha_stream_s {
     size_t count;
     size_t index;
     int64_t archive_size;
+    xx_archive_output_index outnames; /* output-path clashes, built on the first extraction */
 } xx_lha_stream;
 
 static void xx_lha_vtable_destroy(Abstractformat *self);
@@ -158,6 +159,7 @@ static bool xx_lha_path_safe(const char *name)
 
 static void xx_lha_stream_free(void *pointer)
 {
+    if (pointer) xx_archive_output_index_free(&((xx_lha_stream *)pointer)->outnames);
     XX_ARCHIVE_STREAM_FREE_BODY(xx_lha_stream)
 }
 
@@ -1187,7 +1189,7 @@ bool xx_lha_unpack_current_archive_record(Abstractformat *self, xx_archive_recor
     }
     relative = xx_archive_output_name(member->name, 437, XX_ARCHIVE_NAME_ESCAPE_COLON);
     if (relative && !member->is_folder) {
-        XX_ARCHIVE_OUTPUT_RESOLVE(relative, stream->items, stream->count, stream->index, name, 437, XX_ARCHIVE_NAME_ESCAPE_COLON);
+        XX_ARCHIVE_OUTPUT_RESOLVE(relative, &stream->outnames, stream->items, stream->count, stream->index, name, 437, XX_ARCHIVE_NAME_ESCAPE_COLON, pd);
     }
     if (!relative) {
         xx_str_free(converted_path);

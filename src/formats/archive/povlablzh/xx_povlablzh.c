@@ -43,6 +43,7 @@
 #include "xxfclib/formats/archive/povlablzh/xx_povlablzh.h"
 #include "../../common/xx_format_options.h"
 
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
@@ -61,6 +62,7 @@ typedef struct xx_povlablzh_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint16_t crc16;
     uint64_t timestamp;
     bool is_folder;
 } xx_povlablzh_member;
@@ -306,7 +308,9 @@ static bool xx_povlablzh_read_member(Abstractformat *self, int64_t span, int64_t
     /* Names can include relative DOS subdirectories; these are file records. */
     member->is_folder = false;
     /* The CRC-16 behind the name covers the UNPACKED member, so verifying it
-     * here would decompress the whole archive on every format probe. */
+     * here would decompress the whole archive on every format probe. The
+     * decode below compares it. */
+    member->crc16 = xx_data_get_u16(header + XX_POVLABLZH_NAME_OFFSET + name_length, 2, 0, false);
     return true;
 }
 
@@ -433,7 +437,7 @@ static bool xx_povlablzh_decode(Abstractformat *self, const xx_povlablzh_member 
     }
 
     if (member->method == XX_POVLABLZH_METHOD_STORED) {
-        if (member->compressed_size != member->uncompressed_size) {
+        if (member->compressed_size != member->uncompressed_size || xx_crc16_arc_calc(0U, input, (size_t)member->compressed_size) != member->crc16) {
             xx_mem_free(input);
             return false;
         }
@@ -450,7 +454,7 @@ static bool xx_povlablzh_decode(Abstractformat *self, const xx_povlablzh_member 
     /* Exactly the stored original length, or nothing: a short decode reported
      * as success is the one failure the caller cannot detect. */
     if (!xx_lzh5_decode_memory(input, (size_t)member->compressed_size, output, (size_t)member->uncompressed_size, 5, &written) ||
-        written != (size_t)member->uncompressed_size) {
+        written != (size_t)member->uncompressed_size || xx_crc16_arc_calc(0U, output, written) != member->crc16) {
         xx_mem_free(output);
         xx_mem_free(input);
         return false;

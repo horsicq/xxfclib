@@ -15,7 +15,9 @@
  *     0x0f  u16 LE   DOS time
  *     0x11  u16 LE   DOS date
  *     0x13  2 bytes  unused
- *     0x15  u32 LE   CRC of the plaintext
+ *     0x15  u32 LE   CRC of the plaintext: the zlib CRC-32 polynomial run
+ *                    with start value 0 and no final complement. Compared
+ *                    after decode.
  *     0x19  u8       name length, in bytes, of the field that follows
  *
  *   name: name_length bytes immediately after the record. Backslashes are
@@ -41,6 +43,7 @@
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/pakleo/xx_pakleo.h"
 #include "../../common/xx_format_options.h"
 
@@ -62,6 +65,7 @@ typedef struct xx_pakleo_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint32_t crc32; /* record +0x15 */
     uint64_t timestamp;
     bool is_folder;
 } xx_pakleo_member;
@@ -279,6 +283,7 @@ static xx_pakleo_stream *xx_pakleo_parse(Abstractformat *self, xx_pd_struct *pd)
         member.uncompressed_size = uncompressed_size;
         /* The container's own number, straight from the ASCII digit. */
         member.method = (uint32_t)(record[5] - (uint8_t)'0');
+        member.crc32 = xx_data_get_u32(record + 0x15, 4, 0, false);
         /* DOS date/time; the record stores time first, date second. */
         member.timestamp = ((uint64_t)xx_data_get_u16(record + 0x11, 2, 0, false) << 16) | (uint64_t)xx_data_get_u16(record + 0x0f, 2, 0, false);
         /* The format has no directory entries; a path is expressed entirely
@@ -313,7 +318,7 @@ fail:
 /* Stored members and LEOLZW members. A method digit the format defines but
  * this reader does not implement must fail here: treating it as stored would
  * write out compressed bytes that look like data. */
-static bool xx_pakleo_decode(Abstractformat *self, const xx_pakleo_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+static bool xx_pakleo_decode_raw(Abstractformat *self, const xx_pakleo_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t *input;
     uint8_t *output;
@@ -379,6 +384,24 @@ static bool xx_pakleo_decode(Abstractformat *self, const xx_pakleo_member *membe
     xx_mem_free(input);
     *out = output;
     *out_size = (size_t)member->uncompressed_size;
+    return true;
+}
+
+/* Decode, then compare the record's CRC at +0x15. Measured on every corpus
+ * member (stored and LEOLZW): it is the reflected 0xEDB88320 CRC with start
+ * value 0 and no final XOR. xx_crc32_calc complements on the way in and out,
+ * so seeding it with all ones and complementing the result yields exactly
+ * that register. */
+static bool xx_pakleo_decode(Abstractformat *self, const xx_pakleo_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+{
+    if (!xx_pakleo_decode_raw(self, member, out, out_size, pd)) return false;
+    if ((xx_crc32_calc(0xFFFFFFFFU, *out, *out_size) ^ 0xFFFFFFFFU) != member->crc32) {
+        xx_mem_free(*out);
+        *out = NULL;
+        *out_size = 0U;
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "PAKLEO member CRC mismatch");
+        return false;
+    }
     return true;
 }
 

@@ -28,7 +28,8 @@
  *   0x14  u8       header level, 0 or 1
  *   0x15  u8       file name length
  *   0x16  char[]   file name, that many bytes
- *   ..    u16 LE   CRC16 of the uncompressed payload
+ *   ..    u16 LE   CRC-16/ARC of the uncompressed payload (compared after
+ *                  decode, as LHA does)
  *   level 1 only:
  *   ..    u8       OS identifier
  *   ..    u16 LE   size of the first extended header; it is the final word of
@@ -78,6 +79,7 @@ typedef struct xx_jetbbs_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint16_t crc16; /* the word after the file name */
     uint64_t timestamp;
     bool is_folder;
 } xx_jetbbs_member;
@@ -409,6 +411,9 @@ static xx_jetbbs_stream *xx_jetbbs_parse(Abstractformat *self, xx_pd_struct *pd)
         member.compressed_size = compressed_size;
         member.uncompressed_size = uncompressed_size;
         member.method = method;
+        /* min_base + name_length <= base_size was checked above, so the word
+         * after the name is inside the base header at both levels. */
+        member.crc16 = xx_data_get_u16(header + 22 + name_length, 2, 0, false);
         /* Raw MS-DOS time|date word pair, as stored. */
         member.timestamp = (uint64_t)xx_data_get_u32(header + 15, 4, 0, false);
         member.is_folder = false;
@@ -441,7 +446,7 @@ fail:
  * -lh4-/-lh5- bitstreams and are passed straight through as xx_lzh5's
  * method argument; nothing else may reach a decoder. */
 
-static bool xx_jetbbs_decode(Abstractformat *self, const xx_jetbbs_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+static bool xx_jetbbs_decode_raw(Abstractformat *self, const xx_jetbbs_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t *packed = NULL;
     uint8_t *plain = NULL;
@@ -521,6 +526,23 @@ static bool xx_jetbbs_decode(Abstractformat *self, const xx_jetbbs_member *membe
     }
     *out = plain;
     *out_size = written;
+    return true;
+}
+
+/* Decode, then compare the payload CRC the base header stores right after the
+ * file name: CRC-16/ARC, start 0, over the uncompressed member - the LHA
+ * rule. Measured: it holds for every member of every corpus archive (stored,
+ * -mg4-, -mg5-, empty members with CRC 0), so no value means "none". */
+static bool xx_jetbbs_decode(Abstractformat *self, const xx_jetbbs_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+{
+    if (!xx_jetbbs_decode_raw(self, member, out, out_size, pd)) return false;
+    if (xx_crc16_arc_calc(0U, *out, *out_size) != member->crc16) {
+        xx_mem_free(*out);
+        *out = NULL;
+        *out_size = 0U;
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "JetBBS member CRC-16 mismatch");
+        return false;
+    }
     return true;
 }
 

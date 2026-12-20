@@ -14,17 +14,20 @@
  *   0x10  u32 LE  pack time, seconds since the Unix epoch
  *   0x14  u32 LE  file time, seconds since the Unix epoch (0 = absent)
  *   0x1c  i32 LE  uncompressed size
- *   0x20  u32 LE  checksum over the plain bytes, algorithm unknown
+ *   0x20  u32 LE  CRC-32 register over the plain bytes (see below)
  *   0x24  i32 LE  compressed size
- *   0x28  u32 LE  checksum over the packed bytes, algorithm unknown
+ *   0x28  u32 LE  the same over the packed bytes
  *   0x2c  u32 LE  data offset, absolute from the start of the container
  *   0x30  u32 LE  one's complement of the data offset
  *   0x34  i32 LE  compressed size, repeated
  *   0x38  the member name, NUL terminated, padded out to the data offset
  *
- * The two checksums are deliberately not published as CRCs: the reference
- * reader does not know their algorithm either, and a wrong CRC property is
- * worse than none.
+ * The two checksums use the polynomial of the ordinary CRC-32 (reflected,
+ * 0xEDB88320), but the register starts at 0 and is not inverted at the end;
+ * found by measurement, true for both fields of every known file. The packed
+ * one is always verified, the plain one for coded members (the bytes of a
+ * stored member are the packed ones). They are not published as a record CRC,
+ * which means the ordinary CRC-32 to a caller.
  *
  * The header states no method number. A zero uncompressed size is how this
  * container spells "stored"; anything else is an LHA -lh4- stream, which is
@@ -47,6 +50,7 @@
 #include "xxfclib/formats/archive/igf1/xx_igf1.h"
 #include "../../common/xx_format_options.h"
 
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
@@ -65,6 +69,8 @@ typedef struct xx_igf1_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint32_t plain_checksum;
+    uint32_t packed_checksum;
     uint64_t timestamp;
     bool is_folder;
 } xx_igf1_member;
@@ -258,6 +264,8 @@ static xx_igf1_stream *xx_igf1_parse(Abstractformat *self, xx_pd_struct *pd)
         member.method = XX_IGF1_METHOD_LZH4;
         member.uncompressed_size = uncompressed_size;
     }
+    member.plain_checksum = xx_data_get_u32(header + 0x20, 4, 0, false);
+    member.packed_checksum = xx_data_get_u32(header + 0x28, 4, 0, false);
     /* Seconds since the Unix epoch already; 0 means "no timestamp". */
     member.timestamp = (uint64_t)file_time;
     member.is_folder = false;
@@ -281,6 +289,12 @@ fail:
 
 /* The header carries no method field; parse derives these two from the
  * uncompressed size, so they are the only values that can appear here. */
+
+/* The CRC-32 register itself: start value 0, no final inversion. */
+static uint32_t xx_igf1_checksum(const uint8_t *data, size_t size)
+{
+    return xx_crc32_calc(0xFFFFFFFFU, data, size) ^ 0xFFFFFFFFU;
+}
 
 static bool xx_igf1_decode(Abstractformat *self, const xx_igf1_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
@@ -309,7 +323,7 @@ static bool xx_igf1_decode(Abstractformat *self, const xx_igf1_member *member, u
         xx_mem_free(packed);
         return false;
     }
-    if (pd && xx_pd_is_stopped(pd)) {
+    if ((pd && xx_pd_is_stopped(pd)) || xx_igf1_checksum(packed, (size_t)member->compressed_size) != member->packed_checksum) {
         xx_mem_free(packed);
         return false;
     }
@@ -338,7 +352,8 @@ static bool xx_igf1_decode(Abstractformat *self, const xx_igf1_member *member, u
 
     /* A short decode reported as success is the one failure a caller cannot
      * detect, so the decoded length must match the header exactly. */
-    if (written != (size_t)member->uncompressed_size) {
+    if (written != (size_t)member->uncompressed_size ||
+        (member->method == XX_IGF1_METHOD_LZH4 && xx_igf1_checksum(plain, written) != member->plain_checksum)) {
         xx_mem_free(plain);
         return false;
     }

@@ -13,7 +13,8 @@
  *     0x11  u16 LE reserved, zero in every known member
  *     0x13  i32 LE uncompressed size
  *     0x17  i32 LE compressed size
- *     0x1b  u32 LE checksum, not verifiable from the container
+ *     0x1b  u32 LE CRC-32 (zlib) of the COMPRESSED payload, or 0 for "none":
+ *                  only the zero-tag writer stores it, and only for method 2
  *     0x1f  u16 LE DOS time
  *     0x21  u16 LE DOS date
  *     0x23  u16 LE attributes
@@ -39,6 +40,7 @@
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/document/lsz/xx_lsz.h"
 #include "../../common/xx_format_options.h"
 
@@ -60,6 +62,7 @@ typedef struct xx_lsz_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint32_t packed_crc32; /* record +0x1b; 0 = the writer stored none */
     uint64_t timestamp;
     bool is_folder;
 } xx_lsz_member;
@@ -319,9 +322,13 @@ static xx_lsz_stream *xx_lsz_parse(Abstractformat *self, xx_pd_struct *pd)
         member.timestamp = ((uint64_t)xx_data_get_u16(record + 0x21, 2, 0, false) << 16) | (uint64_t)xx_data_get_u16(record + 0x1f, 2, 0, false);
         /* The format has no directory entries: method 6 is an empty file. */
         member.is_folder = false;
-        /* The checksum word at 0x1b is zero for most members and the
-         * algorithm behind the non-zero ones is not recoverable from the
-         * container, so it is not published as a verifiable CRC. */
+        /* The word at 0x1b. Measured over the whole corpus (1828 members):
+         * it is non-zero on exactly the 289 imploded (method 2) members
+         * written by the zero-tag writer, and there it is the zlib CRC-32 of
+         * the compressed payload, 289 of 289. Stored and empty members, and
+         * every member of the 0xFFFF037F-tag writer, carry 0. So 0 means "no
+         * checksum" and any other value is compared in xx_lsz_decode. */
+        member.packed_crc32 = xx_data_get_u32(record + 0x1b, 4, 0, false);
 
         if (!xx_lsz_add(stream, &member)) {
             xx_str_free(name);
@@ -400,6 +407,13 @@ static bool xx_lsz_decode(Abstractformat *self, const xx_lsz_member *member, uin
     }
     if (pd && xx_pd_is_stopped(pd)) {
         xx_mem_free(input);
+        return false;
+    }
+    /* The checksum covers the payload as stored, so it is settled before
+     * decoding; 0 = none (see the measurement note in the parser). */
+    if (member->packed_crc32 != 0U && xx_crc32_calc(0U, input, (size_t)member->compressed_size) != member->packed_crc32) {
+        xx_mem_free(input);
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "LSZ member CRC-32 mismatch");
         return false;
     }
 

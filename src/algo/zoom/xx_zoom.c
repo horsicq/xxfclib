@@ -445,6 +445,12 @@ static bool zoom_image_core_legacy(zoom_ctx *ctx, const uint8_t *input, size_t i
         return false;
     }
     if (is_protected) return false;
+    /* The header's own CRC: big-endian u32 at 72 over the first 72 bytes,
+     * reflected CRC-32 with start value 0 and no final inversion. Measured:
+     * it holds on all 24 corpus images, label-free and labelled alike, as do
+     * the two per-record CRCs compared in the loop below. zoom_parse_header
+     * has already required the full 0x4C-byte header. */
+    if ((xx_crc32_calc(UINT32_MAX, input, 72U) ^ UINT32_MAX) != xx_data_get_u32(input + 72U, 4U, 0, true)) return false;
 
     cylinders = (size_t)(last - first) + 1;
     image_size = cylinders * ZOOM_CYLINDER_SIZE;
@@ -483,6 +489,15 @@ static bool zoom_image_core_legacy(zoom_ctx *ctx, const uint8_t *input, size_t i
         if (packed_size > (input_size - offset)) goto corrupt;
         blob = input + offset;
         offset += packed_size;
+        /* Every record is authenticated before a byte of it is decoded: the
+         * CRC at +38 covers the 38 record bytes in front of it, the CRC at
+         * +34 the packed blob (same CRC as the header's). The LZHUF and RLE
+         * stages are output-driven, so without this a damaged blob decodes
+         * to a full-size wrong cylinder. A failure leaves the records before
+         * it published as the recoverable prefix, as for any other damage. */
+        if ((xx_crc32_calc(UINT32_MAX, record, 38U) ^ UINT32_MAX) != xx_data_get_u32(record + 38U, 4U, 0, true) ||
+            (xx_crc32_calc(UINT32_MAX, blob, packed_size) ^ UINT32_MAX) != xx_data_get_u32(record + 34U, 4U, 0, true))
+            goto corrupt;
 
         for (i = 0; i < ZOOM_SLOTS; ++i) {
             if (cyl[i] == ZOOM_SLOT_UNUSED) continue;
@@ -510,15 +525,9 @@ static bool zoom_image_core_legacy(zoom_ctx *ctx, const uint8_t *input, size_t i
             if (!zoom_rle_core(buffer, buffer_size, ctx->stage_b, final_size, &got, &terminal_clipped)) {
                 goto corrupt;
             }
-            if (terminal_clipped) {
-                /* ZOM5 uses reflected CRC32 with initial accumulator zero
-                 * and no final inversion. Authenticate the layout, record
-                 * and exact packed bytes before accepting a clipped run. */
-                if ((xx_crc32_calc(UINT32_MAX, input, 72U) ^ UINT32_MAX) != xx_data_get_u32(input + 72U, 4U, 0, true) ||
-                    (xx_crc32_calc(UINT32_MAX, record, 38U) ^ UINT32_MAX) != xx_data_get_u32(record + 38U, 4U, 0, true) ||
-                    (xx_crc32_calc(UINT32_MAX, blob, packed_size) ^ UINT32_MAX) != xx_data_get_u32(record + 34U, 4U, 0, true))
-                    goto corrupt;
-            }
+            /* A clipped final run is accepted only from an authenticated
+             * stream; header, record and blob CRCs were all compared above. */
+            (void)terminal_clipped;
             buffer = ctx->stage_b;
             buffer_size = final_size;
         }

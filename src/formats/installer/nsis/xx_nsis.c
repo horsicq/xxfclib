@@ -15,7 +15,7 @@
 #include "nsis_deflate.h"
 /* Methods: 0 stored, 1 NSIS raw DEFLATE, 2 LZMA, 3 bzip2, 4 early
  * bzip2 (randomization bit), 5 wrapped zlib sync-flush, 6 raw sync-flush. */
-static uint8_t *ns_sync_input(ac_blob *b, const uint8_t *in, uint32_t packed, unsigned method, uint32_t *n)
+static uint8_t *ns_sync_input(ac_blob *b, const uint8_t *in, uint32_t packed, unsigned method, uint32_t *n, bool *hard)
 {
     uint32_t skip = method == 5U ? 2U : 0U;
     uint8_t *p;
@@ -24,7 +24,10 @@ static uint8_t *ns_sync_input(ac_blob *b, const uint8_t *in, uint32_t packed, un
         xx_rt_memcmp(in + packed - 4U, "\0\0\xff\xff", 4U)) return NULL;
     *n = packed - skip + 2U;
     p = ac_alloc(b, *n);
-    if (!p) return NULL;
+    if (!p) {
+        *hard = true;
+        return NULL;
+    }
     xx_rt_memcpy(p, in + skip, packed - skip);
     /* Historical NSIS stops at Z_SYNC_FLUSH. Append an empty final block to
      * let the shared RFC1951 decoder validate the complete stored framing. */
@@ -126,7 +129,8 @@ static bool ns_decode(ac_blob *b, const uint8_t *in, uint32_t packed, uint8_t *o
         ok = xx_lzma_decompress_memory(in + 5, packed - 5U, in, 5, -1, out, cap, &n);
     } else {
         uint32_t framed_n = 0;
-        uint8_t *framed = ns_sync_input(b, in, packed, method, &framed_n);
+        bool hard = false;
+        uint8_t *framed = ns_sync_input(b, in, packed, method, &framed_n, &hard);
         if (!framed) return false;
         src = xx_io_mem_open_ro(framed, framed_n);
         if (!src) {
@@ -154,17 +158,39 @@ static unsigned ns_method(const uint8_t *p, uint32_t n)
     if (n >= 4U && !xx_rt_memcmp(p + n - 4U, "\0\0\xff\xff", 4U)) return 6U;
     return 1U;
 }
+/* Forwards a decoder's output to the store and remembers a refused write: the
+ * library decoders report one like a codec rejection, whatever its size. */
+typedef struct ns_sink {
+    xx_io_device device;
+    xx_io_device *target;
+    bool write_failed;
+} ns_sink;
+static ssize_t ns_sink_write(xx_io_device *self, const void *data, size_t n)
+{
+    ns_sink *sink = (ns_sink *)self->priv;
+    size_t done = 0;
+    while (done < n) {
+        ssize_t k = sink->write_failed ? -1 : xx_io_write(sink->target, (const uint8_t *)data + done, n - done);
+        if (k <= 0 || (size_t)k > n - done) {
+            sink->write_failed = true;
+            return -1;
+        }
+        done += (size_t)k;
+    }
+    return (ssize_t)n;
+}
 /* ns_decode into a device: for the solid stream and for compressed members,
  * whose decoded size is not framed, so that no fixed buffer bounds them. A
  * temporary device is RAM-backed under a memory-only scope and spills to
  * disk otherwise; the decoded bytes enter the memory budget only when they
- * are copied out as members. */
-static bool ns_decode_device(ac_blob *b, const uint8_t *in, uint32_t packed, xx_io_device *dst, unsigned method, uint64_t *total)
+ * are copied out as members. On failure *hard tells a refused budget, an
+ * unsupported filter or a failed store (true) from input the codec rejects. */
+static bool ns_decode_device_to(ac_blob *b, const uint8_t *in, uint32_t packed, xx_io_device *dst, unsigned method, uint64_t *total,
+                                bool *hard)
 {
     bool ok = false;
-    int64_t size, start_size = xx_io_total_size(dst);
     *total = 0;
-    if (start_size < 0 || xx_io_seek64(dst, 0, SEEK_END) != 0 || !ac_poll(b)) return false;
+    if (!ac_poll(b)) return false;
     if (!method) {
         if (xx_io_write(dst, in, packed) != (ssize_t)packed) return false;
         *total = packed;
@@ -179,7 +205,10 @@ static bool ns_decode_device(ac_blob *b, const uint8_t *in, uint32_t packed, xx_
         z.bzalloc = ns_allocate;
         z.bzfree = ns_free;
         z.opaque = b;
-        if ((method == 4U ? nsis_BZ2_bzDecompressInitLegacy(&z) : nsis_BZ2_bzDecompressInit(&z, 0, 0)) != BZ_OK) return false;
+        if ((method == 4U ? nsis_BZ2_bzDecompressInitLegacy(&z) : nsis_BZ2_bzDecompressInit(&z, 0, 0)) != BZ_OK) {
+            *hard = true; /* only its allocation can fail */
+            return false;
+        }
         z.next_in = (unsigned char *)in;
         z.avail_in = packed;
         while (status == BZ_OK) {
@@ -196,29 +225,62 @@ static bool ns_decode_device(ac_blob *b, const uint8_t *in, uint32_t packed, xx_
             *total += produced;
             if (status == BZ_OK && before == z.avail_in && !produced) break;
         }
+        if (status == BZ_MEM_ERROR) *hard = true;
         ok = status == BZ_STREAM_END && !z.avail_in && ac_poll(b);
         nsis_BZ2_bzDecompressEnd(&z);
         return ok;
     }
     if (method == 2U) {
         if (packed >= 8U && in[0] <= 1U && ns_lzma(in + 1U, packed - 1U)) {
-            if (in[0]) return ac_error(b, "NSIS BCJ filter is unsupported");
+            if (in[0]) {
+                *hard = true;
+                return ac_error(b, "NSIS BCJ filter is unsupported");
+            }
             ++in;
             --packed;
         }
-        if (packed < 5U || b->used >= b->limit || (uint64_t)xx_data_get_u32(in + 1U, 4, 0, false) + 1024U * 1024U > b->limit - b->used) return false;
+        if (packed < 5U) return false;
+        if (b->used >= b->limit || (uint64_t)xx_data_get_u32(in + 1U, 4, 0, false) + 1024U * 1024U > b->limit - b->used) {
+            /* Bytes without an NSIS LZMA head declare no dictionary: that is
+             * malformed input, not a refused budget. */
+            if (ns_lzma(in, packed)) *hard = true;
+            return false;
+        }
         ok = xx_lzma_unpack_memory_to_device(in + 5, packed - 5U, in, 5, -1, dst, b->pd);
     } else {
         uint32_t framed_n = 0;
         size_t consumed = 0;
-        uint8_t *framed = ns_sync_input(b, in, packed, method, &framed_n);
+        uint8_t *framed = ns_sync_input(b, in, packed, method, &framed_n, hard);
         if (!framed) return false;
         ok = xx_deflate_unpack_memory_to_device_ex(framed, framed_n, dst, &consumed, false, b->pd) && consumed == framed_n;
         ac_release(b, framed, framed_n);
     }
-    if (!ok || !ac_poll(b)) return false;
+    return ok && ac_poll(b);
+}
+static bool ns_decode_device(ac_blob *b, const uint8_t *in, uint32_t packed, xx_io_device *dst, unsigned method, uint64_t *total,
+                             bool *hard)
+{
+    ns_sink sink;
+    int64_t size, start_size = xx_io_total_size(dst);
+    bool ok;
+    *total = 0;
+    *hard = false;
+    if (start_size < 0 || xx_io_seek64(dst, 0, SEEK_END) != 0) {
+        *hard = true;
+        return false;
+    }
+    xx_mem_zero(&sink, sizeof(sink));
+    sink.device.write = ns_sink_write;
+    sink.device.priv = &sink;
+    sink.target = dst;
+    ok = ns_decode_device_to(b, in, packed, &sink.device, method, total, hard);
+    if (sink.write_failed) *hard = true;
+    if (!ok) return false;
     size = xx_io_total_size(dst);
-    if (size < start_size) return false;
+    if (size < start_size) {
+        *hard = true;
+        return false;
+    }
     *total = (uint64_t)(size - start_size);
     return true;
 }
@@ -377,9 +439,10 @@ static bool ns_parse_ancient(Abstractformat *f, pm_stream *s, ac_blob *b, uint32
             if (!ac_emit(f, s, b, name, start + 28U + header_size + offset + 5U, packed)) goto done;
         } else {
             uint64_t total = 0, base;
+            bool hard;
             if (!store && !(store = ns_store_open())) goto done;
             base = (uint64_t)xx_io_total_size(store->device);
-            if (!ns_decode_device(b, data + offset + 5U, packed, store->device, 5U, &total) ||
+            if (!ns_decode_device(b, data + offset + 5U, packed, store->device, 5U, &total, &hard) ||
                 !ns_emit_view(f, s, b, name, store, base, total, packed, 5U)) goto done;
         }
     }
@@ -398,17 +461,365 @@ static bool ns_ancient_signature(const uint8_t *p)
 {
     return ns_u32(p) == 0xDEADBEEFU && !xx_rt_memcmp(p + 4U, "nsisinstall", 12U) && ns_u32(p + 16U) == 0x0BADF00DU;
 }
+/* Modern (28-byte command) opcodes besides extract-file: SetOutPath is
+ * CreateDirectory with a non-zero second parameter; WriteUninstaller carries
+ * the name, the data offset and the patch size. */
+#define NS_OP_CREATEDIR 11U
+#define NS_OP_WRITEUNINSTALLER 62U
+/* Two string-table offsets denote the same string. Repeat matching compares
+ * at most NS_REPEAT_CHARS characters; longer equal prefixes count as
+ * different (the command is then kept), so matching stays linear in the
+ * number of commands. */
+#define NS_REPEAT_CHARS 1024U
+static bool ns_same_string(const uint8_t *h, const ns_layout *l, uint32_t a, uint32_t c)
+{
+    uint32_t w = l->unicode ? 2U : 1U, chars = (l->lang - l->strings) / w, i;
+    if (a == c) return true;
+    if (a >= chars || c >= chars) return false;
+    for (i = 0; i < NS_REPEAT_CHARS && a + i < chars && c + i < chars; ++i) {
+        uint32_t x = l->unicode ? xx_data_get_u16(h + l->strings + (a + i) * 2U, 2, 0, false) : h[l->strings + a + i];
+        uint32_t y = l->unicode ? xx_data_get_u16(h + l->strings + (c + i) * 2U, 2, 0, false) : h[l->strings + c + i];
+        if (x != y) return false;
+        if (!x) return true;
+    }
+    return false;
+}
+/* A name the reference reader does not prefix with the SetOutPath directory:
+ * one that starts with $INSTDIR, $EXEDIR, $TEMP or $PLUGINSDIR (variable
+ * 21, 23, 25, 26; ANSI code 253 or 3 with two 7-bit digits, Unicode code 3
+ * with a 7+7-bit word or Park code 0xE001 with a 15-bit word), a drive path
+ * or a UNC path. */
+static bool ns_absolute_name(const uint8_t *h, const ns_layout *l, uint32_t at)
+{
+    uint32_t w = l->unicode ? 2U : 1U, chars = (l->lang - l->strings) / w, c[3], i, var = UINT32_MAX;
+    if (at >= chars || chars - at < 3U) return false;
+    for (i = 0; i < 3U; ++i)
+        c[i] = l->unicode ? xx_data_get_u16(h + l->strings + (at + i) * 2U, 2, 0, false) : h[l->strings + at + i];
+    if (l->unicode) {
+        if (c[0] == 3U && c[1]) var = (c[1] & 0x7FU) | (((c[1] >> 8U) & 0x7FU) << 7U);
+        else if (c[0] == 0xE001U && c[1]) var = c[1] & 0x7FFFU;
+    } else if ((c[0] == 253U || c[0] == 3U) && c[1] && c[2]) {
+        var = (c[1] & 0x7FU) | ((c[2] & 0x7FU) << 7U);
+    }
+    if (var == 21U || var == 23U || var == 25U || var == 26U) return true;
+    if (c[0] == '\\' && c[1] == '\\') return true;
+    return ((c[0] >= 'a' && c[0] <= 'z') || (c[0] >= 'A' && c[0] <= 'Z')) && c[1] == ':';
+}
+/* The reference reader lists a file once per run of equal names on a data
+ * block: it stable-sorts the commands by block offset and drops a command
+ * whose name equals the one listed just before it (XArchive xnsis.cpp
+ * _sortItems, lines 1671-1684), so names A, B, A on one block list A twice (measured on
+ * Tencent QQPlayer 3.9: i18nu.dll, i18nu.dll.todo, i18nu.dll). Here a command
+ * is a repeat when it names the same block as the previous emitted command of
+ * that block key with the same name (the compiler shares identical data, e.g.
+ * plug-ins extracted by several functions). The block key is the command
+ * kind (extract-file or uninstaller), the block offset and, for an
+ * uninstaller, the patch size, so a dropped command always has the bytes of
+ * a listed member. Names compare as raw strings together with the raw string
+ * of the SetOutPath in effect (UINT32_MAX: none, or an absolute name), at
+ * most NS_REPEAT_CHARS characters each. An entry is recorded (replacing the
+ * key's previous name) only once its member was emitted. Open addressing over
+ * a mixed hash with at least twice as many slots as file commands; a lookup
+ * inspects at most NS_REPEAT_PROBES slots and compares one entry, and a key
+ * that finds no slot within the budget is kept and not recorded: the bound
+ * can only cost a repeat, never a member. Each slot takes 20 bytes; at the
+ * largest header (16 MiB, 599,186 commands) the table has 2^21 slots, 40 MiB
+ * charged to the memory budget. */
+#define NS_REPEAT_PROBES 64U
+#define NS_KIND_FILE 1U
+#define NS_KIND_UNINSTALLER 2U
+typedef struct ns_seen {
+    uint32_t pos, patch, name, dir, kind;
+} ns_seen;
+static uint32_t ns_mix(uint32_t h)
+{
+    h ^= h >> 16U;
+    h *= 0x85EBCA6BU;
+    h ^= h >> 13U;
+    h *= 0xC2B2AE35U;
+    h ^= h >> 16U;
+    return h;
+}
+/* The slot holding the key, or a free slot for it; UINT32_MAX if neither is
+ * within the probe budget. */
+static uint32_t ns_seen_slot(const ns_seen *t, uint32_t cap, uint32_t kind, uint32_t pos, uint32_t patch)
+{
+    uint32_t k = ns_mix(pos ^ ns_mix(patch ^ (kind * 0x9E3779B9U))) & (cap - 1U), i;
+    for (i = 0; i < NS_REPEAT_PROBES; ++i, k = (k + 1U) & (cap - 1U))
+        if (!t[k].kind || (t[k].kind == kind && t[k].pos == pos && t[k].patch == patch)) return k;
+    return UINT32_MAX;
+}
+static bool ns_seen_repeat(const ns_seen *t, uint32_t k, const uint8_t *h, const ns_layout *l, uint32_t name, uint32_t dir)
+{
+    return k != UINT32_MAX && t[k].kind && ns_same_string(h, l, t[k].name, name) &&
+           (t[k].dir == dir || (t[k].dir != UINT32_MAX && dir != UINT32_MAX && ns_same_string(h, l, t[k].dir, dir)));
+}
+static void ns_seen_record(ns_seen *t, uint32_t k, uint32_t kind, uint32_t pos, uint32_t patch, uint32_t name, uint32_t dir)
+{
+    if (k == UINT32_MAX) return;
+    t[k].kind = kind;
+    t[k].pos = pos;
+    t[k].patch = patch;
+    t[k].name = name;
+    t[k].dir = dir;
+}
+/* Outcome of one WriteUninstaller command: NS_SKIP, the command does not
+ * reconstruct (framing, patch size, patch stream or codec) and nothing was
+ * listed; NS_OK, a member was emitted; NS_FAIL, a resource, option, I/O or
+ * cancellation failure that fails the parse as for any other member. */
+typedef enum ns_result {
+    NS_SKIP = 0,
+    NS_OK = 1,
+    NS_FAIL = 2
+} ns_result;
+/* An uninstaller patch stream is [len:u32][offset:u32][len bytes] edits
+ * terminated by a zero length that must end the stream; every edit lies
+ * inside the stub, which never grows. ns_patch_scan proves that grammar
+ * without the stub, reading the 8-byte edit heads from memory (p) or from
+ * the store (d at base); NS_FAIL only for a store read error. Both loops
+ * poll cancellation every 4096 edits. Each edit read is charged to *budget,
+ * the archive's remaining scan work; NS_SKIP when it is used up. */
+static ns_result ns_patch_scan(ac_blob *b, const uint8_t *p, xx_io_device *d, uint64_t base, uint32_t n, uint32_t stub_n, uint32_t *budget)
+{
+    uint32_t at = 0, edits = 0;
+    for (;;) {
+        uint8_t head[8];
+        uint32_t len, off, left = n - at;
+        if (!(++edits & 4095U) && !ac_poll(b)) return NS_SKIP; /* the caller fails a cancellation */
+        if (!*budget) return NS_SKIP;
+        --*budget;
+        if (left < 4U) return NS_SKIP;
+        if (p) {
+            xx_rt_memcpy(head, p + at, left < 8U ? 4U : 8U);
+        } else if (!xx_io_read_at(d, (int64_t)(base + at), head, left < 8U ? 4U : 8U)) {
+            return NS_FAIL;
+        }
+        len = ns_u32(head);
+        if (!len) return left == 4U ? NS_OK : NS_SKIP;
+        if (left < 8U) return NS_SKIP;
+        off = ns_u32(head + 4U);
+        if (len > left - 8U || off > stub_n || len > stub_n - off) return NS_SKIP;
+        at += 8U + len;
+    }
+}
+static bool ns_patch(ac_blob *b, uint8_t *stub, uint32_t stub_n, const uint8_t *p, uint32_t n)
+{
+    uint32_t edits = 0;
+    for (;;) {
+        uint32_t len, at;
+        if (!(++edits & 4095U) && !ac_poll(b)) return false;
+        if (n < 4U) return false;
+        len = ns_u32(p);
+        if (!len) return n == 4U;
+        if (n < 8U) return false;
+        at = ns_u32(p + 4U);
+        p += 8U;
+        n -= 8U;
+        if (len > n || at > stub_n || len > stub_n - at) return false;
+        xx_rt_memcpy(stub + at, p, len);
+        p += len;
+        n -= len;
+    }
+}
+static bool ns_append(xx_io_device *d, const uint8_t *p, uint32_t n)
+{
+    return xx_io_seek64(d, 0, SEEK_END) == 0 && (!n || xx_io_write(d, p, n) == (ssize_t)n);
+}
+/* Copy a window of the store onto its end, in bounded chunks. */
+static bool ns_copy_window(ac_blob *b, xx_io_device *d, uint64_t from, uint64_t n)
+{
+    uint8_t chunk[4096];
+    while (n) {
+        uint32_t k = n > sizeof(chunk) ? (uint32_t)sizeof(chunk) : (uint32_t)n;
+        if (!ac_poll(b) || !xx_io_read_at(d, (int64_t)from, chunk, k) || !ns_append(d, chunk, k)) return false;
+        from += k;
+        n -= k;
+    }
+    return true;
+}
+/* The frame of one non-solid block [size:31|compressed:1][payload] at data
+ * offset at: payload size and stored flag. */
+static bool ns_frame(const uint8_t *data, uint32_t data_size, uint32_t at, uint32_t *packed, bool *stored)
+{
+    uint32_t field;
+    if (at > data_size || data_size - at < 4U) return false;
+    field = ns_u32(data + at);
+    *packed = field & 0x7FFFFFFFU;
+    *stored = !(field & 0x80000000U);
+    return *packed <= data_size - at - 4U;
+}
+/* One non-solid block at data offset at. A stored payload stays in the file
+ * (*base is data-relative); a compressed one is decoded onto the end of the
+ * store. *next follows the block. NS_SKIP: bad framing or a codec rejection.
+ * NS_FAIL: the memory budget refuses the decoder, its filter is unsupported,
+ * or the store cannot be written. */
+static ns_result ns_block(ac_blob *b, const uint8_t *data, uint32_t data_size, uint32_t at, unsigned method, ns_store **store,
+                          bool *stored, uint64_t *base, uint64_t *total, uint32_t *packed, uint32_t *next, unsigned *used)
+{
+    bool hard = false;
+    if (!ns_frame(data, data_size, at, packed, stored)) return NS_SKIP;
+    *next = at + 4U + *packed;
+    if (*stored) {
+        *base = (uint64_t)at + 4U;
+        *total = *packed;
+        return NS_OK;
+    }
+    *used = method ? method : ns_method(data + at + 4U, *packed);
+    if (!*store && !(*store = ns_store_open())) return NS_FAIL;
+    *base = (uint64_t)xx_io_total_size((*store)->device);
+    if (ns_decode_device(b, data + at + 4U, *packed, (*store)->device, *used, total, &hard)) return NS_OK;
+    return hard ? NS_FAIL : NS_SKIP;
+}
+/* Per-parse uninstaller state. A reconstruction (one data offset and patch
+ * size) is written to the store once; further commands naming the same
+ * block (several WriteUninstaller names) list views of it. Three bounds, all
+ * leaving later commands unlisted without an error: at most
+ * NS_MAX_UNINSTALLERS reconstructions start (counted once the patch stream
+ * and the tail framing are proven; after the last one no further patch is
+ * looked at), at most NS_MAX_UNINSTALLER_DECODES compressed first blocks are
+ * decoded to look for a patch stream, and at most NS_MAX_PATCH_EDITS edits
+ * are read by all patch scans together, also in stored and solid blocks. */
+#define NS_MAX_UNINSTALLERS 16U
+#define NS_MAX_UNINSTALLER_DECODES 64U
+#define NS_MAX_PATCH_EDITS (1024U * 1024U)
+typedef struct ns_rebuilt {
+    uint64_t base, size;
+    uint32_t at, patch, packed;
+    unsigned method;
+} ns_rebuilt;
+typedef struct ns_uninstallers {
+    ns_rebuilt done[NS_MAX_UNINSTALLERS];
+    uint32_t count, decodes, started, edits; /* edits: scan budget left */
+} ns_uninstallers;
+/* WriteUninstaller. With a zero patch size the block at the data offset is
+ * the uninstaller itself. Otherwise that block is the patch stream (exactly
+ * patch-size bytes) for a copy of the installer's PE stub, the bytes in front
+ * of the first header, and the next block is the uninstaller's own archive,
+ * appended after the patched stub. In a solid stream the second block must
+ * not be empty. The structure (patch size, patch grammar, tail framing) is
+ * proven before anything is allocated, counted or checked against options,
+ * so a command that is no uninstaller is skipped under any options. Then the
+ * maximum member size is checked before the stub and the tail are written
+ * (for a compressed non-solid tail, whose size is known only once decoded,
+ * the stub alone first, the whole member when it is listed); the stub copy
+ * and the patch are the only allocations and stay within the budget. */
+static ns_result ns_uninstaller(Abstractformat *f, pm_stream *s, ac_blob *b, const char *name, uint32_t start, uint32_t frame,
+                                const uint8_t *data, uint32_t data_size, uint32_t at, uint32_t patch_size, bool non_solid,
+                                unsigned method, ns_store **store, uint64_t solid_total, ns_uninstallers *u)
+{
+    const xx_var *v = ac_option(f, XX_META_ID_OPT_MAX_MEMBER_SIZE);
+    uint64_t max = v ? xx_var_get_u64(v) : UINT64_MAX;
+    uint8_t *owned = NULL, *stub = NULL;
+    const uint8_t *patch = NULL;
+    uint64_t patch_base = 0, patch_n = 0, tail_base = 0, tail_n = 0, base;
+    uint32_t packed = 0, tail_packed = 0, tail_frame = 0, next = 0, i;
+    bool stored = false, tail_stored = false;
+    unsigned used = method;
+    ns_result r;
+    for (i = 0; i < u->count; ++i) {
+        const ns_rebuilt *d = &u->done[i];
+        if (d->at == at && d->patch == patch_size)
+            return ns_emit_view(f, s, b, name, *store, d->base, d->size, d->packed, (uint16_t)d->method) ? NS_OK : NS_FAIL;
+    }
+    if (patch_size && u->started >= NS_MAX_UNINSTALLERS) return NS_SKIP;
+    /* The first block: in the file, in the solid stream, or decoded. */
+    if (non_solid) {
+        if (!ns_frame(data, data_size, at, &packed, &stored)) return NS_SKIP;
+        if (!stored) {
+            if (u->decodes >= NS_MAX_UNINSTALLER_DECODES) return NS_SKIP;
+            ++u->decodes;
+        }
+        r = ns_block(b, data, data_size, at, method, store, &stored, &patch_base, &patch_n, &packed, &next, &used);
+        if (r != NS_OK) return r;
+        if (!patch_size) {
+            if (stored) return ac_emit(f, s, b, name, start + frame + (uint32_t)patch_base, packed) ? NS_OK : NS_FAIL;
+            return ns_emit_view(f, s, b, name, *store, patch_base, patch_n, packed, (uint16_t)used) ? NS_OK : NS_FAIL;
+        }
+    } else {
+        uint8_t declared[4];
+        if ((uint64_t)at > solid_total || solid_total - at < 4U) return NS_SKIP;
+        if (!xx_io_read_at((*store)->device, at, declared, 4U)) return NS_FAIL;
+        patch_n = ns_u32(declared);
+        patch_base = (uint64_t)at + 4U;
+        if (patch_n > solid_total - patch_base) return NS_SKIP;
+        if (!patch_size) return ns_emit_view(f, s, b, name, *store, patch_base, patch_n, 0U, (uint16_t)method) ? NS_OK : NS_FAIL;
+    }
+    /* Structural proof. A bare script stream (no stub) has nothing to patch. */
+    if (patch_n != patch_size || !start) return NS_SKIP;
+    if (stored) patch = data + patch_base;
+    r = ns_patch_scan(b, patch, *store ? (*store)->device : NULL, patch_base, patch_size, start, &u->edits);
+    if (r != NS_OK) return r;
+    if (non_solid) {
+        if (!ns_frame(data, data_size, next, &tail_frame, &tail_stored)) return NS_SKIP;
+    } else {
+        uint8_t declared[4];
+        uint64_t second = patch_base + patch_n;
+        if (solid_total - second < 4U) return NS_SKIP;
+        if (!xx_io_read_at((*store)->device, (int64_t)second, declared, 4U)) return NS_FAIL;
+        tail_n = ns_u32(declared);
+        tail_base = second + 4U;
+        if (!tail_n || tail_n > solid_total - tail_base) return NS_SKIP;
+    }
+    /* A reconstruction starts: count it, then apply options and budget. */
+    ++u->started;
+    if (start > max || (!non_solid && tail_n > max - start) || (non_solid && tail_stored && tail_frame > max - start)) return NS_FAIL;
+    r = NS_FAIL;
+    if (!stored) {
+        if (!(owned = ac_alloc(b, patch_size))) return NS_FAIL;
+        if (!xx_io_read_at((*store)->device, (int64_t)patch_base, owned, patch_size)) goto done;
+        patch = owned;
+    }
+    if (!(stub = ac_alloc(b, start))) goto done;
+    xx_rt_memcpy(stub, b->p, start);
+    if (!ns_patch(b, stub, start, patch, patch_size)) goto done; /* proven: only a cancellation */
+    if (!*store && !(*store = ns_store_open())) goto done;
+    base = (uint64_t)xx_io_total_size((*store)->device);
+    if (!ns_append((*store)->device, stub, start)) goto done;
+    if (non_solid) {
+        uint64_t decoded_at;
+        r = ns_block(b, data, data_size, next, method, store, &tail_stored, &decoded_at, &tail_n, &tail_packed, &next, &used);
+        if (r != NS_OK) goto done;
+        r = NS_FAIL;
+        if (tail_stored) {
+            if (!ns_append((*store)->device, data + decoded_at, (uint32_t)tail_n)) goto done;
+        } else if (decoded_at != base + start) {
+            goto done;
+        }
+    } else if (!ns_copy_window(b, (*store)->device, tail_base, tail_n)) {
+        goto done;
+    }
+    /* After a reconstruction, a refused member (size option, member count,
+     * memory) fails the parse like any other member. */
+    if (!ns_emit_view(f, s, b, name, *store, base, (uint64_t)start + tail_n, packed + tail_packed, (uint16_t)used)) goto done;
+    u->done[u->count].base = base;
+    u->done[u->count].size = (uint64_t)start + tail_n;
+    u->done[u->count].at = at;
+    u->done[u->count].patch = patch_size;
+    u->done[u->count].packed = packed + tail_packed;
+    u->done[u->count].method = used;
+    ++u->count;
+    r = NS_OK;
+done:
+    ac_release(b, stub, start);
+    ac_release(b, owned, patch_size);
+    return r;
+}
 static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
 {
     uint32_t start = 0, flags, size, header_size, data_size, pos = 0, header_packed, header_n = 0, i, frame = 28U, header_at = 0;
     uint64_t solid_total = 0;
     ns_store *store = NULL;
     uint8_t *header = NULL;
-    bool non_solid, crc = false, tail, extended = false;
+    ns_seen *seen = NULL;
+    ns_uninstallers uninstallers;
+    uint32_t seen_cap = 0, dir = UINT32_MAX;
+    bool non_solid, crc = false, tail, extended = false, script;
     unsigned method = 0;
     const uint8_t *data;
     ns_layout layout;
     const char *failure = "NSIS header layout invalid/unsupported";
+    xx_mem_zero(&uninstallers, sizeof(uninstallers));
+    uninstallers.edits = NS_MAX_PATCH_EDITS;
     if (b->n < 32U) return false;
     if (b->p[0] == 'M' && b->p[1] == 'Z') {
         bool found = false;
@@ -487,7 +898,7 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
             crc = layout.modern ? ((flags & 8U) || !(flags & 4U)) : ((flags & 1U) != 0U);
         } else {
             unsigned attempt;
-            bool decoded = false;
+            bool decoded = false, hard;
             for (attempt = 0; attempt < 4U; ++attempt) {
                 uint32_t cut = attempt < 2U ? 4U : 0U;
                 uint8_t declared[4];
@@ -500,7 +911,7 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
                 ns_store_release(store);
                 store = ns_store_open();
                 if (!store) goto fail;
-                if (!ns_decode_device(b, data, data_size - cut, store->device, method, &solid_total) ||
+                if (!ns_decode_device(b, data, data_size - cut, store->device, method, &solid_total, &hard) ||
                     solid_total < 4U + (uint64_t)header_size || solid_total > UINT32_MAX ||
                     !xx_io_read_at(store->device, 0, declared, 4U) || ns_u32(declared) != header_size ||
                     !xx_io_read_at(store->device, 4, header, header_size) || !ns_header_layout(header, header_size, &layout)) continue;
@@ -544,15 +955,66 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
             goto fail;
         }
     }
+    /* The reference command set (28-byte commands, extract-file opcode 20)
+     * adds the uninstaller and lists each data block once per name. */
+    script = layout.modern && layout.width == 28U && layout.opcode == 20U;
+    if (script) {
+        uint32_t files = 0;
+        for (i = 0; i < layout.count; ++i) {
+            uint32_t op = ns_u32(header + layout.entries + i * layout.width);
+            if (!(i & 4095U) && !ac_poll(b)) goto fail;
+            if (op == layout.opcode || op == NS_OP_WRITEUNINSTALLER) ++files;
+        }
+        seen_cap = 16U;
+        while (seen_cap < 2U * files + 1U) seen_cap *= 2U;
+        failure = "NSIS file-command table exceeds the memory limit";
+        if (files && !(seen = (ns_seen *)(void *)ac_alloc(b, seen_cap * (uint32_t)sizeof(ns_seen)))) goto fail;
+        if (seen) xx_mem_zero(seen, seen_cap * sizeof(ns_seen));
+    }
     for (i = 0; i < layout.count; ++i) {
         const uint8_t *command = header + layout.entries + i * layout.width;
         char name[96];
-        uint32_t offset, packed, n, at;
+        uint32_t offset, packed, n, at, op = ns_u32(command);
         failure = "NSIS extract-file command/name/payload invalid";
         if (!ac_poll(b)) goto fail;
-        if (ns_u32(command) != layout.opcode) continue;
+        if (script && op == NS_OP_CREATEDIR) {
+            if (ns_u32(command + 8U)) dir = ns_u32(command + 4U);
+            continue;
+        }
+        if (script && op == NS_OP_WRITEUNINSTALLER) {
+            /* Builds with a shifted opcode table (logging, Park variants)
+             * reuse 62 for other commands; the reference reader then lists a
+             * member it cannot unpack. An uninstaller that does not
+             * reconstruct (name, framing, patch size, patch stream or codec)
+             * is skipped and leaves no repeat entry and no error; resource,
+             * option, I/O and cancellation failures fail the parse. */
+            uint32_t name_at = ns_u32(command + 4U), patch = ns_u32(command + 12U), key_dir, k;
+            ns_result r;
+            offset = ns_u32(command + 8U);
+            if (!ns_name(name, header, layout.strings, layout.lang, name_at, layout.unicode) ||
+                (non_solid ? pos > data_size || offset > data_size - pos : (uint64_t)offset > solid_total - pos)) continue;
+            key_dir = ns_absolute_name(header, &layout, name_at) ? UINT32_MAX : dir;
+            k = ns_seen_slot(seen, seen_cap, NS_KIND_UNINSTALLER, offset, patch);
+            if (ns_seen_repeat(seen, k, header, &layout, name_at, key_dir)) continue;
+            failure = "NSIS uninstaller reconstruction failed";
+            r = ns_uninstaller(f, s, b, name, start, frame, data, data_size, pos + offset, patch, non_solid, method, &store,
+                               solid_total, &uninstallers);
+            if (r == NS_SKIP && !ac_poll(b)) r = NS_FAIL;
+            if (r == NS_FAIL) goto fail;
+            if (r == NS_OK) ns_seen_record(seen, k, NS_KIND_UNINSTALLER, offset, patch, name_at, key_dir);
+            continue;
+        }
+        if (op != layout.opcode) continue;
         if (!ns_name(name, header, layout.strings, layout.lang, ns_u32(command + 8U), layout.unicode)) goto fail;
         offset = ns_u32(command + 12U);
+        if (script) {
+            /* An extract-file member that is not emitted fails the parse, so
+             * recording it here is the same as recording it after emission. */
+            uint32_t name_at = ns_u32(command + 8U), key_dir = ns_absolute_name(header, &layout, name_at) ? UINT32_MAX : dir;
+            uint32_t k = ns_seen_slot(seen, seen_cap, NS_KIND_FILE, offset, 0U);
+            if (ns_seen_repeat(seen, k, header, &layout, name_at, key_dir)) continue;
+            ns_seen_record(seen, k, NS_KIND_FILE, offset, 0U, name_at, key_dir);
+        }
         if (non_solid) {
             if (pos > data_size || offset > data_size - pos || data_size - pos - offset < 4U) goto fail;
             at = pos + offset;
@@ -565,10 +1027,11 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
             }
             {
                 uint64_t total = 0, base;
+                bool hard;
                 unsigned member_method = method ? method : ns_method(data + at + 4U, n);
                 if (!store && !(store = ns_store_open())) goto fail;
                 base = (uint64_t)xx_io_total_size(store->device);
-                if (!ns_decode_device(b, data + at + 4U, n, store->device, member_method, &total) ||
+                if (!ns_decode_device(b, data + at + 4U, n, store->device, member_method, &total, &hard) ||
                     !ns_emit_view(f, s, b, name, store, base, total, n, (uint16_t)member_method)) goto fail;
             }
         } else {
@@ -609,11 +1072,13 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
     }
     ((xx_nsis *)f)->note = "NSIS1/2/3 files and legacy reserved bitmap; validated framing/codecs; safe unresolved names; no installer execution";
     ns_store_release(store);
+    ac_release(b, (uint8_t *)seen, seen_cap * (uint32_t)sizeof(ns_seen));
     ac_release(b, header, header_size);
     /* A fully validated uninstall script may contain no extract-file commands. */
     return true;
 fail:
     ns_store_release(store);
+    ac_release(b, (uint8_t *)seen, seen_cap * (uint32_t)sizeof(ns_seen));
     ac_release(b, header, header_size);
     return ac_error(b, failure);
 }

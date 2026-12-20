@@ -38,8 +38,10 @@
  * Only volume 1 carries the directory; later volumes are continuation data.
  * File-backed inputs can reconstruct a complete, uniquely identified sibling
  * set. Exact six-zero-byte terminal block markers are removed between disks;
- * payload blocks stay unchanged and joined members verify their raw CRC32.
- * Missing/ambiguous sets retain the conservative single-volume behavior.
+ * payload blocks stay unchanged. Every member is verified against its CRC-32.
+ * When the set is incomplete or ambiguous, only this volume is read: every
+ * directory entry is still listed, and extracting one whose blocks are not
+ * completely in this file fails, so that missing files are never silent.
  */
 
 #include "../../xx_archive_reader_common.h"
@@ -72,13 +74,14 @@ typedef struct xx_asymetrix_member_s {
     uint32_t method;
     uint64_t timestamp;
     bool is_folder;
+    bool missing; /* listed, but its block chain is not completely in this file */
     uint32_t crc32;
-    bool check_crc;
 } xx_asymetrix_member;
 
 typedef struct xx_asymetrix_stream_s {
     xx_asymetrix_member *items;
     size_t count;
+    size_t missing; /* number of members with the missing flag */
     size_t index;
     int64_t archive_size;
     xx_io_device *volumes;
@@ -396,6 +399,7 @@ static xx_asymetrix_stream *xx_asymetrix_parse_single(Abstractformat *self, xx_p
         int64_t region_end;
         int64_t chain_size = 0;
         uint32_t member_volume;
+        bool missing = false;
         char *owned;
 
         if (pd && xx_pd_is_stopped(pd)) goto fail;
@@ -431,7 +435,10 @@ static xx_asymetrix_stream *xx_asymetrix_parse_single(Abstractformat *self, xx_p
         previous_volume = member_volume;
         /* Sorted by volume, so everything from here on begins on a later disk
          * and cannot be resolved from this file. */
-        if (member_volume != volume) continue;
+        if (member_volume != volume) {
+            missing = true;
+            goto publish_member;
+        }
 
         region_end = span;
         for (uint32_t next_index = index + 1U; next_index < count; ++next_index) {
@@ -449,12 +456,12 @@ static xx_asymetrix_stream *xx_asymetrix_parse_single(Abstractformat *self, xx_p
             break;
         }
 
-        if (member_size > XX_ASYMETRIX_MAX_DECODED) continue;
-        if (!xx_asymetrix_measure(self, member_offset, region_end, member_size, &chain_size, pd)) {
-            /* Listed by the reference, refused here: a member whose chain runs
-             * past this volume has no complete extent inside the file, and the
-             * contract has no way to publish "present but unextractable". */
-            continue;
+        if (member_size > XX_ASYMETRIX_MAX_DECODED || !xx_asymetrix_measure(self, member_offset, region_end, member_size, &chain_size, pd)) {
+            /* The chain runs on to the next disk, or a block header in it is
+             * damaged: listed, but there is nothing complete to extract. */
+            chain_size = 0;
+            missing = true;
+            goto publish_member;
         }
         if (!xx_asymetrix_range_within(span, member_offset, chain_size)) {
             goto fail;
@@ -467,7 +474,9 @@ static xx_asymetrix_stream *xx_asymetrix_parse_single(Abstractformat *self, xx_p
         member.name = owned;
         member.header_offset = self->base_address + record_offset;
         member.header_size = XX_ASYMETRIX_RECORD_STRIDE;
-        member.data_offset = self->base_address + member_offset;
+        /* The offset of a missing member can belong to another disk. */
+        member.data_offset = self->base_address + (missing ? data_offset : member_offset);
+        member.missing = missing;
         member.compressed_size = chain_size;
         member.uncompressed_size = member_size;
         member.method = XX_ASYMETRIX_METHOD_BLOCKS;
@@ -480,16 +489,13 @@ static xx_asymetrix_stream *xx_asymetrix_parse_single(Abstractformat *self, xx_p
             xx_str_free(owned);
             goto fail;
         }
+        if (missing) stream->missing++;
         if (stream->count > (size_t)XX_ASYMETRIX_MAX_MEMBERS) goto fail;
     }
 
-    /* An empty publish list is not a parse failure.  A continuation volume has
-     * no directory at all, and a volume 1 whose very first member is larger
-     * than the disk it starts on has a directory that validated - record 0
-     * was forced to start at the data offset with a nonzero size - but not one
-     * complete extent to hand out.  Both are genuine archives of this format;
-     * the structural gate above, not the member count, is what identifies
-     * them. */
+    /* An empty publish list is not a parse failure: a continuation volume has
+     * no directory at all and is still a genuine file of this format.  The
+     * structural gate above, not the member count, is what identifies it. */
 
     /* The block chain of every volume runs to exactly EOF, so the container
      * occupies the whole file and there is no overlay to split off. */
@@ -527,8 +533,10 @@ static bool xx_asymetrix_decode(Abstractformat *self, const xx_asymetrix_member 
     plain_size = (size_t)member->uncompressed_size;
     if (plain_size == 0U) {
         /* An empty member has an empty chain; there is nothing to hand the
-         * decoder, and calling it with a zero capacity would be a refusal. */
-        if (member->compressed_size != 0 || (member->check_crc && member->crc32 != 0)) return false;
+         * decoder, and calling it with a zero capacity would be a refusal.
+         * Its CRC field is not compared: the writer leaves fields of empty
+         * records uninitialised, and there are no bytes to protect. */
+        if (member->compressed_size != 0) return false;
         plain = (uint8_t *)xx_mem_alloc(1U);
         if (!plain) return false;
         *out = plain;
@@ -554,7 +562,7 @@ static bool xx_asymetrix_decode(Abstractformat *self, const xx_asymetrix_member 
      * much each block is supposed to produce.  The decoder succeeds only when
      * the chain yields exactly that and ends exactly on the last input byte. */
     if (!xx_asymetrix_decode_memory(packed, packed_size, plain, plain_size, &written) || written != plain_size ||
-        (member->check_crc && xx_crc32_calc(0U, plain, written) != member->crc32)) {
+        xx_crc32_calc(0U, plain, written) != member->crc32) {
         xx_mem_free(packed);
         xx_mem_free(plain);
         return false;
@@ -667,6 +675,10 @@ bool xx_asymetrix_unpack_current_archive_record(Abstractformat *self, xx_archive
     if (stream->volumes) {
         logical.device = stream->volumes;
         logical.base_address = 0;
+    }
+    if (member->missing) {
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "ToolBook member is not completely on this disk of the set");
+        return false;
     }
     if (!xx_asymetrix_path_safe(member->name)) return false;
 

@@ -1,9 +1,10 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  * Layout reference: https://raw.githubusercontent.com/dolphin-emu/dolphin/master/Source/Core/DiscIO/WbfsBlob.cpp
- * One-disc WBFS volumes with 512-byte host sectors and 0.5-16MiB WBFS clusters, up to4096 allocated disc blocks. Checks declared physical length, first slot, logical
- * block map, unique physical clusters and Wii header copy. Exports stored disc-cluster components; sparse-disc reconstruction, split .wbf files, game filesystem and
- * decryption unsupported.
+ * WBFS partitions and images: host sector shift 9..16, WBFS block shift 18..31, every used disc slot (up to 4096 discs). Each disc is one member
+ * "<GAMEID>.iso", the logical Wii disc (stored blocks at their disc offsets, the rest zeros), streamed from the file without allocating the image.
+ * Checks the declared size, the geometry, the Wii magic, and that every stored physical block is inside the declared size and owned once.
+ * Split .wbf files, game filesystem and decryption unsupported.
  */
 #ifndef XX_NINTENDO_WBFS_H
 #define XX_NINTENDO_WBFS_H

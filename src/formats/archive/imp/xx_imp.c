@@ -35,7 +35,7 @@
  *                  (2 = 16 bit, 4 = 32 bit)
  *   0x0c  u32 LE   the member's offset inside the DECODED solid stream
  *   0x10  u32 LE   decoded size of the member
- *   0x14  u32 LE   CRC-32 of the decoded member
+ *   0x14  u32 LE   CRC-32 (zlib) of the decoded member, compared after decode
  *   0x18  u16 LE   aux length
  *   0x1a  u16 LE   name length
  *   0x20  u16 LE   time, low half
@@ -144,6 +144,7 @@ typedef struct xx_imp_record_s {
     int64_t stream_base;   /* file offset of the solid stream, base-relative */
     int64_t stream_offset; /* offset inside that stream once decoded */
     int64_t decoded_size;
+    uint32_t crc32; /* record +0x14 */
     uint8_t attributes;
 } xx_imp_record;
 
@@ -386,6 +387,7 @@ static bool xx_imp_walk(Abstractformat *self, xx_pd_struct *pd, xx_imp_stream *s
             entry.stream_offset = (int64_t)xx_data_get_u32(record + 0x0C, 4, 0, false);
             entry.decoded_size = decoded_size;
             entry.attributes = record[0x0B];
+            entry.crc32 = xx_data_get_u32(record + 0x14, 4, 0, false);
             if (!xx_imp_record_add(records, record_count, &entry)) goto done;
         }
 
@@ -525,6 +527,15 @@ static bool xx_imp_decode(Abstractformat *self, const xx_imp_member *member, uin
     /* Never true with fewer bytes than the record promised: a solid slice
      * that stopped early looks like ordinary file data. */
     if (written != plain_size) goto fail;
+    /* The record's CRC-32 at +0x14: zlib CRC-32 (start 0) of the member as
+     * it is handed out, i.e. after the x86 branch converter has been undone.
+     * Measured: every member of the corpus matches. The stream is solid, so
+     * damage anywhere before a member's slice shows up here even when the
+     * block chain still decodes. */
+    if (xx_crc32_calc(0U, plain, plain_size) != records[target].crc32) {
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "IMP member CRC-32 mismatch");
+        goto fail;
+    }
 
     xx_mem_free(packed);
     xx_mem_free(records);

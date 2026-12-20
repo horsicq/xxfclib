@@ -28,7 +28,7 @@
  *     +0x0b  u16  DOS time
  *     +0x0d  u16  DOS date
  *     +0x0f  u8   DOS attributes
- *     +0x10  u32  CRC-32
+ *     +0x10  u32  CRC-32 (zlib) of the unpacked member; compared after decode
  *     +0x14  the name, (length - 18) bytes, NOT NUL terminated
  *
  * so a member's name length is what is left of the header length past the
@@ -54,6 +54,7 @@
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/sqz/xx_sqz.h"
 #include "../../common/xx_format_options.h"
 
@@ -374,7 +375,7 @@ fail:
  * which share one decoder behind a method selector. An unknown method must
  * fail rather than fall back to a copy: handing a caller compressed bytes
  * labelled as the file is exactly what the caller cannot detect. */
-static bool xx_sqz_decode(Abstractformat *self, const xx_sqz_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+static bool xx_sqz_decode_raw(Abstractformat *self, const xx_sqz_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t *input;
     uint8_t *output;
@@ -432,6 +433,23 @@ static bool xx_sqz_decode(Abstractformat *self, const xx_sqz_member *member, uin
     }
     *out = output;
     *out_size = (size_t)member->uncompressed_size;
+    return true;
+}
+
+/* Decode, then compare the header's CRC-32 at +0x10: the zlib CRC-32 (start
+ * 0) of the unpacked member. Measured: it matches on every member of the
+ * corpus for all methods; the Qt reader publishes the same value as the
+ * member's result CRC. */
+static bool xx_sqz_decode(Abstractformat *self, const xx_sqz_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+{
+    if (!xx_sqz_decode_raw(self, member, out, out_size, pd)) return false;
+    if (xx_crc32_calc(0U, *out, *out_size) != member->crc32) {
+        xx_mem_free(*out);
+        *out = NULL;
+        *out_size = 0U;
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "Squeeze It member CRC-32 mismatch");
+        return false;
+    }
     return true;
 }
 

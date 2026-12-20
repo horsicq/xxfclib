@@ -126,6 +126,7 @@ static void xx_cramfs_detect_block_size(Abstractformat *self, xx_cramfs_private 
 typedef struct xx_cramfs_archive_stream_s {
     xx_cramfs_private parsed;
     size_t index;
+    xx_archive_output_index outnames; /* output-path clashes, built on the first extraction */
 } xx_cramfs_archive_stream;
 
 static void xx_cramfs_vtable_destroy(Abstractformat *self);
@@ -744,11 +745,12 @@ done:
 
 /* --------------------------------------------------------------- state --- */
 
-static char *xx_cramfs_output_name(const xx_cramfs_private *parsed, size_t index)
+static char *xx_cramfs_output_name(xx_cramfs_archive_stream *stream, size_t index, xx_pd_struct *pd)
 {
+    const xx_cramfs_private *parsed = &stream->parsed;
     char *name = xx_archive_output_name(parsed->entries[index].name, 0U, 0U);
     if (!parsed->entries[index].is_folder) {
-        XX_ARCHIVE_OUTPUT_RESOLVE(name, parsed->entries, parsed->count, index, name, 0U, 0U);
+        XX_ARCHIVE_OUTPUT_RESOLVE(name, &stream->outnames, parsed->entries, parsed->count, index, name, 0U, 0U, pd);
     }
     return name;
 }
@@ -775,6 +777,7 @@ static void xx_cramfs_archive_stream_free(void *pointer)
     xx_cramfs_archive_stream *stream = (xx_cramfs_archive_stream *)pointer;
     if (!stream) return;
     xx_cramfs_private_cleanup(&stream->parsed);
+    xx_archive_output_index_free(&stream->outnames);
     xx_mem_free(stream);
 }
 
@@ -978,7 +981,7 @@ bool xx_cramfs_unpack_current_archive_record(Abstractformat *self, xx_archive_re
      * libipt_MARK.so and libipt_mark.so must both survive Windows extraction.
      * The shared boundary escapes literal suffix markers before aliasing. */
     {
-        char *safe = xx_cramfs_output_name(&stream->parsed, stream->index);
+        char *safe = xx_cramfs_output_name(stream, stream->index, pd);
         xx_str_free(destination_path);
         destination_path = safe ? xx_cramfs_join_name(base, safe) : NULL;
         xx_str_free(safe);

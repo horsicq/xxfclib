@@ -23,6 +23,9 @@
 #include "xxfclib/io/xx_io.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/data/xx_data.h"
+#include "../../xx_payload_members.h"
+#include "../../xx_archive_unique_names.h"
+#include <stddef.h>
 
 /* Container signatures. */
 #define XX_DOS16M_MZ_SIGNATURE 0x5A4D /* 'MZ' */
@@ -83,7 +86,18 @@
  * cannot turn detection into a long scan. Each step must also advance. */
 #define XX_DOS16M_MAX_CHAIN_STEPS 4096U
 
+/* Upper bound on the links the archive view follows. It is far above the
+ * detection cap: a chain detection cuts short must still be listed whole, or
+ * refused, never listed with modules missing. A file with a longer chain is
+ * still a valid executable; it only is no archive. */
+#define XX_DOS16M_MAX_VIEW_STEPS 65536U
+
+/* A member's name is the `EXP_path` string as XBinary::read_ansiString()
+ * reads it: at most this many bytes from the field, up to the first NUL. */
+#define XX_DOS16M_NAME_SCAN 256U
+
 static void xx_dos16m_vtable_destroy(Abstractformat *self);
+static uint64_t xx_dos16m_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd);
 
 /* ------------------------------------------------------------------ */
 /* Chain walk                                                          */
@@ -99,6 +113,17 @@ typedef struct xx_dos16m_chain {
     bool has_payload;
     xx_dos16m_variant_t variant;
 } xx_dos16m_chain;
+
+/** What the archive view found at its position in the chain. */
+typedef enum xx_dos16m_found {
+    XX_DOS16M_FOUND_END,     /* no further member */
+    XX_DOS16M_FOUND_MODULE,  /* a `BW` header */
+    XX_DOS16M_FOUND_PAYLOAD, /* the trailing MZ */
+    XX_DOS16M_FOUND_REFUSED, /* a read error or too many links */
+    XX_DOS16M_FOUND_STOPPED  /* the caller asked to stop */
+} xx_dos16m_found;
+
+static xx_dos16m_found xx_dos16m_count_members(Abstractformat *self, const xx_dos16m_chain *chain, int64_t available, uint64_t *count, xx_pd_struct *pd);
 
 /** True when [offset, offset + size) fits entirely inside [0, available). */
 static bool xx_dos16m_range_ok(int64_t offset, int64_t available, uint64_t size)
@@ -208,20 +233,15 @@ static bool xx_dos16m_walk(const Abstractformat *self, xx_dos16m_chain *chain, x
             cursor = next_offset;
         } else if (signature == XX_DOS16M_MF_SIGNATURE) {
             uint32_t skip;
-            int64_t next_offset;
 
             if (!xx_dos16m_range_ok(cursor, available, (uint64_t)XX_DOS16M_OFF_MF_LENGTH + 4U)) {
                 break;
             }
             skip = xx_io_get_u32(self->device, base + cursor + XX_DOS16M_OFF_MF_LENGTH, false);
-            if (skip == 0U) {
+            if (skip == 0U || (int64_t)skip >= available - cursor) {
                 break;
             }
-            next_offset = cursor + (int64_t)skip;
-            if (next_offset <= cursor || next_offset >= available) {
-                break;
-            }
-            cursor = next_offset;
+            cursor += (int64_t)skip;
         } else if (signature == XX_DOS16M_MZ_SIGNATURE) {
             uint32_t e_lfanew;
             int64_t sub_offset;
@@ -277,9 +297,18 @@ static void xx_dos16m_init_common(xx_dos16m *dos16m, xx_io_device *dev, int64_t 
      * reference reports "386" for both variants. */
     dos16m->format.arch = XX_ARCH_X86;
     dos16m->format.is_executable = true;
-    dos16m->format.is_archive = false;
+    /* The loader and every spliced image are also members, as XDOS16 (an
+     * XArchive) lists them: see "Archive view" below. */
+    dos16m->format.is_archive = true;
     xx_format_set_mime_type(&dos16m->format, "application/x-dosexec");
     xx_format_set_extension(&dos16m->format, ".exe");
+
+    dos16m->format.get_number_of_archive_records = xx_dos16m_get_number_of_archive_records;
+    dos16m->format.create_archive_records_reading = pm_create_records;
+    dos16m->format.get_current_archive_record = pm_current;
+    dos16m->format.archive_record_move_to_next = pm_next;
+    dos16m->format.unpack_current_archive_record = pm_unpack;
+    dos16m->format.free_archive_records_reading = pm_free_records;
 
     dos16m->payload_offset = -1;
     dos16m->variant = XX_DOS16M_VARIANT_NONE;
@@ -361,6 +390,8 @@ static bool xx_dos16m_handle_base_info_common(Abstractformat *self, xx_pd_struct
     xx_dos16m_chain chain;
     int64_t total_size;
     int64_t available;
+    uint64_t members;
+    xx_dos16m_found counted;
 
     if (!self || !self->device || self->base_address < 0 || xx_pd_is_stopped(pd)) {
         return false;
@@ -396,6 +427,17 @@ static bool xx_dos16m_handle_base_info_common(Abstractformat *self, xx_pd_struct
         self->is_valid = false;
         return false;
     }
+
+    /* The number of members the archive view lists (pm_parse below). A chain
+     * it does not list leaves a valid executable that is no archive. */
+    members = 0U;
+    counted = xx_dos16m_count_members(self, &chain, available, &members, pd);
+    if (counted == XX_DOS16M_FOUND_STOPPED || xx_pd_is_stopped(pd)) {
+        self->is_valid = false;
+        return false;
+    }
+    self->is_archive = counted == XX_DOS16M_FOUND_END;
+    self->number_of_archive_records = self->is_archive ? members : 0U;
 
     /* The extender image always spans the whole file: the chain is spliced,
      * not appended, so there is nothing to call an overlay. */
@@ -508,23 +550,18 @@ static bool xx_dos16m_get_memory_map_common(Abstractformat *self, xx_memory_map_
             cursor = end;
         } else if (signature == XX_DOS16M_MF_SIGNATURE) {
             uint32_t skip;
-            int64_t end;
 
             if (!xx_dos16m_range_ok(cursor, available, (uint64_t)XX_DOS16M_OFF_MF_LENGTH + 4U)) {
                 break;
             }
             skip = xx_io_get_u32(self->device, base + cursor + XX_DOS16M_OFF_MF_LENGTH, false);
-            if (skip == 0U) {
+            if (skip == 0U || (int64_t)skip > available - cursor) {
                 break;
             }
-            end = cursor + (int64_t)skip;
-            if (end <= cursor || end > available) {
-                break;
-            }
-            if (!xx_memory_map_add_part(output, base + cursor, end - cursor, XX_INVALID_ADDRESS, 0, XX_FILE_PART_REGION, index++, "Info", false)) {
+            if (!xx_memory_map_add_part(output, base + cursor, (int64_t)skip, XX_INVALID_ADDRESS, 0, XX_FILE_PART_REGION, index++, "Info", false)) {
                 return false;
             }
-            cursor = end;
+            cursor += (int64_t)skip;
         } else if (signature == XX_DOS16M_MZ_SIGNATURE) {
             if (!xx_memory_map_add_part(output, base + cursor, available - cursor, XX_INVALID_ADDRESS, 0, XX_FILE_PART_DATA, index++, "Payload", false)) {
                 return false;
@@ -543,6 +580,420 @@ static bool xx_dos16m_get_memory_map_common(Abstractformat *self, xx_memory_map_
     }
 
     return !xx_pd_is_stopped(pd) && xx_memory_map_finalize(output);
+}
+
+/* ------------------------------------------------------------------ */
+/* Archive view                                                        */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The members XDOS16::getRecords() lists, in file order, all stored:
+ *
+ *   "Loader"     [0, stub_size)             the real-mode MZ image
+ *   <EXP_path>   [header, next_header_pos)  one per `BW` header: the spliced
+ *                                           .EXP image, named by its field
+ *   "Payload"    [MZ, end of file)          a trailing MZ (the bound NE/LE/LX
+ *                                           application), when there is one
+ *
+ * An `MF` info block is skipped and is no member; whatever follows an unknown
+ * signature (the 24-byte Watcom trailer of DOS4GW.EXE) is no member either.
+ *
+ * Validated, where the reference trusts the file: the chain is the one
+ * xx_dos16m_walk() accepted for this reader's variant; every member lies
+ * inside the file; a `BW` header whose next_header_pos does not advance, or
+ * points past the end, is the last one and runs to the end of the file (the
+ * reference clamps a link past the end the same way, but loops on a link that
+ * does not advance and refuses one that goes back); a chain of more than
+ * XX_DOS16M_MAX_VIEW_STEPS links is refused. Members are therefore disjoint
+ * and in ascending order.
+ *
+ * A `BW` header after the first one that the end of the file cuts short (less
+ * than XX_DOS16M_HEADER_SIZE bytes) is a member all the same, and its link is
+ * followed, because XDOS16::getRecords() does so; only the type detection in
+ * xx_dos16m_walk() and the memory map stop in front of it. The reference reads
+ * the bytes of the link field that are missing as zeros. When the field is cut
+ * and what is left does not advance, it refuses the file; this reader ends the
+ * chain there, without a member for the few bytes left.
+ */
+
+/*
+ * Member names. The reference lists the `EXP_path` string as stored and
+ * writes it through XBinary::fixFileName() when it extracts; this reader
+ * names each member the way it is written, so that an extraction gives the
+ * same files. For a plain module name ("DOS4GW.EXP") the two are the same;
+ * the Zortech C++ 3.0 tools store a whole path ("C:\\CBX\\NWC\\ZTC1BR.EXP"),
+ * which both write as "C_/CBX/NWC/ZTC1BR.EXP". The mapping, per component
+ * ('/' and '\\' both separate):
+ *   - an empty or "." component is dropped, ".." becomes "_";
+ *   - a control character and any of < > : " | ? * becomes '_' (and DEL,
+ *     see xx_dos16m_fix_component);
+ *   - trailing dots and spaces go, and an emptied component is "_";
+ *   - a DOS device stem (CON, PRN, AUX, NUL, CLOCK$, CONIN$, CONOUT$,
+ *     COM1-9, LPT1-9, also with a superscript 1-3 digit) gets a '_' prefix;
+ *   - a component over 240 characters or 240 UTF-8 bytes is cut, keeping an
+ *     extension of up to 32 characters. The two rules above are then applied
+ *     once more, because the cut can end in dots or spaces or leave a device
+ *     stem ("CON", 237 spaces, "a"). The reference does not do that and writes
+ *     such a name as it is; only components over the limit can differ;
+ * a name of nothing but dropped components is "_", and an empty name is
+ * "file". A stored name that ends with '/' makes the member a folder, as
+ * it does for the reference. Names that are still equal then get "_2",
+ * "_3", ... in front of the last dot, in file order (xx_archive_unique_names.h,
+ * the reference's duplicate rule for files). The bytes are Latin-1, so every
+ * character is one byte and its UTF-8 form at most two; Latin-1 text is
+ * already in NFC.
+ */
+
+/* Most characters and UTF-8 bytes the reference keeps in one component. */
+#define XX_DOS16M_COMPONENT_MAX 240U
+/* Longest extension kept when a component is cut. */
+#define XX_DOS16M_EXTENSION_MAX 32U
+
+/** UTF-8 size of @p n Latin-1 bytes. */
+static size_t xx_dos16m_utf8_size(const uint8_t *p, size_t n)
+{
+    size_t i, size = n;
+    for (i = 0; i < n; ++i) {
+        if (p[i] >= 0x80U) {
+            ++size;
+        }
+    }
+    return size;
+}
+
+/** Whether the Latin-1 component [p, p + n) has a DOS device stem. */
+static bool xx_dos16m_reserved_stem(const uint8_t *p, size_t n)
+{
+    static const char *const devices[] = {"CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"};
+    uint8_t stem[8];
+    size_t length = 0, i;
+
+    while (length < n && p[length] != '.') {
+        ++length;
+    }
+    while (length && (p[length - 1U] == ' ' || p[length - 1U] == '.')) {
+        --length;
+    }
+    if (length < 3U || length > 7U) {
+        return false;
+    }
+    /* Only ASCII letters can make a device name; others stay as they are. */
+    for (i = 0; i < length; ++i) {
+        stem[i] = (p[i] >= 'a' && p[i] <= 'z') ? (uint8_t)(p[i] - 'a' + 'A') : p[i];
+    }
+    for (i = 0; i < sizeof(devices) / sizeof(devices[0]); ++i) {
+        if (xx_rt_strlen(devices[i]) == length && xx_rt_memcmp(stem, devices[i], length) == 0) {
+            return true;
+        }
+    }
+    return length == 4U && (xx_rt_memcmp(stem, "COM", 3U) == 0 || xx_rt_memcmp(stem, "LPT", 3U) == 0) &&
+           ((stem[3] >= '1' && stem[3] <= '9') || stem[3] == 0xB9U || stem[3] == 0xB2U || stem[3] == 0xB3U);
+}
+
+/**
+ * Map the Latin-1 component [p, p + n) (no separator, not "", "." or "..")
+ * into @p out, which has room for n + 1 bytes. Returns the length written.
+ */
+static size_t xx_dos16m_fix_component(const uint8_t *p, size_t n, uint8_t *out)
+{
+    size_t length = 0, i;
+
+    for (i = 0; i < n; ++i) {
+        uint8_t c = p[i];
+        /* DEL (0x7F) is no control character to the reference, which keeps
+         * it; the console refuses to write a name with one, so it becomes '_'
+         * too and the member is still extracted. */
+        bool invalid = c < 0x20U || c == 0x7FU || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*';
+        out[length++] = invalid ? (uint8_t)'_' : c;
+    }
+    /* A second round only follows a cut, which shortens the component. The
+     * prefix is added once at most: a cut keeps the first character, and no
+     * device name starts with '_'. So this ends, within n + 1 bytes. */
+    for (;;) {
+        size_t dot, extension = 0, base, base_bytes, bytes;
+
+        while (length && (out[length - 1U] == '.' || out[length - 1U] == ' ')) {
+            --length;
+        }
+        if (!length) {
+            out[length++] = '_';
+        }
+        if (xx_dos16m_reserved_stem(out, length)) {
+            for (i = length; i > 0; --i) {
+                out[i] = out[i - 1U];
+            }
+            out[0] = '_';
+            ++length;
+        }
+        if (length <= XX_DOS16M_COMPONENT_MAX && xx_dos16m_utf8_size(out, length) <= XX_DOS16M_COMPONENT_MAX) {
+            return length;
+        }
+
+        dot = length;
+        for (i = length; i > 0; --i) {
+            if (out[i - 1U] == '.') {
+                dot = i - 1U;
+                break;
+            }
+        }
+        if (dot > 0 && dot < length && length - dot <= XX_DOS16M_EXTENSION_MAX) {
+            extension = length - dot;
+        }
+        /* The base is the start of the whole component, as QString::left(). */
+        base = XX_DOS16M_COMPONENT_MAX - extension;
+        if (base > length) {
+            base = length;
+        }
+        base_bytes = XX_DOS16M_COMPONENT_MAX - xx_dos16m_utf8_size(out + length - extension, extension);
+        bytes = xx_dos16m_utf8_size(out, base);
+        while (base && bytes > base_bytes) {
+            --base;
+            bytes -= out[base] >= 0x80U ? 2U : 1U;
+        }
+        for (i = 0; i < extension; ++i) {
+            out[base + i] = out[length - extension + i];
+        }
+        length = base + extension;
+    }
+}
+
+/**
+ * The member name of the `BW` header at @p header_offset: the bytes from
+ * `EXP_path` up to the first NUL, at most XX_DOS16M_NAME_SCAN of them and
+ * never past the end of the file, read as Latin-1 (QString::fromLatin1) and
+ * mapped as described above. Returns an owned UTF-8 string, or NULL.
+ * @p directory is set when the stored name ends with '/': the reference
+ * extracts such a member as a folder (XBinary's unpack loop), not a file.
+ */
+static char *xx_dos16m_member_name(Abstractformat *self, int64_t header_offset, int64_t available, bool *directory)
+{
+    uint8_t raw[XX_DOS16M_NAME_SCAN];
+    /* A component grows by its '_' prefix at most; components are separated
+     * by at least one byte, so twice the input bounds the mapped name. */
+    uint8_t fixed[2U * XX_DOS16M_NAME_SCAN + 2U];
+    char *name;
+    int64_t left = available - header_offset;
+    size_t n = 0, i, used = 0, start, length = 0;
+
+    if (left > XX_DOS16M_OFF_EXP_PATH) {
+        left -= XX_DOS16M_OFF_EXP_PATH;
+        n = (uint64_t)left < XX_DOS16M_NAME_SCAN ? (size_t)left : XX_DOS16M_NAME_SCAN;
+        if (!pm_read(self, header_offset + XX_DOS16M_OFF_EXP_PATH, raw, n)) {
+            return NULL;
+        }
+    }
+    for (i = 0; i < n && raw[i]; ++i) {
+    }
+    n = i;
+    *directory = n && raw[n - 1U] == '/';
+    if (!n) {
+        return xx_str_dup("file");
+    }
+
+    start = 0;
+    for (i = 0; i <= n; ++i) {
+        size_t part;
+        if (i < n && raw[i] != '/' && raw[i] != '\\') {
+            continue;
+        }
+        part = i - start;
+        if (part && !(part == 1U && raw[start] == '.')) {
+            if (length) {
+                fixed[length++] = '/';
+            }
+            if (part == 2U && raw[start] == '.' && raw[start + 1U] == '.') {
+                fixed[length++] = '_';
+            } else {
+                length += xx_dos16m_fix_component(raw + start, part, fixed + length);
+            }
+        }
+        start = i + 1U;
+    }
+    if (!length) {
+        fixed[length++] = '_';
+    }
+
+    name = (char *)xx_mem_alloc(xx_dos16m_utf8_size(fixed, length) + 1U);
+    if (!name) {
+        return NULL;
+    }
+    for (i = 0; i < length; ++i) {
+        uint8_t c = fixed[i];
+        if (c < 0x80U) {
+            name[used++] = (char)c;
+        } else {
+            name[used++] = (char)(0xC0U | (c >> 6));
+            name[used++] = (char)(0x80U | (c & 0x3FU));
+        }
+    }
+    name[used] = '\0';
+    return name;
+}
+
+/** Position of the archive view in the chain, and the member found last. */
+typedef struct xx_dos16m_position {
+    int64_t cursor;
+    uint32_t links;
+    int64_t start;
+    int64_t end;
+} xx_dos16m_position;
+
+/**
+ * Follow the chain from @p p->cursor to the next member behind the loader and
+ * store its range. Both the member count of the base information and the list
+ * itself come from here, so they cannot disagree.
+ */
+static xx_dos16m_found xx_dos16m_next_member(Abstractformat *self, int64_t available, xx_dos16m_position *p, xx_pd_struct *pd)
+{
+    while (xx_dos16m_range_ok(p->cursor, available, 2U)) {
+        int64_t left = available - p->cursor;
+        uint16_t signature;
+
+        if (xx_pd_is_stopped(pd)) {
+            return XX_DOS16M_FOUND_STOPPED;
+        }
+        if (p->links >= XX_DOS16M_MAX_VIEW_STEPS) {
+            return XX_DOS16M_FOUND_REFUSED;
+        }
+        p->links++;
+
+        signature = xx_io_get_u16(self->device, self->base_address + p->cursor, false);
+
+        if (signature == XX_DOS16M_BW_SIGNATURE) {
+            uint8_t link[4] = {0, 0, 0, 0};
+            size_t have = 0;
+            int64_t next;
+
+            if (left > XX_DOS16M_OFF_NEXT_HEADER_POS) {
+                have = left - XX_DOS16M_OFF_NEXT_HEADER_POS < 4 ? (size_t)(left - XX_DOS16M_OFF_NEXT_HEADER_POS) : 4U;
+                if (!pm_read(self, p->cursor + XX_DOS16M_OFF_NEXT_HEADER_POS, link, have)) {
+                    return XX_DOS16M_FOUND_REFUSED;
+                }
+            }
+            next = (int64_t)((uint32_t)link[0] | (uint32_t)link[1] << 8 | (uint32_t)link[2] << 16 | (uint32_t)link[3] << 24);
+            if (have < 4U && next <= p->cursor) {
+                /* The end of the file cuts the link off: see above. */
+                return XX_DOS16M_FOUND_END;
+            }
+            p->start = p->cursor;
+            p->end = next > p->cursor && next < available ? next : available;
+            p->cursor = p->end;
+            return XX_DOS16M_FOUND_MODULE;
+        }
+        if (signature == XX_DOS16M_MZ_SIGNATURE) {
+            p->start = p->cursor;
+            p->end = available;
+            p->cursor = available;
+            return XX_DOS16M_FOUND_PAYLOAD;
+        }
+        if (signature == XX_DOS16M_MF_SIGNATURE && left >= XX_DOS16M_OFF_MF_LENGTH + 4) {
+            uint32_t skip = xx_io_get_u32(self->device, self->base_address + p->cursor + XX_DOS16M_OFF_MF_LENGTH, false);
+            if (skip != 0U && (int64_t)skip < left) {
+                p->cursor += (int64_t)skip;
+                continue;
+            }
+        }
+        break;
+    }
+    return XX_DOS16M_FOUND_END;
+}
+
+/**
+ * Count the members pm_parse() lists, without building them. Returns
+ * XX_DOS16M_FOUND_END when the count is complete, else why it is not.
+ */
+static xx_dos16m_found xx_dos16m_count_members(Abstractformat *self, const xx_dos16m_chain *chain, int64_t available, uint64_t *count, xx_pd_struct *pd)
+{
+    xx_dos16m_position position;
+    xx_dos16m_found found;
+    uint64_t members = 1U; /* the loader */
+
+    xx_mem_zero(&position, sizeof(position));
+    position.cursor = chain->stub_size;
+    while ((found = xx_dos16m_next_member(self, available, &position, pd)) != XX_DOS16M_FOUND_END) {
+        if (found == XX_DOS16M_FOUND_REFUSED || found == XX_DOS16M_FOUND_STOPPED) {
+            return found;
+        }
+        ++members;
+    }
+    *count = members;
+    return found;
+}
+
+/** Add the member [at, at + size) named @p name (owned by the member after). */
+static bool xx_dos16m_add_member(Abstractformat *self, pm_stream *s, const char *label, int64_t at, int64_t size, char *name)
+{
+    if (!name || !pm_add(self, s, label, at, size)) {
+        xx_mem_free(name);
+        return false;
+    }
+    s->items[s->count - 1U].display_name = name;
+    return true;
+}
+
+static bool pm_parse(Abstractformat *self, pm_stream *s, xx_pd_struct *pd)
+{
+    xx_dos16m_chain chain;
+    xx_dos16m_variant_t wanted;
+    xx_dos16m_position position;
+    xx_dos16m_found found;
+    int64_t available;
+
+    /* The base information has already found this chain to be no archive. */
+    if (self->base_info_handled && !self->is_archive) {
+        return false;
+    }
+    wanted = self->file_type == XX_FILE_TYPE_DOS4G ? XX_DOS16M_VARIANT_DOS4G : XX_DOS16M_VARIANT_DOS16M;
+    if (!xx_dos16m_walk(self, &chain, pd) || chain.variant != wanted) {
+        return false;
+    }
+    available = pm_available(self);
+    if (available < 0 || chain.stub_size <= 0 || chain.stub_size >= available) {
+        return false;
+    }
+
+    if (!xx_dos16m_add_member(self, s, "Loader", 0, chain.stub_size, xx_str_dup("Loader"))) {
+        return false;
+    }
+
+    xx_mem_zero(&position, sizeof(position));
+    position.cursor = chain.stub_size;
+    while ((found = xx_dos16m_next_member(self, available, &position, pd)) != XX_DOS16M_FOUND_END) {
+        int64_t size = position.end - position.start;
+
+        if (found == XX_DOS16M_FOUND_MODULE) {
+            bool directory = false;
+            char *name = xx_dos16m_member_name(self, position.start, available, &directory);
+            if (!xx_dos16m_add_member(self, s, "Segment", position.start, size, name)) {
+                return false;
+            }
+            s->items[s->count - 1U].directory = directory;
+        } else if (found == XX_DOS16M_FOUND_PAYLOAD) {
+            if (!xx_dos16m_add_member(self, s, "Payload", position.start, size, xx_str_dup("Payload"))) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+    }
+
+    /* Every member has a display name here (xx_dos16m_add_member). */
+    if (!xx_archive_unique_names(s->items, s->count, sizeof(pm_member), offsetof(pm_member, display_name))) {
+        return false;
+    }
+    s->size = available;
+    return !xx_pd_is_stopped(pd);
+}
+
+static uint64_t xx_dos16m_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd)
+{
+    if (!self) {
+        return 0;
+    }
+    if (!self->base_info_handled && !(self->handle_base_info && self->handle_base_info(self, pd))) {
+        return 0;
+    }
+    return self->number_of_archive_records;
 }
 
 /* ------------------------------------------------------------------ */

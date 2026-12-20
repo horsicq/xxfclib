@@ -21,7 +21,8 @@
  *   member header, 16 bytes at the entry's offset:
  *     0x00  u16 reserved / flags, not interpreted
  *     0x02  u16 LE method: 0 = stored, 8 = raw Deflate. Nothing else.
- *     0x04  u32 LE CRC-32 of the plain bytes (EDB88320, init/xor FFFFFFFF)
+ *     0x04  u32 LE CRC-32 of the plain bytes (EDB88320, init/xor FFFFFFFF);
+ *                  compared after decode
  *     0x08  i32 LE packed size
  *     0x0c  i32 LE uncompressed size
  *   the payload follows the header directly.
@@ -48,6 +49,7 @@
 #include "../../xx_archive_name_policy.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/formats/archive/inteduft/xx_inteduft.h"
 #include "../../common/xx_format_options.h"
 
@@ -68,6 +70,7 @@ typedef struct xx_inteduft_member_s {
     int64_t compressed_size;
     int64_t uncompressed_size;
     uint32_t method;
+    uint32_t crc32; /* member header +0x04 */
     uint64_t timestamp;
     bool is_folder;
 } xx_inteduft_member;
@@ -331,6 +334,7 @@ static xx_inteduft_stream *xx_inteduft_parse(Abstractformat *self, xx_pd_struct 
         member.compressed_size = packed_size;
         member.uncompressed_size = plain_size;
         member.method = method;
+        member.crc32 = xx_data_get_u32(member_header + 4, 4, 0, false);
         if (!xx_inteduft_add(stream, &member)) {
             xx_str_free(name);
             goto fail;
@@ -356,7 +360,7 @@ fail:
 /* 256 MiB. The uncompressed size is an attacker-controlled i32, so the
  * allocation is capped rather than attempted. */
 
-static bool xx_inteduft_decode(Abstractformat *self, const xx_inteduft_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+static bool xx_inteduft_decode_raw(Abstractformat *self, const xx_inteduft_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
 {
     uint8_t *packed = NULL;
     uint8_t *plain = NULL;
@@ -425,6 +429,23 @@ static bool xx_inteduft_decode(Abstractformat *self, const xx_inteduft_member *m
     }
     *out = plain;
     *out_size = written;
+    return true;
+}
+
+/* Decode, then compare the CRC-32 (zlib, start 0) the member header stores at
+ * +0x04 over the plain bytes. Measured: it matches on all members of all
+ * corpus packs, stored and Deflate alike; no "none" value was seen. The Qt
+ * reader publishes the same field as the member's result CRC. */
+static bool xx_inteduft_decode(Abstractformat *self, const xx_inteduft_member *member, uint8_t **out, size_t *out_size, xx_pd_struct *pd)
+{
+    if (!xx_inteduft_decode_raw(self, member, out, out_size, pd)) return false;
+    if (xx_crc32_calc(0U, *out, *out_size) != member->crc32) {
+        xx_mem_free(*out);
+        *out = NULL;
+        *out_size = 0U;
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "INTEDUFT member CRC-32 mismatch");
+        return false;
+    }
     return true;
 }
 

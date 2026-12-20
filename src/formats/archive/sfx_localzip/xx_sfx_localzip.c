@@ -309,7 +309,7 @@ static xx_sfx_localzip_stream *xx_sfx_localzip_parse(Abstractformat *self, xx_pd
     xx_sfx_localzip_stream *stream = NULL;
     uint8_t *data = NULL;
     int64_t total, span;
-    size_t at, n, selected = 0U;
+    size_t at, n, selected = 0U, good = 0U, chain_end = 0U;
     bool is_inftool, is_winimage, is_zerog, is_softpaq;
     if (!self || !self->device || self->base_address < 0 || (pd && xx_pd_is_stopped(pd))) return NULL;
     total = xx_io_total_size(self->device);
@@ -381,8 +381,18 @@ static xx_sfx_localzip_stream *xx_sfx_localzip_parse(Abstractformat *self, xx_pd
         member.crc32 = crc;
         member.has_crc = true;
         if (!xx_sfx_localzip_decode(self, &member, &decoded, &decoded_size, pd)) {
-            xx_str_free(member.name);
-            continue;
+            size_t end = payload + (size_t)packed;
+            /* A header that only looks like one inside other data, or a damaged member? A member of the chain starts where
+             * the one before it ends or ends where a ZIP header starts: keep it listed, so that its extraction fails
+             * instead of the file missing without a word. At least one member must decode (below): a file this reader
+             * cannot unpack at all is left to the other readers. */
+            if ((pd && xx_pd_is_stopped(pd)) || !((selected && at == chain_end) ||
+                (n - end >= 4U && (!xx_rt_memcmp(data + end, "PK\x03\x04", 4U) || !xx_rt_memcmp(data + end, "PK\x01\x02", 4U))))) {
+                xx_str_free(member.name);
+                continue;
+            }
+        } else {
+            good++;
         }
         xx_mem_free(decoded);
         if (!xx_sfx_localzip_add(stream, &member)) {
@@ -390,9 +400,11 @@ static xx_sfx_localzip_stream *xx_sfx_localzip_parse(Abstractformat *self, xx_pd
             goto fail;
         }
         selected++;
-        at = payload + (size_t)packed - 1U;
+        chain_end = payload + (size_t)packed;
+        at = chain_end - 1U;
     }
-    if (!selected || (is_inftool && selected < 2U)) goto fail;
+    /* A damaged member of the chain counts as a member here: one of two being damaged must not hide the archive. */
+    if (!good || (is_inftool && selected < 2U)) goto fail;
     stream->archive_size = span;
     xx_mem_free(data);
     return stream;

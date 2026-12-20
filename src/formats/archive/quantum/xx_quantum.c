@@ -36,6 +36,7 @@
 
 #include "../../xx_archive_reader_common.h"
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_archive_output_name.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/quantum/xx_quantum.h"
 #include "../../common/xx_format_options.h"
@@ -88,6 +89,7 @@ typedef struct xx_quantum_stream_s {
     uint8_t *decoded;
     size_t decoded_size;
     bool decoded_attempted;
+    xx_archive_output_index outnames; /* output paths, to find clashing members */
 } xx_quantum_stream;
 
 static void xx_quantum_vtable_destroy(Abstractformat *self);
@@ -189,7 +191,7 @@ static bool xx_quantum_same_output(const char *a, const char *b)
 {
     for (;;) {
         unsigned char x = (unsigned char)*a++, y = (unsigned char)*b++;
-#ifdef _WIN32
+#if XX_ARCHIVE_OUTPUT_WIDE
         if (x >= 'A' && x <= 'Z') x = (unsigned char)(x + 32);
         if (y >= 'A' && y <= 'Z') y = (unsigned char)(y + 32);
 #endif
@@ -197,11 +199,24 @@ static bool xx_quantum_same_output(const char *a, const char *b)
         if (!x) return true;
     }
 }
-static char *xx_quantum_output_name(const xx_quantum_stream *stream, size_t index)
+/* The names hold no '/' (it is escaped above), so the shared index of output
+ * paths answers exactly xx_quantum_same_output with any other member. Without
+ * memory for it, small archives are scanned and a member of a large one fails;
+ * a stop request while it is built fails the member. */
+static char *xx_quantum_output_name(xx_quantum_stream *stream, size_t index, xx_pd_struct *pd)
 {
-    bool collision = stream->count > 2048U;
+    int hit;
+    bool collision;
     char suffix[40];
-    for (size_t i = 0; !collision && i < stream->count; i++)
+    if (xx_archive_output_index_begin(&stream->outnames, stream->items, stream->count, 0, 0, pd)) {
+        for (size_t i = 0; i < stream->count && xx_archive_output_index_building(&stream->outnames); i++)
+            xx_archive_output_index_add_copy(&stream->outnames, i, stream->items[i].name);
+        xx_archive_output_index_finish(&stream->outnames);
+    }
+    hit = xx_archive_output_index_lookup(&stream->outnames, stream->items[index].name, index);
+    if (hit < 0 && !xx_archive_output_index_may_scan(&stream->outnames)) return NULL;
+    collision = hit > 0;
+    for (size_t i = 0; hit < 0 && !collision && i < stream->count; i++)
         if (i != index && xx_quantum_same_output(stream->items[i].name, stream->items[index].name)) collision = true;
     if (!collision) return xx_str_dup(stream->items[index].name);
     xx_rt_snprintf(suffix, sizeof(suffix), "~xx-%08llu", (unsigned long long)index);
@@ -213,6 +228,7 @@ static void xx_quantum_stream_free(void *pointer)
     xx_quantum_stream *stream = (xx_quantum_stream *)pointer;
     size_t index;
     if (!stream) return;
+    xx_archive_output_index_free(&stream->outnames);
     for (index = 0U; index < stream->count; ++index) {
         xx_str_free(stream->items[index].name);
     }
@@ -661,7 +677,7 @@ bool xx_quantum_unpack_current_archive_record(Abstractformat *self, xx_archive_r
         xx_str_free(converted_path);
         return false;
     }
-    relative = xx_quantum_output_name(stream, stream->index);
+    relative = xx_quantum_output_name(stream, stream->index, pd);
     if (relative && base_path[0] != '\0' && base_path[xx_str_len(base_path) - 1U] != '/' && base_path[xx_str_len(base_path) - 1U] != '\\') {
         target_path = xx_str_concat3(base_path, "/", relative);
     } else {
