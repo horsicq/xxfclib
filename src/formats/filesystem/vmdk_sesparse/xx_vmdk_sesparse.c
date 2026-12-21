@@ -264,7 +264,7 @@ static bool ses_safe_output_name(const char *name)
     if (!name || !name[0]) return false;
     for (at = name; *at; ++at) {
         unsigned char c = (unsigned char)*at;
-        if (c < 0x20U || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0 || c == '/' || c == '\\' || (!xx_io_extract_names_mapped() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
     }
     return !(name[0] == '.' && (name[1] == 0 || (name[1] == '.' && !name[2])));
 }

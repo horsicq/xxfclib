@@ -71,6 +71,7 @@
  */
 
 #include "../../xx_format_io_helpers.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -733,7 +734,7 @@ static bool gi_name_safe(const uint8_t *raw, size_t length)
     if (length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         uint8_t c = raw[index];
-        if (c < 0x20U || c == 0x7FU || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return false;
+        if (c == 0x7FU || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'))) return false;
     }
     for (index = 0U; index <= length; ++index) {
         if (index == length || raw[index] == '\\' || raw[index] == '/') {
@@ -834,6 +835,8 @@ static char *gi_make_name(const uint8_t *raw, size_t length, uint32_t suffix)
             name[o++] = '_';
         } else if (c >= 0x80U) {
             o += xx_codepage_byte_to_utf8(xx_codepage_by_number(28591), c, (unsigned char *)name + (o), 2);
+        } else if (xx_extract_maps_names() && c < 0x20U) {
+            name[o++] = '_';
         } else if (c < 0x20U || c == 0x7FU || c == '%') {
             name[o++] = '%';
             name[o++] = hex[c >> 4U];
@@ -1978,7 +1981,7 @@ bool xx_gentee_installer_unpack_current_archive_record(Abstractformat *format, x
     if (member->broken) return false;
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return gi_replay_member(format, list, list->index, NULL, pd);
-    if (!member->safe || !member->name) return false;
+    if (!member->safe || !member->name || xx_extract_name_refused(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

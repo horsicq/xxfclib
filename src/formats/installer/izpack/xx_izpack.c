@@ -587,7 +587,7 @@ static bool iz_safe_output_name(const char *name)
 {
     const char *segment;
     const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[1] == ':') return false;
+    if (!name || !name[0] || name[0] == '/' || (!xx_io_extract_names_mapped() && name[1] == ':')) return false;
     segment = name;
     for (at = name;; ++at) {
         unsigned char c = (unsigned char)*at;

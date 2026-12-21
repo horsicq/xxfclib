@@ -96,6 +96,7 @@ struct xx_mbr {
     uint64_t number_of_extended; /**< Extended container entries walked. */
     uint32_t disk_signature;     /**< The u32 at offset 440. */
     bool is_protective;          /**< A GPT disk's protective MBR. */
+    bool is_truncated; /**< The image ends before a partition does: that one is shorter, or missing. */
     int64_t archive_end;         /**< End of the farthest partition, or -1. */
     void *internal;
 };

@@ -33,6 +33,7 @@
  */
 
 #include "../../xx_format_io_helpers.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
@@ -486,7 +487,7 @@ static bool pcis_name_safe(const char *name)
     if (length == 0U || (name[0] == '.' && (length == 1U || (length == 2U && name[1] == '.')))) return false;
     for (index = 0U; index < length; ++index) {
         uint8_t c = (uint8_t)name[index];
-        if (c < 0x20U || c > 0x7eU || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return false;
+        if (c > 0x7eU || c == '/' || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'))) return false;
     }
     if (name[length - 1U] == '.' || name[length - 1U] == ' ') return false;
     return !pcis_device_name(name);
@@ -872,7 +873,7 @@ bool xx_pc_install_setup_unpack_current_archive_record(Abstractformat *format, x
         result = true;
         goto done;
     }
-    if (!member->safe) goto done;
+    if (!member->safe || xx_extract_name_refused(member->name)) goto done;
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(option);
     } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {

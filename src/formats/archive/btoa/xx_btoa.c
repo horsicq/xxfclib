@@ -23,6 +23,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/formats/archive/btoa/xx_btoa.h"
@@ -729,8 +730,7 @@ static bool btoa_safe_name(const char *name)
     length = xx_str_len(name);
     for (index = 0U; index < length; ++index) {
         char c = name[index];
-        if ((unsigned char)c < 0x20U || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' ||
-            c == '*')
+        if ((unsigned char)c == 0 || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || (!xx_extract_maps_names() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
             return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
@@ -1035,7 +1035,7 @@ bool xx_btoa_unpack_current_archive_record(Abstractformat *format, xx_archive_re
     if (!path_option) return btoa_decode_segment(format, segment, NULL, pd);
     /* Names were reduced to safe leaf names when the list was built; this
      * guards the invariant. */
-    if (!btoa_safe_name(segment->name)) return false;
+    if (!btoa_safe_name(segment->name) || xx_extract_name_refused(segment->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

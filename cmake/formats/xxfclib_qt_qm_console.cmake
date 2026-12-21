@@ -5,5 +5,6 @@ include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(qt_qm
     FORMATS QT_QM
     SOURCES
+        src/formats/archive/uue/xx_uue.c
         src/formats/document/qt_qm/xx_qt_qm_extractor.c
         src/formats/document/ue2_documents/xx_ue2_documents.c)

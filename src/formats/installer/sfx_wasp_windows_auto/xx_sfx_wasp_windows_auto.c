@@ -27,6 +27,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/sfx_wasp_windows_auto/xx_sfx_wasp_windows_auto.h"
@@ -354,8 +355,7 @@ static bool wasp_safe_name(const char *name)
     length = xx_str_len(name);
     for (index = 0U; index < length; ++index) {
         char c = name[index];
-        if ((unsigned char)c < 0x20U || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' ||
-            c == '*')
+        if ((unsigned char)c > 0x7EU || c == '/' || c == '\\' || (!xx_extract_maps_names() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
             return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
@@ -717,7 +717,7 @@ bool xx_sfx_wasp_windows_auto_unpack_current_archive_record(Abstractformat *form
     /* No destination: the member is complete, which is all there is to
      * check for stored data. */
     if (!option) return true;
-    if (!member->extractable) return false;
+    if (!member->extractable || xx_extract_name_refused(member->name)) return false;
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(option);
     } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {

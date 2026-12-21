@@ -7,6 +7,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/cpio/xx_cpio.h"
@@ -33,13 +34,6 @@
 #define XX_CPIO_BINARY_HEADER_SIZE 26U
 #define XX_CPIO_MAX_RECORDS 100000U
 #define XX_CPIO_MAX_NAME_SIZE 65536U
-/* ':' names a drive or a file's stream on Windows; elsewhere it is an
- * ordinary character of a member name ("9:00-notes.txt", "a:b"). */
-#ifdef _WIN32
-#define XX_CPIO_COLON_RESERVED true
-#else
-#define XX_CPIO_COLON_RESERVED false
-#endif
 #define XX_CPIO_AFIO_MAX_OUTPUT (UINT64_C(1024) * 1024U * 1024U)
 #define XX_CPIO_AFIO_GZIP 1U
 #define XX_CPIO_AFIO_BZIP2 2U
@@ -930,7 +924,7 @@ fail:
  * Windows). */
 static bool cpio_name_is_absolute(const char *name)
 {
-    return name && (name[0] == '/' || name[0] == '\\' || (XX_CPIO_COLON_RESERVED && name[0] != '\0' && name[1] == ':'));
+    return name && (name[0] == '/' || name[0] == '\\');
 }
 
 static bool cpio_ascii_equal_nocase(const char *value, size_t length, const char *expected)
@@ -988,15 +982,7 @@ static char *cpio_safe_output_name(const char *source, bool *is_root)
     char *name;
     if (is_root) *is_root = false;
     if (!source || !source[0]) return NULL;
-    for (;;) {
-        if (source[0] == '/' || source[0] == '\\') {
-            ++source;
-        } else if (XX_CPIO_COLON_RESERVED && ((source[0] >= 'A' && source[0] <= 'Z') || (source[0] >= 'a' && source[0] <= 'z')) && source[1] == ':') {
-            source += 2;
-        } else {
-            break;
-        }
-    }
+    while (source[0] == '/' || source[0] == '\\') ++source;
     length = xx_str_len(source);
     if (length > XX_CPIO_MAX_NAME_SIZE) return NULL;
     name = (char *)xx_mem_alloc(length + 2U);
@@ -1005,7 +991,7 @@ static char *cpio_safe_output_name(const char *source, bool *is_root)
         unsigned char c = (unsigned char)source[index];
         size_t size;
         if (index != length && c != '/' && c != '\\') {
-            if (c < 0x20U || c == 0x7fU || (c == ':' && XX_CPIO_COLON_RESERVED) || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') {
+            if (c == 0x7fU || (!xx_extract_maps_names() && (c < 0x20U || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) {
                 xx_mem_free(name);
                 return NULL;
             }
@@ -1022,8 +1008,10 @@ static char *cpio_safe_output_name(const char *source, bool *is_root)
                 return NULL;
             }
             if (out != 0U) name[out++] = '/';
-            xx_mem_copy(name + out, source + start, size);
-            out += size;
+            for (; size != 0U; --size, ++start) {
+                const char c_out = source[start];
+                name[out++] = xx_extract_maps_names() && xx_extract_char_forbidden((unsigned char)c_out) ? '_' : c_out;
+            }
         }
         start = index + 1U;
     }
@@ -1254,6 +1242,7 @@ static char *cpio_record_name_utf8(const xx_archive_record *record)
     const wchar_t *wide_name;
     char *converted = NULL;
     char *safe_name;
+    const char *stored;
     if (!record) return NULL;
     name = xx_archive_record_get_original_name(record);
     wide_name = xx_archive_record_get_original_name_w(record);
@@ -1263,7 +1252,21 @@ static char *cpio_record_name_utf8(const xx_archive_record *record)
         converted = xx_str_unicode_to_utf8(wide_name);
     }
     if (!converted) return NULL;
-    safe_name = cpio_safe_output_name(converted, NULL);
+    stored = converted;
+    if (xx_extract_maps_names()) {
+        /* '_' is for members that are extracted. An archive that is created
+         * here holds the name as it is given, without a drive, or not at all. */
+        for (;;) {
+            if (stored[0] == '/' || stored[0] == '\\') ++stored;
+            else if (((stored[0] >= 'A' && stored[0] <= 'Z') || (stored[0] >= 'a' && stored[0] <= 'z')) && stored[1] == ':') stored += 2;
+            else break;
+        }
+        if (xx_extract_name_forbidden(stored)) {
+            xx_str_free(converted);
+            return NULL;
+        }
+    }
+    safe_name = cpio_safe_output_name(stored, NULL);
     xx_str_free(converted);
     return safe_name;
 }

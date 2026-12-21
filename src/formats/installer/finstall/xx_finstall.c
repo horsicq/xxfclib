@@ -17,6 +17,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -163,7 +164,7 @@ static bool fi_component_safe(const char *component, size_t length)
     if (length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         char c = component[index];
-        if ((unsigned char)c < 0x20U || c == 0x7F || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '/' || c == '\\')
+        if (c == 0x7F || c == '/' || c == '\\' || (!xx_extract_maps_names() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
             return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
@@ -527,7 +528,7 @@ bool xx_finstall_unpack_current_archive_record(Abstractformat *format, xx_archiv
     if (option && (uint64_t)member->size > xx_var_get_u64(option)) return false;
     option = xx_format_resolve_extra_parameter(format, &state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) return present;
-    if (member->unsafe || !present) return false;
+    if (member->unsafe || !present || xx_extract_name_refused(member->name)) return false;
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(option);
     } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {

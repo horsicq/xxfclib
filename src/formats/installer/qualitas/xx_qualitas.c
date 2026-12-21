@@ -52,6 +52,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_unpack_helpers.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_archive_record_helpers.h"
@@ -290,8 +291,9 @@ static xx_qualitas_stream *xx_qualitas_parse(Abstractformat *self, xx_pd_struct 
              * escaping path, so a name outside printable ASCII - or carrying
              * a separator or DOS-reserved character - is rejected instead of
              * being folded onto some other member's output file. */
-            if (character < 0x20U || character > 0x7EU || character == '/' || character == '\\' || character == ':' || character == '*' || character == '?' ||
-                character == '"' || character == '<' || character == '>' || character == '|') {
+            if (character < 0x20U || character > 0x7EU || character == '/' || character == '\\' ||
+                (!xx_extract_maps_names() && (character == ':' || character == '*' || character == '?' || character == '"' || character == '<' || character == '>' ||
+                                            character == '|'))) {
                 xx_str_free(name);
                 goto fail;
             }
@@ -523,7 +525,13 @@ bool xx_qualitas_archive_record_move_to_next(Abstractformat *self, xx_archive_re
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_qualitas_stream, xx_qualitas_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_qualitas_unpack, xx_qualitas_stream, xx_qualitas_member, xx_qualitas_decode, xx_qualitas_path_safe)
+/* The name as it is written. */
+static bool xx_qualitas_name_writable(const char *name)
+{
+    return xx_qualitas_path_safe(name) && !xx_extract_name_refused(name);
+}
+
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_qualitas_unpack, xx_qualitas_stream, xx_qualitas_member, xx_qualitas_decode, xx_qualitas_name_writable)
 bool xx_qualitas_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
     return xx_archive_unpack_decoded_legacy(self, state, &xx_qualitas_unpack_ops, pd);

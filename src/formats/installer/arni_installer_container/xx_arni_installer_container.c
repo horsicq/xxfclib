@@ -826,7 +826,7 @@ static bool arni_safe_output_name(const char *name)
     if (!name || !name[0]) return false;
     for (index = 0U; name[index]; ++index) {
         uint8_t c = (uint8_t)name[index];
-        if (c < 0x20U || c >= 0x7FU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0 || c >= 0x7FU || c == '/' || c == '\\' || (!xx_io_extract_names_mapped() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
     if (!meaningful || name[index - 1U] == '.' || name[index - 1U] == ' ') return false;

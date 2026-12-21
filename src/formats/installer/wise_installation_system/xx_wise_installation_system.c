@@ -67,6 +67,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -1559,7 +1560,7 @@ static bool wise_safe_segment(const char *segment, size_t length)
     if (length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         unsigned char c = (unsigned char)segment[index];
-        if (c < 0x20U || c == 0x7FU || c == '\\' || c == '/' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') return false;
+        if (c == 0 || c == 0x7FU || c == '\\' || c == '/' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'))) return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
     if (!meaningful || segment[length - 1U] == '.' || segment[length - 1U] == ' ') return false;
@@ -3377,7 +3378,7 @@ bool xx_wise_installation_system_unpack_current_archive_record(Abstractformat *f
     member = &cursor->table->items[cursor->index];
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return wise_unpack_member(format->device, format->base_address, member, NULL, pd);
-    if (!member->extractable || !wise_safe_output_name(member->name)) return false;
+    if (!member->extractable || !wise_safe_output_name(member->name) || xx_extract_name_refused(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

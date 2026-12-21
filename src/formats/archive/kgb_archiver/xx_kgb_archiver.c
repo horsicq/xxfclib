@@ -28,6 +28,7 @@
 #endif
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/kgb_archiver/xx_kgb_archiver.h"
@@ -171,7 +172,9 @@ static bool kgb_decode_name(const uint8_t *field, char *out, size_t *length, boo
         } else if (cp >= 0xD800U && cp <= 0xDFFFU) {
             cp = '_';
         }
-        if (cp < 0x20U || cp == 0x7FU || cp == '/' || cp == '\\' || cp == ':' || cp == '<' || cp == '>' || cp == '"' || cp == '|' || cp == '?' || cp == '*') bad = true;
+        if (cp == 0x7FU || cp == '/' || cp == '\\' ||
+            (!xx_extract_maps_names() && (cp < 0x20U || cp == ':' || cp == '<' || cp == '>' || cp == '"' || cp == '|' || cp == '?' || cp == '*')))
+            bad = true;
         if (used + 4U >= KGB_NAME_BUFFER) return false;
         used += kgb_put_utf8(out + used, cp);
     }
@@ -713,7 +716,7 @@ bool xx_kgb_archiver_unpack_current_archive_record(Abstractformat *format, xx_ar
     if (!stream->decoded_valid && item->data_offset < 0) return false;
     option = xx_format_resolve_extra_parameter(format, &state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) return kgb_extract(format, stream, item, NULL, pd);
-    if (item->unsafe || item->blocked || !kgb_safe_name(item->name)) return false;
+    if (item->unsafe || item->blocked || !kgb_safe_name(item->name) || xx_extract_name_refused(item->name)) return false;
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(option);
     } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {

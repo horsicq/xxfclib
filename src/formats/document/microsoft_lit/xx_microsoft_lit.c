@@ -130,7 +130,7 @@ static bool lit_index_blob(xx_microsoft_lit *a, uint8_t *data, size_t size)
         xx_rt_memcpy(name, data + at, n);
         name[n] = 0;
         at += n;
-        if (!ue2_safe_name(name) || bytes > size - at) {
+        if (!ue2_read_name(name) || bytes > size - at) {
             xx_mem_free(name);
             goto failed;
         }

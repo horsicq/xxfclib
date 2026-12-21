@@ -15,6 +15,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -561,7 +562,7 @@ static bool dm_safe_component(const char *name, size_t length)
     if (!name || length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         unsigned char c = (unsigned char)name[index];
-        if (c < 0x20U || c == 0x7FU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0 || c == 0x7FU || c == '/' || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         /* C1 controls, U+0080..U+009F, are C2 80..C2 9F in UTF-8. */
         if (c == 0xC2U && index + 1U < length && (unsigned char)name[index + 1U] >= 0x80U && (unsigned char)name[index + 1U] <= 0x9FU) return false;
         if ((c & 0xC0U) != 0x80U) ++characters;
@@ -1406,7 +1407,7 @@ bool xx_sfx_jgsoft_deploymaster_package_unpack_current_archive_record(Abstractfo
     entry = &stream->table.entries[stream->index];
     path_option = xx_format_resolve_extra_parameter(format, &state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return dm_unpack_entry(format, stream, entry, NULL, pd);
-    if (!entry->extractable || !dm_safe_path(entry->name)) return false;
+    if (!entry->extractable || !dm_safe_path(entry->name) || xx_extract_name_refused(entry->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

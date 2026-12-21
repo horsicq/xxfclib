@@ -430,8 +430,7 @@ static bool jv1_safe_output_name(const char *name)
     dot = length;
     for (index = 0U; index < length; ++index) {
         char c = name[index];
-        if ((unsigned char)c < 0x21U || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' ||
-            c == '*')
+        if ((unsigned char)c < 0x21U || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
             return false;
         if (c == '.') {
             if (dot != length) return false;

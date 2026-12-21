@@ -471,7 +471,7 @@ static bool xx_androidboot_safe_name(const char *name)
     if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
     for (index = 0U; name[index] != '\0'; ++index) {
         unsigned char ch = (unsigned char)name[index];
-        if (ch < 32U || ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || ch == '/' || ch == '\\') {
+        if (ch == 0 || ch == '/' || ch == '\\' || (!xx_io_extract_names_mapped() && (ch < 32U || ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*'))) {
             return false;
         }
     }

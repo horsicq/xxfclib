@@ -14,6 +14,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/filesystem/udf/xx_udf.h"
@@ -336,12 +337,7 @@ static bool xx_udf_safe_name(const char *name)
     component = name;
     for (cursor = name;; ++cursor) {
         unsigned char ch = (unsigned char)*cursor;
-        /* ':' names a drive or a file's stream on Windows; elsewhere it is
-         * an ordinary character of a name. */
-#ifdef _WIN32
-        if (ch == ':') return false;
-#endif
-        if (ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)) {
+        if (!xx_extract_maps_names() && (ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U))) {
             return false;
         }
         if (ch == '/' || ch == '\\' || ch == 0U) {
@@ -1358,7 +1354,7 @@ bool xx_udf_unpack_current_archive_record(Abstractformat *self, xx_archive_recor
     }
     record = &state->current_record;
     name = xx_archive_record_get_original_name(record);
-    if (!xx_udf_safe_name(name)) return false;
+    if (!xx_udf_safe_name(name) || xx_extract_name_refused(name)) return false;
     option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
         int64_t total = xx_io_total_size(self->device);

@@ -27,6 +27,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -242,7 +243,7 @@ static bool jg_component_safe(const uint8_t *text, size_t length)
     if (length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         uint8_t c = text[index];
-        if (c < 0x20U || c == 0x7FU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0x7FU || c == '/' || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
     if (!meaningful || text[length - 1U] == '.' || text[length - 1U] == ' ') return false;
@@ -806,7 +807,7 @@ bool xx_sfx_flashjester_jugglor_unpack_current_archive_record(Abstractformat *fo
     if (option && member->size > xx_var_get_u64(option)) return false;
     option = xx_format_resolve_extra_parameter(format, &state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) return jg_inflate(format, member, NULL, pd);
-    if (member->unsafe) return false;
+    if (member->unsafe || xx_extract_name_refused(member->name)) return false;
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(option);
     } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {

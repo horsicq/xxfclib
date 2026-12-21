@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/formats/installer/solitaire_deluxe/xx_solitaire_deluxe.h"
 #include "../../common/xx_format_options.h"
 #include "xxfclib/algo/dcl/xx_dcl.h"
@@ -106,7 +107,7 @@ static char *sd_name(const uint8_t *raw)
         return NULL;
     for (i = 0U; i < length; ++i) {
         uint8_t c = raw[i];
-        if (c < 0x21U || c > 0x7eU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return NULL;
+        if (c < 0x21U || c > 0x7eU || c == '/' || c == '\\' || (!xx_extract_maps_names() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return NULL;
     }
     if (sd_device_name((const char *)raw, length)) return NULL;
     name = (char *)xx_mem_alloc(length + 1U);
@@ -352,7 +353,7 @@ bool xx_solitaire_deluxe_unpack_current_archive_record(Abstractformat *f, xx_arc
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(option);
     else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) base = wide_base = xx_str_unicode_to_utf8(xx_var_get_wstr(option));
     else return false;
-    if (!base) goto done;
+    if (!base || xx_extract_name_refused(item->name)) goto done;
     path = base[0] ? xx_str_concat3(base, "/", item->name) : xx_str_dup(item->name);
     option = xx_format_resolve_extra_parameter(f, &state->options, XX_META_ID_OPT_OVERWRITE);
     overwrite = option && xx_var_get_bool(option);

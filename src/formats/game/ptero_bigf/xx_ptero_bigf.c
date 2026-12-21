@@ -11,6 +11,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_archive_record_helpers.h"
 #include "../../xx_format_io_helpers.h"
@@ -100,7 +101,7 @@ static bool xx_ptero_bigf_path_safe(const char *name)
         size_t length;
         while (*end && *end != '/') {
             unsigned char value = (unsigned char)*end;
-            if (value < 0x20U || value == 0x7fU || *end == ':' || *end == '\\' || *end == '<' || *end == '>' || *end == '"' || *end == '|' || *end == '?' || *end == '*')
+            if (value == 0 || value == 0x7fU || *end == '\\' || (!xx_extract_maps_names() && (value < 0x20U || *end == ':' || *end == '<' || *end == '>' || *end == '"' || *end == '|' || *end == '?' || *end == '*')))
                 return false;
             ++end;
         }
@@ -556,7 +557,7 @@ bool xx_ptero_bigf_unpack_current_archive_record(Abstractformat *self, xx_archiv
     stream = (xx_ptero_bigf_stream *)state->internal_state;
     if (!stream || stream->index >= stream->count) return false;
     member = &stream->items[stream->index];
-    if (!xx_ptero_bigf_path_safe(member->name)) return false;
+    if (!xx_ptero_bigf_path_safe(member->name) || xx_extract_name_refused(member->name)) return false;
     limit_option = xx_format_find_option(&state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     if (limit_option && (uint64_t)member->uncompressed_size > xx_var_get_u64(limit_option)) return false;
     /* Decoding currently materializes a whole member in memory. */

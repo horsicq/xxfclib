@@ -19,6 +19,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -169,7 +170,7 @@ static bool dbk_safe_component(const char *name, size_t length)
     if (length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         uint8_t c = (uint8_t)name[index];
-        if (c < 0x20U || c == 0x7FU || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '\\') return false;
+        if (c == 0x7FU || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
     if (!meaningful) return false;
@@ -339,7 +340,7 @@ static bool dbk_build_name(const uint8_t *dir, const uint8_t *file, char *out, b
             }
             out[length++] = '/';
         } else {
-            if (c == ':') ok = false;
+            if (c == ':' && !xx_extract_maps_names()) ok = false;
             length += dbk_put(c, out + length);
         }
     }
@@ -948,7 +949,7 @@ bool xx_ms_dos_backup2_unpack_current_archive_record(Abstractformat *format, xx_
     member = &set->members[set->index];
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return dbk_copy_member(archive, set, member, NULL, pd);
-    if (!member->safe || !dbk_complete(member)) return false;
+    if (!member->safe || !dbk_complete(member) || xx_extract_name_refused(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

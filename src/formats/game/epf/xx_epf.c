@@ -7,6 +7,7 @@
  * local ARC corpus. It does not copy the GPL Camoto implementation.
  */
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/formats/game/epf/xx_epf.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
@@ -101,7 +102,7 @@ static bool epf_name(const uint8_t *field, char *out)
     if (length == 0U || length == 13U || length >= 96U) return false;
     for (i = 0U; i < length; ++i) {
         uint8_t c = field[i];
-        if (c <= 0x20U || c >= 0x7fU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c <= 0x20U || c >= 0x7fU || c == '/' || c == '\\' || (!xx_extract_maps_names() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         out[i] = (char)c;
     }
     out[length] = 0;

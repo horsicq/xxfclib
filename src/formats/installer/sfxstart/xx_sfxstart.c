@@ -25,6 +25,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -553,7 +554,7 @@ static bool sfs_build_name(const uint8_t *raw, size_t length, char **name_out, c
         }
         for (position = start; position < index; ++position) {
             uint8_t c = raw[position];
-            if (sfs_reserved_char(c)) unsafe = true;
+            if (sfs_reserved_char(c) && (!xx_extract_maps_names() || c == 0x7FU)) unsafe = true;
             clean[clean_length++] = (!meaningful || sfs_reserved_char(c) || sfs_unassigned(c)) ? (uint8_t)'_' : c;
         }
         /* Windows drops trailing dots and spaces, so "a.txt." is "A.TXT".
@@ -948,7 +949,7 @@ bool xx_sfxstart_unpack_current_archive_record(Abstractformat *format, xx_archiv
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     /* No destination: read the member through, which verifies it. */
     if (!path_option) return sfs_copy_member(format, member, NULL, pd);
-    if (member->unsafe || !sfs_safe_output_name(member->name)) return false;
+    if (member->unsafe || !sfs_safe_output_name(member->name) || xx_extract_name_refused(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

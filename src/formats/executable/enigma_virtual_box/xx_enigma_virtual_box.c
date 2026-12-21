@@ -4,6 +4,7 @@
  * documented in HNIdesu/Enigma-Virtual-Box-Unpacker (Apache-2.0).
  */
 #include "xxfclib/formats/executable/enigma_virtual_box/xx_enigma_virtual_box.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "../../ue2_indexed.h"
 #include "xxfclib/data/xx_data.h"
@@ -79,12 +80,12 @@ static bool evb_nodes(evb_parser *p, uint32_t count, const char *prefix, unsigne
         node_size = xx_data_get_u32(header, 4, 0, false);
         children = xx_data_get_u32(header + 12, 4, 0, false);
         p->cursor += 16;
-        if (!evb_name(p, name, sizeof(name), &type) || (type != 2 && type != 3) || xx_rt_strchr(name, '/') || xx_rt_strchr(name, '\\') || xx_rt_strchr(name, ':'))
+        if (!evb_name(p, name, sizeof(name), &type) || (type != 2 && type != 3) || xx_rt_strchr(name, '/') || xx_rt_strchr(name, '\\') || (!xx_extract_maps_names() && xx_rt_strchr(name, ':')))
             return false;
         if (depth == 0 && type == 3 && !xx_rt_strcmp(name, "%DEFAULT FOLDER%")) name[0] = 0;
         if (!name[0] && !(depth == 0 && type == 3)) return false;
         path = prefix && prefix[0] ? xx_str_concat3(prefix, name[0] ? "/" : "", name) : xx_str_dup(name);
-        if (!path || (path[0] && !ue2_safe_name(path))) goto done;
+        if (!path || (path[0] && !ue2_read_name(path))) goto done;
         if (type == 3) {
             if (p->legacy) {
                 if (node_size < 16 || !ue2_range(p->total, origin, (int64_t)node_size + 4) || origin + node_size + 4 < p->cursor) goto done;

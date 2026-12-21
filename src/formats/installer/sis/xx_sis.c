@@ -15,6 +15,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -324,7 +325,7 @@ static bool sis_component_safe(const char *name, size_t length)
     if (length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         unsigned char c = (unsigned char)name[index];
-        if (c < 0x20U || c == 0x7FU || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '\\') return false;
+        if (c == 0x7FU || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
     if (!meaningful || name[length - 1U] == '.' || name[length - 1U] == ' ') return false;
@@ -1270,7 +1271,7 @@ bool xx_sis_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
     entry = &stream->ctx.entries[stream->index];
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return sis_decode_entry(&stream->ctx, entry, NULL, pd);
-    if (!entry->safe || entry->offset < 0) return false;
+    if (!entry->safe || entry->offset < 0 || xx_extract_name_refused(entry->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

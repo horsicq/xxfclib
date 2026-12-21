@@ -17,6 +17,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
@@ -349,8 +350,7 @@ static bool ye_safe_name(const char *name, size_t length)
     if (length == 1U && name[0] == '-') return false;
     for (index = 0U; index < length; ++index) {
         char c = name[index];
-        if ((unsigned char)c < 0x20U || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' ||
-            c == '*')
+        if ((unsigned char)c == 0 || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || (!xx_extract_maps_names() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
             return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
@@ -619,6 +619,7 @@ typedef struct ye_member_s {
     uint64_t size;
     uint32_t crc;
     uint32_t parts;
+    bool is_whole; /**< Its parts cover the whole file. */
     char name[YE_NAME_MAX + 1U];
 } ye_member;
 
@@ -626,6 +627,7 @@ typedef struct ye_cursor_s {
     ye_reader *reader;
     ye_block look;
     bool has_look;
+    bool is_damaged; /**< A block was skipped. */
 } ye_cursor;
 
 /* The first block (probe: only its window). */
@@ -644,19 +646,30 @@ static int ye_first(ye_cursor *cursor, bool probe)
     return result;
 }
 
-/* Parse the block after `previous` into the lookahead. */
+/* Parse the block after `previous` into the lookahead.  A damaged block is
+ * skipped; the one behind it never joins what stands before the damage. */
 static int ye_fetch_after(ye_cursor *cursor, const ye_block *previous)
 {
     ye_reader *reader = cursor->reader;
+    ye_line *line = &reader->line;
     int result;
     cursor->has_look = false;
     result = ye_find_header(reader, previous->end, YE_MAX_GAP);
-    if (result == YE_FAILED) return YE_FAILED;
-    if (result != YE_CLEAN) return YE_CLEAN;
-    result = ye_parse_block(reader, &reader->line, previous, &cursor->look, -1, NULL);
-    if (result == YE_FAILED) return YE_FAILED;
-    cursor->has_look = result == YE_CLEAN;
-    return YE_CLEAN;
+    while (result == YE_CLEAN) {
+        result = ye_parse_block(reader, line, previous, &cursor->look, -1, NULL);
+        if (result == YE_FAILED) return YE_FAILED;
+        cursor->has_look = result == YE_CLEAN;
+        if (cursor->has_look) return YE_CLEAN;
+        cursor->is_damaged = true;
+        previous = NULL;
+        /* The rest of the damaged block may hold any byte. */
+        do {
+            if (!line->has_eol) return YE_CLEAN;
+            if (!ye_read_line(reader, line->next, reader->size, line)) return YE_FAILED;
+        } while (!ye_starts(line, "=ybegin ", 8U));
+        result = YE_CLEAN;
+    }
+    return result == YE_FAILED ? YE_FAILED : YE_CLEAN;
 }
 
 /* Take the member starting at the lookahead; the lookahead moves past it. */
@@ -673,6 +686,7 @@ static int ye_take_member(ye_cursor *cursor, ye_member *member)
         member->size = current.run_size;
         member->crc = current.run_crc;
         member->parts = current.run_parts;
+        member->is_whole = !current.multipart || (current.run_first == 1U && current.last == current.file_size);
         if (ye_fetch_after(cursor, &current) == YE_FAILED) return YE_FAILED;
         if (!cursor->has_look || !cursor->look.continues) return YE_CLEAN;
         current = cursor->look;
@@ -683,6 +697,7 @@ typedef struct ye_summary_s {
     uint64_t count;
     uint64_t unpacked_size;
     int64_t text_size;
+    bool is_incomplete;
 } ye_summary;
 
 static bool ye_walk(Abstractformat *format, bool probe, ye_summary *summary, xx_pd_struct *pd)
@@ -691,6 +706,7 @@ static bool ye_walk(Abstractformat *format, bool probe, ye_summary *summary, xx_
     ye_member member;
     bool ok = false;
     xx_mem_zero(summary, sizeof(*summary));
+    cursor.is_damaged = false;
     cursor.reader = ye_reader_create(format, pd);
     if (!cursor.reader) return false;
     /* The probe mostly meets binary files: read small windows. */
@@ -705,7 +721,9 @@ static bool ye_walk(Abstractformat *format, bool probe, ye_summary *summary, xx_
         ++summary->count;
         summary->unpacked_size += member.size;
         summary->text_size = member.end;
+        if (!member.is_whole) summary->is_incomplete = true;
     }
+    if (cursor.is_damaged || cursor.has_look) summary->is_incomplete = true;
     ok = summary->count != 0U;
 done:
     ye_reader_free(cursor.reader);
@@ -864,6 +882,7 @@ bool xx_yenc_encoded_file_handle_base_info(Abstractformat *format, xx_pd_struct 
     archive->number_of_records = summary.count;
     archive->unpacked_size = summary.unpacked_size;
     archive->text_size = summary.text_size;
+    archive->is_incomplete = summary.is_incomplete;
     format->number_of_archive_records = summary.count;
     format->format_size = summary.text_size;
     format->is_valid = true;
@@ -970,7 +989,7 @@ bool xx_yenc_encoded_file_unpack_current_archive_record(Abstractformat *format, 
         owned_base = xx_str_unicode_to_utf8(xx_var_get_wstr(path_option));
         base = owned_base;
     }
-    if (!base) goto done;
+    if (!base || xx_extract_name_refused(stream->name)) goto done;
     path = (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') ? xx_str_concat3(base, "/", stream->name)
                                                                                                   : xx_str_concat(base, stream->name);
     if (!path || !xx_store_create_dirs_a(path, false)) goto done;

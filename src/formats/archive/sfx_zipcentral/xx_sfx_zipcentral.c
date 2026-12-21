@@ -393,23 +393,51 @@ done:
 #include "xx_dos_zip_duplicate.h"
 #include "xx_dos_zip_crypto.h"
 
+/* The raw data of the PE section that runs past the end of a cut file (the
+ * "_winzip_" section holds WinZip's archive), or -1. */
+static int64_t sfx_carrier_cut_section(Abstractformat *f, int64_t limit)
+{
+    uint8_t head[64];
+    int64_t at;
+    unsigned count, i;
+    if (!pm_read(f, 0, head, 64) || head[0] != 'M' || head[1] != 'Z') return -1;
+    at = xx_data_get_u32(head + 60, 4, 0, false);
+    if (at < 64 || at > limit - 24 || !pm_read(f, at, head, 24) || xx_rt_memcmp(head, "PE\0\0", 4)) return -1;
+    count = xx_data_get_u16(head + 6, 2, 0, false);
+    at += 24 + (int64_t)xx_data_get_u16(head + 20, 2, 0, false);
+    for (i = 0; i < count && i < 96U && at <= limit - 40; ++i, at += 40) {
+        int64_t size, offset;
+        if (!pm_read(f, at, head, 40)) return -1;
+        size = xx_data_get_u32(head + 16, 4, 0, false);
+        offset = xx_data_get_u32(head + 20, 4, 0, false);
+        if (offset > 0 && offset < limit && size > limit - offset) return offset;
+    }
+    return -1;
+}
+
 /* A self-extractor that is cut off (a broken download): the directory at the
  * end of its ZIP is gone. The members ahead of the cut are read from their
  * local headers, as in a ZIP that is cut, and the archive counts as damaged
- * (inner.directory_damaged). Only when the member at the cut runs past the end
- * of the file and no end record is left: an intact file is never taken. */
+ * (inner.directory_damaged). Only when the ZIP starts right behind the program
+ * (further in it can be stored in another archive), the member at the cut runs
+ * past the end of the file and no end record is left. */
 static bool sfx_carrier_cut_ensure(xx_sfx_zipcentral *r, xx_pd_struct *pd)
 {
     static const uint8_t local[4] = {0x50U, 0x4BU, 0x03U, 0x04U}, ends[4] = {0x50U, 0x4BU, 0x05U, 0x06U};
     Abstractformat *f = &r->format;
-    int64_t limit = pm_available(f), low, at, rest;
+    int64_t limit = pm_available(f), low, at, rest, section, room = 64;
     sfx_carrier_view *view;
     uint8_t head[30];
     if (r->checked_cut) return false;
     r->checked_cut = true;
     if (f->base_address != 0 || limit < 22 || !sfx_carrier_zip_carrier(f, &low, pd) || low <= 0 || low >= limit) return false;
+    section = sfx_carrier_cut_section(f, limit);
+    if (section > 0) {
+        low = section;
+        room = 512;
+    }
     rest = limit - low;
-    at = xx_io_find_bytes_buffer_optimize_ex(f->device, low, rest > 65536 ? 65536 : rest, local, sizeof(local), xx_get_file_buffer_size(), pd);
+    at = xx_io_find_bytes_buffer_optimize_ex(f->device, low, rest > room ? room : rest, local, sizeof(local), xx_get_file_buffer_size(), pd);
     if (at < low || carrier_stop(pd)) return false;
     view = (sfx_carrier_view *)xx_mem_alloc(sizeof(*view));
     if (!view) return false;

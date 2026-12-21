@@ -162,10 +162,10 @@ static bool xx_arx_safe(const char *name)
     const char *part = name;
     const char *p;
     if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
-    if (name[1] == ':') return false;
+    if (!xx_io_extract_names_mapped() && name[1] == ':') return false;
     for (p = name;; ++p) {
         unsigned char c = (unsigned char)*p;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c && c < 32U)) return false;
+        if (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c && c < 32U))) return false;
         if (c == '/' || c == '\\' || !c) {
             size_t n = (size_t)(p - part);
             if (!n || (n == 1U && part[0] == '.') || (n == 2U && part[0] == '.' && part[1] == '.')) return false;

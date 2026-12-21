@@ -125,7 +125,7 @@ static bool red_safe_output_name(const char *name)
     if (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2]))) return false;
     for (length = 0U; name[length]; ++length) {
         unsigned char c = (unsigned char)name[length];
-        if (c < 0x20U || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0 || c == '/' || c == '\\' || (!xx_io_extract_names_mapped() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
     }
     return true;
 }

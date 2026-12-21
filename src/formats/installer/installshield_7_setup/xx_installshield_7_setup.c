@@ -456,7 +456,7 @@ static bool is7_safe_name(const char *name)
     segment = name;
     for (at = name;; ++at) {
         unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '\\' || c == 0x7fU || (c != 0U && c < 0x20U)) return false;
+        if (c == '\\' || c == 0x7fU || (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U)))) return false;
         if (c == '/' || c == 0U) {
             size_t length = (size_t)(at - segment);
             if (length == 0U || segment[length - 1U] == '.' || segment[length - 1U] == ' ' || is7_reserved_component(segment, length)) return false;

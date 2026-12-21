@@ -10,6 +10,9 @@
 #include "xxfclib/formats/archive/uue/xx_uue.h"
 #include "xxfclib/formats/archive/sfx_lha/xx_sfx_lha.h"
 #include "xxfclib/formats/archive/sfx_zipcentral/xx_sfx_zipcentral.h"
+#include "xxfclib/formats/archive/yenc_encoded_file/xx_yenc_encoded_file.h"
+#include "xxfclib/formats/filesystem/gpt/xx_gpt.h"
+#include "xxfclib/formats/filesystem/mbr/xx_mbr.h"
 #include "xxfclib/formats/archive/bigaf/xx_bigaf.h"
 #include "xxfclib/formats/archive/chz/xx_chz.h"
 #include "xxfclib/formats/archive/sfx_chz/xx_sfx_chz.h"
@@ -330,7 +333,11 @@ bool xxfc_is_incomplete(const xxfc_opened *opened)
         return archive->is_wrapped && !archive->is_terminated;
     }
     if (type == XX_FILE_TYPE_UUE) return !((const xx_uue *)opened->format)->is_terminated;
+    if (type == XX_FILE_TYPE_YENC_ENCODED_FILE) return ((const xx_yenc_encoded_file *)opened->format)->is_incomplete;
     if (type == XX_FILE_TYPE_SFX_ZIPCENTRAL) return ((const xx_sfx_zipcentral *)opened->format)->inner_ready && ((const xx_sfx_zipcentral *)opened->format)->inner.directory_damaged;
+    /* A protective table is read only when the GPT behind it cannot be. */
+    if (type == XX_FILE_TYPE_MBR) return ((const xx_mbr *)opened->format)->is_truncated || ((const xx_mbr *)opened->format)->is_protective;
+    if (type == XX_FILE_TYPE_GPT) return ((const xx_gpt *)opened->format)->is_truncated;
     if (type == XX_FILE_TYPE_SFX_LHA) return ((const xx_sfx_lha *)opened->format)->incomplete_tail;
     if (type == XX_FILE_TYPE_BIGAF) return !((const xx_bigaf *)opened->format)->is_complete;
     if (type == XX_FILE_TYPE_CHZ) return !((const xx_chz *)opened->format)->is_complete;

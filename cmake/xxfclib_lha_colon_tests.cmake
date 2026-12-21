@@ -4,4 +4,8 @@ if(XXFC_BUILD_LHA_COLON_TESTS AND NOT TARGET test_lha_colon_names)
     add_executable(test_lha_colon_names "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lha_colon_names.c")
     target_link_libraries(test_lha_colon_names PRIVATE xxfclib::xxfclib)
     add_test(NAME xxfc_lha_colon_names COMMAND test_lha_colon_names "${CMAKE_CURRENT_BINARY_DIR}/lha-colon-output")
+    # '_' for the characters that no file name on Windows can hold
+    add_executable(test_extract_map_names "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_extract_map_names.c")
+    target_link_libraries(test_extract_map_names PRIVATE xxfclib::xxfclib)
+    add_test(NAME xxfc_extract_map_names COMMAND test_extract_map_names "${CMAKE_CURRENT_BINARY_DIR}/extract-map-names")
 endif()

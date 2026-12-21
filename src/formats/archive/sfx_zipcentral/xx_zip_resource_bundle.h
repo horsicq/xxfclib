@@ -3,6 +3,7 @@
  * native ZIP reader; the executable is never loaded or executed. */
 #ifndef XX_ZIP_RESOURCE_BUNDLE_H
 #define XX_ZIP_RESOURCE_BUNDLE_H
+#include "../../xx_extract_names.h"
 
 typedef struct sfx_zip_bundle_entry {
     sfx_carrier_view view;
@@ -70,7 +71,7 @@ static bool sfx_zip_bundle_name(sfx_zip_bundle_entry *entry, xx_archive_record_s
     if (!n || n > 4096 || name[0] == L'/' || name[0] == L'\\') goto bad;
     for (i = 0; i <= n; ++i) {
         wchar_t c = name[i];
-        if (c && (c < 32 || c == L':' || c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|')) goto bad;
+        if (c && !xx_extract_maps_names() && (c < 32 || c == L':' || c == L'*' || c == L'?' || c == L'"' || c == L'<' || c == L'>' || c == L'|')) goto bad;
         if (!c || c == L'/' || c == L'\\') {
             size_t length = i - segment;
             if (!length && !(i == n && folder && segment == n)) goto bad;

@@ -734,7 +734,7 @@ static bool ml_safe_name(const char *name)
     if (!name || !*name || *name == '/') return false;
     for (at = name;; ++at) {
         unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '\\' || c == 127U || (c && c < 32U)) return false;
+        if (c == '\\' || c == 127U || (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c && c < 32U)))) return false;
         if (c == '/' || !c) {
             size_t n = (size_t)(at - component);
             if (!n || component[0] == ' ' || component[n - 1U] == '.' || component[n - 1U] == ' ' || ml_reserved(component, n)) return false;

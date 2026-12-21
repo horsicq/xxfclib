@@ -7,6 +7,7 @@
  * hdr.py, MIT); the code below is written from that structure description. */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/firmware/xiaomi_hdr2/xx_xiaomi_hdr2.h"
 #include "../../common/xx_format_options.h"
@@ -101,8 +102,7 @@ static bool hdr2_safe_name(const char *name)
     length = xx_str_len(name);
     for (index = 0U; index < length; ++index) {
         char c = name[index];
-        if ((unsigned char)c < 0x20U || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' ||
-            c == '*')
+        if ((unsigned char)c == 0 || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || (!xx_extract_maps_names() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
             return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
@@ -382,7 +382,7 @@ bool xx_xiaomi_hdr2_unpack_current_archive_record(Abstractformat *self, xx_archi
     if (blob->data_offset < 0 || blob->size <= 0 || blob->data_offset > total || blob->size > total - blob->data_offset) return false;
     option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) return true; /* The span was checked above. */
-    if (!hdr2_safe_name(blob->name)) return false;
+    if (!hdr2_safe_name(blob->name) || xx_extract_name_refused(blob->name)) return false;
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(option);
     } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {

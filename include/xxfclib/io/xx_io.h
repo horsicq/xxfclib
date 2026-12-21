@@ -313,6 +313,18 @@ typedef struct xx_io_extract_scope {
 XXFC_API bool xx_io_extract_begin(xx_io_extract_scope *scope, const char *root);
 /** Pop this scope; false (and nothing popped) when it is not the innermost. */
 XXFC_API bool xx_io_extract_end(xx_io_extract_scope *scope);
+/** Member names that Windows cannot store, for the calling thread; off until
+ * switched on, and without effect on other systems (always false there).
+ * While it is on, every file call of this layer writes '_' for a control
+ * character and for each of < > : " | ? * in the part of a path below the
+ * root of the innermost extraction scope, so a reader passes the name as the
+ * archive has it: "a:b.txt" becomes the file a_b.txt, never a stream of the
+ * file a, and "C:/x" becomes C_/x. Returns the state before. */
+XXFC_API bool xx_io_extract_map_names(bool on);
+/** Whether that is on. A reader that refuses such a character while it writes
+ * a member asks this first; what it recognises as an archive must not depend
+ * on it. False too while the innermost scope has the empty root. */
+XXFC_API bool xx_io_extract_names_mapped(void);
 /** Forget the kept failure and the count of files opened for writing of the
  * innermost scope, e.g. before each member. */
 XXFC_API void xx_io_extract_clear(void);

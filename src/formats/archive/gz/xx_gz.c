@@ -461,7 +461,8 @@ static bool xx_gz_safe_name(const char *name)
     component = name;
     for (cursor = name;; ++cursor) {
         unsigned char ch = (unsigned char)*cursor;
-        if ((ch == ':' && XX_GZ_COLON_RESERVED) || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)) {
+        if (!xx_io_extract_names_mapped() &&
+            ((ch == ':' && XX_GZ_COLON_RESERVED) || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U))) {
             return false;
         }
         if (ch == '/' || ch == '\\' || ch == 0U) {

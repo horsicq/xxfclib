@@ -702,7 +702,7 @@ static bool fsb_name_safe(const char *name)
     length = xx_str_len(name);
     for (i = 0U; i < length; ++i) {
         unsigned char c = (unsigned char)name[i];
-        if (c < 0x20U || c == 0x7FU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0 || c == 0x7FU || c == '/' || c == '\\' || (!xx_io_extract_names_mapped() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
     if (!meaningful || name[length - 1U] == ' ') return false;

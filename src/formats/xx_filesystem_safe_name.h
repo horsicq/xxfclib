@@ -4,6 +4,7 @@
 #ifndef XX_FILESYSTEM_SAFE_NAME_H
 #define XX_FILESYSTEM_SAFE_NAME_H
 
+#include "xxfclib/io/xx_io.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -18,7 +19,7 @@ static inline bool xx_filesystem_safe_component_path ( const char * name )
     component = name;
     for (cursor = name;; ++cursor) {
         unsigned char ch = (unsigned char)*cursor;
-        if (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)) {
+        if (!xx_io_extract_names_mapped() && (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U))) {
             return false;
         }
         if (ch == '/' || ch == '\\' || ch == 0U) {

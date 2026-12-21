@@ -17,8 +17,8 @@
  *   (u32 @ 0x04 >> 4) == u16 @ 0x02   i.e. index size == 16 * count
  *
  * XArchive's archives/xqip1.cpp gives the member record of the VERSION 1
- * format, and the version 2 record is that same record with one extra u32
- * inserted before the uncompressed size:
+ * format, and the version 2 record is that same record with the CRC-32 of the
+ * unpacked data inserted behind the sequence number:
  *
  *   header, 16 bytes:
  *     0x00  2    "QP"
@@ -38,10 +38,10 @@
  *                index, so this reader never sees one through the index.
  *     0x04  u32  packed size
  *     0x08  u16  sequence number, 1-based
- *     0x0a  u8   flags
- *     0x0b  u16  DOS time
- *     0x0d  u16  DOS date
- *     0x0f  u32  unidentified; NOT the uncompressed size (see below)
+ *     0x0a  u32  CRC-32 of the unpacked data
+ *     0x0e  u8   DOS attributes; 0x20 in every sample seen
+ *     0x0f  u16  DOS time
+ *     0x11  u16  DOS date
  *     0x13  u32  uncompressed size
  *     0x17  13   member name, NUL terminated inside the field
  *     0x24  ..   packed bytes, `packed size` of them
@@ -56,12 +56,9 @@
  * and the highest member end equals the file size exactly in all 232 - so the
  * members tile the file with no gap and no trailer.
  *
- * WHAT IS NOT KNOWN.  The u32 at 0x0f of the member record is not identified.
- * It is NOT the uncompressed size (that is the next field, and it matches the
- * DCL decode), and it is not a CRC of the packed bytes under any of the
- * standard polynomials.  It is surfaced through the metadata as an opaque
- * value and never used as a length or a validity test: a field that cannot be
- * verified must not be allowed to reject a file.
+ * THE CHECKSUM is the ordinary CRC-32 and matches the decoded bytes of all 102
+ * members tried. A member that does not match it is not extracted. Generation
+ * 1 records hold no checksum.
  *
  * NAMES.  The index and the member record carry the same name in every sample
  * checked.  The member record's field is the wider of the two (13 bytes

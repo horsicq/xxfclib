@@ -1,4 +1,5 @@
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -89,7 +90,7 @@ static bool ace_name_ok(const char *s)
     for (p = s;; ++p) {
         unsigned char c = (unsigned char)*p;
         size_t n;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c && c < 32)) return false;
+        if (!xx_extract_maps_names() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c && c < 32))) return false;
         if (c != '/' && c != '\\' && c) continue;
         n = (size_t)(p - start);
         if (!n || (n == 1 && start[0] == '.') || (n == 2 && start[0] == '.' && start[1] == '.')) return false;
@@ -473,7 +474,7 @@ bool xx_ace_unpack_current_archive_record(Abstractformat *s, xx_archive_record_s
         goto done;
     }
     base = xx_var_get_str(o);
-    if (!base || !ace_name_ok(e->name)) goto done;
+    if (!base || !ace_name_ok(e->name) || xx_extract_name_refused(e->name)) goto done;
     dest = xx_str_concat3(base, "/", e->name);
     if (!dest) goto done;
     if ((e->attributes & ACE_DIRECTORY) != 0U) {

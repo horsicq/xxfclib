@@ -494,10 +494,31 @@ static void encryption_blocked(const xfu_request *request, bool *reported, bool 
         request->callbacks.encryption(request->callbacks.user, request->password ? XFU_ENCRYPTION_PASSWORD_REJECTED : XFU_ENCRYPTION_PASSWORD_REQUIRED, member_name);
 }
 
+/* A character that no file name on Windows can hold: '_' is written for it, as
+ * the Qt XFileUnpacker and 7-Zip do. It is what xx_io_extract_map_names maps,
+ * so what is found at a member's path here is what its reader wrote. */
+static bool windows_forbids(unsigned char ch)
+{
+    return ch < 32 || ch == '<' || ch == '>' || ch == ':' || ch == '"' || ch == '|' || ch == '?' || ch == '*';
+}
+
+static bool has_forbidden(const char *name)
+{
+    for (; name && *name; ++name)
+        if (windows_forbids((unsigned char)*name)) return true;
+    return false;
+}
+
+static void map_forbidden(char *name)
+{
+    for (; name && *name; ++name)
+        if (windows_forbids((unsigned char)*name)) *name = '_';
+}
+
 /* A member name that extraction can write below the output folder: relative,
  * without a ".." component or a control character. ':' is an ordinary
  * character on POSIX systems ("9:00-notes.txt"); on Windows it names a drive
- * or a file's stream, so a name with one is refused there. */
+ * or a file's stream, and map_forbidden has replaced it. */
 static bool safe_extract_name(const char *name)
 {
     const char *part, *cursor;
@@ -563,7 +584,7 @@ static char *mapped_extract_name(xx_file_type_t type, const char *name, size_t o
             if (mapped) {
                 char *p;
                 for (p = mapped; *p; ++p)
-                    if (*p == ':' || *p == '<' || *p == '>' || *p == '"' || *p == '|' || *p == '?' || *p == '*') *p = '_';
+                    if ((unsigned char)*p >= 32 && windows_forbids((unsigned char)*p)) *p = '_';
             }
             return mapped;
         }
@@ -1008,7 +1029,7 @@ static bool is_payload_carrier(xx_file_type_t type)
 {
     return handle_sfx_carrier(type) || type == XX_FILE_TYPE_PMARC_SFX || type == XX_FILE_TYPE_ZIE || type == XX_FILE_TYPE_GEMDOS_LHA ||
            type == XX_FILE_TYPE_SUN_JAVA_BINSH || type == XX_FILE_TYPE_PANORAMA || type == XX_FILE_TYPE_RPM || type == XX_FILE_TYPE_MAKESELF ||
-           type == XX_FILE_TYPE_RAWCD || type == XX_FILE_TYPE_BROTLI;
+           type == XX_FILE_TYPE_RAWCD || type == XX_FILE_TYPE_BROTLI || type == XX_FILE_TYPE_MBR || type == XX_FILE_TYPE_GPT;
 }
 
 /* Whether a record of such a reader is the archive itself: stored, and under
@@ -1204,21 +1225,23 @@ static char *layer_name(const char *name, xx_file_type_t filter)
 
 /* Whether the TAR and CPIO readers refuse name in Test as well, without
  * reading the member's data, for what safe_extract_name refuses too: a
- * control character, a ".." component or, on Windows, ':'. They make an
- * absolute name ("/x", and on Windows "C:\x") relative first, so its leading
- * separators and drive are no reason: such a member fails for its data. */
+ * ".." component or, elsewhere than on Windows, a control character. They
+ * make an absolute name ("/x") relative first, so its leading separators are
+ * no reason: such a member fails for its data. */
 #endif
 
 static bool name_refused_in_test(xx_file_type_t type, const char *name)
 {
     if (type != XX_FILE_TYPE_TAR && type != XX_FILE_TYPE_CPIO && !is_compressed_tar_type(type)) return false;
     if (!name) return true;
-    for (;;) {
-        if (name[0] == '/' || name[0] == '\\') ++name;
-#ifdef _WIN32
-        else if (((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z')) && name[1] == ':') name += 2;
-#endif
-        else break;
+    while (name[0] == '/' || name[0] == '\\') ++name;
+    if (xx_io_extract_names_mapped() && has_forbidden(name)) {
+        char *mapped = xx_str_dup(name);
+        bool refused;
+        map_forbidden(mapped);
+        refused = !safe_extract_name(mapped);
+        xx_str_free(mapped);
+        return refused;
     }
     return !safe_extract_name(name);
 }
@@ -3202,9 +3225,11 @@ reader_opened:
             bool encrypted = entry.is_encrypted;
             char *destination = NULL;
             char *aside = NULL, *home = NULL, *numbered = NULL; /* see written_paths */
-            bool twin = false, numbered_replaced = false;
+            bool twin = false, numbered_replaced = false, replaced;
             size_t name_at = 0; /* where the member's name starts in destination */
-            char *output_name = unpack_to ? mapped_extract_name(opened.type, entry.name, (size_t)visited) : NULL;
+            char *output_name = NULL;
+            bool renamed = false; /* '_' was written for a character of its name */
+            bool names_before;
             path_stamp before = {0};
             unsigned long refusals;
             int level;
@@ -3212,7 +3237,6 @@ reader_opened:
                 emit(request, true, "operation cancelled");
                 --total; /* Never started: not one of the members done. */
                 status = 1;
-                xx_str_free(output_name);
                 xx_str_free(owned);
                 break;
             }
@@ -3222,6 +3246,16 @@ reader_opened:
                 monitor.member_packed = entry.packed_size;
                 for (level = 0; level < XX_PD_LEVELS; ++level) monitor.busy_before[level] = pd->records[level].is_busy;
                 monitor.active = true;
+            }
+            /* From here to the end of the member, its reader and the file
+             * calls take a name that Windows cannot store. */
+            names_before = xx_io_extract_map_names(true);
+            if (unpack_to) {
+                output_name = mapped_extract_name(opened.type, entry.name, (size_t)visited);
+                if (output_name && xx_io_extract_names_mapped()) {
+                    renamed = has_forbidden(entry.name);
+                    map_forbidden(output_name);
+                }
             }
             /* ZIPs written with a root entry: the output folder itself. */
             root_folder = output_name && names_output_folder(output_name) && (entry.is_directory || entry.unpacked_size == 0);
@@ -3271,6 +3305,10 @@ reader_opened:
             }
             refusals = xx_io_memory_only_refusals();
             if (success && !root_folder) success = xx_format_unpack_current_archive_record(opened.format, state, pd);
+            /* A reader that writes a solid block at once has written this
+             * member's file before its turn: nothing was replaced then,
+             * unless the reader says so by counting a file. */
+            replaced = before.present && xx_io_extract_files() != 0U;
             monitor.active = false;
             if (testing && cancelled(request, pd)) success = false;
             cut = !success && cancelled(request, pd);
@@ -3325,7 +3363,7 @@ reader_opened:
                 free(aside);
             } else if ((success || salvaged) && destination && !entry.is_directory && !root_folder && !written_add(&written, destination)) written.incomplete = true;
 
-            xx_str_free(output_name);
+            (void)xx_io_extract_map_names(names_before);
             if (cut) {
                 /* Cut short by Cancel: not a defect of the member, so it is
                  * neither reported nor counted as failed. */
@@ -3338,7 +3376,9 @@ reader_opened:
                 else if (success && numbered)
                     emit(request, false, numbered_replaced ? "  %s -- saved as %s, replaced an existing file" : "  %s -- saved as %s", entry.name,
                          numbered + name_at);
-                else if (success && before.present) emit(request, false, "  %s -- replaced an existing file", entry.name);
+                else if (success && renamed && !testing)
+                    emit(request, false, replaced ? "  %s -- saved as %s, replaced an existing file" : "  %s -- saved as %s", entry.name, output_name);
+                else if (success && replaced) emit(request, false, "  %s -- replaced an existing file", entry.name);
                 else if (success) emit(request, false, testing ? "  %s -- OK" : "  %s", entry.name);
                 else if (salvaged && salvage_declared >= 0 && salvage_written < (uint64_t)salvage_declared)
                     emit(request, true, "  %s -- PARTIAL (%llu of %lld bytes; stream damaged)", entry.name, (unsigned long long)salvage_written, (long long)salvage_declared);
@@ -3347,6 +3387,7 @@ reader_opened:
                 else emit(request, true, "  %s -- FAILED", entry.name);
                 if (salvaged && numbered) emit(request, true, "  %s -- the part is saved as %s", entry.name, numbered + name_at);
             }
+            xx_str_free(output_name);
             free(destination);
             free(home);
             free(numbered);

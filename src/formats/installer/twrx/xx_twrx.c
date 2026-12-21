@@ -20,6 +20,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -177,7 +178,7 @@ static char *twrx_make_name(const uint8_t *bytes, size_t size, bool *unsafe)
     if (!unsafe || (!bytes && size != 0U) || size > (SIZE_MAX - 2U) / 3U) return NULL;
     *unsafe = false;
     if (size != 0U && (bytes[0] == '/' || bytes[0] == '\\')) *unsafe = true;
-    if (size >= 2U && bytes[1] == ':') *unsafe = true;
+    if (size >= 2U && bytes[1] == ':' && !xx_extract_maps_names()) *unsafe = true;
     name = (char *)xx_mem_alloc(size * 3U + 2U);
     if (!name) return NULL;
     while (input < size) {
@@ -196,10 +197,10 @@ static char *twrx_make_name(const uint8_t *bytes, size_t size, bool *unsafe)
         while (start < end) {
             uint8_t c = bytes[start++];
             if (c < 0x20U || c == 0x7FU) {
-                *unsafe = true;
+                if (c == 0x7FU || !xx_extract_maps_names()) *unsafe = true;
                 name[output++] = '_';
             } else if (c == ':') {
-                *unsafe = true;
+                if (!xx_extract_maps_names()) *unsafe = true;
                 name[output++] = '_';
             } else if (c == '"' || c == '*' || c == '<' || c == '>' || c == '?' || c == '|') {
                 name[output++] = '_';
@@ -223,11 +224,11 @@ static bool twrx_safe_output_name(const char *name)
 {
     const char *segment;
     const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
+    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || (!xx_io_extract_names_mapped() && name[1] == ':')) return false;
     segment = name;
     for (at = name;; ++at) {
         unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U)) return false;
+        if (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U))) return false;
         if (c == '/' || c == '\\' || c == 0U) {
             size_t length = (size_t)(at - segment);
             if (length == 0U || (length == 1U && segment[0] == '.') || (length == 2U && segment[0] == '.' && segment[1] == '.') || twrx_is_device_name(segment, length))

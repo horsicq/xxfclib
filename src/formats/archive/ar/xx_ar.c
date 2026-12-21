@@ -20,6 +20,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xx_ar_private.h"
@@ -38,13 +39,6 @@
 #include <wchar.h>
 
 /* What xx_ar_parse_archive builds beyond the member walk. */
-/* ':' names a drive or a file's stream on Windows; elsewhere it is an
- * ordinary character of a member name ("9:00-notes.txt", "a:b"). */
-#ifdef _WIN32
-#define XX_AR_COLON_RESERVED true
-#else
-#define XX_AR_COLON_RESERVED false
-#endif
 #define XX_AR_PARSE_MEMBERS 1U       /* member table with resolved names */
 #define XX_AR_PARSE_EXTRACT_NAMES 2U /* plus unique extraction paths */
 
@@ -462,9 +456,9 @@ static size_t xx_ar_utf8_length(const unsigned char *text)
  * spaces, which Windows ignores, are trimmed, and a ".." component removes
  * the component before it - on the text, before anything touches the disk.
  * A ".." with nothing left to remove (it would leave the destination), a
- * control character, one of <>"|?* (and ':' on Windows), a device name, or
- * nothing left at all
- * refuses the member (NULL).
+ * device name, or nothing left at all refuses the member (NULL). So does a
+ * control character or one of <>"|?*, except on Windows: there each of them
+ * and ':' is written as '_', a drive's too ("c:/a.obj" is "c_/a.obj").
  * Member names are raw bytes (Latin-1, CP437, ...), but the path is opened
  * as UTF-8, and Windows turns every byte that is not well-formed UTF-8 into
  * U+FFFD: "\xe4.o" and "\xf6.o" would open the same file. Such bytes are
@@ -479,9 +473,6 @@ static char *xx_ar_make_extract_name(const char *name)
 
     if (!name) {
         return NULL;
-    }
-    if (XX_AR_COLON_RESERVED && ((cursor[0] >= 'A' && cursor[0] <= 'Z') || (cursor[0] >= 'a' && cursor[0] <= 'z')) && cursor[1] == ':') {
-        cursor += 2;
     }
     while (*cursor == '/' || *cursor == '\\') {
         ++cursor;
@@ -506,7 +497,7 @@ static char *xx_ar_make_extract_name(const char *name)
         size_t kept;
         while (*cursor != '\0' && *cursor != '/' && *cursor != '\\') {
             unsigned char ch = (unsigned char)*cursor;
-            if (ch < 32U || (ch == ':' && XX_AR_COLON_RESERVED) || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*') {
+            if (!xx_extract_maps_names() && (ch < 32U || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*')) {
                 xx_str_free(result);
                 return NULL;
             }
@@ -551,6 +542,13 @@ static char *xx_ar_make_extract_name(const char *name)
                 result[out++] = '%';
                 result[out++] = k_hex[at[0] >> 4];
                 result[out++] = k_hex[at[0] & 15U];
+                ++i;
+                continue;
+            }
+            /* Written here, not by the output layer, so that the duplicate
+             * check sees "a?b" and "a*b" as the one path they get. */
+            if (xx_extract_maps_names() && xx_extract_char_forbidden(at[0])) {
+                result[out++] = '_';
                 ++i;
                 continue;
             }

@@ -188,9 +188,9 @@ static bool xx_arj_safe_name(const char *name)
         /* ':' names a drive or a file's stream on Windows; elsewhere it is
          * an ordinary character of a name. */
 #ifdef _WIN32
-        if (ch == ':') return false;
+        if (!xx_io_extract_names_mapped() && ch == ':') return false;
 #endif
-        if (ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)) return false;
+        if (!xx_io_extract_names_mapped() && (ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U))) return false;
         if (ch == '/' || ch == '\\' || ch == 0U) {
             size_t length = (size_t)(cursor - component);
             if (length == 0U || (length == 1U && component[0] == '.') || (length == 2U && component[0] == '.' && component[1] == '.')) return false;

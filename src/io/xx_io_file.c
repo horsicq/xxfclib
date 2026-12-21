@@ -513,7 +513,20 @@ static wchar_t *xx_io_stage_win_copy_path(const wchar_t *path, size_t length, wc
     return result;
 }
 
+static wchar_t *xx_io_stage_win_plain_api_path(const wchar_t *path, wchar_t *stack, size_t stack_count);
+
+/* As xx_win_api_path of the platform layer: a member's name first as Windows
+ * can store it (xx_io_extract_map_names). */
 static wchar_t *xx_io_stage_win_api_path(const wchar_t *path, wchar_t *stack, size_t stack_count)
+{
+    wchar_t *mapped, *result;
+    if (!xx_io_extract_map_path(path, &mapped)) return NULL;
+    result = xx_io_stage_win_plain_api_path(mapped ? mapped : path, stack, stack_count);
+    if (mapped) HeapFree(GetProcessHeap(), 0, mapped);
+    return result;
+}
+
+static wchar_t *xx_io_stage_win_plain_api_path(const wchar_t *path, wchar_t *stack, size_t stack_count)
 {
     size_t length = 0U, prefix, skip, i;
     DWORD needed, full_length;

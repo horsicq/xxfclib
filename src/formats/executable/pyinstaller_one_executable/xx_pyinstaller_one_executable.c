@@ -18,6 +18,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/executable/pyinstaller_one_executable/xx_pyinstaller_one_executable.h"
@@ -478,7 +479,7 @@ static bool pyi_path_safe(const char *name)
     if (length > PYI_MAX_NAME || name[0] == '/') return false;
     for (index = 0U; index < length; ++index) {
         uint8_t c = (uint8_t)name[index];
-        if (c < 0x20U || c == 0x7fU || c == ':' || c == '\\' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0x7fU || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
     }
     for (index = 0U; index <= length; ++index) {
         if (index == length || name[index] == '/') {
@@ -1098,7 +1099,7 @@ bool xx_pyinstaller_one_executable_unpack_current_archive_record(Abstractformat 
     member = &stream->items[stream->index];
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return pyi_decode(self, member, NULL, pd);
-    if (member->unsafe || !member->name) return false;
+    if (member->unsafe || !member->name || xx_extract_name_refused(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

@@ -19,6 +19,7 @@
  */
 
 #include "../../xx_format_io_helpers.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/global/xx_global.h"
@@ -870,7 +871,7 @@ static void sf_add_component(sf_name *name, const uint8_t *text, size_t length)
         /* A separator only reaches here from a caller that did not split
          * the text; refuse it rather than let it add a directory level. */
         if (c < 0x20U || c == 0x7FU || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' || c == '/' || c == '\\') {
-            name->unsafe = true;
+            if (!xx_extract_maps_names() || c == 0x7FU || c == '/' || c == '\\') name->unsafe = true;
             sf_put(name, '_');
         } else if (c < 0x80U) {
             sf_put(name, c);

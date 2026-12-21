@@ -162,7 +162,7 @@ static void br_index_free(br_index *index)
 static bool br_component(const char *name)
 {
     const uint8_t *p = (const uint8_t *)name;
-    if (!ue2_safe_name(name) || xx_rt_strchr(name, '/')) return false;
+    if (!ue2_read_name(name) || xx_rt_strchr(name, '/')) return false;
     /* Tcl stores UTF-8 names; reject malformed encodings rather than aliasing them. */
     while (*p) {
         uint32_t value;

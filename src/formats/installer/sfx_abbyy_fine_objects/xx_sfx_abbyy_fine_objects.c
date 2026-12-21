@@ -19,6 +19,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -350,7 +351,7 @@ static bool afo_safe_name(const uint8_t *name, size_t length)
             while (stem > 0U && name[start + stem - 1U] == ' ') --stem;
             if (afo_is_device_stem(name + start, stem)) return false;
             start = index + 1U;
-        } else if (c < 0x20U || c == 0x7fU || c == 0x98U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+        } else if (c == 0 || c == 0x7fU || c == 0x98U || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'))) {
             return false;
         }
     }
@@ -789,7 +790,7 @@ bool xx_sfx_abbyy_fine_objects_unpack_current_archive_record(Abstractformat *for
         xx_mem_free(plain);
         return true;
     }
-    if (!member->safe || !afo_safe_name(member->raw, member->raw_size)) return false;
+    if (!member->safe || !afo_safe_name(member->raw, member->raw_size) || xx_extract_name_refused((const char *)member->raw)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

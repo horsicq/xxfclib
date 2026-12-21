@@ -366,7 +366,7 @@ static bool lifkd_safe_output_name(const char *name)
             start = index + 1U;
             continue;
         }
-        if (c < 0x20U || c > 0x7eU || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0 || c > 0x7eU || (!xx_io_extract_names_mapped() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
     }
 }
 

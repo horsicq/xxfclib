@@ -1055,7 +1055,7 @@ static bool vise_safe_output_name(const char *name)
             if (vise_is_device_stem(name + start, stem)) return false;
             if (c == 0) break;
             start = index + 1U;
-        } else if ((unsigned char)c < 0x20U || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+        } else if ((unsigned char)c == 0 || c == '\\' || (!xx_io_extract_names_mapped() && ((unsigned char)c < 0x20U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'))) {
             return false;
         }
         ++index;

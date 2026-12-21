@@ -980,7 +980,7 @@ static bool exfat_safe_path(const char *path)
             if (!n || (n == 1U && start[0] == '.') || (n == 2U && start[0] == '.' && start[1] == '.') || start[n - 1U] == '.' || start[n - 1U] == ' ') return false;
             if (!c) return true;
             start = p + 1;
-        } else if (c < 32U || c == 127U || c == '\\' || c == ':' || c == '"' || c == '<' || c == '>' || c == '|' || c == '?' || c == '*') return false;
+        } else if (c == 0 || c == 127U || c == '\\' || (!xx_io_extract_names_mapped() && (c < 32U || c == ':' || c == '"' || c == '<' || c == '>' || c == '|' || c == '?' || c == '*'))) return false;
     }
 }
 static xx_io_device *exfat_stage(const char *destination, char **stage_path)

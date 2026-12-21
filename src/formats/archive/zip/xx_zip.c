@@ -3183,7 +3183,7 @@ static wchar_t *xx_zip_safe_relative_name(const wchar_t *name, wchar_t separator
     for (;;) {
         if (name[0] == L'/' || name[0] == L'\\') {
             ++name;
-        } else if (XX_ZIP_COLON_RESERVED && ((name[0] >= L'A' && name[0] <= L'Z') || (name[0] >= L'a' && name[0] <= L'z')) && name[1] == L':') {
+        } else if (XX_ZIP_COLON_RESERVED && !xx_io_extract_names_mapped() && ((name[0] >= L'A' && name[0] <= L'Z') || (name[0] >= L'a' && name[0] <= L'z')) && name[1] == L':') {
             name += 2;
         } else {
             break;
@@ -3202,8 +3202,8 @@ static wchar_t *xx_zip_safe_relative_name(const wchar_t *name, wchar_t separator
         wchar_t c = name[index];
         size_t size;
         if (index != length && c != L'/' && c != L'\\') {
-            if ((uint32_t)c < 0x20U || c == L'\x7f' || (c == L':' && XX_ZIP_COLON_RESERVED) || c == L'<' || c == L'>' || c == L'"' || c == L'|' || c == L'?' ||
-                c == L'*') {
+            if (c == L'\x7f' || (!xx_io_extract_names_mapped() && ((uint32_t)c < 0x20U || (c == L':' && XX_ZIP_COLON_RESERVED) || c == L'<' || c == L'>' ||
+                                                                   c == L'"' || c == L'|' || c == L'?' || c == L'*'))) {
                 xx_mem_free(result);
                 return NULL;
             }

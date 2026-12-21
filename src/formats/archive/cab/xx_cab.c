@@ -619,10 +619,10 @@ fail:
 static bool cab_safe(const char *n)
 {
     const char *s = n, *p;
-    if (!n || !n[0] || n[0] == '/' || n[0] == '\\' || n[1] == ':') return false;
+    if (!n || !n[0] || n[0] == '/' || n[0] == '\\' || (!xx_io_extract_names_mapped() && n[1] == ':')) return false;
     for (p = n;; p++) {
         unsigned char ch = (unsigned char)*p;
-        if (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch && ch < 32)) return false;
+        if (!xx_io_extract_names_mapped() && (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch && ch < 32))) return false;
         if (ch == '/' || ch == '\\' || !ch) {
             size_t z = (size_t)(p - s);
             if (!z || (z == 1 && s[0] == '.') || (z == 2 && s[0] == '.' && s[1] == '.')) return false;

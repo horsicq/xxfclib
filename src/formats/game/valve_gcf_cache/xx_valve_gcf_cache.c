@@ -1,4 +1,5 @@
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -259,7 +260,7 @@ static bool gcf_component_safe(const char *s, size_t len)
     if (!len || (len == 1U && s[0] == '.') || (len == 2U && s[0] == '.' && s[1] == '.') || s[len - 1U] == '.' || s[len - 1U] == ' ') return false;
     for (i = 0U; i < len; ++i) {
         unsigned char c = (unsigned char)s[i];
-        if (c < 32U || c == 127U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' || c == '/' || c == '\\') return false;
+        if (c == 127U || c == '/' || c == '\\' || (!xx_extract_maps_names() && (c < 32U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'))) return false;
     }
     while (stem_len < len && s[stem_len] != '.' && s[stem_len] != ' ' && stem_len < sizeof(stem) - 1U) {
         char c = s[stem_len];
@@ -746,7 +747,7 @@ bool xx_valve_gcf_cache_unpack_current_archive_record(Abstractformat *self, xx_a
     stream = (gcf_stream *)state->internal_state;
     if (!stream || stream->index >= stream->count) return false;
     member = &stream->items[stream->index];
-    if (member->unsafe) return false;
+    if (member->unsafe || xx_extract_name_refused(member->name)) return false;
     if (!member->folder && (member->incomplete || (member->flags & GCF_FLAG_ENCRYPTED))) return false;
 
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);

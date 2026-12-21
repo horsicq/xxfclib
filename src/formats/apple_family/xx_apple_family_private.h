@@ -6,6 +6,8 @@
 #define XX_APPLE_FAMILY_PRIVATE_H
 #include "xxfclib/formats/apple_family/xx_apple_family.h"
 #include "../xx_payload_members.h"
+#include "xxfclib/io/xx_io.h"
+#include "../xx_extract_names.h"
 #define AF_INPUT_MAX (64U * 1024U * 1024U)
 #define AF_MEMBER_MAX (64U * 1024U * 1024U)
 #define AF_COUNT_MAX 32768U
@@ -124,7 +126,7 @@ static bool af_safe(const char *name)
                 return true;
             }
             part = p + 1;
-        } else if (c < 32U || c > 126U || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        } else if (c == 0 || c > 126U || c == '\\' || (!xx_extract_maps_names() && (c < 32U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
     }
 }
 static XXFC_MAYBE_UNUSED bool af_name(char *name, size_t capacity, const uint8_t *bytes, size_t n, bool high)
@@ -293,7 +295,7 @@ static bool af_unpack(Abstractformat *f, xx_archive_record_state *st, xx_pd_stru
         else if (v->type == XX_VAR_TYPE_WSTRING || v->type == XX_VAR_TYPE_WSTRING_VIEW) base = owned = xx_str_unicode_to_utf8(xx_var_get_wstr(v));
         if (!base) return false;
         path = base[0] ? xx_str_concat3(base, "/", m->name) : xx_str_dup(m->name);
-        result = path && af_safe(m->name) && xx_store_create_dirs_a(path, true);
+        result = path && af_safe(m->name) && !xx_extract_name_refused(m->name) && xx_store_create_dirs_a(path, true);
         xx_str_free(path);
         xx_str_free(owned);
         return result;

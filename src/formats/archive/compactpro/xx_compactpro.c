@@ -188,7 +188,7 @@ static bool xx_compactpro_path_safe(const char *name)
         const char *end = cursor;
         size_t length;
         while (*end && *end != '/') {
-            if ((uint8_t)*end < 0x20U || *end == '\\' || *end == ':') {
+            if ((uint8_t)*end == 0 || *end == '\\' || (!xx_io_extract_names_mapped() && ((uint8_t)*end < 0x20U || *end == ':'))) {
                 return false;
             }
             ++end;

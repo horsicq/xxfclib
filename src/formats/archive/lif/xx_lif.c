@@ -9,6 +9,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/archive/lif/xx_lif.h"
@@ -120,7 +121,7 @@ static bool lif_copy_name(const uint8_t *field, char *out)
     for (index = 0U; index < length; ++index) {
         uint8_t value = field[index];
         if (value < 0x20U || value >= 0x7fU) return false;
-        if (value == '/' || value == '\\' || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*') return false;
+        if (value == '/' || value == '\\' || (!xx_extract_maps_names() && (value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*'))) return false;
         out[index] = (char)value;
     }
     out[length] = 0;
@@ -389,7 +390,7 @@ bool xx_lif_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
         owned_base = xx_str_unicode_to_utf8(xx_var_get_wstr(option));
         base = owned_base;
     }
-    if (!base) goto done;
+    if (!base || xx_extract_name_refused(stream->name)) goto done;
     path = (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') ? xx_str_concat3(base, "/", stream->name)
                                                                                                   : xx_str_concat(base, stream->name);
     if (!path || !xx_store_create_dirs_a(path, false)) goto done;

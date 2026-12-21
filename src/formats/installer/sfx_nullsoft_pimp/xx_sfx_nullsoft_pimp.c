@@ -20,6 +20,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -212,7 +213,7 @@ static bool pimp_safe_output_name(const char *name)
             if (pimp_is_device_stem(name + start, stem)) return false;
             if (c == 0U) break;
             start = index + 1U;
-        } else if (c < 0x20U || c == 0x7fU || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+        } else if (c == 0 || c == 0x7fU || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'))) {
             return false;
         } else if (c == 0xC2U && (unsigned char)name[index + 1U] >= 0x80U && (unsigned char)name[index + 1U] <= 0x9FU) {
             return false; /* U+0080..U+009F */
@@ -970,7 +971,7 @@ bool xx_sfx_nullsoft_pimp_unpack_current_archive_record(Abstractformat *format, 
         if (!member->has_raw_size) stream->unsized_output += produced;
         return result;
     }
-    if (!member->safe || !pimp_safe_output_name(member->name)) return false;
+    if (!member->safe || !pimp_safe_output_name(member->name) || xx_extract_name_refused(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

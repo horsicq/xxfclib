@@ -120,13 +120,16 @@ int xx_rt_remove(const char *pFileName)
 {
     if (!xx_io_policy_mutation_allowed()) return -1;
     WCHAR *pWide = xx_rt_utf8_to_utf16(pFileName);
+    WCHAR *pMapped = NULL;
     int nResult;
 
     if (pWide == NULL) {
         return -1;
     }
 
-    nResult = DeleteFileW(pWide) ? 0 : -1;
+    /* A member's file has the name the I/O layer wrote it under. */
+    nResult = (xx_io_extract_map_path(pWide, &pMapped) && DeleteFileW(pMapped ? pMapped : pWide)) ? 0 : -1;
+    if (pMapped) HeapFree(GetProcessHeap(), 0, pMapped);
     xx_rt_free(pWide);
 
     return nResult;

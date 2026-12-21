@@ -15,6 +15,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -629,7 +630,7 @@ static bool hxs_safe_component(const char *name, size_t length)
     if (!name || length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         unsigned char c = (unsigned char)name[index];
-        if (c < 0x20U || c == 0x7FU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0 || c == 0x7FU || c == '/' || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         /* C1 controls, U+0080..U+009F, are C2 80..C2 9F in UTF-8. */
         if (c == 0xC2U && index + 1U < length && (unsigned char)name[index + 1U] >= 0x80U && (unsigned char)name[index + 1U] <= 0x9FU) return false;
         if ((c & 0xC0U) != 0x80U) ++characters;
@@ -726,7 +727,7 @@ static char *hxs_decode_name(const uint8_t *raw, size_t length, bool *safe)
         uint8_t c = raw[index];
         if (c < 0x20U) {
             out[used++] = '_';
-            clean = false;
+            if (!xx_extract_maps_names()) clean = false;
         } else if (c < 0x80U || utf8) {
             out[used++] = (char)c;
         } else {
@@ -1405,7 +1406,7 @@ bool xx_hxs_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
     record = &stream->context.records[stream->index];
     path_option = xx_format_resolve_extra_parameter(format, &state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return hxs_unpack_record(format, stream, record, NULL, pd);
-    if (!record->extractable || !hxs_safe_path(record->name)) return false;
+    if (!record->extractable || !hxs_safe_path(record->name) || xx_extract_name_refused(record->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

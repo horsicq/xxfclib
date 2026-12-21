@@ -40,6 +40,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/data/xx_data.h"
@@ -448,8 +449,7 @@ static bool epsf_safe_component(const char *name, size_t length)
     if (length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         char c = name[index];
-        if ((unsigned char)c < 0x20U || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' ||
-            c == '*')
+        if ((unsigned char)c > 0x7EU || c == '/' || c == '\\' || (!xx_extract_maps_names() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
             return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
@@ -1086,7 +1086,7 @@ bool xx_eschalon_setup_epsf_unpack_current_archive_record(Abstractformat *format
     member = &stream->items[stream->index];
     /* A damaged product container is listed so that its loss shows; there is
      * nothing trustworthy to write for it. */
-    if (!member->safe || member->kind == EPSF_KIND_DAMAGED || member->kind == EPSF_KIND_SCRIPT_DAMAGED) return false;
+    if (!member->safe || member->kind == EPSF_KIND_DAMAGED || member->kind == EPSF_KIND_SCRIPT_DAMAGED || xx_extract_name_refused(member->name)) return false;
     limit = epsf_member_limit(&state->options);
     stored = member->kind == EPSF_KIND_ARCV && member->method == 0U;
     if (stored) {

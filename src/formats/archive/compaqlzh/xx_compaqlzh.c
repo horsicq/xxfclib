@@ -103,10 +103,10 @@ static char *compaqlzh_normalize_name(const uint8_t *bytes, size_t size)
 static bool compaqlzh_safe_output_name(const char *name)
 {
     const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
+    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || (!xx_io_extract_names_mapped() && name[1] == ':')) return false;
     for (at = name;; ++at) {
         unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '/' || c == '\\' || (c != 0U && c < 0x20U)) return false;
+        if (c == '/' || c == '\\' || (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U)))) return false;
         if (c == 0U) break;
     }
     if (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2]))) return false;

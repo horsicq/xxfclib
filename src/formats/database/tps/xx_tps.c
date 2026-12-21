@@ -35,6 +35,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_unpack_helpers.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_archive_record_helpers.h"
@@ -157,7 +158,7 @@ static bool xx_tps_clean_name(const uint8_t *raw, size_t length, char *out /* [X
         if (value < 0x20U || value == 0x7FU) return false;
         /* A directory name here is a bare DOS file name; a separator in it
          * would be a path, which this format does not carry. */
-        if (value == (uint8_t)'/' || value == (uint8_t)'\\' || value == (uint8_t)':') {
+        if (value == (uint8_t)'/' || value == (uint8_t)'\\' || (!xx_extract_maps_names() && value == (uint8_t)':')) {
             return false;
         }
         out[index] = (char)value;
@@ -406,7 +407,13 @@ bool xx_tps_archive_record_move_to_next(Abstractformat *self, xx_archive_record_
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_tps_stream, xx_tps_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_tps_unpack, xx_tps_stream, xx_tps_member, xx_tps_decode, xx_tps_path_safe)
+/* The name as it is written. */
+static bool xx_tps_name_writable(const char *name)
+{
+    return xx_tps_path_safe(name) && !xx_extract_name_refused(name);
+}
+
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_tps_unpack, xx_tps_stream, xx_tps_member, xx_tps_decode, xx_tps_name_writable)
 bool xx_tps_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
     return xx_archive_unpack_decoded_legacy(self, state, &xx_tps_unpack_ops, pd);

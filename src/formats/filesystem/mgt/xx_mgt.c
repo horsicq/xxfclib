@@ -53,6 +53,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -337,7 +338,7 @@ static bool mgt_path_safe(const char *name)
             segment = at + 1;
             continue;
         }
-        if ((uint8_t)c < 0x20U || (uint8_t)c >= 0x7FU || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+        if ((uint8_t)c == 0 || (uint8_t)c >= 0x7FU || c == '\\' || (!xx_extract_maps_names() && ((uint8_t)c < 0x20U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'))) {
             return false;
         }
     }
@@ -839,7 +840,7 @@ bool xx_mgt_unpack_current_archive_record(Abstractformat *self, xx_archive_recor
     stream = (mgt_stream *)state->internal_state;
     if (!stream || stream->index >= stream->count) return false;
     member = &stream->items[stream->index];
-    if (!mgt_path_safe(member->name)) return false;
+    if (!mgt_path_safe(member->name) || xx_extract_name_refused(member->name)) return false;
 
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {

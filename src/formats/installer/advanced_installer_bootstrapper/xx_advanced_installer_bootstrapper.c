@@ -82,6 +82,7 @@
 #endif
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/advanced_installer_bootstrapper/xx_advanced_installer_bootstrapper.h"
 #include "../../common/xx_format_options.h"
@@ -428,8 +429,9 @@ static bool aib_name_safe(const char *name)
         }
         for (index = start; index < end; ++index) {
             uint8_t c = raw[index];
-            if (c < 0x20U || c == 0x7FU || c == (uint8_t)':' || c == (uint8_t)'<' || c == (uint8_t)'>' || c == (uint8_t)'"' || c == (uint8_t)'|' || c == (uint8_t)'?' ||
-                c == (uint8_t)'*') {
+            if (c == 0x7FU ||
+                (!xx_extract_maps_names() && (c < 0x20U || c == (uint8_t)':' || c == (uint8_t)'<' || c == (uint8_t)'>' || c == (uint8_t)'"' || c == (uint8_t)'|' ||
+                                                   c == (uint8_t)'?' || c == (uint8_t)'*'))) {
                 return false;
             }
         }
@@ -802,7 +804,7 @@ static bool aib_ends_with(const char *name, const char *suffix)
 static bool aib_companion_name_ok(const char *name, const char *self)
 {
     size_t index;
-    if (!name || !aib_name_safe(name)) return false;
+    if (!name || !aib_name_safe(name) || xx_extract_name_forbidden(name)) return false;
     for (index = 0U; name[index] != '\0'; ++index) {
         if (name[index] == '/' || name[index] == '\\') return false;
     }
@@ -821,8 +823,22 @@ typedef enum aib_companion_e {
     AIB_COMPANION_NO_MEMORY
 } aib_companion;
 
+/* The two names become the same file (ASCII case folded): on Windows '_' is
+ * written for a character that no file name can hold there. */
+static bool aib_same_output(const char *left, const char *right)
+{
+    for (;; ++left, ++right) {
+        uint8_t a = aib_fold((uint8_t)*left);
+        uint8_t b = aib_fold((uint8_t)*right);
+        if (a == 0U || b == 0U) return a == b;
+        if (xx_extract_maps_names() && xx_extract_char_forbidden(a)) a = (uint8_t)'_';
+        if (xx_extract_maps_names() && xx_extract_char_forbidden(b)) b = (uint8_t)'_';
+        if (a != b) return false;
+    }
+}
+
 /* Lists <folder><name> as a companion member when it opens as a regular
- * file and no member has the name yet (ASCII case folded).  *hit receives
+ * file and no member is written to the name yet.  *hit receives
  * the member listed (LISTED) or the one that has the name (TAKEN,
  * REPEATED). */
 static aib_companion aib_add_companion(aib_stream *stream, const char *folder, const char *self_name, const char *name, size_t *companions, size_t *hit,
@@ -835,7 +851,7 @@ static aib_companion aib_add_companion(aib_stream *stream, const char *folder, c
     size_t index;
     if (pd && xx_pd_is_stopped(pd)) return AIB_COMPANION_STOPPED;
     if (!aib_companion_name_ok(name, self_name)) return AIB_COMPANION_INVALID;
-    for (index = 0U; index < stream->count && aib_name_compare(stream->items[index].name, name) != 0; ++index) {
+    for (index = 0U; index < stream->count && !aib_same_output(stream->items[index].name, name); ++index) {
     }
     if (index < stream->count && stream->items[index].companion) {
         *hit = index;
@@ -1239,7 +1255,7 @@ bool xx_advanced_installer_bootstrapper_unpack_current_archive_record(Abstractfo
         /* No destination: report whether the member is addressable. */
         return aib_extract(self->device, member, NULL, pd);
     }
-    if (!member->extractable || !aib_name_safe(member->name)) return false;
+    if (!member->extractable || !aib_name_safe(member->name) || xx_extract_name_refused(member->name)) return false;
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base_path = xx_var_get_str(option);
     } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {

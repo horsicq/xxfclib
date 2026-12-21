@@ -212,7 +212,7 @@ static char *fi_name(fi_cursor *c, unsigned encoding, uint64_t owned, uint64_t w
         out[i] = p[i] == '\\' ? '/' : (char)p[i];
     }
     out[units] = 0;
-    if (!ue2_safe_name(out)) {
+    if (!ue2_read_name(out)) {
         xx_mem_free(out);
         return NULL;
     }
@@ -412,7 +412,7 @@ static bool fi_emit(void *user, const char *name, const uint8_t *bytes, size_t l
     uint8_t *owned = NULL, **payloads;
     size_t name_length;
     (void)flags;
-    if (!ue2_safe_name(name) || (!directory && length && !bytes) || ix->records.count >= 100000) return false;
+    if (!ue2_read_name(name) || (!directory && length && !bytes) || ix->records.count >= 100000) return false;
     if (ix->records.count == nc) nc = nc ? nc * 2 : 32;
     if (ix->records.count == pc) pc = pc ? pc * 2 : 32;
     name_length = xx_rt_strlen(name) + 1;

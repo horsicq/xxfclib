@@ -65,6 +65,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/ibm_zpak_installer/xx_ibm_zpak_installer.h"
@@ -291,7 +292,7 @@ static bool zpi_component_safe(const char *component, size_t length)
     if (length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         char c = component[index];
-        if ((unsigned char)c < 0x20U || (unsigned char)c > 0x7EU || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') {
+        if ((unsigned char)c > 0x7EU || c == '\\' || (!xx_extract_maps_names() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) {
             return false;
         }
         if (c != '.' && c != ' ') meaningful = true;
@@ -865,7 +866,7 @@ bool xx_ibm_zpak_installer_unpack_current_archive_record(Abstractformat *self, x
         xx_mem_free(plain);
         return result;
     }
-    if (!member->safe) return false;
+    if (!member->safe || xx_extract_name_refused(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base_path = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

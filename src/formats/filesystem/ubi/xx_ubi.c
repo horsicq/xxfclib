@@ -710,7 +710,7 @@ static bool xx_ubi_safe_name(const char *name)
     }
     for (cursor = name; *cursor; ++cursor) {
         unsigned char ch = (unsigned char)*cursor;
-        if (ch < 32U || ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || ch == '/' || ch == '\\') {
+        if (ch == 0 || ch == '/' || ch == '\\' || (!xx_io_extract_names_mapped() && (ch < 32U || ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*'))) {
             return false;
         }
     }

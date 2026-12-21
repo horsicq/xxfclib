@@ -77,6 +77,7 @@ typedef struct xx_mbr_private_s {
     uint64_t extended_count;
     uint32_t disk_signature;
     bool is_protective;
+    bool is_truncated;
 } xx_mbr_private;
 
 typedef struct xx_mbr_archive_stream_s {
@@ -318,10 +319,14 @@ static bool xx_mbr_make_entry(xx_mbr_private *parsed, int64_t base_address, int6
     int64_t available;
     if (!parsed || start_lba == 0U || sector_count == 0U) return false;
     if (!xx_mbr_lba_to_offset(base_address, start_lba, &offset)) return false;
-    if (offset >= parsed->input_size) return false;
+    if (offset >= parsed->input_size) {
+        parsed->is_truncated = true;
+        return false;
+    }
     declared = (uint64_t)sector_count * XX_MBR_SECTOR_SIZE;
     available = parsed->input_size - offset;
     if (declared < (uint64_t)available) available = (int64_t)declared;
+    if (declared > (uint64_t)available) parsed->is_truncated = true;
     xx_mem_zero(&entry, sizeof(entry));
     entry.name = xx_mbr_make_name(name_index);
     if (!entry.name) return false;
@@ -377,6 +382,7 @@ static void xx_mbr_walk_ebr_chain(Abstractformat *self, xx_mbr_private *parsed, 
             return;
         }
         if (!xx_mbr_lba_to_offset(self->base_address, current_lba, &sector_offset) || !xx_mbr_range_within(parsed->input_size, sector_offset, XX_MBR_SECTOR_SIZE)) {
+            parsed->is_truncated = true;
             return;
         }
         /* The cycle guard. An EBR that names itself, or any longer loop,
@@ -630,6 +636,7 @@ bool xx_mbr_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
     mbr->number_of_extended = parsed->extended_count;
     mbr->disk_signature = parsed->disk_signature;
     mbr->is_protective = parsed->is_protective;
+    mbr->is_truncated = parsed->is_truncated;
     mbr->archive_end = parsed->archive_end;
     xx_format_set_version(self, parsed->is_protective ? "protective" : "1");
     /* The format spans the boot sector plus everything the table claims; a

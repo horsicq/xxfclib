@@ -898,7 +898,7 @@ static bool sqlz_name_is_safe(const char *name)
     component = name;
     for (cursor = name;; ++cursor) {
         unsigned char ch = (unsigned char)*cursor;
-        if (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || ch == 127U || (ch != 0U && ch < 32U)) {
+        if (ch == 127U || (!xx_io_extract_names_mapped() && (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)))) {
             return false;
         }
         if (ch == '/' || ch == '\\' || ch == 0U) {

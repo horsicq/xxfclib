@@ -5,5 +5,6 @@ include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(mime_message
     FORMATS MIME_MESSAGE
     SOURCES
+        src/formats/archive/uue/xx_uue.c
         src/formats/document/mime_message/xx_mime_message_extractor.c
         src/formats/document/ue2_documents/xx_ue2_documents.c)

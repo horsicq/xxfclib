@@ -1,4 +1,5 @@
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
@@ -140,7 +141,7 @@ static bool xx_gpfpack_name_field_sane(const uint8_t *field, size_t *length)
 
     while (index < XX_GPFPACK_NAME_FIELD && field[index] != 0U) {
         uint8_t c = field[index];
-        if (c < 0x20U || c > 0x7eU || c == '/' || c == '\\' || c == ':') return false;
+        if (c < 0x20U || c > 0x7eU || c == '/' || c == '\\' || (!xx_extract_maps_names() && c == ':')) return false;
         ++index;
     }
     if (index == 0U || index == XX_GPFPACK_NAME_FIELD) return false;

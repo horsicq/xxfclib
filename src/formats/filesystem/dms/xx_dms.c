@@ -1577,7 +1577,7 @@ static bool xx_dms_safe_name(const char *name)
     }
     for (index = 0U; name[index] != '\0'; ++index) {
         unsigned char ch = (unsigned char)name[index];
-        if (ch < 32U || ch == 127U || ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || ch == '/' || ch == '\\') {
+        if (ch == 0 || ch == 127U || ch == '/' || ch == '\\' || (!xx_io_extract_names_mapped() && (ch < 32U || ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*'))) {
             return false;
         }
     }

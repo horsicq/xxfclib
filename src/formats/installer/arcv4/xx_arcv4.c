@@ -114,7 +114,7 @@ static bool arcv4_safe_output_name(const char *name)
             component = at + 1;
             continue;
         }
-        if (value < 0x20U || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*' || value == '\\') return false;
+        if (value == 0 || value == '\\' || (!xx_io_extract_names_mapped() && (value < 0x20U || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*'))) return false;
     }
 }
 

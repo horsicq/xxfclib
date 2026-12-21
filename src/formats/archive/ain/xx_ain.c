@@ -56,10 +56,10 @@ static void stream_free(void *p)
 static bool name_safe(const char *n)
 {
     const char *s = n, *p;
-    if (!n || !n[0] || n[0] == '/' || n[0] == '\\' || n[1] == ':') return false;
+    if (!n || !n[0] || n[0] == '/' || n[0] == '\\' || (!xx_io_extract_names_mapped() && n[1] == ':')) return false;
     for (p = n;; p++) {
         unsigned char c = (unsigned char)*p;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c && c < 32)) return false;
+        if (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c && c < 32))) return false;
         if (c == '/' || c == '\\' || !c) {
             size_t z = (size_t)(p - s);
             if (!z || (z == 1 && s[0] == '.') || (z == 2 && s[0] == '.' && s[1] == '.')) return false;

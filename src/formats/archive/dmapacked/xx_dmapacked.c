@@ -62,7 +62,7 @@ static bool xx_dmapacked_parse_name(const uint8_t *input, char *name)
     for (index = 0U; index < XX_DMAPACKED_NAME_SIZE; ++index) {
         uint8_t ch = input[XX_DMAPACKED_NAME_OFFSET + index];
         if (ch == 0U) break;
-        if (ch < 0x20U || ch > 0x7eU || ch == '/' || ch == '\\' || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|') {
+        if (ch == 0 || ch > 0x7eU || ch == '/' || ch == '\\' || (!xx_io_extract_names_mapped() && (ch < 0x20U || ch == ':' || ch == '*' || ch == '?' || ch == '"' || ch == '<' || ch == '>' || ch == '|'))) {
             return false;
         }
         name[index] = (char)ch;

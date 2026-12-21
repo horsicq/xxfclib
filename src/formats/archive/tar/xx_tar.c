@@ -1264,7 +1264,7 @@ static char *xx_tar_safe_output_name(const char *source, bool *is_root)
     for (;;) {
         if (source[0] == '/' || source[0] == '\\') {
             ++source;
-        } else if (XX_TAR_COLON_RESERVED && ((source[0] >= 'A' && source[0] <= 'Z') || (source[0] >= 'a' && source[0] <= 'z')) && source[1] == ':') {
+        } else if (XX_TAR_COLON_RESERVED && !xx_io_extract_names_mapped() && ((source[0] >= 'A' && source[0] <= 'Z') || (source[0] >= 'a' && source[0] <= 'z')) && source[1] == ':') {
             source += 2;
         } else {
             break;
@@ -1278,7 +1278,8 @@ static char *xx_tar_safe_output_name(const char *source, bool *is_root)
         unsigned char c = (unsigned char)source[index];
         size_t size;
         if (index != length && c != '/' && c != '\\') {
-            if (c < 0x20U || c == 0x7fU || (c == ':' && XX_TAR_COLON_RESERVED) || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') {
+            if (c == 0x7fU || (!xx_io_extract_names_mapped() && (c < 0x20U || (c == ':' && XX_TAR_COLON_RESERVED) || c == '<' || c == '>' || c == '"' || c == '|' ||
+                                                                 c == '?' || c == '*'))) {
                 xx_mem_free(name);
                 return NULL;
             }

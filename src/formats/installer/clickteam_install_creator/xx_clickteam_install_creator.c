@@ -22,6 +22,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -852,7 +853,7 @@ static bool cic_safe_path(const char *name)
             if (c[n - 1U] == '.' || c[n - 1U] == ' ') return false;
             for (k = 0U; k < n; ++k) {
                 uint8_t b = (uint8_t)c[k];
-                if (b < 0x20U || b == 0x7FU || b == ':' || b == '<' || b == '>' || b == '"' || b == '|' || b == '?' || b == '*' || b == '\\') return false;
+                if (b == 0x7FU || b == '\\' || (!xx_extract_maps_names() && (b < 0x20U || b == ':' || b == '<' || b == '>' || b == '"' || b == '|' || b == '?' || b == '*'))) return false;
                 /* UTF-8 of a C1 control (U+0080..U+009F) or U+FFFD */
                 if (b == 0xC2U && k + 1U < n && (uint8_t)c[k + 1U] < 0xA0U) return false;
                 if (b == 0xEFU && k + 2U < n && (uint8_t)c[k + 1U] == 0xBFU && (uint8_t)c[k + 2U] == 0xBDU) return false;
@@ -2211,7 +2212,7 @@ bool xx_clickteam_install_creator_unpack_current_archive_record(Abstractformat *
     e = &stream->list.entries[stream->index];
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return cic_unpack_entry(format->device, &stream->scan, &stream->list, e, NULL, pd);
-    if (!e->safe || e->shared) return false;
+    if (!e->safe || e->shared || xx_extract_name_refused(e->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

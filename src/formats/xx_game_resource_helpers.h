@@ -4,8 +4,10 @@
  */
 #ifndef XX_GAME_RESOURCE_HELPERS_H
 #define XX_GAME_RESOURCE_HELPERS_H
+#include "xxfclib/io/xx_io.h"
 #include "xx_payload_members.h"
 #include <string.h>
+#include "xx_extract_names.h"
 
 #define XGR_MAX_NAME 4096U
 #define XGR_MAX_RECORDS 100000U
@@ -58,7 +60,7 @@ static XXFC_MAYBE_UNUSED bool xgr_name(char *name)
     for (i = 0; i <= n; ++i) {
         unsigned char c = (unsigned char)name[i];
         if (c == '\\') name[i] = '/';
-        if (c && (c < 32 || c == 127 || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')) return false;
+        if (c && (c == 127 || (!xx_extract_maps_names() && (c < 32 || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))) return false;
         if (!c || name[i] == '/') {
             size_t len = i - start;
             if (!len || (len == 1 && name[start] == '.') || (len == 2 && name[start] == '.' && name[start + 1] == '.') || name[i - 1] == '.' || name[i - 1] == ' ')

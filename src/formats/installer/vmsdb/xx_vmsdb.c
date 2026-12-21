@@ -463,11 +463,11 @@ fail:
 
 static bool vmsdb_safe_output_name(const char *name)
 {
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
+    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || (!xx_io_extract_names_mapped() && name[1] == ':')) return false;
     if (name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0))) return false;
     for (; *name; ++name) {
         unsigned char c = (unsigned char)*name;
-        if (c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c < 0x20U) return false;
+        if (c == '/' || c == '\\' || c == 0 || (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c < 0x20U))) return false;
     }
     return true;
 }

@@ -154,7 +154,7 @@ static char *ei_name(const uint8_t *table, size_t size, uint64_t at, uint64_t ro
         }
     }
     out[n] = 0;
-    if (ue2_safe_name(out)) return out;
+    if (ue2_read_name(out)) return out;
 bad:
     xx_mem_free(out);
     return NULL;

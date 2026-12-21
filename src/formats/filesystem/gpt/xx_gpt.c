@@ -90,6 +90,7 @@ typedef struct xx_gpt_private_s {
     bool used_backup;
     bool header_crc_valid;
     bool entries_crc_valid;
+    bool is_truncated;
 } xx_gpt_private;
 
 typedef struct xx_gpt_archive_stream_s {
@@ -466,13 +467,21 @@ static bool xx_gpt_collect_entries(Abstractformat *self, xx_gpt_private *parsed,
         if (entry.starting_lba == 0U) continue; /* Would cover the MBR. */
         blocks = entry.ending_lba - entry.starting_lba + 1U;
         if (!xx_gpt_lba_to_offset(self->base_address, entry.starting_lba, parsed->block_size, &offset)) {
+            parsed->is_truncated = true;
             continue;
         }
-        if (offset >= parsed->input_size) continue;
-        if (blocks > (uint64_t)INT64_MAX / parsed->block_size) continue;
+        if (offset >= parsed->input_size) {
+            parsed->is_truncated = true;
+            continue;
+        }
+        if (blocks > (uint64_t)INT64_MAX / parsed->block_size) {
+            parsed->is_truncated = true;
+            continue;
+        }
         declared = blocks * parsed->block_size;
         available = parsed->input_size - offset;
         if (declared < (uint64_t)available) available = (int64_t)declared;
+        if (declared > (uint64_t)available) parsed->is_truncated = true;
         entry.attributes = xx_data_get_u64(raw, sizeof(raw), 48U, false);
         entry.entry_index = index;
         entry.header_offset = entry_offset;
@@ -728,6 +737,7 @@ bool xx_gpt_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
     gpt->block_size = parsed->block_size;
     gpt->entry_count = parsed->header.entry_count;
     gpt->entry_size = parsed->header.entry_size;
+    gpt->is_truncated = parsed->is_truncated;
     gpt->first_usable_lba = parsed->header.first_usable_lba;
     gpt->last_usable_lba = parsed->header.last_usable_lba;
     gpt->partition_entry_lba = parsed->header.partition_entry_lba;

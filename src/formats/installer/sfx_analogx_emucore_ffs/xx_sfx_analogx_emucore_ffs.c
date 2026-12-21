@@ -28,6 +28,7 @@
  */
 
 #include "../../xx_format_io_helpers.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/global/xx_global.h"
@@ -895,7 +896,7 @@ static bool ffs_safe_output_name(const char *name)
             if (ffs_is_device_stem(name + start, stem)) return false;
             if (c == 0U) break;
             start = index + 1U;
-        } else if (c < 0x20U || c > 0x7EU || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+        } else if (c == 0 || c > 0x7EU || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'))) {
             return false;
         }
         ++index;
@@ -1273,7 +1274,7 @@ bool xx_sfx_analogx_emucore_ffs_unpack_current_archive_record(Abstractformat *fo
     if (member->method == FFS_METHOD_BROKEN) return false;
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return ffs_decode_member(format, member, NULL, NULL, pd);
-    if (!ffs_safe_output_name(member->name)) return false;
+    if (!ffs_safe_output_name(member->name) || xx_extract_name_refused(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

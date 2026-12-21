@@ -36,6 +36,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -141,7 +142,7 @@ static bool xx_corelltec_name_valid(const uint8_t *name, size_t size)
             continue;
         }
         if (character < 0x20U || character > 0x7eU) return false;
-        if (character == ':' || character == '<' || character == '>' || character == '"' || character == '|' || character == '*' || character == '?') {
+        if (!xx_extract_maps_names() && (character == ':' || character == '<' || character == '>' || character == '"' || character == '|' || character == '*' || character == '?')) {
             return false;
         }
     }
@@ -640,7 +641,7 @@ bool xx_corelltec_unpack_current_archive_record(Abstractformat *self, xx_archive
     stream = (xx_corelltec_stream *)state->internal_state;
     if (!stream || stream->index >= stream->count) return false;
     member = &stream->items[stream->index];
-    if (!xx_corelltec_path_safe(member->name)) return false;
+    if (!xx_corelltec_path_safe(member->name) || xx_extract_name_refused(member->name)) return false;
 
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {

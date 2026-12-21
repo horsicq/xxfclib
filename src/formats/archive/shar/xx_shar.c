@@ -58,6 +58,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -143,7 +144,7 @@ static bool xx_shar_path_safe(const char *name)
         if (length == 2U && cursor[0] == '.' && cursor[1] == '.') return false;
         /* "C:..." is drive-relative on Windows and would leave the
          * extraction directory even though the name looks relative. */
-        if (length >= 2U && cursor[1] == ':') return false;
+        if (length >= 2U && cursor[1] == ':' && !xx_extract_maps_names()) return false;
         if (!(length == 1U && cursor[0] == '.')) has_component = true;
         cursor = *end ? end + 1 : end;
     }
@@ -964,7 +965,7 @@ bool xx_shar_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
     stream = (xx_shar_stream *)state->internal_state;
     if (!stream || stream->index >= stream->count) return false;
     member = &stream->items[stream->index];
-    if (!xx_shar_path_safe(member->name)) return false;
+    if (!xx_shar_path_safe(member->name) || xx_extract_name_refused(member->name)) return false;
 
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {

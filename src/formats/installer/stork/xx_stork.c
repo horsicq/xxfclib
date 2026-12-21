@@ -31,6 +31,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_unpack_helpers.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_archive_record_helpers.h"
@@ -141,8 +142,9 @@ static bool xx_stork_name_valid(const uint8_t *name, size_t length)
     }
     for (index = 0U; index < length; ++index) {
         if (name[index] < 0x20U || name[index] > 0x7EU) return false;
-        if (name[index] == '/' || name[index] == '\\' || name[index] == ':' || name[index] == '*' || name[index] == '?' || name[index] == '"' || name[index] == '<' ||
-            name[index] == '>' || name[index] == '|') {
+        if (name[index] == '/' || name[index] == '\\' ||
+            (!xx_extract_maps_names() && (name[index] == ':' || name[index] == '*' || name[index] == '?' || name[index] == '"' || name[index] == '<' || name[index] == '>' ||
+                                        name[index] == '|'))) {
             return false;
         }
     }
@@ -418,7 +420,13 @@ bool xx_stork_archive_record_move_to_next(Abstractformat *self, xx_archive_recor
     XX_ARCHIVE_RECORDS_NEXT_BODY(xx_stork_stream, xx_stork_set_record)
 }
 
-XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_stork_unpack, xx_stork_stream, xx_stork_member, xx_stork_decode, xx_stork_path_safe)
+/* The name as it is written. */
+static bool xx_stork_name_writable(const char *name)
+{
+    return xx_stork_path_safe(name) && !xx_extract_name_refused(name);
+}
+
+XX_ARCHIVE_DEFINE_DECODED_UNPACK_ADAPTERS(xx_stork_unpack, xx_stork_stream, xx_stork_member, xx_stork_decode, xx_stork_name_writable)
 bool xx_stork_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
     return xx_archive_unpack_decoded_legacy(self, state, &xx_stork_unpack_ops, pd);

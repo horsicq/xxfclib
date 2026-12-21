@@ -153,12 +153,77 @@ static wchar_t *xx_win_copy_path(const wchar_t *path, size_t length, wchar_t *st
     return result;
 }
 
+/* A character that no name on Windows can hold. */
+static bool xx_win_forbidden_char(wchar_t c)
+{
+    return c < 0x20 || c == L'<' || c == L'>' || c == L':' || c == L'"' || c == L'|' || c == L'?' || c == L'*';
+}
+
+static bool xx_win_is_separator(wchar_t c)
+{
+    return c == L'\\' || c == L'/';
+}
+
+/* The root is compared as the reader was given it: a reader appends the
+ * member's name to it. A path that does not start with it is not a member's. */
+bool xx_io_extract_map_path(const wchar_t *path, wchar_t **mapped)
+{
+    const char *root;
+    wchar_t stack[MAX_PATH];
+    wchar_t *text;
+    size_t start = 0U, at, length;
+    unsigned int attempt;
+    bool below = false;
+    *mapped = NULL;
+    if (!path || !path[0] || !path[1] || !xx_io_extract_names_mapped() || (root = xx_io_extract_root()) == NULL) return true;
+    /* The ':' of a drive is no reason to look further. */
+    for (at = path[1] == L':' ? 2U : 0U; path[at] && !xx_win_forbidden_char(path[at]); ++at) {
+    }
+    if (!path[at]) return true;
+    /* The callers read a path as UTF-8 and then as ANSI, so the root too. */
+    for (attempt = 0U; attempt < 2U && !below; ++attempt) {
+        text = attempt ? xx_win_codepage_path(root, CP_ACP, 0, stack, MAX_PATH) : xx_win_utf8_path(root, stack, MAX_PATH);
+        if (!text) {
+            if (attempt) return false;
+            continue;
+        }
+        for (start = 0U; text[start] && (path[start] == text[start] || (xx_win_is_separator(path[start]) && xx_win_is_separator(text[start]))); ++start) {
+        }
+        below = start && !text[start] && (xx_win_is_separator(text[start - 1U]) || xx_win_is_separator(path[start]));
+        xx_win_free_path(text, stack);
+    }
+    if (!below) return true;
+    for (at = start; path[at] && !xx_win_forbidden_char(path[at]); ++at) {
+    }
+    if (!path[at]) return true;
+    for (length = at; path[length]; ++length) {
+    }
+    if (length >= XX_WIN_PATH_LIMIT) return true; /* too long for any call here */
+    *mapped = (wchar_t *)HeapAlloc(GetProcessHeap(), 0, (length + 1U) * sizeof(wchar_t));
+    if (!*mapped) return false;
+    for (at = 0U; at <= length; ++at) (*mapped)[at] = at >= start && at < length && xx_win_forbidden_char(path[at]) ? L'_' : path[at];
+    return true;
+}
+
+static wchar_t *xx_win_plain_api_path(const wchar_t *path, wchar_t *stack, size_t stack_count, bool absolute);
+
+/* The path a Win32 call gets for path: a member's name as Windows can store
+ * it (xx_io_extract_map_names), then xx_win_plain_api_path. */
+static wchar_t *xx_win_api_path(const wchar_t *path, wchar_t *stack, size_t stack_count, bool absolute)
+{
+    wchar_t *mapped, *result;
+    if (!xx_io_extract_map_path(path, &mapped)) return NULL;
+    result = xx_win_plain_api_path(mapped ? mapped : path, stack, stack_count, absolute);
+    if (mapped) HeapFree(GetProcessHeap(), 0, mapped);
+    return result;
+}
+
 /* Extended paths must be absolute and use backslashes.  Resolve ordinary
  * relative paths before adding the prefix, without requiring a registry or
  * application-manifest change.  Short file API paths retain their previous
  * Win32 interpretation; directory walks request the absolute form so every
  * ancestor can be checked.  Existing extended/device namespaces are retained. */
-static wchar_t *xx_win_api_path(const wchar_t *path, wchar_t *stack, size_t stack_count, bool absolute)
+static wchar_t *xx_win_plain_api_path(const wchar_t *path, wchar_t *stack, size_t stack_count, bool absolute)
 {
     size_t length = 0U, prefix, skip, i;
     DWORD needed, full_length;

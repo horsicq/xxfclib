@@ -951,8 +951,7 @@ static bool xx_qnx6_safe_name(const char *name)
     component = name;
     for (cursor = name;; ++cursor) {
         unsigned char character = (unsigned char)*cursor;
-        if (character == ':' || character == '<' || character == '>' || character == '"' || character == '|' || character == '?' || character == '*' ||
-            (character != 0U && character < 32U)) {
+        if (!xx_io_extract_names_mapped() && (character == ':' || character == '<' || character == '>' || character == '"' || character == '|' || character == '?' || character == '*' || (character != 0U && character < 32U))) {
             return false;
         }
         if (character == '/' || character == '\\' || character == 0U) {

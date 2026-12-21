@@ -443,7 +443,7 @@ static bool is3_safe_output_name(const char *name)
                 return false;
             if (c == 0U) return true;
             segment = at + 1;
-        } else if (c < 0x20U || c == '\\' || c == ':') {
+        } else if (c == 0 || c == '\\' || (!xx_io_extract_names_mapped() && (c < 0x20U || c == ':'))) {
             return false;
         }
     }

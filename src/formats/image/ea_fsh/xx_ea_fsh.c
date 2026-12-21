@@ -118,7 +118,7 @@ static bool xx_ea_fsh_path_safe(const char *name)
     len = xx_str_len(name);
     for (i = 0U; i < len; ++i) {
         unsigned char c = (unsigned char)name[i];
-        if (c < 32U || c >= 127U || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|') {
+        if (c == 0 || c >= 127U || c == '/' || c == '\\' || (!xx_io_extract_names_mapped() && (c < 32U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'))) {
             return false;
         }
     }

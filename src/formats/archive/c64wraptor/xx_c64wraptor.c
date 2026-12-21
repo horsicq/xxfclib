@@ -95,7 +95,7 @@ static bool xx_c64wraptor_path_safe(const char *name)
 
     if (!name || !name[0]) return false;
     for (cursor = name; *cursor; ++cursor) {
-        if (*cursor == '/' || *cursor == '\\' || *cursor == ':') return false;
+        if (*cursor == '/' || *cursor == '\\' || (!xx_io_extract_names_mapped() && *cursor == ':')) return false;
     }
     if (name[0] == '.' && (name[1] == '\0' || (name[1] == '.' && name[2] == '\0'))) {
         return false;

@@ -2102,7 +2102,7 @@ static bool fa_safe_component(const char *s, size_t n)
     if (!n) return false;
     for (i = 0U; i < n; ++i) {
         unsigned char c = (unsigned char)s[i];
-        if (c < 0x20U || c == 0x7FU || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '\\') return false;
+        if (c == 0 || c == 0x7FU || c == '\\' || (!xx_io_extract_names_mapped() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
     if (!meaningful) return false;

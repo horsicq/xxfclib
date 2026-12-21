@@ -19,6 +19,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/sfx_hci_instalit/xx_sfx_hci_instalit.h"
@@ -559,8 +560,7 @@ static bool sh_safe_name(const char *name)
     if (length > SH_MAX_NAME) return false;
     for (index = 0U; index < length; ++index) {
         char c = name[index];
-        if ((unsigned char)c < 0x20U || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' ||
-            c == '*') {
+        if ((unsigned char)c == 0 || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || (!xx_extract_maps_names() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) {
             return false;
         }
         if (c != '.' && c != ' ') meaningful = true;
@@ -1630,7 +1630,7 @@ bool xx_sfx_hci_instalit_unpack_current_archive_record(Abstractformat *self, xx_
     stream = (sh_stream *)state->internal_state;
     if (stream->index >= stream->layout.count) return false;
     entry = &stream->layout.entries[stream->index];
-    if (!sh_safe_name(entry->name)) return false;
+    if (!sh_safe_name(entry->name) || xx_extract_name_refused(entry->name)) return false;
     option = xx_format_find_option(&state->options, XX_META_ID_OPT_MAX_MEMBER_SIZE);
     if (option) max_member = xx_var_get_u64(option);
     if (!sh_decode_entry(self, entry, max_member, &data, &size, pd)) {

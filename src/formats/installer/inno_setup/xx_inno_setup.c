@@ -34,6 +34,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/inno_setup/xx_inno_setup.h"
@@ -2472,9 +2473,9 @@ static char *inno_make_name(const inno_raw *r, bool *safe)
          * "C_/WINDOWS/x", the reference reader's layout, shared with ZPAQ as
          * XX_ARCHIVE_NAME_DRIVE_FOLDER); a ':' after anything else at that
          * place is still refused. */
-        if (o == 1U && cp == ':' && !xx_archive_name_drive_letter(name[0])) *safe = false;
-        if (cp < 0x20U || cp == 0x7FU) *safe = false;
-        if (cp == ':' || cp == '*' || cp == '?' || cp == '"' || cp == '<' || cp == '>' || cp == '|') cp = '_';
+        if (o == 1U && cp == ':' && !xx_archive_name_drive_letter(name[0]) && !xx_extract_maps_names()) *safe = false;
+        if ((cp < 0x20U && !xx_extract_maps_names()) || cp == 0x7FU) *safe = false;
+        if ((cp < 0x20U && xx_extract_maps_names()) || cp == ':' || cp == '*' || cp == '?' || cp == '"' || cp == '<' || cp == '>' || cp == '|') cp = '_';
         o += inno_put_utf8(name + o, cp);
     }
     while (rd <= o) {

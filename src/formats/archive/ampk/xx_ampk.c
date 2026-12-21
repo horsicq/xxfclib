@@ -127,11 +127,11 @@ static bool ampk_safe_output_name(const char *name)
 {
     const char *segment;
     const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
+    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || (!xx_io_extract_names_mapped() && name[1] == ':')) return false;
     segment = name;
     for (at = name;; ++at) {
         unsigned char value = (unsigned char)*at;
-        if (value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*' || (value != 0U && value < 0x20U)) return false;
+        if (!xx_io_extract_names_mapped() && (value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*' || (value != 0U && value < 0x20U))) return false;
         if (value == '/' || value == '\\' || value == 0U) {
             size_t length = (size_t)(at - segment);
             if (length == 0U || (length == 1U && segment[0] == '.') || (length == 2U && segment[0] == '.' && segment[1] == '.')) return false;

@@ -26,6 +26,7 @@
  */
 
 #include "../../xx_format_io_helpers.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/global/xx_global.h"
@@ -155,7 +156,7 @@ static bool kwaj_name_is_safe(const uint8_t *raw, size_t length)
     if (!raw || length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         uint8_t c = raw[index];
-        if (c < 0x20U || (c >= 0x7fU && c <= 0x9fU) || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')
+        if (c == 0 || (c >= 0x7fU && c <= 0x9fU) || c == '/' || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
             return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
@@ -909,7 +910,7 @@ bool xx_kwaj_unpack_current_archive_record(Abstractformat *format, xx_archive_re
         /* No destination: prove the member decodes. */
         return kwaj_run(format->device, format->base_address, stream->context.input_size, &stream->context.header, NULL, pd, &produced, &stream_size);
     }
-    if (!stream->context.header.name_safe) return false;
+    if (!stream->context.header.name_safe || xx_extract_name_refused(stream->context.header.name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(path_option);
     else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {
         owned_base = xx_str_unicode_to_utf8(xx_var_get_wstr(path_option));

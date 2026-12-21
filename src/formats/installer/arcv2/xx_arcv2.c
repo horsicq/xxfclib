@@ -6,6 +6,7 @@
  * three possible archive-wide readings before extraction.
  */
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/arcv2/xx_arcv2.h"
@@ -170,8 +171,7 @@ static bool arcv2_safe_output_name(const char *name)
             component = at + 1;
             continue;
         }
-        if (value < 0x20U || value > 0x7eU || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*' ||
-            value == '\\')
+        if (value == 0 || value > 0x7eU || value == '\\' || (!xx_extract_maps_names() && (value < 0x20U || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*')))
             return false;
     }
 }
@@ -533,7 +533,7 @@ bool xx_arcv2_unpack_current_archive_record(Abstractformat *format, xx_archive_r
         logical.device = stream->volumes;
         logical.base_address = 0;
     }
-    if (!arcv2_safe_output_name(member->name) || !arcv2_decode_member(&logical, member, stream->scramble, &plain, &plain_size)) goto done;
+    if (!arcv2_safe_output_name(member->name) || !arcv2_decode_member(&logical, member, stream->scramble, &plain, &plain_size) || xx_extract_name_refused(member->name)) goto done;
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
         result = true;

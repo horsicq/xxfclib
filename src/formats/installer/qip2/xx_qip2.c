@@ -6,16 +6,18 @@
  * 32-byte (generation 1) or 36-byte (generation 2) "QD" member record;
  * the packed bytes follow that record inline.
  * Members are PKWARE DCL streams.  The header test is the reference reader's own recognition
- * predicate; the record layout is XArchive's QIP1 record plus one u32.
+ * predicate; the record layout is XArchive's QIP1 record plus a CRC-32.
  * xx_qip2.h has the field table and the corpus evidence.
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/qip2/xx_qip2.h"
 #include "../../common/xx_format_options.h"
 
+#include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/dcl/xx_dcl.h"
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/io/xx_io.h"
@@ -42,7 +44,8 @@ typedef struct qip2_member_s {
     int64_t data_offset;
     uint32_t packed_size;
     uint32_t unpacked_size;
-    uint32_t opaque; /**< u32 at 0x0f of the record; never interpreted. */
+    uint32_t crc;  /**< CRC-32 of the unpacked data (generation 2). */
+    bool has_crc;
     uint16_t dos_time;
     uint16_t dos_date;
     uint16_t sequence;
@@ -72,7 +75,8 @@ static bool qip2_copy_name(const uint8_t *field, size_t width, char *out)
     for (index = 0U; index < length; ++index) {
         uint8_t value = field[index];
         if (value < 0x20U || value >= 0x7fU) return false;
-        if (value == '/' || value == '\\' || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*') return false;
+        if (value == '/' || value == '\\' || value == ':') return false;
+        if (!xx_extract_maps_names() && (value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*')) return false;
         out[index] = (char)value;
     }
     out[length] = 0;
@@ -173,11 +177,13 @@ static bool qip2_parse(Abstractformat *format, qip2_stream **result, xx_pd_struc
         member->packed_size = packed_size;
         member->unpacked_size = unpacked_size;
         member->sequence = xx_data_get_u16(record + 8, 2, 0, false);
-        member->flags = record[10];
+        /* Generation 2 has the CRC-32 between the sequence number and the flags. */
+        member->has_crc = version != 1U;
+        if (member->has_crc) member->crc = xx_data_get_u32(record + 10, 4, 0, false);
+        member->flags = record[version == 1U ? 10 : 14];
         if (version == 1U && member->flags != 0U && member->flags != 0x20U) goto done;
-        member->dos_time = xx_data_get_u16(record + 11, 2, 0, false);
-        member->dos_date = xx_data_get_u16(record + 13, 2, 0, false);
-        member->opaque = version == 1U ? 0U : xx_data_get_u32(record + 15, 4, 0, false);
+        member->dos_time = xx_data_get_u16(record + (version == 1U ? 11 : 15), 2, 0, false);
+        member->dos_date = xx_data_get_u16(record + (version == 1U ? 13 : 17), 2, 0, false);
 
         if (record_offset + (int64_t)record_size + (int64_t)packed_size > end) end = record_offset + (int64_t)record_size + (int64_t)packed_size;
     }
@@ -209,6 +215,7 @@ static bool qip2_set_record(xx_archive_record *record, const qip2_member *member
            xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, member->unpacked_size) &&
            /* PKWARE DCL; the container has no method field of its own. */
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, 10U) &&
+           (!member->has_crc || xx_archive_record_set_meta_u64(record, XX_META_ID_CRC32, member->crc)) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_LAST_MOD_DATE, member->dos_date) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_LAST_MOD_TIME, member->dos_time) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_FLAGS, member->flags) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false) &&
@@ -385,6 +392,7 @@ bool xx_qip2_unpack_current_archive_record(Abstractformat *format, xx_archive_re
     } else {
         produced = 0U;
     }
+    if (member->has_crc && xx_crc32_calc(0U, plain, produced) != member->crc) goto done;
 
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) {
@@ -397,7 +405,7 @@ bool xx_qip2_unpack_current_archive_record(Abstractformat *format, xx_archive_re
         owned_base = xx_str_unicode_to_utf8(xx_var_get_wstr(path_option));
         base = owned_base;
     }
-    if (!base) goto done;
+    if (!base || xx_extract_name_refused(member->name)) goto done;
     path = (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') ? xx_str_concat3(base, "/", member->name)
                                                                                                   : xx_str_concat(base, member->name);
     if (!path || !xx_store_create_dirs_a(path, false)) goto done;

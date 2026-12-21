@@ -14,6 +14,7 @@
 #include "xx_archive_salvage.h"
 #include <stdio.h>
 #include <limits.h>
+#include "xx_extract_names.h"
 
 typedef struct pm_member {
     char name[96];
@@ -392,7 +393,7 @@ static bool pm_unpack(Abstractformat *f, xx_archive_record_state *st, xx_pd_stru
     if (v) {
         if (v->type == XX_VAR_TYPE_STRING || v->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(v);
         else if (v->type == XX_VAR_TYPE_WSTRING || v->type == XX_VAR_TYPE_WSTRING_VIEW) base = owned = xx_str_unicode_to_utf8(xx_var_get_wstr(v));
-        if (!base) goto done;
+        if (!base || xx_extract_name_refused(m->display_name ? m->display_name : m->name)) goto done;
         path = base[0] ? xx_str_concat3(base, "/", m->display_name ? m->display_name : m->name) : xx_str_dup(m->display_name ? m->display_name : m->name);
         if (!path || !xx_store_create_dirs_a(path, false)) goto done;
         if (m->directory) {

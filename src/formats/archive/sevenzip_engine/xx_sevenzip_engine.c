@@ -206,7 +206,9 @@ static char *z7e_path(const char *source, uint32_t index)
     for (i = 0; i <= size; ++i) {
         unsigned char c = (unsigned char)path[i];
         if (c == '\\') c = (unsigned char)(path[i] = '/');
-        if (c && (c < 32 || c == 127 || (c == ':' && Z7E_COLON_RESERVED) || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')) goto bad;
+        if (c == 127 || (c && !xx_io_extract_names_mapped() &&
+                         (c < 32 || (c == ':' && Z7E_COLON_RESERVED) || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
+            goto bad;
         if (!c || c == '/') {
             size_t component = i - start;
             if (!component || (component == 1 && path[start] == '.') || (component == 2 && path[start] == '.' && path[start + 1] == '.') || path[i - 1] == '.' ||

@@ -54,6 +54,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/fpak/xx_fpak.h"
@@ -210,7 +211,8 @@ static char *xx_fpak_safe_name(const uint8_t *field, size_t length)
     if (field[length - 1U] == '\\' || field[length - 1U] == '/') return NULL;
     for (index = 0U; index < length; ++index) {
         uint8_t character = field[index];
-        if (character == ':' || character == '*' || character == '?' || character == '"' || character == '<' || character == '>' || character == '|') {
+        if (!xx_extract_maps_names() &&
+            (character == ':' || character == '*' || character == '?' || character == '"' || character == '<' || character == '>' || character == '|')) {
             return NULL;
         }
     }
@@ -1039,7 +1041,7 @@ bool xx_fpak_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
         converted_path = xx_str_unicode_to_utf8(xx_var_get_wstr(path_option));
         base_path = converted_path;
     }
-    if (!base_path) {
+    if (!base_path || xx_extract_name_refused(member->name)) {
         xx_str_free(converted_path);
         return false;
     }

@@ -179,7 +179,7 @@ static bool xx_edc_path_safe(const char *name)
     const char *cursor = name;
 
     if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
-    if (name[0] != '\0' && name[1] == ':') return false;
+    if (name[0] != '\0' && name[1] == ':' && !xx_io_extract_names_mapped()) return false;
     while (*cursor) {
         const char *end = cursor;
         size_t length;

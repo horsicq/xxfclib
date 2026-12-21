@@ -1202,7 +1202,7 @@ static bool bs_safe_path(const char *path)
     if (!path || !path[0] || path[0] == '/' || path[0] == '\\') return false;
     for (cursor = path;; ++cursor) {
         unsigned char ch = (unsigned char)*cursor;
-        if (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || ch == '\\' || (ch != 0U && ch < 32U) || ch == 0x7FU) return false;
+        if (ch == '\\' || ch == 0x7FU || (!xx_io_extract_names_mapped() && (ch == ':' || ch == '<' || ch == '>' || ch == '"' || ch == '|' || ch == '?' || ch == '*' || (ch != 0U && ch < 32U)))) return false;
         if (ch == '/' || ch == 0U) {
             size_t length = (size_t)(cursor - component);
             if (length == 0U || (length == 1U && component[0] == '.') || (length == 2U && component[0] == '.' && component[1] == '.') || component[length - 1U] == ' ' ||

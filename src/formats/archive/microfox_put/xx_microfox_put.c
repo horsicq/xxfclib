@@ -648,8 +648,8 @@ static bool put_name_safe(const uint8_t *raw)
         for (index = start; index < end; ++index) {
             uint8_t byte = raw[index];
 
-            if (!put_name_byte_ok(byte) || byte == (uint8_t)':' || byte == (uint8_t)'<' || byte == (uint8_t)'>' || byte == (uint8_t)'"' || byte == (uint8_t)'|' ||
-                byte == (uint8_t)'?' || byte == (uint8_t)'*') {
+            if (!put_name_byte_ok(byte) || (!xx_io_extract_names_mapped() && (byte == (uint8_t)':' || byte == (uint8_t)'<' || byte == (uint8_t)'>' || byte == (uint8_t)'"' ||
+                                                                              byte == (uint8_t)'|' || byte == (uint8_t)'?' || byte == (uint8_t)'*'))) {
                 return false;
             }
         }

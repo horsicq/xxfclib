@@ -145,7 +145,7 @@ static bool xx_pma_path_safe(const char *name)
     const char *cursor = name;
 
     if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
-    if (name[1] == ':') return false;
+    if (!xx_io_extract_names_mapped() && name[1] == ':') return false;
     while (*cursor) {
         const char *end = cursor;
         size_t length;

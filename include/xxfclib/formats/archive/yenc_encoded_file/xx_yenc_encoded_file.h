@@ -42,11 +42,13 @@ extern "C" {
  *     (single part) or end - begin + 1 (part); pcrc32 and a single part's
  *     crc32 must match;
  *   - after a block other text (up to 64 KiB, no binary byte) is skipped to
- *     the next "=ybegin " line; a block that does not parse ends the format.
+ *     the next "=ybegin " line; a later block that does not parse is skipped
+ *     and makes the file incomplete.
  * Consecutive parts of one file (same name and size, part numbers and
  * ranges contiguous) are joined into one member, whose crc32, when the run
  * covers the whole file, must match.  A run that does not cover the whole
- * file (a lone or out-of-order part) is still listed as its own member.
+ * file (a lone or out-of-order part) is still listed as its own member, and
+ * the file is incomplete.
  * At most 65,536 members of at most 65,536 parts each.
  *
  * check_is_valid looks for the first header within the preamble and parses
@@ -68,6 +70,7 @@ typedef struct xx_yenc_encoded_file {
     uint64_t number_of_records;
     uint64_t unpacked_size; /**< Sum of all members' decoded sizes. */
     int64_t text_size;      /**< Bytes the whole format spans. */
+    bool is_incomplete;     /**< A part is damaged or missing. */
 } xx_yenc_encoded_file;
 
 typedef xx_yenc_encoded_file xx_yenc_encoded_file_t;

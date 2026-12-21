@@ -395,7 +395,7 @@ static bool tt_safe_component(const char *s, size_t length)
     if (length == 0U) return false;
     for (i = 0U; i < length; ++i) {
         char c = s[i];
-        if ((unsigned char)c < 0x20U || (unsigned char)c > 0x7EU || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '\\')
+        if ((unsigned char)c == 0 || (unsigned char)c > 0x7EU || c == '\\' || (!xx_io_extract_names_mapped() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
             return false;
         if (c != '.' && c != ' ') meaningful = true;
     }

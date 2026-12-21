@@ -57,6 +57,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -470,8 +471,9 @@ static bool gi_name_safe(const char *name)
         if (raw[end - 1U] == (uint8_t)'.' || raw[end - 1U] == (uint8_t)' ') return false;
         for (index = start; index < end; ++index) {
             uint8_t c = raw[index];
-            if (c < 0x20U || c == 0x7FU || c == (uint8_t)':' || c == (uint8_t)'<' || c == (uint8_t)'>' || c == (uint8_t)'"' || c == (uint8_t)'|' || c == (uint8_t)'?' ||
-                c == (uint8_t)'*' || c == (uint8_t)'\\')
+            if (c == 0x7FU || c == (uint8_t)'\\' ||
+                (!xx_extract_maps_names() && (c < 0x20U || c == (uint8_t)':' || c == (uint8_t)'<' || c == (uint8_t)'>' || c == (uint8_t)'"' || c == (uint8_t)'|' ||
+                                                   c == (uint8_t)'?' || c == (uint8_t)'*')))
                 return false;
         }
         if (gi_is_device(raw + start, end - start)) return false;
@@ -1505,7 +1507,7 @@ bool xx_ghost_installer_unpack_current_archive_record(Abstractformat *self, xx_a
     option = xx_format_resolve_extra_parameter(self, &state->options, XX_META_ID_OPT_UNPACK_PATH);
     /* No destination: the member decoded, which is all there is to check. */
     if (!option) return true;
-    if (!member->extractable || !gi_name_safe(member->name)) return false;
+    if (!member->extractable || !gi_name_safe(member->name) || xx_extract_name_refused(member->name)) return false;
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base_path = xx_var_get_str(option);
     } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {

@@ -163,10 +163,10 @@ static char *recognita_name_to_string(const uint8_t *raw, size_t index)
 static bool recognita_safe_output_name(const char *name)
 {
     const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
+    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || (!xx_io_extract_names_mapped() && name[1] == ':')) return false;
     for (at = name; *at; ++at) {
         unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '/' || c == '\\' || c < 0x20U) return false;
+        if (c == '/' || c == '\\' || c == 0 || (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c < 0x20U))) return false;
     }
     if (name[0] == '.' && (!name[1] || (name[1] == '.' && !name[2]))) return false;
     return true;

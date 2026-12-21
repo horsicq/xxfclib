@@ -19,6 +19,7 @@
  * plus its first byte. The decoded length must equal the plaintext size.
  */
 #include "xxfclib/formats/archive/cpff/xx_cpff.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_legacy_archive.h"
 #include "../../xx_archive_output_name.h"
 #define CPFF_CODES 0x8000U
@@ -141,7 +142,7 @@ static bool cpff_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
         for (k = 0; k < name_n; ++k) {
             uint8_t c = b->p[cursor + k];
             if (c < 0x20U) return false;
-            name[k] = (char)(c == '\\' ? '/' : (c >= 0x7FU ? '_' : c));
+            name[k] = (char)(c == '\\' ? '/' : (c >= 0x7FU || (c == ':' && xx_extract_maps_names()) ? '_' : c));
         }
         name[name_n] = 0;
         cursor += name_n;

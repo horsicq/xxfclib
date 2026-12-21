@@ -69,6 +69,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_archive_record_helpers.h"
 #include "../../xx_format_io_helpers.h"
@@ -180,8 +181,7 @@ static bool xx_seaarc_output_name_safe(const char *name)
     length = xx_str_len(name);
     for (index = 0U; index < length; ++index) {
         char c = name[index];
-        if ((unsigned char)c < 0x20U || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' ||
-            c == '*') {
+        if ((unsigned char)c == 0 || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || (!xx_io_extract_names_mapped() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) {
             return false;
         }
         if (c != '.' && c != ' ') meaningful = true;
@@ -256,7 +256,7 @@ static int xx_seaarc_name_length(const uint8_t *field)
         /* ARC is a DOS-only format and stores no high-bit or control bytes
          * in this field. */
         if (field[index] < 0x20U || field[index] > 0x7EU) return -1;
-        if (field[index] == (uint8_t)'/' || field[index] == (uint8_t)'\\' || field[index] == (uint8_t)':') {
+        if (field[index] == (uint8_t)'/' || field[index] == (uint8_t)'\\' || (!xx_extract_maps_names() && field[index] == (uint8_t)':')) {
             return -1;
         }
     }

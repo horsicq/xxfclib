@@ -338,6 +338,27 @@ bool xx_io_extract_end(xx_io_extract_scope *scope)
     xx_mem_free(context);
     return true;
 }
+/* Its own thread slot: Test has no extraction scope, and its readers must
+ * take the names that Extract takes. */
+static xx_tls_key xx_io_extract_names_key;
+bool xx_io_extract_map_names(bool on)
+{
+#if defined(_WIN32)
+    static char enabled;
+    bool before = xx_io_extract_names_mapped();
+    (void)xx_tls_set(&xx_io_extract_names_key, on ? &enabled : NULL);
+    return before;
+#else
+    (void)on;
+    return false;
+#endif
+}
+bool xx_io_extract_names_mapped(void)
+{
+    const char *root = xx_io_extract_root();
+    /* No path is below an empty root, so nothing would be mapped. */
+    return xx_tls_get(&xx_io_extract_names_key) != NULL && (!root || root[0]);
+}
 void xx_io_extract_clear(void)
 {
     xx_io_extract_context *context = (xx_io_extract_context *)xx_tls_get(&xx_io_extract_key);

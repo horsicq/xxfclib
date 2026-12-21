@@ -16,6 +16,12 @@ bool xx_io_memory_temp_is_device(const xx_io_device *device);
  * value when it is the first since the scope's last clear. */
 const char *xx_io_extract_root(void);
 void xx_io_extract_fail(int error);
+#if defined(_WIN32)
+/* path as xx_io_extract_map_names has it written: *mapped is a copy to be
+ * released with HeapFree(GetProcessHeap()), or NULL when path stays as it is.
+ * False when there is no memory for the copy; path must not be used then. */
+bool xx_io_extract_map_path(const wchar_t *path, wchar_t **mapped);
+#endif
 /* A file opened for writing (counted by the innermost extraction scope). */
 void xx_io_extract_opened(void);
 /* Puts back the failure kept before (xx_io_extract_errno): one that a later

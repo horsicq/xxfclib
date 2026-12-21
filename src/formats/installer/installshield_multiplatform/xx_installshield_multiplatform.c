@@ -18,6 +18,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/installshield_multiplatform/xx_installshield_multiplatform.h"
@@ -118,7 +119,8 @@ static size_t ismp_put_utf8(char *out, uint32_t c)
 /* Characters that never belong in a flat output name. */
 static bool ismp_char_unsafe(uint32_t c)
 {
-    return c < 0x20U || (c >= 0x7FU && c <= 0x9FU) || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|';
+    return (c >= 0x7FU && c <= 0x9FU) || c == '/' || c == '\\' ||
+           (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'));
 }
 
 /* Decodes one Java modified UTF-8 string (DataOutputStream.writeUTF) of
@@ -654,7 +656,7 @@ bool xx_installshield_multiplatform_unpack_current_archive_record(Abstractformat
     option = xx_format_resolve_extra_parameter(format, &state->options, XX_META_ID_OPT_UNPACK_PATH);
     /* No destination: the member is readable, the parse bounded it. */
     if (!option) return true;
-    if (!member->extractable || !ismp_name_safe(member->name)) return false;
+    if (!member->extractable || !ismp_name_safe(member->name) || xx_extract_name_refused(member->name)) return false;
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(option);
     } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {

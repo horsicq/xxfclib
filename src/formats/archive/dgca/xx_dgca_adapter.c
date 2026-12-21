@@ -246,7 +246,7 @@ static bool dga_info_options(Abstractformat *f, const xx_list_s *options, xx_pd_
     for (i = 0; i < ix->decoded.count; ++i) {
         dg_member *m = ix->decoded.members + i;
         ue2_member *r = ix->records.members + i;
-        if (!ue2_safe_name(m->name) || m->size > INT64_MAX || m->compressed_size > INT64_MAX) goto done;
+        if (!ue2_read_name(m->name) || m->size > INT64_MAX || m->compressed_size > INT64_MAX) goto done;
         for (j = 0; j < i; ++j)
             if (!xx_rt_strcmp(ix->decoded.members[j].name, m->name)) goto done;
         r->name = m->name;

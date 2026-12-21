@@ -258,7 +258,7 @@ static bool warc_safe_output_name(const char *name)
 {
     const char *at;
     const char *component;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
+    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || (!xx_io_extract_names_mapped() && name[1] == ':')) return false;
     component = name;
     for (at = name;; ++at) {
         unsigned char value = (unsigned char)*at;
@@ -267,7 +267,7 @@ static bool warc_safe_output_name(const char *name)
             if (length == 0U || (length == 1U && component[0] == '.') || (length == 2U && component[0] == '.' && component[1] == '.')) return false;
             if (value == 0U) return true;
             component = at + 1;
-        } else if (value < 0x20U || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*' || value == '\\') {
+        } else if (value == 0 || value == '\\' || (!xx_io_extract_names_mapped() && (value < 0x20U || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*'))) {
             return false;
         }
     }

@@ -16,6 +16,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -178,7 +179,7 @@ static bool spoon_safe_raw_name(const uint8_t *name, size_t length)
     if (length == 0U) return false;
     for (index = 0U; index < length; ++index) {
         uint8_t c = name[index];
-        if (c < 0x20U || c == 0x7FU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0x7FU || c == '/' || c == '\\' || (!xx_extract_maps_names() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         if (c >= 0x80U && c <= 0x9FU && xx_codepage_decode_byte(xx_codepage_by_number(1252), (unsigned char)(c), 0x0) == 0U) return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
@@ -901,7 +902,7 @@ bool xx_spoon_installer_unpack_current_archive_record(Abstractformat *format, xx
     entry = &stream->table.entries[stream->index];
     path_option = xx_format_resolve_extra_parameter(format, &state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return spoon_unpack_entry(format, stream, entry, NULL, pd);
-    if (!entry->extractable) return false;
+    if (!entry->extractable || xx_extract_name_refused(entry->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

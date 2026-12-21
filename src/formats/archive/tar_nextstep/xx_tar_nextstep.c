@@ -358,7 +358,7 @@ static char *tar_nextstep_safe_output_name(const char *source, bool directory)
     for (;;) {
         if (source[0] == '/' || source[0] == '\\') {
             ++source;
-        } else if (((source[0] >= 'A' && source[0] <= 'Z') || (source[0] >= 'a' && source[0] <= 'z')) && source[1] == ':') {
+        } else if (!xx_io_extract_names_mapped() && ((source[0] >= 'A' && source[0] <= 'Z') || (source[0] >= 'a' && source[0] <= 'z')) && source[1] == ':') {
             source += 2;
         } else {
             break;
@@ -375,7 +375,8 @@ static char *tar_nextstep_safe_output_name(const char *source, bool directory)
         unsigned char value = (unsigned char)source[index];
         size_t size;
         if (index != length && value != '/' && value != '\\') {
-            if (value < 0x20U || value == 0x7fU || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*') {
+            if (value == 0x7fU || (!xx_io_extract_names_mapped() && (value < 0x20U || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' ||
+                                                                     value == '?' || value == '*'))) {
                 xx_mem_free(result);
                 return NULL;
             }

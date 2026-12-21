@@ -38,6 +38,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_archive_record_helpers.h"
 #include "../../xx_archive_name_policy.h"
@@ -298,7 +299,7 @@ static char *xx_spis_make_name(const uint8_t *raw, size_t size)
     if (size == 0U || size > (size_t)XX_SPIS_MAX_NAME) return NULL;
     for (index = 0U; index < size; ++index) {
         if (raw[index] < 0x20U || raw[index] > 0x7EU) return NULL;
-        if (raw[index] == ':') return NULL;
+        if (!xx_extract_maps_names() && raw[index] == ':') return NULL;
     }
     name = (char *)xx_mem_alloc(size + 1U);
     if (!name) return NULL;
@@ -1664,7 +1665,7 @@ bool xx_spis_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
     stream = (xx_spis_stream *)state->internal_state;
     if (!stream || stream->index >= stream->count) return false;
     member = &stream->items[stream->index];
-    if (!xx_spis_path_safe(member->name)) return false;
+    if (!xx_spis_path_safe(member->name) || xx_extract_name_refused(member->name)) return false;
     if (!stream->small && !stream->multi && !xx_spis_prepare_key(self, stream, pd)) return false;
 
     path_option = (stream->small || stream->multi) ? xx_format_resolve_extra_parameter(self, &state->options, XX_META_ID_OPT_UNPACK_PATH)

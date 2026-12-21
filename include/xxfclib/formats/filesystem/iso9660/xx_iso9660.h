@@ -2,7 +2,10 @@
  * SPDX-License-Identifier: MIT
  */
 
-/** @file xx_iso9660.h @brief ISO 9660 primary-volume archive reader. */
+/** @file xx_iso9660.h @brief ISO 9660 archive reader.
+ *
+ * Member names are the Rock Ridge names when every member has one, else the
+ * Joliet names, else the names of the primary volume (8.3 on many discs). */
 
 #ifndef XXFCLIB_FORMAT_ISO9660_H
 #define XXFCLIB_FORMAT_ISO9660_H

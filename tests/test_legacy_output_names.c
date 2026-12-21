@@ -304,19 +304,27 @@ int main(void)
     mapped("\\folder\\file", 0, XX_ARCHIVE_NAME_ROOTED, "folder/file");
     refused("../outside", 0); refused("safe/../../outside", 0);
     refused("safe\\..\\outside", 0); refused("/../outside", XX_ARCHIVE_NAME_ROOTED);
-    refused("C:\\..\\outside", XX_ARCHIVE_NAME_DRIVE); refused("C:outside", 0);
+    refused("C:\\..\\outside", XX_ARCHIVE_NAME_DRIVE); refused("C:\\..\\outside", 0);
     refused("/outside", 0); refused("\\outside", 0);
     refused("\\\\server\\share\\file", XX_ARCHIVE_NAME_ROOTED);
     refused("//?/C:/file", XX_ARCHIVE_NAME_ROOTED | XX_ARCHIVE_NAME_DRIVE);
-    refused("bad\nname", 0);
 #ifdef _WIN32
-    mapped(":patch.c", 0, 0, "%3Apatch.c");
+    /* '_' stands for a character that no file name on Windows can hold; a
+     * drive becomes a folder that way. */
+    mapped("bad\nname", 0, 0, "bad_name");
+    mapped(":patch.c", 0, 0, "_patch.c");
+    mapped("a<b>c\"d|e?f*g", 0, 0, "a_b_c_d_e_f_g");
+    mapped("C:outside", 0, 0, "C_outside");
+    mapped("C:\\win\\x:y", 0, 0, "C_/win/x_y");
+    mapped("C:x", 0, XX_ARCHIVE_NAME_DRIVE, "x");
+    mapped("C:\\x", 0, XX_ARCHIVE_NAME_DRIVE_FOLDER, "C_/x");
     mapped("CON.txt", 0, 0, "%43ON.txt");
     mapped("COM1", 0, 0, "%43OM1");
     mapped("CONIN$", 0, 0, "%43ONIN$");
     mapped("COM\xc2\xb9.txt", 0, 0, "%43OM\xc2\xb9.txt");
     mapped("tail. ", 0, 0, "tail.%20");
 #else
+    refused("bad\nname", 0); refused("C:outside", 0);
     mapped(":patch.c", 0, 0, ":patch.c");
 #endif
     {

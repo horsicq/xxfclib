@@ -18,6 +18,7 @@
  */
 
 #include "../../xx_format_io_helpers.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -657,7 +658,7 @@ static bool xpak_decode_name(const uint8_t *field, char *out)
             terminator = index;
             break;
         }
-        if (field[index] < 0x20U || field[index] > 0x7eU || field[index] == '/' || field[index] == '\\' || field[index] == ':') return false;
+        if (field[index] == 0 || field[index] > 0x7eU || field[index] == '/' || field[index] == '\\' || (!xx_extract_maps_names() && (field[index] < 0x20U || field[index] == ':'))) return false;
         out[index] = (char)field[index];
     }
     if (terminator < 1) return false;
@@ -696,8 +697,7 @@ static bool xpak_safe_output_name(const char *name)
     length = xx_str_len(name);
     for (index = 0U; index < length; ++index) {
         char c = name[index];
-        if ((unsigned char)c < 0x20U || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' ||
-            c == '*')
+        if ((unsigned char)c == 0 || (unsigned char)c > 0x7EU || c == '/' || c == '\\' || (!xx_io_extract_names_mapped() && ((unsigned char)c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))
             return false;
         if (c != '.' && c != ' ') meaningful = true;
     }

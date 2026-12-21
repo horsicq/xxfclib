@@ -25,6 +25,7 @@
  */
 
 #include "../../xx_format_io_helpers.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -904,7 +905,7 @@ static bool ci_component_unsafe(const uint8_t *text, size_t length)
     bool meaningful = false;
     for (index = 0U; index < length; ++index) {
         uint8_t c = text[index];
-        if (c < 0x20U || c == 0x7FU || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*') return true;
+        if (c == 0x7FU || (!xx_extract_maps_names() && (c < 0x20U || c == '<' || c == '>' || c == ':' || c == '"' || c == '|' || c == '?' || c == '*'))) return true;
         if (c != '.' && c != ' ') meaningful = true;
     }
     return !meaningful || ci_is_device(text, length);
@@ -1553,7 +1554,7 @@ bool xx_createinstall_instcrin_extractor_unpack_current_archive_record(Abstractf
     member = &walk->items[walk->index];
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return ci_unpack_member(format, member, NULL, pd);
-    if (member->unsafe || !ci_safe_output_name(member->name)) return false;
+    if (member->unsafe || !ci_safe_output_name(member->name) || xx_extract_name_refused(member->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(path_option);
     } else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {

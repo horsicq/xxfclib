@@ -20,6 +20,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/installshield_issetupstream/xx_installshield_issetupstream.h"
@@ -615,7 +616,7 @@ static bool iss_safe_name(const char *name)
     segment = name;
     for (at = name;; ++at) {
         unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '\\' || c == 0x7FU || (c != 0U && c < 0x20U)) return false;
+        if (c == '\\' || c == 0x7FU || (c != 0U && c < 0x20U) || (!xx_extract_maps_names() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         if (c == '/' || c == 0U) {
             size_t length = (size_t)(at - segment);
             if (length == 0U || segment[length - 1U] == '.' || segment[length - 1U] == ' ' || iss_reserved_component(segment, length)) return false;
@@ -1158,7 +1159,7 @@ bool xx_installshield_issetupstream_unpack_current_archive_record(Abstractformat
     /* stream->name was built from the file by iss_load_name: refuse it
      * before anything is created when it could escape the output folder or
      * name a device. */
-    if (!stream->name_ok || !iss_safe_name(stream->name)) return false;
+    if (!stream->name_ok || !iss_safe_name(stream->name) || xx_extract_name_refused(stream->name)) return false;
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(path_option);
     else if (path_option->type == XX_VAR_TYPE_WSTRING || path_option->type == XX_VAR_TYPE_WSTRING_VIEW) {
         owned_base = xx_str_unicode_to_utf8(xx_var_get_wstr(path_option));

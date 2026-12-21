@@ -1359,11 +1359,11 @@ static char *wim_make_name(const char *prefix, uint32_t index, const char *suffi
 static bool wim_safe_output_name(const char *name)
 {
     const char *segment, *at;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || (name[0] && name[1] == ':')) return false;
+    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || (name[0] && name[1] == ':' && !xx_io_extract_names_mapped())) return false;
     segment = name;
     for (at = name;; ++at) {
         unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U)) return false;
+        if (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U))) return false;
         if (c == '/' || c == '\\' || c == 0U) {
             size_t length = (size_t)(at - segment);
             char piece[16];

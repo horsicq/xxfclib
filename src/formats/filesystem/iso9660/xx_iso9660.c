@@ -1,4 +1,5 @@
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  */
@@ -10,9 +11,11 @@
 #include "xx_iso_zisofs_native.h"
 
 #include "xxfclib/algo/store/xx_store.h"
+#include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/io/xx_io.h"
 #include "../../../io/xx_io_policy.h"
 #include "xxfclib/memory/xx_memory.h"
+#include "xxfclib/sort/xx_sort.h"
 #include "xxfclib/strings/xx_string.h"
 #include "../../xx_archive_output_name.h"
 
@@ -117,6 +120,12 @@ typedef struct xx_iso9660_private_s {
     size_t *output_slots;
     size_t output_capacity;
     bool cut; /* the file ends inside the volume */
+    bool joliet;      /* the tree of the Joliet descriptor is read */
+    bool short_names; /* a member has no usable Rock Ridge name */
+    bool has_zisofs;
+    uint8_t *block; /* the directory block at block_offset */
+    int64_t block_offset;
+    size_t block_bytes;
 } xx_iso9660_private;
 
 typedef struct xx_iso9660_archive_stream_s {
@@ -168,6 +177,7 @@ static void xx_iso9660_private_cleanup(xx_iso9660_private *parsed)
     if (parsed->entries) xx_mem_free(parsed->entries);
     if (parsed->visited) xx_mem_free(parsed->visited);
     xx_mem_free(parsed->output_slots);
+    xx_mem_free(parsed->block);
     xx_mem_zero(parsed, sizeof(*parsed));
     parsed->pvd_offset = -1;
     parsed->volume_end = -1;
@@ -181,6 +191,23 @@ static size_t xx_iso9660_output_hash(const char *key)
         value *= UINT64_C(1099511628211);
     }
     return (size_t)value;
+}
+
+/* The directory block at `offset`, of which `size` bytes are read: records are
+ * short, and one read for each of them would dominate the listing. */
+static const uint8_t *xx_iso9660_directory_block(xx_io_device *device, xx_iso9660_private *parsed, int64_t offset, size_t size)
+{
+    if (!parsed->block) {
+        parsed->block = (uint8_t *)xx_mem_alloc(parsed->block_size);
+        if (!parsed->block) return NULL;
+    } else if (parsed->block_offset == offset && size <= parsed->block_bytes) {
+        return parsed->block;
+    }
+    parsed->block_offset = -1;
+    if (size > parsed->block_size || !xx_iso9660_read_at(device, offset, parsed->block, size)) return NULL;
+    parsed->block_offset = offset;
+    parsed->block_bytes = size;
+    return parsed->block;
 }
 
 static char *xx_iso9660_output_key(const char *name)
@@ -214,12 +241,25 @@ static char *xx_iso9660_output_key(const char *name)
 #endif
 }
 
+/* The member whose output path has this key, or NULL; *slot is its place in the
+ * table, or the free one where it belongs. */
+static const xx_iso9660_entry *xx_iso9660_output_find(const xx_iso9660_private *parsed, const char *key, size_t *slot)
+{
+    if (!parsed->output_capacity) return NULL;
+    for (*slot = xx_iso9660_output_hash(key) & (parsed->output_capacity - 1U); parsed->output_slots[*slot]; *slot = (*slot + 1U) & (parsed->output_capacity - 1U)) {
+        const xx_iso9660_entry *entry = &parsed->entries[parsed->output_slots[*slot] - 1U];
+        if (!xx_rt_strcmp(entry->output_key, key)) return entry;
+    }
+    return NULL;
+}
+
 /* One namespace for files and directories. Mapped directory prefixes flow
  * into their children. The open-addressed table avoids quadratic scans of
  * large ISO trees; stored names remain unchanged in archive records. */
 static bool xx_iso9660_output_unique(xx_iso9660_private *parsed, xx_iso9660_entry *entry)
 {
-    size_t slot;
+    size_t slot, attempt;
+    char *key;
     if ((parsed->count + 1U) * 2U > parsed->output_capacity) {
         size_t capacity = parsed->output_capacity ? parsed->output_capacity * 2U : 64U;
         size_t *slots = (size_t *)xx_mem_calloc(capacity, sizeof(*slots));
@@ -233,26 +273,28 @@ static bool xx_iso9660_output_unique(xx_iso9660_private *parsed, xx_iso9660_entr
         parsed->output_slots = slots;
         parsed->output_capacity = capacity;
     }
-    entry->output_key = xx_iso9660_output_key(entry->output_name);
-    if (!entry->output_key) return false;
-    slot = xx_iso9660_output_hash(entry->output_key) & (parsed->output_capacity - 1U);
-    while (parsed->output_slots[slot]) {
-        const char *key = parsed->entries[parsed->output_slots[slot] - 1U].output_key;
-        if (!xx_rt_strcmp(key, entry->output_key)) {
-            xx_str_free(entry->output_key);
-            entry->output_key = NULL;
-            if (!xx_archive_output_suffix(&entry->output_name, parsed->count)) return false;
-            entry->output_key = xx_iso9660_output_key(entry->output_name);
-            if (!entry->output_key) return false;
-            slot = xx_iso9660_output_hash(entry->output_key) & (parsed->output_capacity - 1U);
-            while (parsed->output_slots[slot]) {
-                if (!xx_rt_strcmp(parsed->entries[parsed->output_slots[slot] - 1U].output_key, entry->output_key)) return false;
-                slot = (slot + 1U) & (parsed->output_capacity - 1U);
+    for (attempt = 0U;; ++attempt) {
+        char *name = entry->output_name;
+        if (attempt != 0U) {
+            name = xx_str_dup(entry->output_name);
+            if (!name || !xx_archive_output_suffix(&name, parsed->count + (attempt - 1U) * XX_ISO9660_MAX_ENTRIES)) {
+                xx_str_free(name);
+                return false;
+            }
+        }
+        key = xx_iso9660_output_key(name);
+        if (key && !xx_iso9660_output_find(parsed, key, &slot)) {
+            if (attempt != 0U) {
+                xx_str_free(entry->output_name);
+                entry->output_name = name;
             }
             break;
         }
-        slot = (slot + 1U) & (parsed->output_capacity - 1U);
+        if (attempt != 0U) xx_str_free(name);
+        if (!key) return false;
+        xx_str_free(key);
     }
+    entry->output_key = key;
     parsed->output_slots[slot] = parsed->count + 1U;
     return true;
 }
@@ -333,7 +375,7 @@ static char *xx_iso9660_name_from_identifier(const uint8_t *identifier, size_t s
             length = index;
             break;
         }
-        if (identifier[index] < 32U || identifier[index] == '/' || identifier[index] == '\\') return NULL;
+        if (identifier[index] == 0U || (identifier[index] < 32U && !xx_extract_maps_names()) || identifier[index] == '/' || identifier[index] == '\\') return NULL;
     }
     /* ECMA-119 writes the '.' between name and extension even when the
      * extension is empty: "README.;1" is the file README. */
@@ -345,7 +387,7 @@ static char *xx_iso9660_name_from_identifier(const uint8_t *identifier, size_t s
         uint8_t c = identifier[index];
         /* Keep a valid ISO entry listable on Windows when its recorded name
          * contains a character that cannot be used in a local path. */
-        name[index] = (c == ':' && XX_ISO9660_COLON_RESERVED) || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' ? '_' : (char)c;
+        name[index] = c < 32U || (c == ':' && XX_ISO9660_COLON_RESERVED) || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' ? '_' : (char)c;
     }
     name[length] = '\0';
     if (!xx_iso9660_safe_name(name)) {
@@ -414,6 +456,64 @@ static char *xx_iso9660_name_from_rock_ridge(Abstractformat *self, uint32_t bloc
     return found && !continued ? xx_iso9660_name_from_identifier(name, length, false) : NULL;
 }
 
+static bool xx_iso9660_is_utf8(const char *text)
+{
+    const xx_codepage *utf8 = xx_codepage_by_number(65001);
+    size_t size = xx_str_len(text), at = 0U, used;
+    uint32_t scalar;
+    if (!utf8) return false;
+    for (; at < size; at += used) {
+        if (xx_codepage_decode(utf8, (const unsigned char *)text + at, size - at, &used, &scalar) != XX_CODEPAGE_OK || !used) return false;
+    }
+    return true;
+}
+
+/* Joliet is a second tree of the same files whose names are UCS-2BE. Its
+ * descriptor names the level (1 to 3) in an escape sequence; 0 is returned
+ * for any other descriptor. */
+static unsigned xx_iso9660_joliet_level(const uint8_t *descriptor)
+{
+    if (descriptor[0] != 2U || (descriptor[7] & 1U) != 0U || descriptor[88] != '%' || descriptor[89] != '/') return 0U;
+    return descriptor[90] == '@' ? 1U : descriptor[90] == 'C' ? 2U : descriptor[90] == 'E' ? 3U : 0U;
+}
+
+/* A Joliet identifier as UTF-8. Characters that a member name cannot hold
+ * become '_'; a version (";1") and the dots and spaces that Windows drops at
+ * the end of a name are cut. NULL: not UCS-2, or no memory. */
+static char *xx_iso9660_name_from_joliet(const uint8_t *identifier, size_t size)
+{
+    const xx_codepage *utf16 = xx_codepage_by_number(1201), *utf8 = xx_codepage_by_number(65001);
+    size_t capacity = size / 2U * 3U + 2U;
+    size_t at = 0U, length = 0U, end, used, written;
+    char *name;
+    if (!identifier || size < 2U || size % 2U != 0U || (identifier[0] == 0U && identifier[1] == 0U) || !utf16 || !utf8) return NULL;
+    name = (char *)xx_mem_alloc(capacity);
+    if (!name) return NULL;
+    while (at < size && (identifier[at] != 0U || identifier[at + 1U] != 0U)) {
+        uint32_t scalar;
+        if (xx_codepage_decode(utf16, identifier + at, size - at, &used, &scalar) != XX_CODEPAGE_OK || used < 2U) {
+            scalar = 0xFFFDU; /* half of a surrogate pair */
+            used = 2U;
+        }
+        if (scalar < 32U || scalar == '/' || scalar == '\\' || scalar == ':' || scalar == '<' || scalar == '>' || scalar == '"' || scalar == '|' || scalar == '?' ||
+            scalar == '*')
+            scalar = '_';
+        if (xx_codepage_encode(utf8, scalar, (unsigned char *)name + length, capacity - 1U - length, &written) != XX_CODEPAGE_OK) {
+            xx_mem_free(name);
+            return NULL;
+        }
+        length += written;
+        at += used;
+    }
+    end = length;
+    while (end > 0U && name[end - 1U] >= '0' && name[end - 1U] <= '9') --end;
+    if (end > 0U && end < length && name[end - 1U] == ';') length = end - 1U;
+    while (length > 0U && (name[length - 1U] == '.' || name[length - 1U] == ' ')) --length;
+    if (length == 0U) name[length++] = '_';
+    name[length] = '\0';
+    return name;
+}
+
 static char *xx_iso9660_join_name(const char *prefix, const char *name)
 {
     size_t prefix_size = prefix ? xx_str_len(prefix) : 0U;
@@ -460,6 +560,8 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
     }
     while (position < size) {
         uint8_t record[255];
+        const uint8_t *block;
+        size_t block_rest;
         uint8_t record_length;
         uint8_t identifier_length;
         uint32_t data_extent;
@@ -475,20 +577,19 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
         xx_iso_zisofs_info zisofs = {0};
         bool is_zisofs = false;
 
-        if ((pd && xx_pd_is_stopped(pd)) || position > (uint64_t)INT64_MAX || !xx_iso9660_add(directory_offset, position, &record_offset) ||
-            !xx_iso9660_read_at(self->device, record_offset, record, 1U)) {
-            return false;
-        }
-        record_length = record[0];
+        if ((pd && xx_pd_is_stopped(pd)) || position > (uint64_t)INT64_MAX || !xx_iso9660_add(directory_offset, position, &record_offset)) return false;
         sector_position = position % parsed->block_size;
+        block_rest = size - (size_t)(position - sector_position);
+        if (block_rest > parsed->block_size) block_rest = parsed->block_size;
+        block = xx_iso9660_directory_block(self->device, parsed, record_offset - (int64_t)sector_position, block_rest);
+        if (!block) return false;
+        record_length = block[sector_position];
         if (record_length == 0U) {
             position += parsed->block_size - sector_position;
             continue;
         }
-        if (record_length < 34U || record_length > size - position || record_length > parsed->block_size - sector_position ||
-            !xx_iso9660_read_at(self->device, record_offset, record, record_length)) {
-            return false;
-        }
+        if (record_length < 34U || record_length > size - position || record_length > parsed->block_size - sector_position) return false;
+        xx_mem_copy(record, block + sector_position, record_length);
         identifier_length = record[32];
         if ((size_t)33U + identifier_length > record_length) {
             return false;
@@ -529,13 +630,18 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
         }
         component = NULL;
         if (identifier_length != 1U || (record[33] != 0U && record[33] != 1U))
-            component = xx_iso9660_name_from_rock_ridge(self, parsed->block_size, record, record_length, identifier_length);
-        if (!component) component = xx_iso9660_name_from_identifier(record + 33U, identifier_length, true);
+            component = parsed->joliet ? xx_iso9660_name_from_joliet(record + 33U, identifier_length)
+                                       : xx_iso9660_name_from_rock_ridge(self, parsed->block_size, record, record_length, identifier_length);
+        if (!parsed->joliet && (!component || !xx_iso9660_is_utf8(component))) {
+            if (!component) component = xx_iso9660_name_from_identifier(record + 33U, identifier_length, true);
+            if (component) parsed->short_names = true;
+        }
         if (component) {
             char *safe_component, *output_name;
             xx_mem_zero(&entry, sizeof(entry));
             full_name = xx_iso9660_join_name(prefix, component);
-            safe_component = xx_archive_output_name(component, 65001, 0);
+            /* '%' and '~' are ordinary in a Joliet name and stay. */
+            safe_component = xx_archive_output_name(component, 65001, parsed->joliet ? XX_ARCHIVE_NAME_NATIVE_TAR : 0U);
             output_name = safe_component ? xx_iso9660_join_name(output_prefix, safe_component) : NULL;
             xx_str_free(safe_component);
             xx_str_free(component);
@@ -558,6 +664,7 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
             }
             entry.is_zisofs = is_zisofs;
             entry.zisofs = zisofs;
+            if (is_zisofs) parsed->has_zisofs = true;
             if (!xx_iso9660_output_unique(parsed, &entry) || !xx_iso9660_append_entry(parsed, &entry)) {
                 xx_str_free(full_name);
                 xx_str_free(entry.output_name);
@@ -581,18 +688,129 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
     return continuation_length == 0U;
 }
 
-static bool xx_iso9660_parse(Abstractformat *self, xx_iso9660_private *parsed, xx_pd_struct *pd)
+/* All members below the root directory that a volume descriptor names. */
+static bool xx_iso9660_parse_tree(Abstractformat *self, xx_iso9660_private *parsed, const uint8_t *descriptor, xx_pd_struct *pd)
+{
+    uint32_t extent = xx_data_get_u32(descriptor + 158U, 4, 0, false);
+    uint32_t size = xx_data_get_u32(descriptor + 166U, 4, 0, false);
+    return descriptor[156] >= 34U && extent == xx_data_get_u32(descriptor + 162U, 4, 0, true) && size == xx_data_get_u32(descriptor + 170U, 4, 0, true) &&
+           (descriptor[181] & UINT8_C(0x02)) != 0U && xx_iso9660_parse_directory(self, parsed, extent, size, "", "", 0U, pd);
+}
+
+typedef struct xx_iso9660_extent_s {
+    int64_t offset;
+    uint64_t size;
+} xx_iso9660_extent;
+
+static int xx_iso9660_compare_extents(const void *left, const void *right)
+{
+    const xx_iso9660_extent *a = (const xx_iso9660_extent *)left, *b = (const xx_iso9660_extent *)right;
+    if (a->offset != b->offset) return a->offset < b->offset ? -1 : 1;
+    return a->size == b->size ? 0 : a->size < b->size ? -1 : 1;
+}
+
+#define XX_ISO9660_MAX_FOLDER_SUFFIXES 64U
+
+/* A folder of the primary tree can have the path of a Joliet file, in which
+ * nothing can be written: it gets a suffix, the same for all that is in it. */
+static bool xx_iso9660_output_folders(const xx_iso9660_private *parsed, char **name)
+{
+    size_t at, slot, attempt;
+    for (at = 0U; (*name)[at]; ++at) {
+        if ((*name)[at] != '/') continue;
+        for (attempt = 0U;; ++attempt) {
+            const xx_iso9660_entry *taken;
+            char *key, *folder;
+            if (attempt > XX_ISO9660_MAX_FOLDER_SUFFIXES) return false;
+            folder = xx_str_create_len(at);
+            if (!folder) return false;
+            xx_mem_copy(folder, *name, at);
+            folder[at] = '\0';
+            if (attempt != 0U && !xx_archive_output_suffix(&folder, attempt - 1U)) {
+                xx_str_free(folder);
+                return false;
+            }
+            key = xx_iso9660_output_key(folder);
+            taken = key ? xx_iso9660_output_find(parsed, key, &slot) : NULL;
+            if (key && (!taken || (taken->flags & UINT8_C(0x02)) != 0U)) {
+                char *joined = attempt != 0U ? xx_str_concat(folder, *name + at) : NULL;
+                size_t length = xx_str_len(folder);
+                xx_str_free(key);
+                xx_str_free(folder);
+                if (attempt == 0U) break;
+                if (!joined) return false;
+                xx_str_free(*name);
+                *name = joined;
+                at = length;
+                break;
+            }
+            xx_str_free(folder);
+            if (!key) return false;
+            xx_str_free(key);
+        }
+    }
+    return true;
+}
+
+/* Both trees name the same files as a rule. A file that only the primary tree
+ * names is not lost: a copy of its entry follows the Joliet members. */
+static bool xx_iso9660_take_unnamed(xx_iso9660_private *parsed, const xx_iso9660_private *primary)
+{
+    xx_iso9660_extent *extents;
+    size_t count = 0U, index;
+    bool result = true;
+    extents = (xx_iso9660_extent *)xx_mem_alloc((parsed->count + 1U) * sizeof(*extents));
+    if (!extents) return false;
+    for (index = 0U; index < parsed->count; ++index) {
+        const xx_iso9660_entry *entry = &parsed->entries[index];
+        if ((entry->flags & UINT8_C(0x02)) != 0U || entry->data_size == 0U) continue;
+        extents[count].offset = entry->data_offset;
+        extents[count++].size = entry->data_size;
+    }
+    xx_sort(extents, count, sizeof(*extents), xx_iso9660_compare_extents);
+    for (index = 0U; result && index < primary->count; ++index) {
+        const xx_iso9660_entry *entry = &primary->entries[index];
+        xx_iso9660_entry copy;
+        xx_iso9660_extent wanted;
+        size_t low = 0U, high = count;
+        if ((entry->flags & UINT8_C(0x02)) != 0U || entry->data_size == 0U) continue;
+        wanted.offset = entry->data_offset;
+        wanted.size = entry->data_size;
+        while (low < high) {
+            size_t middle = low + (high - low) / 2U;
+            if (xx_iso9660_compare_extents(&extents[middle], &wanted) < 0) low = middle + 1U;
+            else high = middle;
+        }
+        if (low < count && xx_iso9660_compare_extents(&extents[low], &wanted) == 0) continue;
+        copy = *entry;
+        copy.name = xx_str_dup(entry->name);
+        copy.output_name = xx_str_dup(entry->output_name);
+        copy.output_key = NULL;
+        result = copy.name && copy.output_name && xx_iso9660_output_folders(parsed, &copy.output_name) && xx_iso9660_output_unique(parsed, &copy) &&
+                 xx_iso9660_append_entry(parsed, &copy);
+        if (!result) {
+            xx_str_free(copy.name);
+            xx_str_free(copy.output_name);
+            xx_str_free(copy.output_key);
+        }
+    }
+    xx_mem_free(extents);
+    return result;
+}
+
+/* names: false when only the answer counts, not the members. */
+static bool xx_iso9660_parse(Abstractformat *self, xx_iso9660_private *parsed, bool names, xx_pd_struct *pd)
 {
     uint8_t descriptor[XX_ISO9660_SECTOR_SIZE];
     uint8_t pvd[XX_ISO9660_SECTOR_SIZE];
+    uint8_t joliet[XX_ISO9660_SECTOR_SIZE];
+    xx_iso9660_private other;
+    unsigned joliet_level = 0U;
+    bool primary;
     uint32_t volume_space_le;
     uint32_t volume_space_be;
     uint16_t block_size_le;
     uint16_t block_size_be;
-    uint32_t root_extent;
-    uint32_t root_extent_be;
-    uint32_t root_size;
-    uint32_t root_size_be;
     int64_t total_size;
     int64_t descriptor_offset;
     bool have_pvd = false;
@@ -624,6 +842,11 @@ static bool xx_iso9660_parse(Abstractformat *self, xx_iso9660_private *parsed, x
             parsed->pvd_offset = descriptor_offset;
             have_pvd = true;
         }
+        if (xx_iso9660_joliet_level(descriptor) != 0U && xx_iso9660_joliet_level(descriptor) >= joliet_level &&
+            xx_data_get_u16(descriptor + 128U, 2, 0, false) == XX_ISO9660_SECTOR_SIZE) {
+            joliet_level = xx_iso9660_joliet_level(descriptor);
+            xx_mem_copy(joliet, descriptor, sizeof(joliet));
+        }
         if (descriptor[0] == 255U) {
             have_terminator = true;
             break;
@@ -635,22 +858,35 @@ static bool xx_iso9660_parse(Abstractformat *self, xx_iso9660_private *parsed, x
     block_size_le = xx_data_get_u16(pvd + 128U, 2, 0, false);
     block_size_be = xx_data_get_u16(pvd + 130U, 2, 0, true);
     if (volume_space_le == 0U || volume_space_le != volume_space_be || block_size_le != XX_ISO9660_SECTOR_SIZE || block_size_le != block_size_be ||
-        volume_space_le > UINT64_MAX / block_size_le || !xx_iso9660_add(self->base_address, (uint64_t)volume_space_le * block_size_le, &parsed->volume_end) ||
-        pvd[156] < 34U)
+        volume_space_le > UINT64_MAX / block_size_le || !xx_iso9660_add(self->base_address, (uint64_t)volume_space_le * block_size_le, &parsed->volume_end))
         goto fail;
     /* A cut image: all members are there, and those behind the cut fail. */
     parsed->cut = parsed->volume_end > total_size;
     if (parsed->cut && self->base_address != 0) goto fail; /* one inside another file is whole */
-    root_extent = xx_data_get_u32(pvd + 158U, 4, 0, false);
-    root_extent_be = xx_data_get_u32(pvd + 162U, 4, 0, true);
-    root_size = xx_data_get_u32(pvd + 166U, 4, 0, false);
-    root_size_be = xx_data_get_u32(pvd + 170U, 4, 0, true);
     parsed->block_size = block_size_le;
     parsed->volume_space_size = volume_space_le;
-    if (root_extent != root_extent_be || root_size != root_size_be || (pvd[181] & UINT8_C(0x02)) == 0U ||
-        !xx_iso9660_parse_directory(self, parsed, root_extent, root_size, "", "", 0U, pd))
-        goto fail;
-    return true;
+    xx_mem_zero(&other, sizeof(other));
+    other.pvd_offset = parsed->pvd_offset;
+    other.volume_end = parsed->volume_end;
+    other.block_size = parsed->block_size;
+    other.volume_space_size = parsed->volume_space_size;
+    other.cut = parsed->cut;
+    other.joliet = true;
+    primary = xx_iso9660_parse_tree(self, parsed, pvd, pd);
+    if (pd && xx_pd_is_stopped(pd)) goto fail;
+    /* Rock Ridge names are complete, and only that tree tells which files
+     * zisofs has packed. Without them the Joliet names are the long ones; a
+     * damaged Joliet tree leaves the short names of the primary tree. */
+    if (joliet_level != 0U && (!primary || (names && (parsed->count == 0U || (parsed->short_names && !parsed->has_zisofs))))) {
+        if (xx_iso9660_parse_tree(self, &other, joliet, pd) && (!primary || (other.count != 0U && xx_iso9660_take_unnamed(&other, parsed)))) {
+            xx_iso9660_private_cleanup(parsed);
+            *parsed = other;
+            return true;
+        }
+        xx_iso9660_private_cleanup(&other);
+        if (pd && xx_pd_is_stopped(pd)) goto fail;
+    }
+    if (primary) return true;
 fail:
     xx_iso9660_private_cleanup(parsed);
     return false;
@@ -715,7 +951,7 @@ void xx_iso9660_free(xx_iso9660 *iso)
 bool xx_iso9660_check_is_valid(Abstractformat *self, xx_pd_struct *pd)
 {
     xx_iso9660_private parsed;
-    bool result = xx_iso9660_parse(self, &parsed, pd);
+    bool result = xx_iso9660_parse(self, &parsed, false, pd);
     xx_iso9660_private_cleanup(&parsed);
     return result;
 }
@@ -727,7 +963,7 @@ bool xx_iso9660_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
     int64_t total_size;
     if (!self || !iso) return false;
     parsed = (xx_iso9660_private *)xx_mem_alloc(sizeof(*parsed));
-    if (!parsed || !xx_iso9660_parse(self, parsed, pd)) {
+    if (!parsed || !xx_iso9660_parse(self, parsed, true, pd)) {
         if (parsed) xx_mem_free(parsed);
         self->is_valid = false;
         self->base_info_handled = false;
@@ -783,7 +1019,7 @@ xx_archive_record_state *xx_iso9660_create_archive_records_reading(Abstractforma
         return NULL;
     }
     xx_archive_record_state_init(state, self);
-    if (!xx_format_append_options(&state->options, options) || !xx_iso9660_parse(self, &stream->parsed, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_iso9660_parse(self, &stream->parsed, true, pd)) {
         xx_iso9660_archive_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;

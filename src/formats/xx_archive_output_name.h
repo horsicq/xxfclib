@@ -4,14 +4,18 @@
 
 /* Private filename boundary for legacy readers. Metadata retains the stored
  * name. Never consult the host locale: each reader supplies its wire charset.
- * %HH escapes are reversible (literal '%' and the generated-name marker '~'
- * are escaped too). Root stripping is an explicit reader policy, never the
+ * A character Windows forbids in a name is written as '_' there, as the
+ * reference readers write it. %HH escapes stand for what else cannot be
+ * stored (literal '%' and the generated-name marker '~' are escaped too, so
+ * an escape is never mistaken for a stored name). Root stripping is an explicit reader policy, never the
  * default; a traversal component is rejected before any conversion.
  * CRT-free on every platform (xx_rt_* only): die_engine compiles it into the
  * /NODEFAULTLIB cdie console, where strcmp/snprintf are unresolved. */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/data/xx_pd.h"
+#include "xxfclib/io/xx_io.h"
+#include "xx_extract_names.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/sort/xx_sort.h"
 #include "xxfclib/strings/xx_string.h"
@@ -37,7 +41,7 @@
  * and "C:/x" are written as "C_/WINDOWS/x" and "C_/x" (the reference
  * readers' layout; Inno Setup builds its names the same way). */
 #define XX_ARCHIVE_NAME_DRIVE_FOLDER 8U
-/* LHA uses the same reversible spelling for internal colons on all hosts. */
+/* LHA writes '_' for internal colons on all hosts. */
 #define XX_ARCHIVE_NAME_ESCAPE_COLON 16U
 
 /* The ASCII letter of a "C:" drive prefix. */
@@ -88,7 +92,7 @@ static inline bool xx_archive_relative_name_ok(const char *name)
             if (xx_archive_name_dot_component(start, (size_t)(p - start))) return false;
             if (!c) return true;
             start = p + 1;
-        } else if (c < 32 || c == 127 || c == ':') {
+        } else if (c == 0 || c == 127 || (!xx_io_extract_names_mapped() && (c < 32 || c == ':'))) {
             return false;
         }
     }
@@ -130,7 +134,10 @@ static inline char *xx_archive_output_name_checked(const char *raw, unsigned cod
         if (!(flags & XX_ARCHIVE_NAME_ROOTED)) return NULL;
         ++s;
     }
-    if (xx_archive_name_drive_letter(s[0]) && s[1] == ':') {
+    /* Without a flag the ':' of a drive prefix is a character like any other
+     * where '_' is written for it ("C:/x" becomes "C_/x"); elsewhere the
+     * member has no output path. */
+    if (xx_archive_name_drive_letter(s[0]) && s[1] == ':' && ((flags & (XX_ARCHIVE_NAME_DRIVE | XX_ARCHIVE_NAME_DRIVE_FOLDER)) || !xx_extract_maps_names())) {
         if (!(flags & (XX_ARCHIVE_NAME_DRIVE | XX_ARCHIVE_NAME_DRIVE_FOLDER))) return NULL;
         if (flags & XX_ARCHIVE_NAME_DRIVE_FOLDER) drive = s[0];
         s += 2;
@@ -138,7 +145,7 @@ static inline char *xx_archive_output_name_checked(const char *raw, unsigned cod
     }
     for (start = p = s;; ++p) {
         unsigned char c = (unsigned char)*p;
-        if (c && c < 32) return NULL;
+        if (c && c < 32 && !xx_extract_maps_names()) return NULL;
         /* DEL (0x7F) is a legal name byte on AmigaOS and in real LHA archives
          * ("FINE EMU\x7f1"); it is kept, percent-escaped below, instead of
          * making the whole member unextractable. */
@@ -185,13 +192,18 @@ static inline char *xx_archive_output_name_checked(const char *raw, unsigned cod
                 if (at) out[at++] = '/';
                 for (i = 0; i < n; ++i) {
                     unsigned char c = (unsigned char)start[i];
-                    bool escape = (!(flags & XX_ARCHIVE_NAME_NATIVE_TAR) && (c == '%' || c == '~')) || (c == ':' && (flags & XX_ARCHIVE_NAME_ESCAPE_COLON)) || c == 127;
+                    bool escape = (!(flags & XX_ARCHIVE_NAME_NATIVE_TAR) && (c == '%' || c == '~')) || c == 127;
+                    bool forbidden = c == ':' && (flags & XX_ARCHIVE_NAME_ESCAPE_COLON);
 #ifdef _WIN32
-                    escape = escape || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || ((c == '.' || c == ' ') && i + 1 == n) ||
-                             (device && i == 0);
+                    forbidden = forbidden || c < 32 || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*';
+                    escape = escape || ((c == '.' || c == ' ') && i + 1 == n) || (device && i == 0);
 #else
                     (void)device;
 #endif
+                    if (forbidden) {
+                        out[at++] = '_';
+                        continue;
+                    }
                     /* If neither codec accepted the name, escape high bytes. */
                     if (c >= 128 && !converted_valid) escape = true;
                     if (escape) {

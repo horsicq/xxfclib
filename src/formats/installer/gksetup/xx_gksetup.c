@@ -42,6 +42,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/installer/gksetup/xx_gksetup.h"
@@ -157,7 +158,7 @@ static bool gk_safe_output_name(const char *name)
 {
     const char *segment;
     const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[1] == ':') return false;
+    if (!name || !name[0] || name[0] == '/' || (!xx_extract_maps_names() && name[1] == ':')) return false;
     segment = name;
     for (at = name;; ++at) {
         unsigned char c = (unsigned char)*at;
@@ -776,7 +777,7 @@ bool xx_gksetup_unpack_current_archive_record(Abstractformat *format, xx_archive
         (pd && xx_pd_is_stopped(pd)))
         return false;
     member = &stream->items[stream->index];
-    if (!gk_safe_output_name(member->name)) return false;
+    if (!gk_safe_output_name(member->name) || xx_extract_name_refused(member->name)) return false;
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_option) return true; /* A dry run: the member is readable. */
     if (path_option->type == XX_VAR_TYPE_STRING || path_option->type == XX_VAR_TYPE_STRING_VIEW) base = xx_var_get_str(path_option);

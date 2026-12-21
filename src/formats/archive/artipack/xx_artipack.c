@@ -80,11 +80,10 @@ static char *artipack_name(const uint8_t *bytes)
 static bool artipack_safe_output_name(const char *name)
 {
     const char *at;
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
+    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || (!xx_io_extract_names_mapped() && name[1] == ':')) return false;
     for (at = name; *at; ++at) {
         unsigned char value = (unsigned char)*at;
-        if (value < 0x20U || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*' || value == '/' ||
-            value == '\\')
+        if (value == 0 || value == '/' || value == '\\' || (!xx_io_extract_names_mapped() && (value < 0x20U || value == ':' || value == '<' || value == '>' || value == '"' || value == '|' || value == '?' || value == '*')))
             return false;
     }
     return xx_rt_strcmp(name, ".") != 0 && xx_rt_strcmp(name, "..") != 0;

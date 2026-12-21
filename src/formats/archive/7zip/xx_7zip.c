@@ -41,6 +41,9 @@
 #include "../../../io/platforms/xx_io_platform.h"
 
 #include <limits.h>
+#if defined(_WIN32)
+#include <windows.h>
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <wchar.h>
@@ -65,9 +68,43 @@ typedef struct xx_7zip_extract_cache_s {
      * (xx_7zip_verify_folder), and a verdict per file: 1 sound, 2 not. */
     uint64_t verified_folder;
     uint8_t *verdicts;
+    /* Extract: the folder that one pass wrote for all its members
+     * (xx_7zip_extract_folder_on_the_fly), and a verdict per file. */
     uint64_t extracted_folder;
     uint8_t *extracted_verdicts;
+    /* Whether two files of the archive have one output path, or one has the
+     * name of the archive itself. The caller gives the later of the two
+     * another name, which may be that of a third file, and leaves out one
+     * that would replace the archive, so no member may be at its path before
+     * its turn: the pass writes each to a temporary file beside its path,
+     * held[file] (NULL until needed), which gets the path when it is the
+     * member's turn. */
+    bool names_compared;
+    bool names_collide;
+    char **held;
+    uint64_t file_count;
 } xx_7zip_extract_cache;
+
+#define XX_7ZIP_EXTRACT_SOUND 1U
+#define XX_7ZIP_EXTRACT_FAILED 2U
+#define XX_7ZIP_EXTRACT_REPLACED 3U /* sound, and a file was at its path before the pass */
+
+/* Remove the held files that no member asked for. */
+static void xx_7zip_held_clear(xx_7zip_extract_cache *cache)
+{
+    uint64_t i;
+    bool before;
+    if (!cache->held) return;
+    before = xx_io_extract_map_names(true); /* as it was when they were written */
+    for (i = 0U; i < cache->file_count; ++i) {
+        if (!cache->held[i]) continue;
+        (void)xx_io_file_remove_a(cache->held[i]);
+        xx_str_free(cache->held[i]);
+    }
+    (void)xx_io_extract_map_names(before);
+    xx_mem_free(cache->held);
+    cache->held = NULL;
+}
 
 static void xx_7zip_extract_cache_clear(xx_7zip_extract_cache *cache)
 {
@@ -77,6 +114,7 @@ static void xx_7zip_extract_cache_clear(xx_7zip_extract_cache *cache)
     cache->size = 0U;
     cache->folder_index = UINT64_MAX;
     cache->extracted_folder = UINT64_MAX;
+    xx_7zip_held_clear(cache);
 }
 
 static void xx_7zip_extract_cache_free(void *ptr)
@@ -2405,7 +2443,7 @@ static bool xx_7zip_validate_member_name(const wchar_t *name)
     segment = name;
     for (p = name;; ++p) {
 #ifdef _WIN32
-        if (*p == L':') return false;
+        if (!xx_io_extract_names_mapped() && *p == L':') return false;
 #endif
         if (*p == L'/' || *p == L'\\' || *p == L'\0') {
             size_t length = (size_t)(p - segment);
@@ -2561,6 +2599,7 @@ static xx_io_device *xx_7zip_open_stage(const char *destination, char **path)
     static uint32_t s_stage_counter = 0;
     unsigned int attempt;
     *path = NULL;
+    if (!destination) return NULL;
     for (attempt = 0U; attempt < 8U; ++attempt) {
         char suffix[46] = ".xxfclib.tmp.";
         uint32_t seq = ++s_stage_counter;
@@ -2599,6 +2638,7 @@ typedef struct xx_7zip_extract_member_s {
     uint64_t size;
     uint32_t expected_crc;
     bool crc_defined;
+    bool replaced; /* a file was at its path */
     wchar_t *path_w;
     char *utf8_path;
 } xx_7zip_extract_member;
@@ -2613,10 +2653,115 @@ typedef struct xx_7zip_extract_sink_s {
     uint32_t folder_crc;
     xx_io_device *cur_dev;
     char *cur_stage_path;
+    char **held; /* one per file of the archive; NULL: write each member at its path */
     bool overwrite;
     bool error;
     xx_pd_struct *pd;
 } xx_7zip_extract_sink;
+
+/* Whether the member is written at its path, not to a temporary file first. */
+static bool xx_7zip_extract_in_place(const xx_7zip_extract_sink *sink)
+{
+    return sink->overwrite && !sink->held;
+}
+
+static xx_io_device *xx_7zip_extract_open_in_place(xx_7zip_extract_member *member)
+{
+    member->replaced = member->path_w ? xx_io_file_exists_w(member->path_w) : xx_io_file_exists_a(member->utf8_path);
+    return member->path_w ? xx_io_file_open_w(member->path_w, "wb") : xx_io_file_open(member->utf8_path, "wb");
+}
+
+/* The finished temporary file of a member: held, or moved to its path. */
+static bool xx_7zip_extract_publish(xx_7zip_extract_sink *sink, xx_7zip_extract_member *member)
+{
+    if (!sink->held) return xx_io_file_replace_a(sink->cur_stage_path, member->utf8_path, sink->overwrite);
+    sink->held[member->file_index] = sink->cur_stage_path;
+    sink->cur_stage_path = NULL;
+    return true;
+}
+
+static wchar_t xx_7zip_path_unit(wchar_t c)
+{
+#if defined(_WIN32)
+    if (c < 32 || c == L'<' || c == L'>' || c == L':' || c == L'"' || c == L'|' || c == L'?' || c == L'*') return L'_';
+    if (c >= 128) {
+        wchar_t upper = c;
+        return LCMapStringW(LOCALE_INVARIANT, LCMAP_UPPERCASE, &c, 1, &upper, 1) == 1 ? upper : c;
+    }
+#endif
+#if defined(_WIN32) || defined(__APPLE__)
+    if (c >= L'a' && c <= L'z') return (wchar_t)(c - L'a' + L'A');
+#endif
+    return c;
+}
+
+/* A hash of an output path as the file system compares it: equal paths have
+ * equal hashes. Different paths with one hash only cost temporary files. */
+static uint64_t xx_7zip_path_hash(const wchar_t *name)
+{
+    uint64_t hash = UINT64_C(0xCBF29CE484222325);
+    const wchar_t *at = name;
+    while (*at) {
+        const wchar_t *end = at, *stop;
+        while (*end && *end != L'/' && *end != L'\\') ++end;
+        stop = end;
+        if (stop == at + 1 && *at == L'.') stop = at;
+#if defined(_WIN32)
+        while (stop > at && (stop[-1] == L'.' || stop[-1] == L' ')) --stop;
+#endif
+        if (stop != at) {
+            hash = (hash ^ (uint64_t)L'/') * UINT64_C(0x100000001B3);
+            for (; at < stop; ++at) hash = (hash ^ (uint64_t)xx_7zip_path_unit(*at)) * UINT64_C(0x100000001B3);
+        }
+        at = *end ? end + 1 : end;
+    }
+    return hash ^ (hash >> 32);
+}
+
+/* The hash of the path's last name. */
+static uint64_t xx_7zip_leaf_hash(const wchar_t *path)
+{
+    const wchar_t *leaf = path;
+    for (; *path; ++path)
+        if (*path == L'/' || *path == L'\\') leaf = path + 1;
+    return xx_7zip_path_hash(leaf);
+}
+
+/* Fill cache->names_collide; source is the archive's path, or NULL. False:
+ * no memory, or stopped. */
+static bool xx_7zip_compare_names(const xx_7zip_private *priv, xx_7zip_extract_cache *cache, const char *source, xx_pd_struct *pd)
+{
+    uint64_t *slots; /* path hashes, 0 is free */
+    uint64_t capacity = 16U, archive = 0U, i;
+    if (cache->names_compared) return true;
+    if (priv->num_files > SIZE_MAX / 64U) return false;
+    while (capacity < priv->num_files * 2U) capacity *= 2U;
+    slots = (uint64_t *)xx_mem_calloc((size_t)capacity, sizeof(*slots));
+    if (!slots) return false;
+    if (source) {
+        wchar_t *path = xx_str_utf8_to_unicode(source);
+        if (!path) {
+            xx_mem_free(slots);
+            return false;
+        }
+        archive = xx_7zip_leaf_hash(path);
+        xx_str_wfree(path);
+    }
+    for (i = 0U; i < priv->num_files && !cache->names_collide; ++i) {
+        uint64_t hash, at;
+        if ((i & 1023U) == 0U && pd && xx_pd_is_stopped(pd)) break;
+        if (priv->files[i].is_folder || !priv->files[i].name) continue;
+        hash = xx_7zip_path_hash(priv->files[i].name);
+        if (!hash) hash = 1U;
+        for (at = hash & (capacity - 1U); slots[at] && slots[at] != hash; at = (at + 1U) & (capacity - 1U)) {
+        }
+        if (slots[at] || (source && xx_7zip_leaf_hash(priv->files[i].name) == archive)) cache->names_collide = true;
+        slots[at] = hash;
+    }
+    xx_mem_free(slots);
+    cache->names_compared = cache->names_collide || i == priv->num_files;
+    return cache->names_compared;
+}
 
 static ssize_t xx_7zip_extract_sink_write(xx_io_device *device, const void *buffer, size_t size)
 {
@@ -2636,8 +2781,8 @@ static ssize_t xx_7zip_extract_sink_write(xx_io_device *device, const void *buff
         }
 
         if (m->size == 0 && sink->position == end) {
-            if (sink->overwrite) {
-                sink->cur_dev = m->path_w ? xx_io_file_open_w(m->path_w, "wb") : xx_io_file_open(m->utf8_path, "wb");
+            if (xx_7zip_extract_in_place(sink)) {
+                sink->cur_dev = xx_7zip_extract_open_in_place(m);
                 if (!sink->cur_dev) {
                     sink->error = true;
                     return -1;
@@ -2670,7 +2815,7 @@ static ssize_t xx_7zip_extract_sink_write(xx_io_device *device, const void *buff
                 sink->error = true;
                 return -1;
             }
-            if (!xx_io_file_replace_a(sink->cur_stage_path, m->utf8_path, sink->overwrite)) {
+            if (!xx_7zip_extract_publish(sink, m)) {
                 if (sink->cur_stage_path) {
                     (void)xx_io_file_remove_a(sink->cur_stage_path);
                     xx_str_free(sink->cur_stage_path);
@@ -2688,8 +2833,8 @@ static ssize_t xx_7zip_extract_sink_write(xx_io_device *device, const void *buff
         if (left == 0) break;
 
         if (!sink->cur_dev) {
-            if (sink->overwrite) {
-                sink->cur_dev = m->path_w ? xx_io_file_open_w(m->path_w, "wb") : xx_io_file_open(m->utf8_path, "wb");
+            if (xx_7zip_extract_in_place(sink)) {
+                sink->cur_dev = xx_7zip_extract_open_in_place(m);
                 sink->cur_stage_path = NULL;
             } else {
                 if (!m->utf8_path && m->path_w) m->utf8_path = xx_str_unicode_to_utf8(m->path_w);
@@ -2752,7 +2897,7 @@ static ssize_t xx_7zip_extract_sink_write(xx_io_device *device, const void *buff
             }
 
             if (sink->cur_stage_path) {
-                if (!xx_io_file_replace_a(sink->cur_stage_path, m->utf8_path, sink->overwrite)) {
+                if (!xx_7zip_extract_publish(sink, m)) {
                     (void)xx_io_file_remove_a(sink->cur_stage_path);
                     xx_str_free(sink->cur_stage_path);
                     sink->cur_stage_path = NULL;
@@ -2804,6 +2949,13 @@ static bool xx_7zip_extract_folder_on_the_fly(Abstractformat *self, xx_7zip_priv
         if (!priv->files[i].empty_stream && !priv->files[i].is_folder && priv->files[i].folder_index == (int64_t)folder_index) ++count;
     }
     if (count == 0) return true;
+    if (!xx_7zip_compare_names(priv, cache, xx_io_source_path(self->device), pd)) return false;
+    xx_7zip_held_clear(cache);
+    if (cache->names_collide) {
+        cache->held = (char **)xx_mem_calloc((size_t)priv->num_files, sizeof(*cache->held));
+        if (!cache->held) return false;
+        cache->file_count = priv->num_files;
+    }
 
     xx_mem_zero(&sink, sizeof(sink));
     sink.members = (xx_7zip_extract_member *)xx_7zip_alloc_array(count, sizeof(xx_7zip_extract_member));
@@ -2880,6 +3032,7 @@ static bool xx_7zip_extract_folder_on_the_fly(Abstractformat *self, xx_7zip_priv
     if (last_created_dir) xx_str_wfree(last_created_dir);
 
     sink.overwrite = overwrite;
+    sink.held = cache->held;
     sink.pd = pd;
     sink.device.priv = &sink;
     sink.device.write = xx_7zip_extract_sink_write;
@@ -2890,8 +3043,8 @@ static bool xx_7zip_extract_folder_on_the_fly(Abstractformat *self, xx_7zip_priv
     while (!sink.error && sink.current < sink.member_count) {
         xx_7zip_extract_member *m = &sink.members[sink.current];
         if (m->size == 0 && sink.position == m->offset) {
-            if (sink.overwrite) {
-                sink.cur_dev = m->path_w ? xx_io_file_open_w(m->path_w, "wb") : xx_io_file_open(m->utf8_path, "wb");
+            if (xx_7zip_extract_in_place(&sink)) {
+                sink.cur_dev = xx_7zip_extract_open_in_place(m);
                 if (!sink.cur_dev) {
                     sink.error = true;
                     break;
@@ -2924,7 +3077,7 @@ static bool xx_7zip_extract_folder_on_the_fly(Abstractformat *self, xx_7zip_priv
                 sink.error = true;
                 break;
             }
-            if (!xx_io_file_replace_a(sink.cur_stage_path, m->utf8_path, sink.overwrite)) {
+            if (!xx_7zip_extract_publish(&sink, m)) {
                 if (sink.cur_stage_path) {
                     (void)xx_io_file_remove_a(sink.cur_stage_path);
                     xx_str_free(sink.cur_stage_path);
@@ -2961,14 +3114,41 @@ static bool xx_7zip_extract_folder_on_the_fly(Abstractformat *self, xx_7zip_priv
     bool success = decoded && !sink.error && (sink.current == sink.member_count);
     for (i = 0U; i < sink.member_count; ++i) {
         uint64_t fidx = sink.members[i].file_index;
-        cache->extracted_verdicts[fidx] = success ? 1U : 2U;
+        cache->extracted_verdicts[fidx] = !success ? XX_7ZIP_EXTRACT_FAILED : sink.members[i].replaced ? XX_7ZIP_EXTRACT_REPLACED : XX_7ZIP_EXTRACT_SOUND;
         if (sink.members[i].path_w) xx_str_wfree(sink.members[i].path_w);
         if (sink.members[i].utf8_path) xx_str_free(sink.members[i].utf8_path);
     }
     xx_mem_free(sink.members);
+    if (!success) xx_7zip_held_clear(cache);
 
     cache->extracted_folder = folder_index;
     return success;
+}
+
+/* The result of a member that its folder's pass wrote. A held one gets its
+ * path now. */
+static bool xx_7zip_extracted_result(xx_7zip_extract_cache *cache, uint64_t index, const wchar_t *full_path, bool overwrite)
+{
+    const uint8_t verdict = cache->extracted_verdicts ? cache->extracted_verdicts[index] : 0U;
+    if (verdict != XX_7ZIP_EXTRACT_SOUND && verdict != XX_7ZIP_EXTRACT_REPLACED) return false;
+    if (cache->held && cache->held[index]) {
+        char *path = xx_str_unicode_to_utf8(full_path);
+        const bool result = path && xx_io_file_replace_a(cache->held[index], path, overwrite);
+        if (!result) {
+            (void)xx_io_file_remove_a(cache->held[index]);
+            cache->extracted_verdicts[index] = XX_7ZIP_EXTRACT_FAILED;
+        } else {
+            xx_io_extract_opened();
+        }
+        xx_str_free(path);
+        xx_str_free(cache->held[index]);
+        cache->held[index] = NULL;
+        return result;
+    }
+    /* Tells the caller (xx_io_extract_files) that this member's file took
+     * the place of another. */
+    if (verdict == XX_7ZIP_EXTRACT_REPLACED) xx_io_extract_opened();
+    return true;
 }
 
 bool xx_7zip_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
@@ -2997,8 +3177,8 @@ bool xx_7zip_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
     }
     if (!file->is_folder && file->folder_index >= 0 && (uint64_t)file->folder_index < priv->streams.num_folders) {
         xx_7zip_extract_cache *cache = (xx_7zip_extract_cache *)state->internal_state;
-        if (cache && cache->extracted_folder == (uint64_t)file->folder_index && cache->extracted_verdicts) {
-            return (cache->extracted_verdicts[state->current_index] == 1U) && !(pd && xx_pd_is_stopped(pd));
+        if (cache && cache->extracted_folder == (uint64_t)file->folder_index && cache->extracted_verdicts && !(cache->held && cache->held[state->current_index])) {
+            return xx_7zip_extracted_result(cache, (uint64_t)state->current_index, NULL, false) && !(pd && xx_pd_is_stopped(pd));
         }
     }
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
@@ -3027,17 +3207,17 @@ bool xx_7zip_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
         if (file->folder_index >= 0 && (uint64_t)file->folder_index < priv->streams.num_folders) {
             const xx_7zip_folder *folder = &priv->streams.folders[file->folder_index];
             if (folder->num_substreams > 1U) {
-                if (cache->extracted_folder == (uint64_t)file->folder_index && cache->extracted_verdicts) {
-                    result = (cache->extracted_verdicts[state->current_index] == 1U) && !(pd && xx_pd_is_stopped(pd));
-                    goto cleanup;
-                }
                 const xx_var *overwrite = xx_format_resolve_extra_parameter(self, &state->options, XX_META_ID_OPT_OVERWRITE);
                 bool allow_ow = overwrite ? xx_var_get_bool(overwrite) : true;
+                if (cache->extracted_folder == (uint64_t)file->folder_index && cache->extracted_verdicts) {
+                    result = xx_7zip_extracted_result(cache, (uint64_t)state->current_index, full_path, allow_ow) && !(pd && xx_pd_is_stopped(pd));
+                    goto cleanup;
+                }
                 bool folder_ok = xx_7zip_extract_folder_on_the_fly(self, priv, cache, (uint64_t)file->folder_index, base_copy, allow_ow, pd);
                 /* A completed folder attempt records both success and failure.
                  * Do not decode a failed solid block again for this member. */
                 if (folder_ok || cache->extracted_folder == (uint64_t)file->folder_index) {
-                    result = (cache->extracted_verdicts && cache->extracted_verdicts[state->current_index] == 1U) && !(pd && xx_pd_is_stopped(pd));
+                    result = xx_7zip_extracted_result(cache, (uint64_t)state->current_index, full_path, allow_ow) && !(pd && xx_pd_is_stopped(pd));
                     goto cleanup;
                 }
             }

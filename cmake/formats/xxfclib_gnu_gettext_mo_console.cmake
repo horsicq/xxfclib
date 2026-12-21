@@ -5,5 +5,6 @@ include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(gnu_gettext_mo
     FORMATS GNU_GETTEXT_MO
     SOURCES
+        src/formats/archive/uue/xx_uue.c
         src/formats/document/gnu_gettext_mo/xx_gnu_gettext_mo_extractor.c
         src/formats/document/ue2_documents/xx_ue2_documents.c)

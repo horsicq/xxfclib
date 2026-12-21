@@ -191,7 +191,7 @@ static bool mar_component_safe(const char *part, size_t length)
         return false;
     for (i = 0U; i < length; ++i) {
         unsigned char c = (unsigned char)part[i];
-        if (c < 0x20U || c == 0x7FU || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        if (c == 0 || c == 0x7FU || (!xx_io_extract_names_mapped() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
     }
     while (stem < length && part[stem] != '.') ++stem;
     while (stem && part[stem - 1U] == ' ') --stem;

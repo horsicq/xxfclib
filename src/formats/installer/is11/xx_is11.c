@@ -374,7 +374,7 @@ static char *is11_normalize_name(const uint8_t *bytes, size_t size, size_t index
 
 static bool is11_safe_output_name(const char *name)
 {
-    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || name[1] == ':') return false;
+    if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || (!xx_io_extract_names_mapped() && name[1] == ':')) return false;
     if (name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0))) return false;
     return true;
 }

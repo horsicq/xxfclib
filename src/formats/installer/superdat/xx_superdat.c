@@ -170,7 +170,7 @@ static bool sd_name(uint8_t *p, size_t capacity)
         if (p[i] >= 128) return false;
         if (p[i] == '\\') p[i] = '/';
     }
-    return ue2_safe_name((const char *)p);
+    return ue2_read_name((const char *)p);
 }
 static uint64_t sd_memory(const sd_index *ix)
 {

@@ -105,6 +105,7 @@ struct xx_gpt {
     uint32_t block_size;  /**< 512 or 4096, as probed. */
     uint32_t entry_count; /**< Declared array slots. */
     uint32_t entry_size;  /**< Declared bytes per slot. */
+    bool is_truncated; /**< The image ends before a partition does: that one is shorter, or missing. */
     uint64_t first_usable_lba;
     uint64_t last_usable_lba;
     uint64_t partition_entry_lba;

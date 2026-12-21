@@ -10,6 +10,8 @@
 #include "xxfclib/algo/store/xx_store.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
+#include "xxfclib/io/xx_io.h"
+#include "xx_extract_names.h"
 
 #define UE2_INDEX_LIMIT 1000000U
 typedef struct ue2_member {
@@ -182,13 +184,14 @@ cleanup:
     if (saved >= 0) xx_io_seek64(f->device, saved, XX_RT_SEEK_SET);
     return result;
 }
-static bool ue2_safe_name(const char *name)
+/* @p mapped: '_' is written for a character that Windows forbids. */
+static inline bool ue2_name_ok(const char *name, bool mapped)
 {
     const char *start = name, *p;
     if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
     for (p = name;; ++p) {
         unsigned char c = (unsigned char)*p;
-        if (c && (c < 32 || c == ':' || c == '\\' || c == '"' || c == '<' || c == '>' || c == '|' || c == '*' || c == '?')) return false;
+        if (c && (c == '\\' || (!mapped && (c < 32 || c == ':' || c == '"' || c == '<' || c == '>' || c == '|' || c == '*' || c == '?')))) return false;
         if (!c || c == '/') {
             size_t n = (size_t)(p - start), base = 0;
             char stem[5];
@@ -206,6 +209,15 @@ static bool ue2_safe_name(const char *name)
             start = p + 1;
         }
     }
+}
+/* A name that is about to be written, and one that is read from an archive. */
+static inline bool ue2_safe_name(const char *name)
+{
+    return ue2_name_ok(name, xx_io_extract_names_mapped());
+}
+static inline bool ue2_read_name(const char *name)
+{
+    return ue2_name_ok(name, xx_extract_maps_names());
 }
 static bool ue2_unpack(Abstractformat *f, xx_archive_record_state *state, xx_pd_struct *pd)
 {

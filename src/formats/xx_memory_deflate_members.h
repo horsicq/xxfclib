@@ -4,9 +4,11 @@
 /* Private bounded RAM and Deflate member helpers; no container grammar. */
 #ifndef XX_MEMORY_DEFLATE_MEMBERS_H
 #define XX_MEMORY_DEFLATE_MEMBERS_H
+#include "xxfclib/io/xx_io.h"
 #include "xx_payload_members.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include <string.h>
+#include "xx_extract_names.h"
 #define MDM_MEMORY_LIMIT ((size_t)256U * 1024U * 1024U)
 
 static XXFC_MAYBE_UNUSED uint16_t mdm_u16(const uint8_t *p)
@@ -71,7 +73,7 @@ static XXFC_MAYBE_UNUSED char *mdm_name(const uint8_t *p, size_t n)
     if (!name) return NULL;
     for (i = 0; i <= n; ++i) {
         unsigned char c = i < n ? p[i] : 0U;
-        if (i < n && (c < 32U || c == 127U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')) goto bad;
+        if (i < n && (c == 0 || c == 127U || (!xx_extract_maps_names() && (c < 32U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*')))) goto bad;
         if (c == '/' || c == '\\' || i == n) {
             size_t len = i - start;
             if ((len == 1U && p[start] == '.') || (len == 2U && p[start] == '.' && p[start + 1U] == '.') || (!len && i < n) ||

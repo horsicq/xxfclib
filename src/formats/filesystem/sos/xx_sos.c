@@ -90,7 +90,7 @@ static bool xx_sos_path_safe(const char *name)
     if (!name || !(length = xx_str_len(name)) || name[length - 1U] == '.' || name[length - 1U] == ' ') return false;
     for (i = 0U; i < length; ++i) {
         unsigned char c = (unsigned char)name[i];
-        if (c < 32U || c == 127U || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' ||
+        if (c == 127U || c == '/' || c == '\\' || (!xx_io_extract_names_mapped() && (c < 32U || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|')) ||
             (c == ' ' && name[i + 1U] == '.'))
             return false;
         if (stem_length == i && c != '.') {

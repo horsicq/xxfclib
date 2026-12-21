@@ -14,6 +14,7 @@
  */
 
 #include "../../xx_archive_reader_templates.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_name_policy.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/formats/game/xp3/xx_xp3.h"
@@ -257,7 +258,7 @@ static size_t xp3_name_utf8(const uint8_t *units, size_t count, char *out, bool 
         if (c == '\\') c = '/';
         if (c < 0x20U || c == 0x7fU) {
             /* Keep the name printable; extraction refuses it. */
-            if (unsafe) *unsafe = true;
+            if (unsafe && (c == 0x7fU || !xx_extract_maps_names())) *unsafe = true;
             c = '_';
         }
         if (c == '%' && i + 1U < count && xx_data_get_u16(units + (i + 1U) * 2U, 2, 0, false) == (uint32_t)'_') {
@@ -310,7 +311,7 @@ static bool xp3_safe_name(const char *name)
     segment = name;
     for (at = name;; ++at) {
         unsigned char c = (unsigned char)*at;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '\\' || c == 0x7fU || (c != 0U && c < 0x20U)) return false;
+        if (c == '\\' || c == 0x7fU || (!xx_io_extract_names_mapped() && (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c != 0U && c < 0x20U)))) return false;
         if (c == '/' || c == 0U) {
             size_t length = (size_t)(at - segment);
             if (length == 0U || segment[length - 1U] == '.' || segment[length - 1U] == ' ' || xp3_reserved_component(segment, length)) return false;

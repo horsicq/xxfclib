@@ -79,6 +79,7 @@
  */
 
 #include "../../xx_archive_reader_common.h"
+#include "../../xx_extract_names.h"
 #include "../../xx_archive_reader_templates.h"
 #include "../../xx_format_io_helpers.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -145,9 +146,10 @@ static bool xx_lha_path_safe(const char *name)
     const char *cursor = name;
 
     /* Internal colons are literal filename bytes and the output boundary
-     * escapes them as %3A. Only a leading drive designator is a path root. */
+     * writes '_' for them. Only a leading drive designator is a path root,
+     * unless names are mapped for Windows ("C:/x" is written as C_/x). */
     if (!name || !name[0] || name[0] == '/' || name[0] == '\\' || xx_rt_strchr(name, '\\') ||
-        (((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z')) && name[1] == ':'))
+        (((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z')) && name[1] == ':' && !xx_io_extract_names_mapped()))
         return false;
     while (*cursor) {
         const char *end = cursor;
@@ -288,6 +290,14 @@ static bool xx_lha_selected_tag_ok(const xx_lha *archive, const uint8_t *prefix)
 static bool xx_lha_name_byte_ok(uint8_t byte)
 {
     return byte >= 0x20U;
+}
+
+/* A control byte in the name of a header that its own checksum or CRC
+ * confirms, such as the CR at the end of a Macintosh "Icon" file. It is
+ * accepted where '_' is written for the byte. */
+static bool xx_lha_control_ok(uint8_t byte, bool verified)
+{
+    return verified && byte != 0U && xx_extract_maps_names();
 }
 
 #define XX_LHA_RESYNC_CHUNK (64 * 1024)
@@ -814,12 +824,13 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
         if (dir_size > 0) {
             for (index = 0; index < dir_size; ++index) {
                 uint8_t byte = header[dir_pos + index];
+                const bool control_ok = xx_lha_control_ok(byte, level < 2U || crc_pos >= 0);
 
                 if (out >= (size_t)(XX_LHA_MAX_NAME - 2)) goto reject;
                 if (byte == 0xFFU || byte == (uint8_t)'\\') {
                     byte = (uint8_t)'/';
                 }
-                if (!xx_lha_name_byte_ok(byte)) goto reject;
+                if (!xx_lha_name_byte_ok(byte) && !control_ok) goto reject;
                 name[out++] = (char)byte;
             }
             if (out > 0U && name[out - 1U] != '/') {
@@ -829,6 +840,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
         }
         for (index = 0; index < name_size; ++index) {
             uint8_t byte = header[name_pos + index];
+            const bool control_ok = xx_lha_control_ok(byte, level < 2U || crc_pos >= 0);
 
             /* MorphOS writers append a comment after a NUL inside the name
              * field. The field's length and the header CRC still cover it;
@@ -836,7 +848,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
             if (byte == 0U) break;
             if (out >= (size_t)(XX_LHA_MAX_NAME - 1)) goto reject;
             if (byte == (uint8_t)'\\') byte = (uint8_t)'/';
-            if (!xx_lha_name_byte_ok(byte)) goto reject;
+            if (!xx_lha_name_byte_ok(byte) && !control_ok) goto reject;
             name[out++] = (char)byte;
         }
         name[out] = '\0';

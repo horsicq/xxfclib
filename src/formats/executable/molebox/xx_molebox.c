@@ -177,7 +177,7 @@ static char *mb_name(const mb_package *p, uint32_t at, uint32_t length)
         }
     }
     out[used] = 0;
-    if (!ue2_safe_name(out) || xx_rt_strchr(out, '/')) goto failed;
+    if (!ue2_read_name(out) || xx_rt_strchr(out, '/')) goto failed;
     return out;
 failed:
     xx_mem_free(out);
@@ -399,7 +399,7 @@ static mb_index *mb_parse(Abstractformat *f, xx_pd_struct *pd)
             }
             if (pkgs > 1) {
                 prefix = (const char *)catalog + no;
-                if (!ue2_safe_name(prefix) || xx_rt_strchr(prefix, '/')) goto done;
+                if (!ue2_read_name(prefix) || xx_rt_strchr(prefix, '/')) goto done;
             }
             xx_rt_memcpy(use, key, 16);
             if (!mb_header(f, at, use, h, &cipher)) {

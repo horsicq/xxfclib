@@ -447,7 +447,7 @@ static bool hsf_component_is_safe(const char *s, size_t len)
     if (len == 0U || s[len - 1U] == '.' || s[len - 1U] == ' ') return false;
     for (i = 0U; i < len; ++i) {
         unsigned char c = (unsigned char)s[i];
-        if (c < 0x20U || c > 0x7EU || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || c == '\\') return false;
+        if (c == 0 || c > 0x7EU || c == '\\' || (!xx_io_extract_names_mapped() && (c < 0x20U || c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'))) return false;
         if (c != '.' && c != ' ') meaningful = true;
     }
     if (!meaningful) return false;

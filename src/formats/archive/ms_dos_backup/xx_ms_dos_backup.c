@@ -188,8 +188,9 @@ static bool mdb_name_safe(const uint8_t *raw)
         if (raw[end - 1U] == (uint8_t)'.' || raw[end - 1U] == (uint8_t)' ') return false;
         for (index = start; index < end; ++index) {
             uint8_t byte = raw[index];
-            if (byte < 0x20U || byte == 0x7FU || byte == (uint8_t)':' || byte == (uint8_t)'<' || byte == (uint8_t)'>' || byte == (uint8_t)'"' || byte == (uint8_t)'|' ||
-                byte == (uint8_t)'?' || byte == (uint8_t)'*' || byte == (uint8_t)'\\')
+            if (byte == 0x7FU || byte == (uint8_t)'\\' ||
+                (!xx_io_extract_names_mapped() && (byte < 0x20U || byte == (uint8_t)':' || byte == (uint8_t)'<' || byte == (uint8_t)'>' || byte == (uint8_t)'"' ||
+                                                   byte == (uint8_t)'|' || byte == (uint8_t)'?' || byte == (uint8_t)'*')))
                 return false;
         }
         if (mdb_is_device(raw + start, end - start)) return false;

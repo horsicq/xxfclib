@@ -1490,7 +1490,7 @@ static bool xx_rar_relative_name_is_safe(const wchar_t *name)
         bool separator = *position == L'/' || *position == L'\\';
 #ifdef _WIN32
         /* A drive or a file's stream there; elsewhere ':' is ordinary. */
-        if (*position == L':') {
+        if (!xx_io_extract_names_mapped() && *position == L':') {
             return false;
         }
 #endif
