@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(lofi
     FORMATS LOFI
+    SORT
     SOURCES
         src/algo/adler32/platforms/xx_adler32_arm_dotprod.c
         src/algo/adler32/platforms/xx_adler32_avx2.c

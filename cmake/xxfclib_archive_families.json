@@ -12167,7 +12167,7 @@
    "label": "CISO",
    "directory": "filesystem/ciso",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "adler32",
@@ -12218,7 +12218,7 @@
    "label": "CISO v2",
    "directory": "filesystem/ciso2",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "adler32",
@@ -12270,7 +12270,7 @@
    "label": "cloop / geom_uzip",
    "directory": "filesystem/cloop",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "adler32",
@@ -12491,7 +12491,7 @@
    "label": "DAX compressed ISO",
    "directory": "filesystem/dax",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "adler32",
@@ -12635,7 +12635,7 @@
    "label": "DiskJuggler",
    "directory": "filesystem/diskjuggler",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "adler32",
@@ -13106,7 +13106,7 @@
    "label": "LOFI",
    "directory": "filesystem/lofi",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "adler32",
@@ -13967,7 +13967,7 @@
    "label": "ZISO",
    "directory": "filesystem/ziso",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "adler32",
