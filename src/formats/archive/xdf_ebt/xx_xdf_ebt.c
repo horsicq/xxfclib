@@ -24,8 +24,15 @@
 #define XDF_MAX_ITEMS 100000U
 #define XDF_MAX_NAME 4096U
 #define XDF_MAX_MEMBER (256U * 1024U * 1024U)
+/* The header: "xdf5ebt\0", the length of the document code with its NUL,
+ * the code, then fields that follow it: the number of members 4 bytes after
+ * it, the length of a text 0x39 bytes after it and the text itself 0x3D bytes
+ * after it. The directory follows the text. Codes have 11 to 14 digits. */
 #define XDF_DOCUMENT_CODE_OFFSET 0x0CU
-#define XDF_DOCUMENT_CODE_SIZE (0x1FU - XDF_DOCUMENT_CODE_OFFSET)
+#define XDF_MAX_DOCUMENT_CODE 256U
+#define XDF_COUNT_FIELD 0x04U
+#define XDF_TEXT_SIZE_FIELD 0x39U
+#define XDF_TEXT_FIELD 0x3DU
 
 typedef struct xx_xdf_ebt_member_s {
     char *name, *source_name;
@@ -45,10 +52,10 @@ static uint32_t xdf_u32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
-static bool xdf_document_code(const uint8_t *header, char *code)
+static bool xdf_document_code(const uint8_t *header, uint32_t size, char *code)
 {
     const uint8_t *start = header + XDF_DOCUMENT_CODE_OFFSET;
-    const uint8_t *end = (const uint8_t *)memchr(start, 0, XDF_DOCUMENT_CODE_SIZE);
+    const uint8_t *end = size ? (const uint8_t *)memchr(start, 0, size) : NULL;
     size_t i, length = end ? (size_t)(end - start) : 0U;
     if (!length) return false;
     for (i = 0; i < length; ++i) if (start[i] < '0' || start[i] > '9') return false;
@@ -147,20 +154,24 @@ static char *xdf_output_name(const char *name, bool swf)
 }
 static xx_xdf_ebt_stream *xx_xdf_ebt_parse(Abstractformat *self, xx_pd_struct *pd)
 {
-    uint8_t h[0x58], record[24], method;
-    char document_code[XDF_DOCUMENT_CODE_SIZE + 1U];
+    uint8_t h[XDF_DOCUMENT_CODE_OFFSET + XDF_MAX_DOCUMENT_CODE + XDF_TEXT_FIELD], record[24], method;
+    char document_code[XDF_MAX_DOCUMENT_CODE + 1U];
     int64_t total, span, pos, data;
-    uint32_t count, i;
+    uint32_t count, i, code_size, fields;
     xx_xdf_ebt_stream *stream = NULL;
     xx_xdf_ebt_member **headers = NULL;
     size_t header_count = 0;
     if (!self || !self->device || self->base_address < 0 || (pd && xx_pd_is_stopped(pd))) return NULL;
     total = xx_io_total_size(self->device);
-    if (total < self->base_address || total - self->base_address < (int64_t)sizeof(h)) return NULL;
+    if (total < self->base_address || total - self->base_address < (int64_t)(XDF_DOCUMENT_CODE_OFFSET + XDF_TEXT_FIELD)) return NULL;
     span = total - self->base_address;
-    if (!xdf_read(self, self->base_address, h, sizeof(h)) || memcmp(h, "xdf5ebt\0", 8) != 0) return NULL;
-    count = xdf_u32(h + 0x1f);
-    pos = 0x58 + (int64_t)xdf_u32(h + 0x54);
+    if (!xdf_read(self, self->base_address, h, XDF_DOCUMENT_CODE_OFFSET) || memcmp(h, "xdf5ebt\0", 8) != 0) return NULL;
+    code_size = xdf_u32(h + 8);
+    if (code_size > XDF_MAX_DOCUMENT_CODE || span < (int64_t)(XDF_DOCUMENT_CODE_OFFSET + code_size + XDF_TEXT_FIELD)) return NULL;
+    fields = XDF_DOCUMENT_CODE_OFFSET + code_size;
+    if (!xdf_read(self, self->base_address + XDF_DOCUMENT_CODE_OFFSET, h + XDF_DOCUMENT_CODE_OFFSET, code_size + XDF_TEXT_FIELD)) return NULL;
+    count = xdf_u32(h + fields + XDF_COUNT_FIELD);
+    pos = (int64_t)fields + XDF_TEXT_FIELD + (int64_t)xdf_u32(h + fields + XDF_TEXT_SIZE_FIELD);
     if (!count || count > XDF_MAX_ITEMS || pos > span || (int64_t)count > (span - pos) / 25) return NULL;
     stream = (xx_xdf_ebt_stream *)xx_mem_alloc(sizeof(*stream));
     if (!stream) return NULL;
@@ -273,7 +284,7 @@ static xx_xdf_ebt_stream *xx_xdf_ebt_parse(Abstractformat *self, xx_pd_struct *p
     /* The decimal document code is an ASCII string, not an integer: retain
      * leading zeroes. Apply it after resolving name collisions so every file,
      * including XML and any original-path fallback, stays inside this book. */
-    if (xdf_document_code(h, document_code)) {
+    if (xdf_document_code(h, code_size, document_code)) {
         for (i = 0; i < stream->count; ++i) {
             char *new_name = xx_str_concat3(document_code, "/", stream->items[i].name);
             if (!new_name) goto fail;
