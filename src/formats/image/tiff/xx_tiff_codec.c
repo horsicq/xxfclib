@@ -12,11 +12,12 @@
  */
 
 #include "xxfclib/formats/image/xx_image_codec.h"
-#include "xx_tiff_fax.inc"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include "xx_tiff_fax.inc"
 
 #define TIFF_MAGIC_LE 0x4949U /* "II" */
 #define TIFF_MAGIC_BE 0x4D4DU /* "MM" */

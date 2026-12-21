@@ -59,8 +59,11 @@ static xx_image_status wal_load(const uint8_t *d, size_t n, const xx_image_load_
     img->info.frame_count = (uint32_t)img->frame_count;
     XX_IMAGE_SET_STR(img->info.compression, "none");
     if (!o->skip_metadata) {
-        xx_image_add_prop_textn(img, "WAL", "name", (const char *)d, strnlen((const char *)d, 32));
-        xx_image_add_prop_textn(img, "WAL", "next name", (const char *)d + 56, strnlen((const char *)d + 56, 32));
+        size_t name_len = 0, next_name_len = 0;
+        while (name_len < 32 && d[name_len] != '\0') ++name_len;
+        while (next_name_len < 32 && d[56 + next_name_len] != '\0') ++next_name_len;
+        xx_image_add_prop_textn(img, "WAL", "name", (const char *)d, name_len);
+        xx_image_add_prop_textn(img, "WAL", "next name", (const char *)d + 56, next_name_len);
         xx_image_add_prop_uint(img, "WAL", "flags", xx_image_rd_u32le(d + 88));
         xx_image_add_prop_uint(img, "WAL", "contents", xx_image_rd_u32le(d + 92));
         xx_image_add_prop_uint(img, "WAL", "value", xx_image_rd_u32le(d + 96));

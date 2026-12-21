@@ -63,7 +63,9 @@ static xx_image_status raf_load(const uint8_t *d, size_t n, const xx_image_load_
     if (st != XX_IMAGE_OK) return st;
     raf_info(img);
     if (!o->skip_metadata) {
-        xx_image_add_prop_textn(img, "RAF", "camera", (const char *)d + 28, strnlen((const char *)d + 28, 32));
+        size_t camera_len = 0;
+        while (camera_len < 32 && d[28 + camera_len] != '\0') ++camera_len;
+        xx_image_add_prop_textn(img, "RAF", "camera", (const char *)d + 28, camera_len);
         xx_image_add_prop_textn(img, "RAF", "format version", (const char *)d + 16, 4);
         xx_image_add_prop_uint(img, "RAF", "preview offset", off);
         xx_image_add_prop_uint(img, "RAF", "preview length", len);

@@ -517,10 +517,7 @@ bool xx_spk_unpack_current_archive_record(Abstractformat *format, xx_archive_rec
                                                                                                   : xx_str_concat(base, member->path);
     if (!path) goto done;
     if (member->folder) {
-        /* Create the directory itself by asking for a child path's parents. */
-        char *marker = xx_str_concat(path, "/.");
-        result = marker && xx_store_create_dirs_a(marker, false);
-        if (marker) xx_str_free(marker);
+        result = xx_store_create_dirs_a(path, true);
         goto done;
     }
     if (!xx_store_create_dirs_a(path, false)) goto done;

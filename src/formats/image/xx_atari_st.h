@@ -21,6 +21,8 @@
 #ifndef XX_ATARI_ST_H
 #define XX_ATARI_ST_H
 
+#include <string.h>
+
 #include "xxfclib/formats/image/xx_image_codec.h"
 
 #define XX_ST_SCREEN_SIZE 32000U

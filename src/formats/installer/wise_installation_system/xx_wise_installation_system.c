@@ -43,6 +43,27 @@
  * E_WISE does.  Members without a record are named "WiseColors.dib",
  * "WiseScript.bin" or "entry_<index>.<ext>"; PK-mode members keep their
  * local-header names.
+ *
+ * Damage.  A stream that does not decode, or whose CRC-32 does not match,
+ * stays in the list as a member that cannot be extracted, and the walk goes
+ * on behind it.  Three things tell where (in every intact installer of the
+ * corpus they agree with the walk):
+ *
+ *   - the Wise header: the sizes of the installer's own streams in chain
+ *     order and, in the 0x51 and 0x5C forms (+0x4D), the file size, which
+ *     is where the chain ends;
+ *   - the script: +5 holds the size of all installed streams (so the base
+ *     of its offsets is the chain end less that), and every file record
+ *     the exact range of its stream;
+ *   - the decoder: a changed literal or CRC leaves the framing intact.
+ *
+ * Whatever those do not describe is found by a bounded search for a stream
+ * followed by its own CRC-32.  If nothing is found before the chain end,
+ * one last record stands for the rest.  Data behind a known chain end (a
+ * signature, appended files, padding) is never looked at.  When nothing
+ * gives the end, a damaged stream there counts only with evidence (an
+ * earlier gap, one of the header's own streams, or enough data decoded),
+ * else only if two streams with their CRC follow in a row.
  */
 
 #include "../../xx_archive_reader_templates.h"
@@ -99,6 +120,8 @@
 #define WISE_MAX_PK_WALKS 4U
 #define WISE_PK_HEADER_BUDGET (WISE_MAX_MEMBERS + 4096U)
 #define WISE_PK_CD_BUDGET (16 * 1024 * 1024)
+/* Directory copies compared for headers that reach over other entries. */
+#define WISE_PK_COMPARE_BUDGET (16U * WISE_MAX_MEMBERS)
 /* Sizes in the script and in the local headers are u32. */
 #define WISE_MEMBER_RAW_MAX UINT64_C(0xFFFFFFFF)
 #define WISE_WALK_RATIO 64U
@@ -125,9 +148,44 @@
 #define WISE_EOCD_SCAN (65535 + 22)
 #define WISE_CD_MAX (16 * 1024 * 1024)
 #define WISE_PEEK 4096U
+/* Wise header fields, relative to the image end. */
+#define WISE_LAYOUT_HEAD 0x5CU
+#define WISE_LAYOUT_SPANS 12U
+#define WISE_LAYOUT_END 0x4DU
+/* The script: u32 size of all installed streams; the distance from a file
+ * record's range to its path in Wise32 and behind the 0x1E header. */
+#define WISE_SCRIPT_INSTALLED 5U
+#define WISE_PATH_FAR 40U
+#define WISE_PATH_NEAR 16U
+#define WISE_MAX_EXTENTS 131072U
+/* Looking for the stream behind a damaged one: bytes read and decoded
+ * (taken from the walk's budget as well), start positions tested, and the
+ * charge for one attempt. */
+#define WISE_SEARCH_RATIO 16U
+#define WISE_SEARCH_EXTRA (UINT64_C(32) * 1024U * 1024U)
+#define WISE_SEARCH_POSITIONS (32U * 1024U * 1024U)
+#define WISE_ATTEMPT_COST 4096U
+#define WISE_PROBE_SYMBOLS 64U
+#define WISE_PROBE_BYTES 288
+/* Without a word from the header or the script, a stream that decodes to
+ * this much but misses its CRC, gives this much before it breaks, or runs
+ * this far into the end of the file, is no accident of data behind the
+ * chain. */
+#define WISE_EVIDENCE_RAW 64U
+#define WISE_EVIDENCE_BROKEN 1024U
+#define WISE_EVIDENCE_CUT 1024
+/* The first volume of a floppy set (two in the corpus: 0x1E header, whole
+ * sectors, a few KiB less than a disk holds, and by the script's record the
+ * last stream goes on behind the end of the file) is listed without a
+ * record for the part on the next volume.  0 adds that record, so that
+ * extracting such a volume alone reports a failure. */
+#define WISE_OPEN_VOLUME_QUIET 0
+#define WISE_SECTOR 512
+#define WISE_VOLUME_SLACK (32 * 1024)
 
 typedef struct wise_member_s {
     char *name;            /* UTF-8, '/' separated */
+    uint16_t name_size;    /* PK mode: length of the stored name */
     int64_t header_offset; /* relative to base */
     int64_t header_size;
     int64_t data_offset; /* relative to base */
@@ -157,6 +215,9 @@ typedef struct wise_table_s {
     bool pk_mode;
     bool truncated;
     bool budget_stop; /* the last record is the unwalked rest of the chain */
+    bool damaged;          /* a native stream is a record that cannot be extracted */
+    bool dib_first;        /* the Wise header puts the colour DIB before the script */
+    int64_t script_offset; /* where the header (or the vote) has the script, -1 unknown */
 } wise_table;
 
 typedef struct wise_cursor_s {
@@ -179,6 +240,7 @@ typedef struct wise_inflated_s {
     uint8_t head[8];
     uint8_t head_size;
     bool over_limit; /* the output limit stopped the decode */
+    bool cut;        /* the input ended before the stream did */
 } wise_inflated;
 
 typedef struct wise_sink_s {
@@ -198,6 +260,7 @@ typedef struct wise_effort_s {
     unsigned big_attempts; /* of those, retried at the full limit */
     unsigned pk_walks;     /* PK chains walked */
     uint32_t pk_headers;   /* local headers read over all PK walks */
+    uint32_t pk_prewalk;   /* of those, read to find a directory behind the chain */
     int64_t pk_cd_bytes;   /* central directory bytes read over all walks */
 } wise_effort;
 
@@ -210,6 +273,57 @@ typedef struct wise_window_s {
     int64_t start; /* relative */
     size_t size;
 } wise_window;
+
+/* What the Wise header says about the chain. */
+typedef struct wise_layout_s {
+    int64_t spans[WISE_LAYOUT_SPANS]; /* the installer's own streams with their CRC; unused fields may hold anything */
+    size_t count;
+    size_t script; /* index of the script in spans and in the chain */
+    int64_t end;   /* size of the file as built, 0 when the header has no such field */
+    size_t path;   /* distance of the paths in the script, 0 unknown */
+    bool exact;    /* the first stream is where this form puts it (0x5C: by +0x5B) */
+} wise_layout;
+
+/* A (start, end) range of the script, relative to the first installed
+ * stream: the stream and its CRC. */
+typedef struct wise_extent_s {
+    int64_t start;
+    int64_t end;
+    uint32_t raw_size;
+    bool path; /* a whole file record: size and destination path in place */
+} wise_extent;
+
+/* One native walk.  Everything from mapped on is filled at the first
+ * damaged stream (and again later if that came too early to tell). */
+typedef struct wise_walk_s {
+    wise_window window;
+    uint64_t budget;      /* bytes the walk may decode */
+    uint64_t decoded;     /* bytes decoded so far */
+    uint64_t search_left; /* of the budget, what looking for streams may still use */
+    uint32_t scan_left;   /* start positions it may still test */
+    bool mapped;
+    size_t mapped_count; /* members read by then */
+    bool gaps; /* a damaged stream is in the list already */
+    wise_layout layout;
+    int64_t leading[4]; /* starts of the installer's first streams */
+    size_t leading_count;
+    int64_t install;      /* where the script's offsets count from, -1 unknown */
+    int64_t end;          /* where the chain ends, 0 unknown */
+    bool end_proved;      /* by the file size, a stream there or the script */
+    bool end_met;         /* a record ends there by its own size or the decoder */
+    wise_extent *extents; /* by (start, path first, end) */
+    size_t extent_count;
+    size_t extent_capacity;
+    size_t path_from; /* no file record between the walk and this range */
+} wise_walk;
+
+/* Where the walk goes on behind a damaged stream. */
+typedef struct wise_gap_s {
+    int64_t next;      /* 0: the chain has ended */
+    int64_t span;      /* size the script gives a stream cut off by the end of the file, else 0 */
+    uint64_t raw_size; /* decoded size, 0 unknown */
+    bool rest;         /* no stream follows: this is the unread rest */
+} wise_gap;
 
 /* ---------------------------------------------------------------------- */
 /* Small helpers                                                           */
@@ -292,7 +406,8 @@ static void wise_sink_result(const wise_sink *sink, int64_t consumed, wise_infla
 
 /* Inflates from memory.  *exhausted is set when the decoder asked for
  * bytes past @p size: the outcome is then only final if nothing follows
- * the buffer in the file. */
+ * the buffer in the file.  A failed decode still reports the input it read
+ * and the output it delivered. */
 static bool wise_inflate_memory(const uint8_t *data, size_t size, xx_io_device *target, uint64_t limit, wise_inflated *result, bool *exhausted, xx_pd_struct *pd)
 {
     xx_bit_reader reader;
@@ -300,7 +415,7 @@ static bool wise_inflate_memory(const uint8_t *data, size_t size, xx_io_device *
     uint64_t bits;
     bool ok;
     *exhausted = false;
-    result->over_limit = false;
+    xx_mem_zero(result, sizeof(*result));
     if (!data || size == 0U || size > (size_t)INT64_MAX / 8U || !xx_br_init(&reader, NULL, data, size, (int64_t)size)) return false;
     wise_sink_init(&sink, target, limit);
     ok = xx_deflate_decompress_stream(&reader, &sink.device, NULL, 0U, NULL, false, pd);
@@ -312,7 +427,9 @@ static bool wise_inflate_memory(const uint8_t *data, size_t size, xx_io_device *
         else wise_sink_result(&sink, (int64_t)((bits + 7U) / 8U), result);
     }
     if (sink.failed) ok = false;
+    if (!ok) wise_sink_result(&sink, (int64_t)(reader.mem_pos < size ? reader.mem_pos : size), result);
     result->over_limit = sink.over_limit;
+    result->cut = !ok && !sink.failed && reader.eof;
     xx_br_free(&reader);
     return ok;
 }
@@ -323,7 +440,7 @@ static bool wise_inflate_device(xx_io_device *device, int64_t offset, int64_t av
     wise_sink sink;
     uint64_t loaded, unread;
     bool ok;
-    result->over_limit = false;
+    xx_mem_zero(result, sizeof(*result));
     if (!device || offset < 0 || available <= 0 || xx_io_seek64(device, offset, SEEK_SET) != 0 || !xx_br_init(&reader, device, NULL, 0U, available)) return false;
     wise_sink_init(&sink, target, limit);
     ok = xx_deflate_decompress_stream(&reader, &sink.device, NULL, 0U, NULL, false, pd);
@@ -335,7 +452,9 @@ static bool wise_inflate_device(xx_io_device *device, int64_t offset, int64_t av
         if (sink.failed || unread >= loaded || loaded - unread > (uint64_t)available) ok = false;
         else wise_sink_result(&sink, (int64_t)(loaded - unread), result);
     }
+    if (!ok) wise_sink_result(&sink, reader.remaining_input >= 0 && reader.remaining_input <= available ? available - reader.remaining_input : available, result);
     result->over_limit = sink.over_limit;
+    result->cut = !ok && !sink.failed && reader.eof;
     xx_br_free(&reader);
     return ok;
 }
@@ -382,7 +501,7 @@ static bool wise_window_inflate(wise_window *window, int64_t position, int64_t i
     size_t offset, available;
     bool exhausted = false;
     bool ok;
-    result->over_limit = false;
+    xx_mem_zero(result, sizeof(*result));
     if (position < 0 || position >= window->limit || input_cap <= 0) return false;
     if (input_cap < end - position) end = position + input_cap;
     if (window->size == 0U || position < window->start || position >= window_end || (window_end - position < (int64_t)slack && window_end < window->limit)) {
@@ -406,7 +525,7 @@ static int wise_find_crc(xx_io_device *device, int64_t base, int64_t limit, int6
     size_t pad;
     if (at < 0 || at > limit || limit - at < 4) return -1;
     available = limit - at < 7 ? (size_t)(limit - at) : 7U;
-    if (window && window->buffer && at >= window->start && (size_t)(at - window->start) + available <= window->size) {
+    if (window && window->buffer && at >= window->start && at - window->start <= (int64_t)window->size && (size_t)(at - window->start) + available <= window->size) {
         xx_rt_memcpy(bytes, window->buffer + (size_t)(at - window->start), available);
     } else if (!wise_read_at(device, base + at, bytes, available)) {
         return -1;
@@ -612,6 +731,8 @@ static wise_member *wise_table_add(wise_table *table)
 
 #include "xx_sort_wise_installation_system_wise_offset_compare.inc"
 
+static void wise_pk_check_names(wise_table *table, const uint8_t *directory, size_t size);
+
 static bool wise_offset_known(const int64_t *offsets, size_t count, int64_t value)
 {
     size_t low = 0U, high = count;
@@ -624,16 +745,41 @@ static bool wise_offset_known(const int64_t *offsets, size_t count, int64_t valu
     return false;
 }
 
+/* The last end record in the last 64 KiB + 22 bytes of the file, not before
+ * @p lower (it may be followed by other data, e.g. a signature).  Returns
+ * its offset and first 22 bytes, or -1. */
+static int64_t wise_pk_end_record(xx_io_device *device, int64_t base, int64_t total, int64_t lower, uint8_t *record)
+{
+    const int64_t scan_start = total - WISE_EOCD_SCAN > lower ? total - WISE_EOCD_SCAN : lower;
+    int64_t eocd = -1;
+    size_t tail_size, at;
+    uint8_t *tail;
+    if (total - scan_start < 22) return -1;
+    tail_size = (size_t)(total - scan_start);
+    tail = (uint8_t *)xx_mem_alloc(tail_size);
+    if (!tail) return -1;
+    if (wise_read_at(device, base + scan_start, tail, tail_size)) {
+        for (at = tail_size - 22U + 1U; at-- > 0U;) {
+            if (xx_data_get_u32(tail + at, 4, 0, false) == 0x06054B50U && at + 22U + xx_data_get_u16(tail + at + 20U, 2, 0, false) <= tail_size) {
+                eocd = scan_start + (int64_t)at;
+                xx_rt_memcpy(record, tail + at, 22U);
+                break;
+            }
+        }
+    }
+    xx_mem_free(tail);
+    return eocd;
+}
+
 /* Walks the local headers from @p first, then checks the central
  * directory and its end record.  Fills @p table when given. */
 static bool wise_pk_walk(xx_io_device *device, int64_t base, int64_t total, int64_t first, wise_table *table, int64_t *chain_end, wise_effort *effort)
 {
     int64_t *offsets = NULL;
     size_t count = 0U, capacity = 0U;
-    uint8_t *tail = NULL;
+    uint8_t tail[22];
     uint8_t *directory = NULL;
-    int64_t position = first, scan_start, eocd = -1, cd_offset, cd_size;
-    size_t tail_size, at;
+    int64_t position = first, eocd, cd_offset, cd_size;
     uint16_t entries;
     uint16_t comment;
     bool ok = false;
@@ -683,34 +829,22 @@ static bool wise_pk_walk(xx_io_device *device, int64_t base, int64_t total, int6
                 member->name = (char *)xx_mem_alloc((size_t)name_size + 1U);
                 if (!member->name || !wise_read_at(device, base + position + 30, member->name, name_size)) goto done;
                 member->name[name_size] = 0;
+                member->name_size = name_size;
             }
         }
         position += header_size + packed;
     }
     if (count < 2U) goto done;
 
-    /* The end record sits in the last 64 KiB + 22 bytes (it may be
-     * followed by other data, e.g. a signature). */
-    scan_start = total - WISE_EOCD_SCAN > position ? total - WISE_EOCD_SCAN : position;
-    if (total - scan_start < 22) goto done;
-    tail_size = (size_t)(total - scan_start);
-    tail = (uint8_t *)xx_mem_alloc(tail_size);
-    if (!tail || !wise_read_at(device, base + scan_start, tail, tail_size)) goto done;
-    for (at = tail_size - 22U + 1U; at-- > 0U;) {
-        if (xx_data_get_u32(tail + at, 4, 0, false) == 0x06054B50U && at + 22U + xx_data_get_u16(tail + at + 20U, 2, 0, false) <= tail_size) {
-            eocd = scan_start + (int64_t)at;
-            break;
-        }
-    }
+    eocd = wise_pk_end_record(device, base, total, position, tail);
     if (eocd < 0) goto done;
-    at = (size_t)(eocd - scan_start);
-    entries = xx_data_get_u16(tail + at + 10U, 2, 0, false);
-    cd_size = (int64_t)xx_data_get_u32(tail + at + 12U, 4, 0, false);
-    cd_offset = (int64_t)xx_data_get_u32(tail + at + 16U, 4, 0, false);
-    comment = xx_data_get_u16(tail + at + 20U, 2, 0, false);
+    entries = xx_data_get_u16(tail + 10U, 2, 0, false);
+    cd_size = (int64_t)xx_data_get_u32(tail + 12U, 4, 0, false);
+    cd_offset = (int64_t)xx_data_get_u32(tail + 16U, 4, 0, false);
+    comment = xx_data_get_u16(tail + 20U, 2, 0, false);
     /* Absolute offsets; the unindexed first member(s) are not counted. */
-    if (xx_data_get_u16(tail + at + 4U, 2, 0, false) != 0U || xx_data_get_u16(tail + at + 6U, 2, 0, false) != 0U ||
-        xx_data_get_u16(tail + at + 8U, 2, 0, false) != entries || entries == 0U || entries > count || count - entries > 4U || cd_offset != position ||
+    if (xx_data_get_u16(tail + 4U, 2, 0, false) != 0U || xx_data_get_u16(tail + 6U, 2, 0, false) != 0U ||
+        xx_data_get_u16(tail + 8U, 2, 0, false) != entries || entries == 0U || entries > count || count - entries > 4U || cd_offset != position ||
         cd_size != eocd - cd_offset || cd_size > WISE_CD_MAX || cd_size < (int64_t)entries * 46)
         goto done;
     if (effort) {
@@ -734,11 +868,375 @@ static bool wise_pk_walk(xx_io_device *device, int64_t base, int64_t total, int6
         }
         if (seen != entries) goto done;
     }
+    if (table) wise_pk_check_names(table, directory, (size_t)cd_size);
     *chain_end = eocd + 22 + comment;
     ok = true;
 done:
     if (offsets) xx_mem_free(offsets);
-    if (tail) xx_mem_free(tail);
+    if (directory) xx_mem_free(directory);
+    return ok;
+}
+
+typedef struct wise_pk_entry_s {
+    int64_t offset; /* of the local header */
+    size_t at;      /* of the record in the directory */
+} wise_pk_entry;
+
+static int wise_pk_entry_compare(const void *left, const void *right, void *context)
+{
+    const wise_pk_entry *a = (const wise_pk_entry *)left;
+    const wise_pk_entry *b = (const wise_pk_entry *)right;
+    (void)context;
+    if (a->offset != b->offset) return a->offset < b->offset ? -1 : 1;
+    return a->at < b->at ? -1 : (a->at > b->at ? 1 : 0);
+}
+
+/* A local header signature, or one with a single damaged byte. */
+static bool wise_pk_like(const uint8_t *bytes)
+{
+    return (bytes[0] == 'P') + (bytes[1] == 'K') + (bytes[2] == 3U) + (bytes[3] == 4U) >= 3;
+}
+
+/* The local header at @p position, if it is one wise_pk_walk would take;
+ * @p next receives the end of its data. */
+static bool wise_pk_header(xx_io_device *device, int64_t base, int64_t limit, int64_t position, uint8_t *header, int64_t *next)
+{
+    uint16_t flags, method;
+    int64_t packed, size;
+    if (!wise_range(limit, position, 30) || !wise_read_at(device, base + position, header, 30U) || xx_data_get_u32(header, 4, 0, false) != 0x04034B50U) return false;
+    flags = xx_data_get_u16(header + 6U, 2, 0, false);
+    method = xx_data_get_u16(header + 8U, 2, 0, false);
+    packed = (int64_t)xx_data_get_u32(header + 18U, 4, 0, false);
+    size = 30 + (int64_t)xx_data_get_u16(header + 26U, 2, 0, false) + xx_data_get_u16(header + 28U, 2, 0, false);
+    if ((flags & 0x0009U) != 0U || (method != 0U && method != 8U) || (method == 0U && packed != (int64_t)xx_data_get_u32(header + 22U, 4, 0, false)) ||
+        !wise_range(limit, position, size + packed))
+        return false;
+    *next = position + size + packed;
+    return true;
+}
+
+/* The same path, but for the kind of slash (as wise_clean_path writes it).
+ * Letter case counts: one flipped bit makes a letter the other case. */
+static bool wise_same_name(const uint8_t *left, const uint8_t *right, size_t size)
+{
+    size_t index;
+    for (index = 0U; index < size; ++index) {
+        uint8_t a = left[index], b = right[index];
+        if (a == '\\') a = '/';
+        if (b == '\\') b = '/';
+        if (a != b) return false;
+    }
+    return true;
+}
+
+/* The name is the only field of a PK member without any check, but it is
+ * there twice.  If the two differ while length, CRC and sizes agree, one of
+ * them is damaged and nobody knows which: such a member is not written
+ * under a wrong name.  (They are equal in the whole corpus.  Only when more
+ * than one and more than a quarter of the compared members differ is the
+ * installer taken to be built that way.)  Damaged records are stepped over
+ * as in wise_pk_mend. */
+static void wise_pk_check_names(wise_table *table, const uint8_t *directory, size_t size)
+{
+    size_t seen = 0U, differ = 0U, at;
+    unsigned pass;
+    for (pass = 0U; pass < 2U; ++pass) {
+        if (pass == 1U && (differ == 0U || (differ > 1U && differ * 4U > seen))) return;
+        for (at = 0U; size - at >= 46U;) {
+            size_t name_size, length;
+            if (xx_data_get_u32(directory + at, 4, 0, false) != 0x02014B50U) {
+                ++at;
+                continue;
+            }
+            name_size = xx_data_get_u16(directory + at + 28U, 2, 0, false);
+            length = 46U + name_size + xx_data_get_u16(directory + at + 30U, 2, 0, false) + xx_data_get_u16(directory + at + 32U, 2, 0, false);
+            if (46U + name_size <= size - at) {
+                const int64_t offset = (int64_t)xx_data_get_u32(directory + at + 42U, 4, 0, false);
+                size_t low = 0U, high = table->count;
+                wise_member *member;
+                while (low < high) {
+                    size_t middle = low + (high - low) / 2U;
+                    if (table->items[middle].header_offset < offset) low = middle + 1U;
+                    else high = middle;
+                }
+                member = low < table->count && table->items[low].header_offset == offset ? &table->items[low] : NULL;
+                if (member && member->name && member->name_size == name_size && member->crc32 == xx_data_get_u32(directory + at + 16U, 4, 0, false) &&
+                    (uint64_t)member->packed_size == xx_data_get_u32(directory + at + 20U, 4, 0, false) &&
+                    member->raw_size == xx_data_get_u32(directory + at + 24U, 4, 0, false)) {
+                    if (pass == 0U) ++seen;
+                    if (!wise_same_name((const uint8_t *)member->name, directory + at + 46U, name_size)) {
+                        if (pass == 0U) ++differ;
+                        else member->extractable = false;
+                    }
+                }
+            }
+            if (length == size - at || (length + 4U <= size - at && xx_data_get_u32(directory + at + length, 4, 0, false) == 0x02014B50U)) at += length;
+            else at += 46U;
+        }
+    }
+}
+
+/* Behind a member with a broken header that the directory does not list:
+ * the next local header before @p limit (the colour table and the script
+ * may both be unlisted).  0 when there is none. */
+static int64_t wise_pk_next_header(xx_io_device *device, int64_t base, int64_t position, int64_t limit)
+{
+    size_t size = limit - position < (int64_t)WISE_FIRST_QUICK ? (size_t)(limit - position) : WISE_FIRST_QUICK, at;
+    uint8_t *bytes = (uint8_t *)xx_mem_alloc(size ? size : 1U);
+    int64_t found = 0;
+    if (!bytes) return 0;
+    if (wise_read_at(device, base + position, bytes, size)) {
+        for (at = 30U; at + 30U <= size && found == 0; ++at) {
+            uint8_t header[30];
+            int64_t next;
+            if (xx_data_get_u32(bytes + at, 4, 0, false) != 0x04034B50U) continue;
+            next = position + (int64_t)at + 30 + (int64_t)xx_data_get_u32(bytes + at + 18U, 4, 0, false) + xx_data_get_u16(bytes + at + 26U, 2, 0, false) +
+                   xx_data_get_u16(bytes + at + 28U, 2, 0, false);
+            if (next == limit && wise_pk_header(device, base, limit, position + (int64_t)at, header, &next)) found = position + (int64_t)at;
+        }
+    }
+    xx_mem_free(bytes);
+    return found;
+}
+
+static bool wise_pk_add(wise_table *table, int64_t position, int64_t data_offset, int64_t next, const uint8_t *fields, const uint8_t *name, size_t name_size)
+{
+    wise_member *member = wise_table_add(table);
+    if (!member) return false;
+    member->header_offset = position;
+    member->header_size = data_offset - position;
+    member->data_offset = data_offset;
+    member->packed_size = next - data_offset;
+    member->span = next - data_offset;
+    if (!fields) {
+        member->method = 8U;
+        member->extractable = false;
+        return true;
+    }
+    /* Method, time, date, CRC and sizes are in this order in both records. */
+    member->method = xx_data_get_u16(fields, 2, 0, false);
+    member->dos_time = xx_data_get_u16(fields + 2U, 2, 0, false);
+    member->dos_date = xx_data_get_u16(fields + 4U, 2, 0, false);
+    member->crc32 = xx_data_get_u32(fields + 6U, 4, 0, false);
+    member->raw_size = (uint64_t)xx_data_get_u32(fields + 14U, 4, 0, false);
+    member->has_time = true;
+    if (name_size != 0U) {
+        member->name = (char *)xx_mem_alloc(name_size + 1U);
+        if (!member->name) return false;
+        xx_rt_memcpy(member->name, name, name_size);
+        member->name[name_size] = 0;
+        member->name_size = (uint16_t)name_size;
+    }
+    return true;
+}
+
+/* Does a member start at @p position, or the directory (at @p start)? */
+static bool wise_pk_joint(xx_io_device *device, int64_t base, const wise_pk_entry *entries, size_t count, int64_t start, int64_t position)
+{
+    uint8_t mark[4];
+    size_t low = 0U, high = count;
+    if (position == start) return true;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2U;
+        if (entries[middle].offset < position) low = middle + 1U;
+        else high = middle;
+    }
+    if (low < count && entries[low].offset == position) return true;
+    return wise_range(start, position, 4) && wise_read_at(device, base + position, mark, sizeof(mark)) && wise_pk_like(mark);
+}
+
+/* With the first local header overwritten the Wise header still has the
+ * size of the first member, name and local header included: true when the
+ * second member is where that puts it. */
+static bool wise_pk_announced(xx_io_device *device, int64_t base, int64_t total, int64_t overlay, const uint8_t *head, size_t head_size, size_t first)
+{
+    const size_t field = first >= WISE_LAYOUT_HEAD ? 0x51U : (first == 0x1EU || first == 0x22U) ? 0x12U : first == 0x40U ? 0x1CU : 0x1DU;
+    uint8_t header[30];
+    int64_t size, next;
+    if (first < field + 4U || head_size < field + 4U) return false;
+    size = (int64_t)xx_data_get_u32(head + field, 4, 0, false);
+    return size > 30 && wise_pk_header(device, base, total, overlay + (int64_t)first + size, header, &next);
+}
+
+/* For every directory entry the next one, itself included, that has a valid
+ * local header at its offset; count when there is none.  Worked out once per
+ * walk: asking entry by entry for every header that reaches over others
+ * would be quadratic on a forged file.  NULL when stopped or out of memory. */
+static size_t *wise_pk_starts(xx_io_device *device, int64_t base, int64_t start, const wise_pk_entry *entries, size_t count, xx_pd_struct *pd)
+{
+    size_t next = count, index;
+    size_t *starts = (size_t *)xx_mem_alloc((count ? count : 1U) * sizeof(*starts));
+    if (!starts) return NULL;
+    for (index = count; index-- > 0U;) {
+        uint8_t probe[30];
+        int64_t probe_next;
+        if ((index & 0xFFU) == 0U && pd && xx_pd_is_stopped(pd)) {
+            xx_mem_free(starts);
+            return NULL;
+        }
+        if (wise_pk_header(device, base, start, entries[index].offset, probe, &probe_next)) next = index;
+        starts[index] = next;
+    }
+    return starts;
+}
+
+/* A chain wise_pk_walk turns down because a header in it is damaged.  The
+ * local headers and the central directory describe the same members, so one
+ * fills in for the other: a broken local header takes its sizes, CRC and
+ * name from the directory, a broken directory record is not needed.  The
+ * first member is not indexed; with a broken header it stays in the list as
+ * one that cannot be extracted.  (The generic ZIP reader would open such a
+ * file and not show that member at all.)  Without a directory (cut off or
+ * overwritten) the good members in front are listed and the rest of the
+ * file becomes one more record of that kind. */
+static bool wise_pk_mend(xx_io_device *device, int64_t base, int64_t total, int64_t first, wise_table *table, int64_t *chain_end, wise_effort *effort,
+                         xx_pd_struct *pd)
+{
+    size_t *starts = NULL; /* see wise_pk_starts */
+    uint32_t compared = 0U;
+    uint8_t record[22], header[30];
+    uint8_t *directory = NULL;
+    wise_pk_entry *entries = NULL;
+    size_t count = 0U, capacity = 0U, members = 0U, agreed = 0U, index, size, at;
+    int64_t eocd = wise_pk_end_record(device, base, total, first, record);
+    int64_t start = -1, end = total, position, next;
+    uint32_t headers = 0U;
+    bool bare = false, ok = false;
+    if (eocd >= 0) {
+        int64_t offset = (int64_t)xx_data_get_u32(record + 16U, 4, 0, false);
+        if (offset <= first || offset > eocd - 46) offset = eocd - (int64_t)xx_data_get_u32(record + 12U, 4, 0, false);
+        if (offset > first && offset <= eocd - 46 && wise_read_at(device, base + offset, header, 4U) && xx_data_get_u32(header, 4, 0, false) == 0x02014B50U)
+            start = offset;
+        end = eocd;
+        *chain_end = eocd + 22 + xx_data_get_u16(record + 20U, 2, 0, false);
+    }
+    if (start < 0) {
+        /* The end record is broken, or not the one of this chain: the
+         * directory follows the last member. */
+        for (position = first; headers < WISE_PK_HEADER_BUDGET && (!effort || effort->pk_prewalk < WISE_PK_HEADER_BUDGET) && position < total &&
+                               wise_pk_header(device, base, total, position, header, &next);
+             position = next) {
+            ++headers;
+            if (effort) ++effort->pk_prewalk;
+        }
+        if (wise_range(total, position, 46) && wise_read_at(device, base + position, header, 4U) && xx_data_get_u32(header, 4, 0, false) == 0x02014B50U) {
+            start = position;
+            end = eocd > position ? eocd : total;
+        } else {
+            if (headers < 2U) return false;
+            bare = true;
+            start = end = total;
+        }
+        if (end == total) *chain_end = total;
+    }
+    if (end - start > WISE_CD_MAX) end = start + WISE_CD_MAX;
+    if (bare) end = start;
+    size = (size_t)(end - start);
+    if (effort) {
+        if (end - start > WISE_PK_CD_BUDGET - effort->pk_cd_bytes) return false;
+        effort->pk_cd_bytes += end - start;
+    }
+    directory = (uint8_t *)xx_mem_alloc(size ? size : 1U);
+    if (!directory || (size != 0U && !wise_read_at(device, base + start, directory, size))) goto done;
+    for (at = 0U; size - at >= 46U && count < WISE_MAX_MEMBERS;) {
+        int64_t offset;
+        size_t length;
+        if (xx_data_get_u32(directory + at, 4, 0, false) != 0x02014B50U) {
+            ++at;
+            continue;
+        }
+        offset = (int64_t)xx_data_get_u32(directory + at + 42U, 4, 0, false);
+        if (offset >= first && offset <= start - 30 && (size_t)46U + xx_data_get_u16(directory + at + 28U, 2, 0, false) <= size - at) {
+            if (count == capacity) {
+                size_t grown_capacity = capacity ? capacity * 2U : 64U;
+                wise_pk_entry *grown = (wise_pk_entry *)xx_mem_realloc(entries, grown_capacity * sizeof(*grown));
+                if (!grown) goto done;
+                entries = grown;
+                capacity = grown_capacity;
+            }
+            entries[count].offset = offset;
+            entries[count++].at = at;
+        }
+        length = 46U + (size_t)xx_data_get_u16(directory + at + 28U, 2, 0, false) + xx_data_get_u16(directory + at + 30U, 2, 0, false) +
+                 xx_data_get_u16(directory + at + 32U, 2, 0, false);
+        /* A broken length: look for the next signature instead. */
+        if (length == size - at || (length + 4U <= size - at && xx_data_get_u32(directory + at + length, 4, 0, false) == 0x02014B50U)) at += length;
+        else at += 46U;
+    }
+    if (count == 0U && !bare) goto done;
+    if (count != 0U) {
+        xx_sort_context(entries, count, sizeof(*entries), wise_pk_entry_compare, NULL);
+        if (entries[0].offset == first) goto done; /* Wise does not index its first member */
+    }
+    for (position = first, index = 0U; position < start; position = next) {
+        const uint8_t *entry = NULL;
+        int64_t following;
+        bool whole;
+        if (++members > WISE_MAX_MEMBERS || (effort && effort->pk_headers >= WISE_PK_HEADER_BUDGET)) goto done;
+        if ((members & 0xFFU) == 0U && pd && xx_pd_is_stopped(pd)) goto done;
+        if (effort) ++effort->pk_headers;
+        while (index < count && entries[index].offset < position) ++index;
+        if (index < count && entries[index].offset == position) entry = directory + entries[index].at;
+        for (at = index; at < count && entries[at].offset == position;) ++at;
+        following = at < count ? entries[at].offset : start;
+        whole = wise_pk_header(device, base, start, position, header, &next);
+        /* A whole header ends where another member or the directory starts,
+         * and never covers a member the directory lists: past another
+         * offset only if no member starts at the offsets it covers (those
+         * are damaged) and a directory copy of its own agrees with it, at
+         * this offset or at one of the damaged ones. */
+        if (whole && !bare && next > following) {
+            size_t covered;
+            bool own = entry && xx_rt_memcmp(entry + 16U, header + 14U, 12U) == 0;
+            if (!starts && !(starts = wise_pk_starts(device, base, start, entries, count, pd))) goto done;
+            if (at < count && starts[at] < count && entries[starts[at]].offset < next) whole = false;
+            for (covered = at; whole && !own && covered < count && entries[covered].offset < next; ++covered) {
+                /* Only a forged file gets here: not whole, so it fails. */
+                if (compared >= WISE_PK_COMPARE_BUDGET) break;
+                ++compared;
+                own = xx_rt_memcmp(directory + entries[covered].at + 16U, header + 14U, 12U) == 0;
+            }
+            whole = whole && own;
+        }
+        if (whole && !bare) whole = wise_pk_joint(device, base, entries, count, start, next);
+        if (whole) {
+            const size_t name_size = xx_data_get_u16(header + 26U, 2, 0, false);
+            if (entry && xx_rt_memcmp(entry + 16U, header + 14U, 12U) == 0) ++agreed;
+            if (table) {
+                uint8_t *name = (uint8_t *)xx_mem_alloc(name_size + 1U);
+                bool added = name && (name_size == 0U || wise_read_at(device, base + position + 30, name, name_size)) &&
+                             wise_pk_add(table, position, next - (int64_t)xx_data_get_u32(header + 18U, 4, 0, false), next, header + 8U, name, name_size);
+                if (name) xx_mem_free(name);
+                if (!added) goto done;
+            }
+            continue;
+        }
+        next = following;
+        if (entry) {
+            /* Wise writes no extra fields.  Should the directory be wrong
+             * here as well, the CRC shows it at the extraction. */
+            const uint16_t method = xx_data_get_u16(entry + 10U, 2, 0, false);
+            const int64_t data = position + 30 + xx_data_get_u16(entry + 28U, 2, 0, false);
+            const int64_t behind = data + (int64_t)xx_data_get_u32(entry + 20U, 4, 0, false);
+            if ((method == 8U || (method == 0U && xx_data_get_u32(entry + 20U, 4, 0, false) == xx_data_get_u32(entry + 24U, 4, 0, false))) && behind <= following) {
+                if (table && !wise_pk_add(table, position, data, behind, entry + 10U, entry + 46U, xx_data_get_u16(entry + 28U, 2, 0, false))) goto done;
+                if (behind == following || wise_pk_joint(device, base, entries, count, start, behind)) next = behind;
+                else if (table && !wise_pk_add(table, behind, behind, following, NULL, NULL, 0U)) goto done; /* bytes nothing describes */
+                continue;
+            }
+        }
+        if (!entry) {
+            const int64_t header_at = wise_pk_next_header(device, base, position, following);
+            if (header_at != 0) next = header_at;
+        }
+        if (table && !wise_pk_add(table, position, position, next, NULL, NULL, 0U)) goto done;
+    }
+    if (bare && table && table->count != 0U && table->items[table->count - 1U].extractable && !wise_pk_add(table, start, start, start, NULL, NULL, 0U)) goto done;
+    ok = members >= 2U && (agreed != 0U || bare);
+    if (ok && table) wise_pk_check_names(table, directory, size);
+done:
+    if (starts) xx_mem_free(starts);
+    if (entries) xx_mem_free(entries);
     if (directory) xx_mem_free(directory);
     return ok;
 }
@@ -820,6 +1318,135 @@ static bool wise_try_candidate(xx_io_device *device, int64_t base, int64_t total
     return true;
 }
 
+/* The sizes in a Wise header whose first stream starts @p first bytes
+ * behind the image end.  Only the three forms seen with a native chain. */
+static bool wise_layout_read(const uint8_t *head, size_t size, int64_t first, wise_layout *layout)
+{
+    size_t from, to, at;
+    xx_mem_zero(layout, sizeof(*layout));
+    if (first == 0x1E) {
+        from = 0x12U;
+        to = 0x1EU;
+        layout->path = WISE_PATH_NEAR;
+        layout->exact = true;
+    } else if (first == 0x51 || (size >= WISE_LAYOUT_HEAD && first >= 0x5C && first <= 0x5C + 255)) {
+        /* 0x5C + head[0x5B]; another distance in that range (a damaged
+         * +0x5B, or a form not seen yet) is read the same way, but only a
+         * stream where the sizes say proves it then. */
+        from = 0x1DU;
+        to = 0x49U;
+        if (size < WISE_LAYOUT_END + 4U) return false;
+        layout->exact = first == 0x51 || first == 0x5C + (int64_t)head[0x5BU];
+        layout->path = WISE_PATH_FAR;
+        layout->end = (int64_t)xx_data_get_u32(head + WISE_LAYOUT_END, 4, 0, false);
+        if (first != 0x51) { /* the colour DIB comes before the script */
+            layout->spans[layout->count++] = (int64_t)xx_data_get_u32(head + 0x51U, 4, 0, false);
+            layout->script = 1U;
+        }
+    } else {
+        return false;
+    }
+    if (size < to) return false;
+    for (at = from; at < to && layout->count < WISE_LAYOUT_SPANS; at += 4U) layout->spans[layout->count++] = (int64_t)xx_data_get_u32(head + at, 4, 0, false);
+    return true;
+}
+
+/* True when one of the streams up to WISE0001.DLL (the one behind the
+ * script) is where the header puts it, with the size the header gives, or
+ * when a stream starts where those sizes add up to.  Each decode reads at
+ * most WISE_FIRST_INPUT(WISE_FIRST_RAW_MAX); what they used is added to
+ * @p spent when given. */
+static bool wise_layout_proved(wise_window *window, const wise_layout *layout, int64_t first, uint64_t *spent, xx_pd_struct *pd)
+{
+    const int64_t cap = WISE_FIRST_INPUT(WISE_FIRST_RAW_MAX);
+    int64_t position = first;
+    size_t index;
+    for (index = 0U; index < layout->count && index <= layout->script + 1U; ++index) {
+        int64_t span = layout->spans[index];
+        wise_inflated result;
+        bool ok;
+        if (span < 6 || !wise_range(window->limit, position, span) || (pd && xx_pd_is_stopped(pd))) return false;
+        ok = wise_window_inflate(window, position, span < cap ? span : cap, WISE_FIRST_RAW_MAX, &result, pd);
+        if (spent) *spent += (uint64_t)result.consumed + result.raw_size + WISE_ATTEMPT_COST;
+        if (ok) {
+            int pad = wise_find_crc(window->device, window->base, window->limit, position + result.consumed, result.crc32, window);
+            if (pad >= 0 && result.consumed + pad + 4 == span) return true;
+        }
+        position += span;
+    }
+    if (index == layout->script + 2U && position < window->limit) {
+        wise_inflated result;
+        const bool ok = wise_window_inflate(window, position, window->limit - position < cap ? window->limit - position : cap, WISE_FIRST_RAW_MAX, &result, pd);
+        if (spent) *spent += (uint64_t)result.consumed + result.raw_size + WISE_ATTEMPT_COST;
+        if (ok && result.raw_size != 0U && wise_find_crc(window->device, window->base, window->limit, position + result.consumed, result.crc32, window) >= 0)
+            return true;
+    }
+    return false;
+}
+
+/* The first stream, or the start of the second, is damaged: the header
+ * still places them. */
+static bool wise_layout_first(wise_window *window, const uint8_t *head, size_t head_size, wise_found *found, xx_pd_struct *pd)
+{
+    int64_t first[3];
+    size_t count = 0U, index;
+    first[count++] = 0x51;
+    if (head_size >= WISE_LAYOUT_HEAD) first[count++] = 0x5C + (int64_t)head[0x5BU];
+    first[count++] = 0x1E;
+    for (index = 0U; index < count; ++index) {
+        wise_layout layout;
+        if (!wise_layout_read(head, head_size, first[index], &layout) || !wise_layout_proved(window, &layout, found->overlay + first[index], NULL, pd)) continue;
+        found->first = found->overlay + first[index];
+        found->pk_mode = false;
+        return true;
+    }
+    return false;
+}
+
+
+/* Do the header's sizes of its own streams, from the first stream of form
+ * @p form on, add up to @p distance? */
+static bool wise_front_placed(const uint8_t *head, size_t head_size, size_t form, int64_t distance)
+{
+    wise_layout layout;
+    int64_t sum = 0;
+    size_t index;
+    if (!wise_layout_read(head, head_size, (int64_t)form, &layout)) return false;
+    for (index = 0U; index < layout.count && index <= layout.script + 1U; ++index) {
+        if (layout.spans[index] < 6 || layout.spans[index] > distance - sum) return false;
+        sum += layout.spans[index];
+        if (sum == distance) return true;
+    }
+    return false;
+}
+
+/* The scan found the chain behind the place where one of the known headers
+ * puts its first stream.  If the stream there starts as the colour DIB
+ * would, or as the script would where the header's sizes lead from it to
+ * the stream found, it is that one, damaged further on: the walk begins
+ * there, so that it shows up as a member that cannot be extracted.  The
+ * longest form first: the shorter ones point into its header. */
+static void wise_front_damaged(wise_window *window, const uint8_t *head, size_t head_size, int64_t image_end, wise_found *found)
+{
+    size_t forms[3], count = 0U, index;
+    if (head_size >= WISE_LAYOUT_HEAD) forms[count++] = 0x5CU + head[0x5BU];
+    forms[count++] = 0x51U;
+    forms[count++] = 0x1EU;
+    for (index = 0U; index < count; ++index) {
+        const int64_t at = image_end + (int64_t)forms[index];
+        uint8_t bytes[WISE_PEEK], out[8];
+        size_t size, produced = 0U;
+        if (at >= found->first) continue;
+        if (forms[index] < WISE_LAYOUT_HEAD && !wise_front_placed(head, head_size, forms[index], found->first - at)) continue;
+        size = found->first - at < (int64_t)sizeof(bytes) ? (size_t)(found->first - at) : sizeof(bytes);
+        if (!wise_read_at(window->device, window->base + at, bytes, size) || !wise_quick_peek(bytes, size, out, &produced) || produced < 4U) continue;
+        if (forms[index] >= WISE_LAYOUT_HEAD ? xx_data_get_u32(out, 4, 0, false) == 40U : (out[1] == 0U && (out[0] & 0x04U) != 0U && (out[0] & 0x01U) == 0U)) {
+            found->first = at;
+            return;
+        }
+    }
+}
+
 static bool wise_locate(Abstractformat *format, wise_found *found, xx_pd_struct *pd)
 {
     uint8_t dos[WISE_DOS_HEADER];
@@ -832,7 +1459,7 @@ static bool wise_locate(Abstractformat *format, wise_found *found, xx_pd_struct 
     size_t candidates[10];
     size_t candidate_count = 0U, index;
     wise_effort effort;
-    bool ok = false;
+    bool ok = false, scanned = false;
     if (!format || !format->device || format->base_address < 0) return false;
     xx_mem_zero(&effort, sizeof(effort));
     device = format->device;
@@ -878,97 +1505,30 @@ static bool wise_locate(Abstractformat *format, wise_found *found, xx_pd_struct 
     candidates[candidate_count++] = 0x12U;
     for (index = 0U; index < candidate_count && !ok; ++index)
         ok = wise_try_candidate(device, base, total, &window, head, head_size, candidates[index], false, &effort, found, pd);
+    /* Before the scan, which would take a later stream for the first one. */
+    if (!ok) ok = wise_layout_first(&window, head, head_size, found, pd);
+    for (index = 0U; index < candidate_count && !ok && effort.pk_walks < WISE_MAX_PK_WALKS + 2U; ++index) {
+        int64_t chain_end;
+        if (candidates[index] + 30U > head_size ||
+            (!wise_pk_like(head + candidates[index]) && !wise_pk_announced(device, base, total, image_end, head, head_size, candidates[index])))
+            continue;
+        ++effort.pk_walks;
+        ok = wise_pk_mend(device, base, total, image_end + (int64_t)candidates[index], NULL, &chain_end, &effort, pd);
+        if (ok) {
+            found->first = image_end + (int64_t)candidates[index];
+            found->pk_mode = true;
+        }
+    }
+    scanned = !ok;
     for (index = 0U; !ok && index + 8U <= head_size && index < WISE_SCAN && (effort.attempts < WISE_MAX_ATTEMPTS || effort.pk_walks < WISE_MAX_PK_WALKS); ++index) {
         if (pd && xx_pd_is_stopped(pd)) break;
         ok = wise_try_candidate(device, base, total, &window, head, head_size, index, true, &effort, found, pd);
     }
+    /* Only the scan can have passed over a damaged first stream. */
+    if (ok && scanned && !found->pk_mode) wise_front_damaged(&window, head, head_size, image_end, found);
 done:
     if (head) xx_mem_free(head);
     if (window.buffer) xx_mem_free(window.buffer);
-    return ok;
-}
-
-/* ---------------------------------------------------------------------- */
-/* Native walk                                                             */
-
-static bool wise_native_walk(xx_io_device *device, int64_t base, int64_t total, int64_t first, wise_table *table, xx_pd_struct *pd)
-{
-    wise_window window;
-    int64_t position = first;
-    /* Everything decoded while walking, capped far above any real
-     * installer (the corpus peaks at 8x its file size) so that a chain of
-     * DEFLATE bombs cannot keep the walk busy for long. */
-    uint64_t budget = (uint64_t)total * WISE_WALK_RATIO + WISE_WALK_EXTRA;
-    uint64_t decoded = 0U;
-    bool ok = true;
-    xx_mem_zero(&window, sizeof(window));
-    window.device = device;
-    window.base = base;
-    window.limit = total;
-    window.capacity = xx_get_file_buffer_size();
-    if (window.capacity < 2 * 1024 * 1024) window.capacity = 2 * 1024 * 1024;
-    window.buffer = (uint8_t *)xx_mem_alloc(window.capacity);
-    if (!window.buffer) return false;
-    while (position < total) {
-        wise_inflated result;
-        wise_member *member;
-        int pad;
-        if (pd && xx_pd_is_stopped(pd)) {
-            ok = false;
-            break;
-        }
-        if (table->count >= WISE_MAX_MEMBERS) {
-            table->truncated = true;
-            break;
-        }
-        if (!wise_window_inflate(&window, position, INT64_MAX, budget - decoded < WISE_MEMBER_RAW_MAX ? budget - decoded : WISE_MEMBER_RAW_MAX, &result, pd)) {
-            table->truncated = true;
-            /* The decode budget (not the data) stopped the walk: list the
-             * rest of the chain as one record that cannot be extracted, so
-             * the short listing shows up as a failed record instead of
-             * silently missing members. */
-            if (result.over_limit && decoded != 0U && (member = wise_table_add(table)) != NULL) {
-                member->header_offset = position;
-                member->data_offset = position;
-                member->packed_size = total - position;
-                member->span = total - position;
-                member->method = 8U;
-                member->extractable = false;
-                xx_rt_memcpy(member->head, result.head, sizeof(member->head));
-                member->head_size = result.head_size;
-                position = total;
-                table->budget_stop = true;
-            }
-            break;
-        }
-        decoded += result.raw_size;
-        pad = wise_find_crc(device, base, total, position + result.consumed, result.crc32, &window);
-        if (pad < 0) {
-            table->truncated = true;
-            break;
-        }
-        member = wise_table_add(table);
-        if (!member) {
-            ok = false;
-            break;
-        }
-        member->header_offset = position;
-        member->header_size = 0;
-        member->data_offset = position;
-        member->packed_size = result.consumed;
-        member->span = result.consumed + pad + 4;
-        member->raw_size = result.raw_size;
-        member->crc32 = result.crc32;
-        member->method = 8U;
-        xx_rt_memcpy(member->head, result.head, sizeof(member->head));
-        member->head_size = result.head_size;
-        position += member->span;
-    }
-    xx_mem_free(window.buffer);
-    table->chain_end = position;
-    /* wise_locate already saw the first member and a well-formed start of
-     * the second; a chain broken after that still lists what is intact. */
-    if (ok && table->count == 0U) ok = false;
     return ok;
 }
 
@@ -1251,6 +1811,20 @@ static bool wise_vote_base(const wise_table *table, const wise_span *spans, cons
     return best != 0U;
 }
 
+/* The members ordered by span, for wise_span_find; NULL without memory. */
+static wise_span *wise_table_spans(const wise_table *table)
+{
+    wise_span *spans = (wise_span *)xx_mem_alloc((table->count ? table->count : 1U) * sizeof(*spans));
+    size_t index;
+    if (!spans) return NULL;
+    for (index = 0U; index < table->count; ++index) {
+        spans[index].span = table->items[index].span;
+        spans[index].index = index;
+    }
+    xx_sort_context(spans, table->count, sizeof(*spans), wise_span_compare, NULL);
+    return spans;
+}
+
 typedef struct wise_match_s {
     size_t at;
     size_t member;
@@ -1271,13 +1845,8 @@ static void wise_names_from_script(xx_io_device *device, int64_t base, wise_tabl
 
     *script_out = table->count;
     if (table->count < 3U) return;
-    spans = (wise_span *)xx_mem_alloc(table->count * sizeof(*spans));
+    spans = wise_table_spans(table);
     if (!spans) return;
-    for (index = 0U; index < table->count; ++index) {
-        spans[index].span = table->items[index].span;
-        spans[index].index = index;
-    }
-    xx_sort_context(spans, table->count, sizeof(*spans), wise_span_compare, NULL);
 
     candidates = table->count < WISE_SCRIPT_CANDIDATES ? table->count : WISE_SCRIPT_CANDIDATES;
     for (index = 0U; index < candidates; ++index) {
@@ -1375,6 +1944,792 @@ static void wise_names_from_script(xx_io_device *device, int64_t base, wise_tabl
     }
     xx_mem_free(matches);
     xx_mem_free(best_script);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Behind a damaged stream                                                 */
+
+static int wise_extent_compare(const void *left, const void *right, void *context)
+{
+    const wise_extent *a = (const wise_extent *)left;
+    const wise_extent *b = (const wise_extent *)right;
+    (void)context;
+    if (a->start != b->start) return a->start < b->start ? -1 : 1;
+    if (a->path != b->path) return a->path ? -1 : 1;
+    return a->end < b->end ? -1 : (a->end > b->end ? 1 : 0);
+}
+
+/* Could @p raw bytes come out of a stream of @p span bytes with its CRC? */
+static bool wise_plausible_sizes(uint32_t span, uint32_t raw)
+{
+    return span >= 6U && (uint64_t)span <= (uint64_t)raw + raw / 64U + 68U && raw / 1040U <= span;
+}
+
+/* Every range in the script.  A file record has the decoded size 12 bytes
+ * and the path 40 (Wise32) or 16 (0x1E header) bytes behind the range; the
+ * other records have the size at 8 and nothing else to check, so a range
+ * from them needs proof before it is used. */
+static void wise_extents_read(wise_walk *walk, const uint8_t *script, size_t size, uint32_t installed)
+{
+    const size_t distance = walk->layout.path;
+    size_t at, paths = 0U;
+    for (at = 0U; at + 16U <= size && walk->extent_count < WISE_MAX_EXTENTS && paths < WISE_MAX_MATCHES; ++at) {
+        uint32_t start = xx_data_get_u32(script + at, 4, 0, false);
+        uint32_t end = xx_data_get_u32(script + at + 4U, 4, 0, false);
+        uint32_t raw;
+        wise_extent *extent;
+        bool path = false;
+        if (end <= start || end > installed) continue;
+        raw = xx_data_get_u32(script + at + 12U, 4, 0, false);
+        if (wise_plausible_sizes(end - start, raw)) {
+            if (distance != WISE_PATH_NEAR) path = wise_script_path(script, size, at + WISE_PATH_FAR) != 0U;
+            if (!path && distance != WISE_PATH_FAR) path = wise_script_path(script, size, at + WISE_PATH_NEAR) != 0U;
+            ++paths;
+        }
+        if (!path) {
+            raw = xx_data_get_u32(script + at + 8U, 4, 0, false);
+            if (!wise_plausible_sizes(end - start, raw)) continue;
+        }
+        if (walk->extent_count == walk->extent_capacity) {
+            size_t grown_capacity = walk->extent_capacity ? walk->extent_capacity * 2U : 256U;
+            wise_extent *grown = (wise_extent *)xx_mem_realloc(walk->extents, grown_capacity * sizeof(*grown));
+            if (!grown) break;
+            walk->extents = grown;
+            walk->extent_capacity = grown_capacity;
+        }
+        extent = &walk->extents[walk->extent_count++];
+        extent->start = (int64_t)start;
+        extent->end = (int64_t)end;
+        extent->raw_size = raw;
+        extent->path = path;
+    }
+    if (walk->extent_count != 0U) xx_sort_context(walk->extents, walk->extent_count, sizeof(*walk->extents), wise_extent_compare, NULL);
+}
+
+/* First range starting at or behind @p start (relative to the base). */
+static size_t wise_extent_from(const wise_walk *walk, int64_t start)
+{
+    size_t low = 0U, high = walk->extent_count;
+    while (low < high) {
+        size_t middle = low + (high - low) / 2U;
+        if (walk->extents[middle].start < start) low = middle + 1U;
+        else high = middle;
+    }
+    return low;
+}
+
+/* True when the header or a file record puts a stream at @p position. */
+static bool wise_known_start(const wise_walk *walk, int64_t position)
+{
+    size_t index;
+    for (index = 0U; index < walk->leading_count; ++index)
+        if (walk->leading[index] == position) return true;
+    if (walk->install < 0 || position < walk->install) return false;
+    if (position == walk->install) return true;
+    index = wise_extent_from(walk, position - walk->install);
+    return index < walk->extent_count && walk->extents[index].start == position - walk->install && walk->extents[index].path;
+}
+
+/* Takes @p spent from what the walk may still decode. */
+static void wise_walk_charge(wise_walk *walk, uint64_t spent)
+{
+    const uint64_t left = walk->budget - walk->decoded;
+    walk->decoded += spent < left ? spent : left;
+}
+
+/* The stream at @p position, decoded and verified against its own CRC. */
+static uint8_t *wise_load_stream(wise_walk *walk, int64_t position, size_t *size, xx_pd_struct *pd)
+{
+    wise_inflated result;
+    wise_member member;
+    bool ok;
+    int pad;
+    if (walk->decoded >= walk->budget) return NULL;
+    ok = wise_window_inflate(&walk->window, position, WISE_FIRST_INPUT(WISE_SCRIPT_MAX), WISE_SCRIPT_MAX, &result, pd);
+    wise_walk_charge(walk, (uint64_t)result.consumed + result.raw_size + WISE_ATTEMPT_COST);
+    if (!ok) return NULL;
+    pad = wise_find_crc(walk->window.device, walk->window.base, walk->window.limit, position + result.consumed, result.crc32, &walk->window);
+    if (pad < 0) return NULL;
+    xx_mem_zero(&member, sizeof(member));
+    member.data_offset = position;
+    member.packed_size = result.consumed;
+    member.raw_size = result.raw_size;
+    member.crc32 = result.crc32;
+    member.method = 8U;
+    *size = (size_t)result.raw_size;
+    wise_walk_charge(walk, (uint64_t)result.consumed + result.raw_size);
+    return wise_load_member(walk->window.device, walk->window.base, &member, pd);
+}
+
+/* Where the script's offsets count from, by the members read so far: the
+ * base most ranges agree on, if one of its records has the member's decoded
+ * size too.  -1 when there is none. */
+static int64_t wise_install_by_vote(const wise_table *table, const uint8_t *script, size_t size, size_t script_index, uint32_t *votes)
+{
+    wise_span *spans = wise_table_spans(table);
+    int64_t install = -1;
+    size_t at;
+    bool proved = false;
+    *votes = 0U;
+    if (!spans) return -1;
+    if (wise_vote_base(table, spans, script, size, script_index, &install, votes)) {
+        for (at = 0U; at + 16U <= size && !proved; ++at) {
+            uint32_t start = xx_data_get_u32(script + at, 4, 0, false);
+            uint32_t end = xx_data_get_u32(script + at + 4U, 4, 0, false);
+            size_t member;
+            if (end <= start) continue;
+            member = wise_member_at(table, install + (int64_t)start);
+            proved = member < table->count && table->items[member].span == (int64_t)(end - start) &&
+                     (table->items[member].raw_size == xx_data_get_u32(script + at + 8U, 4, 0, false) ||
+                      table->items[member].raw_size == xx_data_get_u32(script + at + 12U, 4, 0, false));
+        }
+    }
+    xx_mem_free(spans);
+    return proved ? install : -1;
+}
+
+/* With few members read the votes for the install base may be missing. */
+static bool wise_map_wanted(const wise_walk *walk, const wise_table *table)
+{
+    return !walk->mapped || (walk->install < 0 && walk->end == 0 && table->count / 2U > walk->mapped_count);
+}
+
+static bool wise_stream_ok(wise_walk *walk, int64_t position, int64_t limit, int64_t *after, xx_pd_struct *pd);
+
+/* Reads what the header and the script say about the chain.  @p position is
+ * where the walk stands; every member before it is intact. */
+static void wise_walk_map(wise_walk *walk, const wise_found *found, wise_table *table, int64_t position, xx_pd_struct *pd)
+{
+    xx_io_device *device = walk->window.device;
+    const int64_t base = walk->window.base, total = walk->window.limit;
+    uint8_t head[WISE_LAYOUT_HEAD];
+    size_t head_size = total - found->overlay < (int64_t)sizeof(head) ? (size_t)(total - found->overlay) : sizeof(head);
+    uint8_t *script = NULL;
+    size_t script_size = 0U, index;
+    uint32_t installed;
+    uint64_t spent = 0U;
+    bool known;
+    walk->mapped = true;
+    walk->mapped_count = table->count;
+    walk->install = -1;
+    walk->leading_count = 0U;
+    walk->extent_count = 0U;
+    walk->path_from = 0U;
+    /* A header whose file size is this one belongs to it, even if one of
+     * its stream sizes is damaged. */
+    known = wise_read_at(device, base + found->overlay, head, head_size) && wise_layout_read(head, head_size, found->first - found->overlay, &walk->layout) &&
+            ((walk->layout.exact && walk->layout.end == total) ||
+             (walk->decoded < walk->budget && wise_layout_proved(&walk->window, &walk->layout, found->first, &spent, pd)));
+    wise_walk_charge(walk, spent);
+    if (!known) xx_mem_zero(&walk->layout, sizeof(walk->layout));
+    table->dib_first = known && walk->layout.script == 1U;
+    table->script_offset = -1;
+    if (known) {
+        int64_t at = found->first;
+        walk->leading[walk->leading_count++] = at;
+        for (index = 0U; index <= walk->layout.script + 1U && wise_range(total, at, walk->layout.spans[index]); ++index) {
+            at += walk->layout.spans[index];
+            walk->leading[walk->leading_count++] = at;
+        }
+        if (walk->layout.end <= found->first) walk->layout.end = 0;
+        if (walk->leading_count > walk->layout.script) {
+            table->script_offset = walk->leading[walk->layout.script];
+            script = wise_load_stream(walk, walk->leading[walk->layout.script], &script_size, pd);
+        }
+        if (script && script_size < 16U) {
+            xx_mem_free(script);
+            script = NULL;
+        }
+        if (walk->layout.end != 0 && !script) {
+            /* Without a word from the script the header's end counts only
+             * as the file size, or where the walk stands. */
+            walk->end = walk->layout.end;
+            walk->end_proved = walk->layout.end == total || walk->layout.end == position;
+        } else if (walk->layout.end != 0) {
+            /* Both fields are right only if they meet at a stream. */
+            int64_t install = walk->layout.end - (int64_t)xx_data_get_u32(script + WISE_SCRIPT_INSTALLED, 4, 0, false);
+            if (install > walk->leading[walk->layout.script] && (install >= position || wise_member_at(table, install) < table->count)) {
+                walk->install = install;
+                walk->end = walk->layout.end;
+                walk->end_proved = walk->layout.end == total || wise_member_at(table, install) < table->count ||
+                                   (install > position && wise_stream_ok(walk, install, total, NULL, pd));
+            } else if (walk->layout.end == total) {
+                walk->end = total; /* that is no accident either */
+                walk->end_proved = true;
+            }
+        }
+    }
+    if (walk->install < 0 && (walk->end == 0 || script || (known && table->count > walk->layout.script))) {
+        /* No file size in the header, or the script has another idea of it:
+         * let the members read so far vote. */
+        size_t from = known ? walk->layout.script : 0U, to = known ? from + 1U : WISE_SCRIPT_CANDIDATES;
+        uint32_t best = 0U;
+        for (index = from; index < to && index < table->count && walk->decoded < walk->budget; ++index) {
+            const wise_member *member = &table->items[index];
+            uint8_t *data = member->raw_size >= 16U && member->extractable ? wise_load_member(device, base, member, pd) : NULL;
+            int64_t install;
+            uint32_t votes;
+            if (!data) continue;
+            wise_walk_charge(walk, (uint64_t)member->packed_size + member->raw_size + WISE_ATTEMPT_COST);
+            install = wise_install_by_vote(table, data, (size_t)member->raw_size, index, &votes);
+            if (install < 0 && known) {
+                /* No installed stream read yet: perhaps the chain ends with
+                 * the file. */
+                int64_t guess = total - (int64_t)xx_data_get_u32(data + WISE_SCRIPT_INSTALLED, 4, 0, false);
+                if (guess > member->data_offset && guess < total && (guess == position || wise_known_start(walk, guess) || wise_member_at(table, guess) < table->count))
+                    install = guess;
+            }
+            if (install < 0 || (walk->install >= 0 && votes <= best)) {
+                xx_mem_free(data);
+                continue;
+            }
+            if (script) xx_mem_free(script);
+            script = data;
+            script_size = (size_t)member->raw_size;
+            walk->install = install;
+            best = votes;
+            if (!known) table->script_offset = member->data_offset;
+        }
+    }
+    if (walk->install >= 0 && script) {
+        installed = xx_data_get_u32(script + WISE_SCRIPT_INSTALLED, 4, 0, false);
+        wise_extents_read(walk, script, script_size, installed);
+        /* The script's total counts if one of its ranges ends there, or a
+         * file record lies beyond the walk. */
+        for (index = 0U; index < walk->extent_count && walk->end == 0; ++index)
+            if (walk->extents[index].end == (int64_t)installed || (walk->extents[index].path && walk->install + walk->extents[index].end > position)) {
+                walk->end = walk->install + (int64_t)installed;
+                walk->end_proved = true; /* a base the members voted for, and a script with its CRC */
+            }
+    }
+    if (walk->end == 0 && script && walk->leading_count != 0U) {
+        /* More installed data than there is room for: the file is cut, if
+         * the field is the installed size, which one of the script's own
+         * ranges shows by ending there.  (With an install base the loop
+         * above has asked that already.) */
+        installed = xx_data_get_u32(script + WISE_SCRIPT_INSTALLED, 4, 0, false);
+        if (walk->install < 0 && walk->leading[walk->leading_count - 1U] + (int64_t)installed > total) {
+            wise_extents_read(walk, script, script_size, installed);
+            for (index = 0U; index < walk->extent_count && walk->end == 0; ++index)
+                if (walk->extents[index].end == (int64_t)installed) walk->end = walk->leading[walk->leading_count - 1U] + (int64_t)installed;
+            walk->extent_count = 0U; /* they count from a base nobody knows */
+        }
+    }
+    if (script) xx_mem_free(script);
+}
+
+#if WISE_OPEN_VOLUME_QUIET
+/* Is the stream at @p position, cut off by the end of the file, the one the
+ * first floppy of a set ends with? */
+static bool wise_open_volume(const wise_walk *walk, int64_t position)
+{
+    static const int32_t disks[] = {362496, 730112, 1213952, 1457664}; /* the space on an empty DOS floppy */
+    const int64_t total = walk->window.limit;
+    size_t index;
+    bool disk = false;
+    if (walk->layout.path != WISE_PATH_NEAR || walk->install < 0 || position < walk->install || total % WISE_SECTOR != 0) return false;
+    for (index = 0U; index < sizeof(disks) / sizeof(disks[0]); ++index)
+        if (total <= disks[index] && total > disks[index] - WISE_VOLUME_SLACK) disk = true;
+    if (!disk) return false;
+    index = wise_extent_from(walk, position - walk->install);
+    return index < walk->extent_count && walk->extents[index].path && walk->extents[index].start == position - walk->install &&
+           walk->extents[index].end > total - walk->install;
+}
+#endif
+
+/* True when a whole stream starts at @p position: it decodes and its CRC-32
+ * follows before @p limit.  An empty stream ("03 00" and four zero bytes) is
+ * no proof by itself, so the one behind it has to be good too. */
+static bool wise_stream_ok(wise_walk *walk, int64_t position, int64_t limit, int64_t *after, xx_pd_struct *pd)
+{
+    unsigned step;
+    for (step = 0U; step < 4U; ++step) {
+        const uint64_t budget = walk->budget - walk->decoded;
+        uint64_t left = budget < walk->search_left ? budget : walk->search_left, spent;
+        wise_inflated result;
+        bool ok;
+        int pad;
+        if (left == 0U || position >= limit || (pd && xx_pd_is_stopped(pd))) return false;
+        ok = wise_window_inflate(&walk->window, position, limit - position, left < WISE_MEMBER_RAW_MAX ? left : WISE_MEMBER_RAW_MAX, &result, pd);
+        spent = (uint64_t)result.consumed + result.raw_size + WISE_ATTEMPT_COST;
+        walk->search_left -= spent < walk->search_left ? spent : walk->search_left;
+        walk->decoded += spent < budget ? spent : budget;
+        if (!ok) return false;
+        pad = wise_find_crc(walk->window.device, walk->window.base, limit, position + result.consumed, result.crc32, &walk->window);
+        if (pad < 0) return false;
+        position += result.consumed + pad + 4;
+        if (after) *after = position;
+        if (result.raw_size != 0U || position == limit) return true;
+    }
+    return false;
+}
+
+/* Cheap test of the bytes where a stream might start; it turns down nearly
+ * every position inside other data.  Stored: the length and its complement.
+ * Dynamic: a complete code length code.  Fixed: the first symbols decode and
+ * no match reaches back too far.  Whatever runs past @p size passes. */
+static bool wise_plausible_stream(const uint8_t *data, size_t size, bool strict)
+{
+    const unsigned type = (data[0] >> 1U) & 3U;
+    size_t bit, produced = 0U;
+    unsigned step;
+    if (type == 3U) return false;
+    if (size >= 6U && data[0] == 3U && data[1] == 0U) return xx_data_get_u32(data + 2U, 4, 0, false) == 0U; /* an empty file */
+    if (type == 0U) return size < 5U || (xx_data_get_u16(data + 1U, 2, 0, false) ^ xx_data_get_u16(data + 3U, 2, 0, false)) == 0xFFFFU;
+    if (type == 2U) {
+        uint32_t first, lengths, sum = 0U;
+        if (size < 12U) return true;
+        first = xx_data_get_u32(data, 4, 0, false);
+        if (((first >> 3U) & 31U) > 29U || ((first >> 8U) & 31U) > 29U) return false;
+        lengths = ((first >> 13U) & 15U) + 4U;
+        for (bit = 17U; lengths != 0U; --lengths, bit += 3U) {
+            unsigned length = ((unsigned)xx_data_get_u16(data + bit / 8U, 2, 0, false) >> (bit % 8U)) & 7U;
+            if (length != 0U) sum += 128U >> length;
+        }
+        return sum == 128U;
+    }
+    bit = 3U;
+    for (step = 0U; step < WISE_PROBE_SYMBOLS; ++step) {
+        uint32_t next, code, length, distance, extra;
+        if (bit / 8U + 8U > size) return true;
+        next = xx_data_get_u32(data + bit / 8U, 4, 0, false) >> (bit % 8U);
+        /* Huffman codes come with their first bit on top. */
+        code = ((next & 0x55U) << 1U) | ((next >> 1U) & 0x55U);
+        code = ((code & 0x33U) << 2U) | ((code >> 2U) & 0x33U);
+        code = ((code & 0x0FU) << 4U) | ((code >> 4U) & 0x0FU);
+        if (code >= 0xC8U || (code >= 0x30U && code < 0xC0U)) { /* a literal */
+            bit += code >= 0xC8U ? 9U : 8U;
+            ++produced;
+            continue;
+        }
+        bit += code < 0x30U ? 7U : 8U;
+        code = code < 0x30U ? code >> 1U : code - 0xC0U + 24U; /* the symbol less 256 */
+        /* The end of the block: a whole stream of less than four bytes, or
+         * a block followed by others, is rare at random positions but no
+         * proof of anything; only a search inside known bounds takes it. */
+        if (code == 0U) return !strict || (produced >= 4U && (data[0] & 1U) != 0U);
+        if (code > 29U) return false;
+        --code;
+        next = xx_data_get_u32(data + bit / 8U, 4, 0, false) >> (bit % 8U);
+        if (code < 8U || code == 28U) {
+            extra = 0U;
+            length = code < 8U ? 3U + code : 258U;
+        } else {
+            extra = code / 4U - 1U;
+            length = 3U + ((4U + code % 4U) << extra) + (next & ((1U << extra) - 1U));
+        }
+        bit += extra + 5U;
+        next >>= extra;
+        code = ((next & 1U) << 4U) | ((next & 2U) << 2U) | (next & 4U) | ((next & 8U) >> 2U) | ((next & 16U) >> 4U);
+        if (code > 29U) return false;
+        next = xx_data_get_u32(data + bit / 8U, 4, 0, false) >> (bit % 8U);
+        if (code < 4U) {
+            extra = 0U;
+            distance = 1U + code;
+        } else {
+            extra = code / 2U - 1U;
+            distance = 1U + ((2U + (code & 1U)) << extra) + (next & ((1U << extra) - 1U));
+        }
+        if (distance > produced) return false;
+        bit += extra;
+        produced += length;
+    }
+    return true;
+}
+
+static bool wise_looks_like_stream(wise_walk *walk, int64_t position)
+{
+    uint8_t bytes[WISE_PEEK], out[8];
+    const int64_t room = walk->window.limit - position;
+    const size_t available = room < (int64_t)sizeof(bytes) ? (size_t)room : sizeof(bytes);
+    size_t produced = 0U;
+    return room > 4 && wise_read_at(walk->window.device, walk->window.base + position, bytes, available) && wise_plausible_stream(bytes, available, true) &&
+           wise_quick_peek(bytes, available, out, &produced) && produced != 0U;
+}
+
+/* What wise_walk_scan wants behind the verified stream it looks for. */
+#define WISE_SCAN_ANY 0U   /* another stream, or one that opens well, or @p to, or the chain end */
+#define WISE_SCAN_WHOLE 1U /* only verified streams, up to @p to exactly */
+#define WISE_SCAN_PAIR 2U  /* a verified stream, or the end of the file */
+
+/* Tests every position of [from, to) for a verified stream followed by what
+ * @p mode asks.  Returns its start, 0 when there is none or the effort is
+ * used up. */
+static int64_t wise_walk_scan(wise_walk *walk, int64_t from, int64_t to, int64_t limit, unsigned mode, xx_pd_struct *pd)
+{
+    wise_window *window = &walk->window;
+    int64_t position;
+    for (position = from; position < to && walk->scan_left != 0U && walk->search_left != 0U; ++position) {
+        int64_t window_end = window->start + (int64_t)window->size, after = 0;
+        --walk->scan_left;
+        if ((position & 0xFFFF) == 0 && pd && xx_pd_is_stopped(pd)) return 0;
+        if (position < window->start || position >= window_end || (window_end - position < WISE_PROBE_BYTES && window_end < window->limit)) {
+            if (!wise_window_load(window, position)) return 0;
+            window_end = window->start + (int64_t)window->size;
+        }
+        if (!wise_plausible_stream(window->buffer + (size_t)(position - window->start), (size_t)(window_end - position), mode != WISE_SCAN_WHOLE)) continue;
+        if (!wise_stream_ok(walk, position, limit, &after, pd)) continue;
+        if (mode == WISE_SCAN_WHOLE) {
+            while (after < to && wise_stream_ok(walk, after, limit, &after, pd)) {}
+            if (after == to) return position;
+            continue;
+        }
+        if (mode == WISE_SCAN_PAIR) {
+            if (after == walk->window.limit || wise_stream_ok(walk, after, limit, NULL, pd)) return position;
+            continue;
+        }
+        if (after == to || after == limit || wise_known_start(walk, after) || wise_stream_ok(walk, after, limit, NULL, pd)) return position;
+        if (wise_looks_like_stream(walk, after)) return position; /* damaged too, but it opens well */
+    }
+    return 0;
+}
+
+/* Does the header or a record of the script give the stream at @p position
+ * exactly this end?  (0, x) turns up in scripts as something else than a
+ * range, so there only a file record counts. */
+static bool wise_described(const wise_walk *walk, int64_t position, int64_t next)
+{
+    size_t index;
+    if (walk->install >= 0 && position >= walk->install) {
+        const int64_t start = position - walk->install;
+        for (index = wise_extent_from(walk, start); index < walk->extent_count && walk->extents[index].start == start; ++index)
+            if (walk->extents[index].end == next - walk->install && (walk->extents[index].path || start != 0)) return true;
+        return false;
+    }
+    for (index = 0U; index < walk->layout.count; ++index)
+        if (walk->layout.spans[index] == next - position) return true;
+    return false;
+}
+
+/* The damaged stream at @p position ends at @p next by its own decode.  The
+ * decoder may have run over the real end and through the streams behind it;
+ * then those are intact up to @p next, and the first of them is taken. */
+static void wise_gap_to(wise_walk *walk, int64_t position, int64_t next, uint64_t raw_size, wise_gap *gap, xx_pd_struct *pd)
+{
+    int64_t split = wise_described(walk, position, next) ? 0 : wise_walk_scan(walk, position + 1, next, next, WISE_SCAN_WHOLE, pd);
+    gap->next = split != 0 ? split : next;
+    gap->raw_size = split != 0 ? 0U : raw_size;
+}
+
+/* Finds where the chain goes on behind the damaged stream at @p position.
+ * @p result is its decode, @p decoded whether that came to an end. */
+static void wise_resume(wise_walk *walk, const wise_found *found, wise_table *table, int64_t position, const wise_inflated *result, bool decoded, wise_gap *gap,
+                        xx_pd_struct *pd)
+{
+    const int64_t total = walk->window.limit;
+    int64_t end, limit, start, bound, unproved = 0, likely = 0;
+    uint64_t unproved_raw = 0U;
+    size_t index;
+    xx_mem_zero(gap, sizeof(*gap));
+    if (wise_map_wanted(walk, table)) wise_walk_map(walk, found, table, position, pd);
+    end = walk->end;
+    if (end != 0 && position >= end) {
+        /* Proved by the map, or since then by the walk: a member at the
+         * script's install base, or a verified member that ends exactly
+         * there.  Members read behind it would contradict it. */
+        const wise_member *last = table->count != 0U ? &table->items[table->count - 1U] : NULL;
+        const bool proved = walk->end_proved || (walk->install >= 0 && wise_member_at(table, walk->install) < table->count) ||
+                            (position == end && last && (last->extractable || walk->end_met) && last->data_offset + last->span == end);
+        if (proved && (!last || last->data_offset < end)) return;
+        end = 0; /* the chain goes on behind a word nothing proves: as if nothing told */
+    }
+#if WISE_OPEN_VOLUME_QUIET
+    if (result->cut && wise_open_volume(walk, position)) return;
+#endif
+    limit = end != 0 && end < total ? end : total;
+    start = walk->install >= 0 ? position - walk->install : -1; /* negative: one of the installer's own streams, or unknown */
+
+    /* The file record of this very stream. */
+    for (index = start >= 0 ? wise_extent_from(walk, start) : walk->extent_count;
+         index < walk->extent_count && walk->extents[index].start == start && walk->extents[index].path; ++index) {
+        const wise_extent *extent = &walk->extents[index];
+        int64_t next = walk->install + extent->end;
+        if (next > total) { /* cut off by the end of the file */
+            if (unproved != 0) continue;
+            gap->next = total;
+            gap->span = extent->end - extent->start;
+            gap->raw_size = extent->raw_size;
+            gap->rest = true;
+            return;
+        }
+        if (next > limit) continue;
+        if (next == limit || wise_known_start(walk, next) || wise_stream_ok(walk, next, limit, NULL, pd)) {
+            gap->next = next;
+            gap->raw_size = extent->raw_size;
+            if (next == end) walk->end_met = true;
+            return;
+        }
+        if (unproved == 0) {
+            unproved = next;
+            unproved_raw = extent->raw_size;
+        }
+    }
+    /* The end the decoder reached. */
+    if (decoded) {
+        uint8_t zero[3] = {1U, 1U, 1U};
+        const int64_t at = position + result->consumed;
+        int pad;
+        if (limit - at >= 3 && !wise_read_at(walk->window.device, walk->window.base + at, zero, sizeof(zero))) zero[0] = 1U;
+        for (pad = 0; pad <= 3 && at + pad + 4 <= limit; ++pad) {
+            const int64_t next = at + pad + 4;
+            if (pad != 0 && zero[pad - 1] != 0U) break;
+            if (next == limit || wise_known_start(walk, next) || wise_stream_ok(walk, next, limit, NULL, pd)) {
+                wise_gap_to(walk, position, next, result->raw_size, gap, pd);
+                if (next == end) walk->end_met = true;
+                return;
+            }
+            /* Damaged as well, perhaps, but it looks like a stream. */
+            if (likely == 0 && wise_looks_like_stream(walk, next)) likely = next;
+        }
+    }
+    if (unproved != 0) {
+        gap->next = unproved;
+        gap->raw_size = unproved_raw;
+        return;
+    }
+    /* The installer's own streams, by the header. */
+    if (walk->install < 0 ? table->count < WISE_LAYOUT_SPANS : start < 0) {
+        for (index = 0U; index + 1U < walk->leading_count; ++index)
+            if (walk->leading[index] == position && walk->leading[index + 1U] > position && walk->leading[index + 1U] <= limit) {
+                gap->next = walk->leading[index + 1U];
+                if (gap->next == end) walk->end_met = true;
+                return;
+            }
+        for (index = 0U; index < walk->layout.count; ++index) {
+            const int64_t next = position + walk->layout.spans[index];
+            if (walk->layout.spans[index] < 6 || next > limit) continue;
+            if (next == limit || next == walk->install || wise_stream_ok(walk, next, limit, NULL, pd)) {
+                gap->next = next;
+                if (next == end) walk->end_met = true;
+                return;
+            }
+        }
+    }
+    if (end == 0) {
+        /* Nothing tells how long the chain is. */
+        bool evidence = walk->gaps || table->count == 0U || result->raw_size >= WISE_EVIDENCE_BROKEN || (decoded && result->raw_size >= WISE_EVIDENCE_RAW) ||
+                        (result->cut && result->consumed >= WISE_EVIDENCE_CUT);
+        for (index = 0U; index < walk->leading_count && index < walk->layout.script + 2U; ++index)
+            if (walk->leading[index] == position) evidence = true; /* the header has this one */
+        if (evidence && likely != 0) {
+            wise_gap_to(walk, position, likely, result->raw_size, gap, pd);
+        } else if (evidence) {
+            gap->next = wise_walk_scan(walk, position + 1, total, total, WISE_SCAN_ANY, pd);
+            if (gap->next == 0) {
+                gap->next = total;
+                gap->rest = true;
+            }
+        } else {
+            /* Data behind the chain holds no two streams with their CRC in
+             * a row; a damaged member followed by more of the chain does. */
+            gap->next = wise_walk_scan(walk, position + 1, total, total, WISE_SCAN_PAIR, pd);
+        }
+        return;
+    }
+    /* The next start that is described; streams that are not may lie before
+     * it. */
+    bound = limit;
+    if (walk->install > position) {
+        if (walk->install < bound) bound = walk->install;
+    } else if (start >= 0) {
+        index = wise_extent_from(walk, start + 1);
+        if (index < walk->path_from) index = walk->path_from; /* the walk only goes forward */
+        while (index < walk->extent_count && !walk->extents[index].path) ++index;
+        walk->path_from = index;
+        if (index < walk->extent_count && walk->install + walk->extents[index].start < bound) bound = walk->install + walk->extents[index].start;
+        /* The ranges of the other records, the nearest end first. */
+        for (index = wise_extent_from(walk, start); index < walk->extent_count && walk->extents[index].start == start; ++index) {
+            const int64_t next = walk->install + walk->extents[index].end;
+            if (walk->extents[index].path || next > bound) continue;
+            if (next == bound || wise_stream_ok(walk, next, limit, NULL, pd)) {
+                wise_gap_to(walk, position, next, walk->extents[index].raw_size, gap, pd);
+                return;
+            }
+        }
+    }
+    if (likely != 0 && likely <= bound) {
+        wise_gap_to(walk, position, likely, result->raw_size, gap, pd);
+        return;
+    }
+    gap->next = wise_walk_scan(walk, position + 1, bound, limit, WISE_SCAN_ANY, pd);
+    if (gap->next != 0) return;
+    gap->next = bound;
+    gap->rest = bound == limit;
+}
+
+/* Lists the bytes from @p position to the gap's end as one member that
+ * cannot be extracted. */
+static bool wise_add_damaged(const wise_walk *walk, wise_table *table, int64_t position, const wise_gap *gap, const wise_inflated *result)
+{
+    const int64_t stored = gap->next - position;
+    wise_member *member = wise_table_add(table);
+    uint8_t bytes[WISE_PEEK];
+    if (!member) return false;
+    member->header_offset = position;
+    member->data_offset = position;
+    member->packed_size = stored > 4 && !gap->rest ? stored - 4 : stored;
+    member->span = gap->span != 0 ? gap->span : stored;
+    member->raw_size = gap->raw_size;
+    member->method = 8U;
+    member->extractable = false;
+    table->damaged = true;
+    if (stored > 4 && !gap->rest && wise_read_at(walk->window.device, walk->window.base + gap->next - 4, bytes, 4U)) member->crc32 = xx_data_get_u32(bytes, 4, 0, false);
+    xx_rt_memcpy(member->head, result->head, sizeof(member->head));
+    member->head_size = result->head_size;
+    if (member->head_size == 0U && stored > 0) {
+        size_t available = stored < (int64_t)sizeof(bytes) ? (size_t)stored : sizeof(bytes), produced = 0U;
+        if (wise_read_at(walk->window.device, walk->window.base + position, bytes, available) && wise_quick_peek(bytes, available, member->head, &produced))
+            member->head_size = (uint8_t)produced;
+    }
+    table->truncated = true;
+    return true;
+}
+
+/* The walk came to the end of the file.  If the chain is longer than that,
+ * one more record says so. */
+static bool wise_chain_cut(wise_walk *walk, const wise_found *found, wise_table *table, xx_pd_struct *pd)
+{
+    const int64_t total = walk->window.limit;
+    wise_gap gap;
+    wise_inflated none;
+    if (!walk->mapped) {
+        uint8_t head[WISE_LAYOUT_HEAD];
+        wise_layout layout;
+        size_t size = total - found->overlay < (int64_t)sizeof(head) ? (size_t)(total - found->overlay) : sizeof(head);
+        if (wise_read_at(walk->window.device, walk->window.base + found->overlay, head, size) &&
+            wise_layout_read(head, size, found->first - found->overlay, &layout) && layout.exact && layout.end != 0 && layout.end <= total)
+            return true;
+    }
+    if (wise_map_wanted(walk, table)) wise_walk_map(walk, found, table, total, pd);
+    /* A known end decides alone; without one, fewer streams than the
+     * installer's own ones mean the file is cut. */
+    if ((walk->end != 0 ? walk->end <= total : (walk->layout.count == 0U || table->count >= walk->layout.script + 2U)) || table->count >= WISE_MAX_MEMBERS) return true;
+    xx_mem_zero(&none, sizeof(none));
+    xx_mem_zero(&gap, sizeof(gap));
+    gap.next = total;
+    gap.rest = true;
+    if (walk->install >= 0 && walk->install <= total) {
+        size_t index = wise_extent_from(walk, total - walk->install);
+        if (index < walk->extent_count && walk->extents[index].start == total - walk->install && walk->extents[index].path) {
+            gap.span = walk->extents[index].end - walk->extents[index].start;
+            gap.raw_size = walk->extents[index].raw_size;
+        }
+    }
+    return wise_add_damaged(walk, table, total, &gap, &none);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Native walk                                                             */
+
+static bool wise_native_walk(xx_io_device *device, int64_t base, const wise_found *found, wise_table *table, xx_pd_struct *pd)
+{
+    wise_walk walk;
+    const int64_t total = found->total;
+    int64_t position = found->first;
+    bool ok = true, ended = false;
+    xx_mem_zero(&walk, sizeof(walk));
+    walk.window.device = device;
+    walk.window.base = base;
+    walk.window.limit = total;
+    walk.window.capacity = xx_get_file_buffer_size();
+    if (walk.window.capacity < 2 * 1024 * 1024) walk.window.capacity = 2 * 1024 * 1024;
+    walk.window.buffer = (uint8_t *)xx_mem_alloc(walk.window.capacity);
+    if (!walk.window.buffer) return false;
+    /* Everything decoded while walking, capped far above any real
+     * installer (the corpus peaks at 8x its file size) so that a chain of
+     * DEFLATE bombs cannot keep the walk busy for long. */
+    walk.budget = (uint64_t)total * WISE_WALK_RATIO + WISE_WALK_EXTRA;
+    walk.search_left = (uint64_t)total * WISE_SEARCH_RATIO + WISE_SEARCH_EXTRA;
+    walk.scan_left = WISE_SEARCH_POSITIONS;
+    table->script_offset = -1;
+    while (position < total) {
+        const uint64_t left = walk.budget - walk.decoded;
+        wise_inflated result;
+        wise_member *member;
+        bool decoded;
+        int pad = -1;
+        if (pd && xx_pd_is_stopped(pd)) {
+            ok = false;
+            break;
+        }
+        if (table->count + 1U >= WISE_MAX_MEMBERS) {
+            /* The list is full: its last place stands for the rest. */
+            wise_gap gap;
+            wise_inflated none;
+            xx_mem_zero(&gap, sizeof(gap));
+            xx_mem_zero(&none, sizeof(none));
+            gap.next = total;
+            gap.rest = true;
+            table->truncated = true;
+            ended = true;
+            if (!wise_add_damaged(&walk, table, position, &gap, &none)) ok = false;
+            break;
+        }
+        decoded = wise_window_inflate(&walk.window, position, INT64_MAX, left < WISE_MEMBER_RAW_MAX ? left : WISE_MEMBER_RAW_MAX, &result, pd);
+        if (decoded) {
+            walk.decoded += result.raw_size;
+            pad = wise_find_crc(device, base, total, position + result.consumed, result.crc32, &walk.window);
+        }
+        if (pad < 0) {
+            wise_gap gap;
+            /* A failed decode may read to the end of the file, and the
+             * next one may cover the same bytes: every attempt counts. */
+            wise_walk_charge(&walk, (uint64_t)result.consumed + (decoded ? 0U : result.raw_size) + WISE_ATTEMPT_COST);
+            table->truncated = true;
+            if (pd && xx_pd_is_stopped(pd)) {
+                ok = false;
+                break;
+            }
+            if ((!decoded && result.over_limit && walk.decoded != 0U) || walk.decoded >= walk.budget) {
+                /* The decode budget (not the data) stopped the walk: list
+                 * the rest of the chain as one record that cannot be
+                 * extracted, so the short listing shows up as a failed
+                 * record instead of silently missing members. */
+                xx_mem_zero(&gap, sizeof(gap));
+                gap.next = total;
+                gap.rest = true;
+                table->budget_stop = true;
+            } else {
+                wise_resume(&walk, found, table, position, &result, decoded, &gap, pd);
+            }
+            if ((pd && xx_pd_is_stopped(pd)) || (gap.next != 0 && !wise_add_damaged(&walk, table, position, &gap, &result))) {
+                ok = false;
+                break;
+            }
+            if (gap.next != 0) {
+                position = gap.next;
+                walk.gaps = true;
+            }
+            ended = gap.next == 0 || gap.rest;
+            if (ended) break;
+            continue;
+        }
+        member = wise_table_add(table);
+        if (!member) {
+            ok = false;
+            break;
+        }
+        member->header_offset = position;
+        member->header_size = 0;
+        member->data_offset = position;
+        member->packed_size = result.consumed;
+        member->span = result.consumed + pad + 4;
+        member->raw_size = result.raw_size;
+        member->crc32 = result.crc32;
+        member->method = 8U;
+        xx_rt_memcpy(member->head, result.head, sizeof(member->head));
+        member->head_size = result.head_size;
+        position += member->span;
+    }
+    if (ok && !ended && table->count != 0U && !wise_chain_cut(&walk, found, table, pd)) ok = false;
+    /* Stopped in there, the table may lack the record that says cut. */
+    if (pd && xx_pd_is_stopped(pd)) ok = false;
+    if (walk.extents) xx_mem_free(walk.extents);
+    xx_mem_free(walk.window.buffer);
+    table->chain_end = position;
+    /* wise_locate has proved one stream of the chain. */
+    if (ok && table->count == 0U) ok = false;
+    return ok;
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1649,6 +3004,17 @@ static void wise_pk_head(xx_io_device *device, int64_t base, wise_member *member
     member->head_size = (uint8_t)produced;
 }
 
+/* With damage in the chain the fixed name goes by place, not by index: the
+ * member where the header (or the vote) has the script, and if it can be
+ * extracted, only when it starts as a script does. */
+static size_t wise_damaged_script(const wise_table *table)
+{
+    size_t index = table->script_offset >= 0 ? wise_member_at(table, table->script_offset) : (table->count != 0U && wise_is_dib(&table->items[0])) ? 1U : 0U;
+    const wise_member *member = index < table->count ? &table->items[index] : NULL;
+    if (member && member->extractable && !(member->head_size >= 2U && member->head[1] == 0U && (member->head[0] & 0x05U) == 0x04U)) index = table->count;
+    return index;
+}
+
 static bool wise_parse(Abstractformat *format, wise_table **out, xx_pd_struct *pd)
 {
     xx_wise_installation_system *archive = (xx_wise_installation_system *)format;
@@ -1675,6 +3041,13 @@ static bool wise_parse(Abstractformat *format, wise_table **out, xx_pd_struct *p
     table->pk_mode = found.pk_mode;
     if (found.pk_mode) {
         ok = wise_pk_walk(format->device, format->base_address, found.total, found.first, table, &table->chain_end, NULL);
+        if (!ok) {
+            while (table->count != 0U) {
+                char *name = table->items[--table->count].name;
+                if (name) xx_mem_free(name);
+            }
+            ok = wise_pk_mend(format->device, format->base_address, found.total, found.first, table, &table->chain_end, NULL, pd);
+        }
         if (ok) {
             bool script_named = false;
             for (index = 0U; index < table->count; ++index) {
@@ -1691,7 +3064,9 @@ static bool wise_parse(Abstractformat *format, wise_table **out, xx_pd_struct *p
                 wise_member *member = &table->items[index];
                 if (member->name) continue;
                 wise_pk_head(format->device, format->base_address, member);
-                if (index < 2U && wise_is_dib(member)) {
+                /* Behind the longer header the colour DIB comes first, also
+                 * when its own header is damaged. */
+                if (index < 2U && (wise_is_dib(member) || (!member->extractable && index == 0U && found.first - found.overlay >= (int64_t)WISE_LAYOUT_HEAD))) {
                     member->name = wise_dup("WiseColors.dib");
                 } else if (index < 2U && !script_named) {
                     member->name = wise_dup("WiseScript.bin");
@@ -1703,14 +3078,14 @@ static bool wise_parse(Abstractformat *format, wise_table **out, xx_pd_struct *p
             }
         }
     } else {
-        ok = wise_native_walk(format->device, format->base_address, found.total, found.first, table, pd);
+        ok = wise_native_walk(format->device, format->base_address, &found, table, pd);
         if (ok) {
             wise_names_from_script(format->device, format->base_address, table, &script, pd);
-            if (script >= table->count) script = wise_is_dib(&table->items[0]) ? 1U : 0U;
+            if (script >= table->count) script = table->damaged ? wise_damaged_script(table) : wise_is_dib(&table->items[0]) ? 1U : 0U;
             for (index = 0U; ok && index < table->count; ++index) {
                 wise_member *member = &table->items[index];
                 if (member->name) continue;
-                if (index == 0U && wise_is_dib(member)) member->name = wise_dup("WiseColors.dib");
+                if (index == 0U && (wise_is_dib(member) || (table->damaged && table->dib_first && !member->extractable))) member->name = wise_dup("WiseColors.dib");
                 else if (index == script) member->name = wise_dup("WiseScript.bin");
                 else ok = wise_generic_name(member, index);
                 if (!member->name) ok = false;

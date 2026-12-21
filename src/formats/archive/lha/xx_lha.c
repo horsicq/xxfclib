@@ -12,7 +12,8 @@
  * of the format; each is a header followed by its payload, and the chain ends
  * at EOF or at a single 0x00 byte where the next header size would be.  After
  * at least two complete members, anything that is not a member also ends it
- * and is treated as trailing data (see XX_LHA_MIN_CHAIN_FOR_TAIL).
+ * and is treated as trailing data (see XX_LHA_MIN_CHAIN_FOR_TAIL), unless it
+ * is a cut or damaged member: those are listed and fail on extraction.
  *
  * Every header, at every level, shares these fields:
  *
@@ -112,6 +113,8 @@ typedef struct xx_lha_member_s {
     uint64_t timestamp;
     bool dos_stamp; /* levels 0/1: timestamp is a packed MS-DOS date<<16|time */
     bool is_folder;
+    bool cut; /* listed, but there is no complete payload: it runs past EOF, or the header is damaged */
+    bool region; /* cut is set and this is a made-up entry for a damaged region, not a header */
 } xx_lha_member;
 
 typedef struct xx_lha_stream_s {
@@ -287,6 +290,158 @@ static bool xx_lha_name_byte_ok(uint8_t byte)
     return byte >= 0x20U;
 }
 
+#define XX_LHA_RESYNC_CHUNK (64 * 1024)
+#define XX_LHA_RESYNC_KEEP 257 /* the largest level-0/1 base header: size byte 255, plus 2 */
+
+/* Damage searches start with small reads and double them up to
+ * XX_LHA_RESYNC_CHUNK, so a header the walk then refuses costs little. */
+#define XX_LHA_RESYNC_FIRST (4 * 1024)
+
+/* Extended headers as the walk reads them at levels 2 and 3: each sized by
+ * the word before it (word bytes), the last word zero, all inside size.  at is
+ * the offset of the first size word. */
+static bool xx_lha_resync_chain(const uint8_t *p, size_t at, size_t size, size_t word)
+{
+    for (;;) {
+        size_t next;
+        if (at + word > size) return false;
+        next = word == 4U ? (size_t)xx_data_get_u32(p + at, 4, 0, false) : (size_t)xx_data_get_u16(p + at, 2, 0, false);
+        if (next == 0U) return true;
+        if (next < word + 1U || next > size - at - word) return false;
+        at += next;
+    }
+}
+
+/* The next plausible member header at or after from, for a chain that broke
+ * after a trusted prefix (see reject in xx_lha_parse):
+ *   level 0/1: the checksum holds, the name fits and the walk would take it;
+ *   level 2/3: the extended-header chain ends with a zero word inside the
+ *   stated size (OS-9 writers leave 2 bytes out of a level-2 size); a header
+ *   longer than what is buffered is left to the walk.
+ * The walk validates the header in full afterwards.  Every byte read is
+ * charged to *budget.  Returns the offset, -1 when there is none, -2 when
+ * stopped or on a read error, -3 when the budget is used up.  One forward
+ * pass. */
+static int64_t xx_lha_resync(Abstractformat *self, int64_t from, int64_t span, int64_t *budget, xx_pd_struct *pd)
+{
+    uint8_t *buffer;
+    size_t chunk = (size_t)XX_LHA_RESYNC_FIRST;
+    int64_t position = from, result = -1;
+    if (from < 0 || from > span - (int64_t)XX_LHA_MIN_PREFIX) return -1;
+    buffer = (uint8_t *)xx_mem_alloc((size_t)XX_LHA_RESYNC_CHUNK + XX_LHA_RESYNC_KEEP);
+    if (!buffer) return -2;
+    while (position < span) {
+        size_t length = span - position < (int64_t)(chunk + XX_LHA_RESYNC_KEEP) ? (size_t)(span - position) : chunk + XX_LHA_RESYNC_KEEP;
+        /* Up to scan, a level-0/1 candidate has every byte it needs here. */
+        size_t scan = length > chunk ? chunk : length;
+        size_t i;
+        if (pd && xx_pd_is_stopped(pd)) {
+            result = -2;
+            break;
+        }
+        if (length < (size_t)XX_LHA_MIN_PREFIX) break;
+        if (*budget < (int64_t)length) {
+            result = -3;
+            break;
+        }
+        *budget -= (int64_t)length;
+        if (!xx_lha_read_at(self, self->base_address + position, buffer, length)) {
+            result = -2;
+            break;
+        }
+        for (i = 0U; i < scan && i + (size_t)XX_LHA_MIN_PREFIX <= length; ++i) {
+            const uint8_t *p = buffer + i;
+            const size_t left = length - i;
+            uint8_t level;
+            if (p[2] != (uint8_t)'-' || p[6] != (uint8_t)'-' || !xx_lha_tag_ok(p)) continue;
+            level = p[20];
+            if (level <= 1U) {
+                const size_t size = (size_t)p[0] + 2U, name = p[21];
+                size_t j;
+                uint8_t sum = 0U;
+                if (size < (level == 0U ? 24U : 27U) + name || size > left) continue;
+                for (j = 2U; j < size; ++j) sum = (uint8_t)(sum + p[j]);
+                if (sum != p[1]) continue;
+                /* As the walk takes the name: up to a NUL (MorphOS writers put
+                 * a comment behind it), and at level 1 not at all when there
+                 * are extended headers, which may hold another one. */
+                if (level == 0U || xx_data_get_u16(p + size - 2U, 2, 0, false) == 0U) {
+                    for (j = 0U; j < name && xx_lha_name_byte_ok(p[22U + j]); ++j) {
+                    }
+                    if (j < name && p[22U + j] != 0U) continue;
+                }
+            } else if (level == 2U) {
+                size_t size;
+                if (left < 26U) continue;
+                size = xx_data_get_u16(p, 2, 0, false);
+                if (size < 26U) continue;
+                if (p[23] == (uint8_t)'K') size += 2U;
+                if ((int64_t)size > span - position - (int64_t)i) continue;
+                if (size <= left && !xx_lha_resync_chain(p, 24U, size, 2U)) continue;
+            } else if (level == 3U) {
+                size_t size;
+                if (left < 32U || xx_data_get_u16(p, 2, 0, false) != 4U) continue;
+                size = xx_data_get_u32(p + 24, 4, 0, false);
+                if (size < 32U || size > (size_t)XX_LHA_MAX_HEADER || (int64_t)size > span - position - (int64_t)i) continue;
+                if (size <= left && !xx_lha_resync_chain(p, 28U, size, 4U)) continue;
+            } else {
+                continue;
+            }
+            result = position + (int64_t)i;
+            break;
+        }
+        if (result != -1) break;
+        if (length <= chunk) break;
+        position += (int64_t)chunk;
+        if (chunk < (size_t)XX_LHA_RESYNC_CHUNK) chunk *= 2U;
+    }
+    xx_mem_free(buffer);
+    return result;
+}
+
+/* What the walk refused at a chain position still looks like a member
+ * header: three of the four fixed tag bytes ('-', 'l', 'h' or 'z', '-') are
+ * there, so damage to one of them still counts.  Anything else is trailing
+ * data. */
+static bool xx_lha_header_like(const uint8_t *p, int32_t avail)
+{
+    int score;
+    if (avail < 7) return false;
+    score = (p[2] == (uint8_t)'-') + (p[3] == (uint8_t)'l') + (p[4] == (uint8_t)'h' || p[4] == (uint8_t)'z') + (p[6] == (uint8_t)'-');
+    return score >= 3;
+}
+
+/* A region of the chain that holds no readable member: listed under a
+ * made-up name so that extraction fails instead of the loss being silent. */
+static bool xx_lha_add_damaged(Abstractformat *self, xx_lha_stream *stream, int64_t offset, int64_t end)
+{
+    xx_lha_member member;
+    char name[48];
+    if (stream->count) {
+        xx_lha_member *last = &stream->items[stream->count - 1U];
+        /* A header the search found but the walk refused: still the same
+         * damaged region. */
+        if (last->region && last->data_offset + last->compressed_size == self->base_address + offset) {
+            last->compressed_size = end - (last->data_offset - self->base_address);
+            return true;
+        }
+    }
+    xx_mem_zero(&member, sizeof(member));
+    (void)xx_rt_snprintf(name, sizeof(name), "damaged_%08llX.bin", (unsigned long long)(self->base_address + offset));
+    member.name = xx_str_dup(name);
+    if (!member.name) return false;
+    member.header_offset = self->base_address + offset;
+    member.data_offset = self->base_address + offset;
+    member.compressed_size = end - offset;
+    member.cut = true;
+    member.region = true;
+    if (!xx_lha_add(stream, &member)) {
+        xx_str_free(member.name);
+        return false;
+    }
+    return true;
+}
+
 static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
 {
     xx_lha_stream *stream = NULL;
@@ -297,6 +452,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
     int64_t span;
     int64_t offset = 0;
     bool terminated = false;
+    int64_t resync_budget;
     bool amiga_level0_chain = true;
 
     if (!self || !self->device || self->base_address < 0) return NULL;
@@ -381,6 +537,8 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
     stream = (xx_lha_stream *)xx_mem_alloc(sizeof(*stream));
     if (!stream) return NULL;
     xx_mem_zero(stream, sizeof(*stream));
+    /* Damage searches read at most twice the archive plus 1 MiB in all. */
+    resync_budget = (span > (INT64_MAX - (INT64_C(1) << 20)) / 2) ? INT64_MAX : 2 * span + (INT64_C(1) << 20);
 
     header = (uint8_t *)xx_mem_alloc((size_t)XX_LHA_MAX_HEADER);
     if (!header) goto fail;
@@ -414,6 +572,7 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
         uint8_t os_id = 0U;
         bool is_symlink;
         bool is_dir;
+        bool cut = false;
         size_t out = 0U;
 
         if (pd && xx_pd_is_stopped(pd)) goto fail;
@@ -637,9 +796,17 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
         if ((method == XX_LHA_M_LH0 || method == XX_LHA_M_LZ4) && (compressed_size != uncompressed_size)) {
             goto reject;
         }
-        /* A member whose extent runs past EOF is a rejection. */
+        /* A member whose extent runs past EOF is a rejection, except after a
+         * trusted chain: there a complete, checked header whose payload runs
+         * past EOF is a cut archive, and the member is listed (it fails on
+         * extraction).  Inside the SFX wrapper a level-0 parse fails as it
+         * always did: xx_sfx_lha then proves the complete prefix itself and
+         * reports the volume as incomplete (it reads level-0 headers only). */
         if (!xx_lha_range_within(span, offset + (int64_t)header_total, compressed_size)) {
-            goto reject;
+            if (((xx_lha *)self)->sar_tags || stream->count < (size_t)XX_LHA_MIN_CHAIN_FOR_TAIL || !xx_lha_range_within(span, offset, (int64_t)header_total))
+                goto reject;
+            if (((xx_lha *)self)->sanitize_sfx_drive && level == 0U) goto fail;
+            cut = true;
         }
 
         /* Directory, then name. The directory extended header separates its
@@ -714,7 +881,9 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
         member.header_offset = self->base_address + offset;
         member.header_size = header_total;
         member.data_offset = self->base_address + offset + (int64_t)header_total;
-        member.compressed_size = compressed_size;
+        /* A cut member publishes the bytes that are there, so that no layer
+         * above sees an extent past EOF; extraction fails on cut anyway. */
+        member.compressed_size = cut ? span - (offset + (int64_t)header_total) : compressed_size;
         member.uncompressed_size = uncompressed_size;
         member.method = method;
         member.payload_crc = xx_data_get_u16(header + (level <= 1U ? 22U + header[21] : 21U), 2, 0, false);
@@ -723,12 +892,17 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
          * only thing that says which. */
         member.timestamp = (uint64_t)xx_data_get_u32(header + 15, 4, 0, false);
         member.dos_stamp = level <= 1U;
-        member.is_folder = is_dir;
+        member.is_folder = is_dir && !cut;
+        member.cut = cut;
         if (!xx_lha_add(stream, &member)) {
             xx_str_free(member.name);
             goto fail;
         }
 
+        if (cut) {
+            offset = span;
+            break;
+        }
         offset += (int64_t)header_total + compressed_size;
         continue;
 
@@ -739,8 +913,23 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
          * offset): some writers append junk, and a cut archive ends in a
          * member whose payload runs past EOF.  The reference reader keeps
          * every member before the first one it cannot read the same way.
-         * Fewer members than that, and the walk is taken to be wrong. */
-        if (!((xx_lha *)self)->sar_tags && stream->count >= (size_t)XX_LHA_MIN_CHAIN_FOR_TAIL) break;
+         * Fewer members than that, and the walk is taken to be wrong.
+         * What still looks like a member header (xx_lha_header_like) is a
+         * damaged member, not trailing data: the region up to the next
+         * plausible header (or to EOF, also when the search budget is used
+         * up) is listed under a made-up name and fails on extraction, and
+         * the walk goes on at that header. */
+        if (!((xx_lha *)self)->sar_tags && stream->count >= (size_t)XX_LHA_MIN_CHAIN_FOR_TAIL) {
+            int64_t next;
+            if (!xx_lha_header_like(prefix, avail)) break;
+            next = xx_lha_resync(self, offset + 1, span, &resync_budget, pd);
+            if (next == -2) goto fail;
+            if (next < 0) next = span;
+            if (!xx_lha_add_damaged(self, stream, offset, next)) goto fail;
+            offset = next;
+            if (offset >= span) break;
+            continue;
+        }
         goto fail;
     }
 
@@ -774,7 +963,7 @@ static bool xx_lha_decode(Abstractformat *self, const xx_lha_member *member, uin
 
     *out = NULL;
     *out_size = 0U;
-    if (!self || !member) return false;
+    if (!self || !member || member->cut) return false;
     if (pd && xx_pd_is_stopped(pd)) return false;
     if (member->compressed_size < 0 || member->uncompressed_size < 0) {
         return false;
@@ -1101,6 +1290,10 @@ bool xx_lha_unpack_current_archive_record_to_device(Abstractformat *self, xx_arc
     stream = (xx_lha_stream *)state->internal_state;
     if (!stream || stream->index >= stream->count) return false;
     member = &stream->items[stream->index];
+    if (member->cut) {
+        xx_pd_set_error(pd, XXFC_ERR_OUT_OF_BOUNDS, "LHA member is cut or damaged: no complete payload in this file");
+        return false;
+    }
     if (member->is_folder) return true;
     if (member->compressed_size < 0 || member->uncompressed_size < 0) return false;
     packed_size = (uint64_t)member->compressed_size;
@@ -1166,6 +1359,10 @@ bool xx_lha_unpack_current_archive_record(Abstractformat *self, xx_archive_recor
     stream = (xx_lha_stream *)state->internal_state;
     if (!stream || stream->index >= stream->count) return false;
     member = &stream->items[stream->index];
+    if (member->cut) {
+        xx_pd_set_error(pd, XXFC_ERR_OUT_OF_BOUNDS, "LHA member is cut or damaged: no complete payload in this file");
+        return false;
+    }
     if (!xx_lha_path_safe(member->name)) return false;
 
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);

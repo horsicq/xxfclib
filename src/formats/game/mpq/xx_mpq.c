@@ -563,6 +563,47 @@ static bool mpq_wave_key(const uint32_t *crypt, const uint8_t *packed, size_t pa
         if (xx_data_get_u32(first, 4, 0, false) == 0x46464952U && (riff_size == raw_size - 8U || padded) && xx_data_get_u32(first + 8U, 4, 0, false) == 0x45564157U) {
             *file_key = key;
             *padded_wave = padded;
+            if (++matches > 1U) {
+                *padded_wave = false; /* the caller may find a key another way */
+                return false;
+            }
+        }
+    }
+    return matches == 1U;
+}
+
+/* The key of a stored member whose first eight bytes are known from its kind
+ * and size. The first word gives the few keys to try, the second one, 32 bits,
+ * proves the one that is right. */
+static bool mpq_content_key(const uint32_t *crypt, const uint8_t *packed, size_t packed_size, size_t raw_size, uint32_t *file_key)
+{
+    uint32_t size = (uint32_t)raw_size, form, cipher, pairs[10][2];
+    unsigned pair, i, count = 0U, matches = 0U;
+    if (packed_size < 8U || raw_size < 8U || raw_size > UINT32_MAX) return false;
+    form = size - 8U;
+    form = form >> 24U | (form >> 8U & 0xff00U) | (form << 8U & 0xff0000U) | form << 24U;
+#define MPQ_PAIR(first, second) (pairs[count][0] = (first), pairs[count++][1] = (second))
+    MPQ_PAIR(0x4d42U | (size & 0xffffU) << 16U, size >> 16U); /* BMP with its file size */
+    MPQ_PAIR(0x4d524f46U, form);                              /* IFF FORM with its size */
+    MPQ_PAIR(0x46464952U, size - 8U);                         /* RIFF with its size */
+    MPQ_PAIR(0x474e5089U, 0x0a1a0a0dU);                       /* PNG */
+    MPQ_PAIR(0x00905a4dU, 0x00000003U);                       /* MZ as Microsoft's linker writes it */
+    MPQ_PAIR(0x00505a4dU, 0x00000002U);                       /* MZ as Borland's linker writes it */
+    MPQ_PAIR(0x6d783f3cU, 0x6576206cU);                       /* "<?xml ve" */
+    MPQ_PAIR(0x0801050aU, 0x00000000U);                       /* PCX, 8 bits, from 0,0 */
+    MPQ_PAIR(0x6468544dU, 0x06000000U);                       /* MIDI "MThd" */
+    MPQ_PAIR(0x1a51504dU, 0x00000020U);                       /* another MPQ */
+#undef MPQ_PAIR
+    cipher = xx_data_get_u32(packed, 4, 0, false);
+    for (pair = 0U; pair < count; ++pair) {
+        for (i = 0U; i < 256U; ++i) {
+            uint8_t first[8];
+            uint32_t key = (cipher ^ pairs[pair][0]) - (0xeeeeeeeeU + crypt[0x400U + i]);
+            if ((key & 255U) != i) continue;
+            xx_mem_copy(first, packed, sizeof(first));
+            mpq_decrypt_block(crypt, first, sizeof(first), key);
+            if (xx_data_get_u32(first, 4, 0, false) != pairs[pair][0] || xx_data_get_u32(first + 4U, 4, 0, false) != pairs[pair][1]) continue;
+            *file_key = key;
             if (++matches > 1U) return false;
         }
     }
@@ -872,9 +913,10 @@ static bool mpq_write_member(Abstractformat *format, mpq_stream *stream, const m
             if (!mpq_sector_table_valid(offsets, count, table_size, packed_size, raw_size, sector_size, checksums)) goto done;
         }
     } else {
-        if (member->encrypted && (compressed || !mpq_wave_key(crypt, packed, packed_size, raw_size, &key, &padded_wave))) {
+        if (member->encrypted &&
+            (compressed || (!mpq_wave_key(crypt, packed, packed_size, raw_size, &key, &padded_wave) && !mpq_content_key(crypt, packed, packed_size, raw_size, &key)))) {
             error = XXFC_ERR_INVALID_ARG;
-            reason = "MPQ encrypted member has no recoverable WAVE or sector-table key";
+            reason = "MPQ encrypted member: no key follows from its sector table or content";
             goto done;
         }
         if ((!compressed && packed_size != raw_size) || packed_size > raw_size) goto done;

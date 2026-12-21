@@ -45,6 +45,7 @@
 #endif
 
 #include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -614,11 +615,42 @@ typedef struct path_stamp {
     uint64_t id[4];
 } path_stamp;
 
+#ifdef _WIN32
+/* A path for the Win32 calls here: in the extended form when it is too long
+ * for the plain one, as the device layer opens it. NULL: that failed. Free
+ * with xx_str_wfree. */
+static wchar_t *wide_path(const char *path)
+{
+    wchar_t *wide = xx_str_utf8_to_unicode(path), *full, *extended;
+    DWORD needed, length, i;
+    const wchar_t *rest;
+    bool share;
+    if (!wide || (wide[0] == L'\\' && wide[1] == L'\\' && (wide[2] == L'?' || wide[2] == L'.') && wide[3] == L'\\')) return wide;
+    needed = GetFullPathNameW(wide, 0, NULL, NULL);
+    if (needed <= MAX_PATH && wcslen(wide) < MAX_PATH) return wide;
+    full = needed ? (wchar_t *)malloc((size_t)needed * sizeof(wchar_t)) : NULL;
+    length = full ? GetFullPathNameW(wide, needed, full, NULL) : 0;
+    if (!length || length >= needed) {
+        free(full);
+        xx_str_wfree(wide);
+        return NULL;
+    }
+    for (i = 0; i < length; ++i)
+        if (full[i] == L'/') full[i] = L'\\';
+    share = full[0] == L'\\' && full[1] == L'\\';
+    rest = share ? full + 2 : full;
+    extended = xx_str_wconcat(share ? L"\\\\?\\UNC\\" : L"\\\\?\\", rest);
+    free(full);
+    xx_str_wfree(wide);
+    return extended;
+}
+#endif
+
 static void stamp_path(const char *path, path_stamp *stamp)
 {
 #ifdef _WIN32
     WIN32_FILE_ATTRIBUTE_DATA data;
-    wchar_t *wide = xx_str_utf8_to_unicode(path);
+    wchar_t *wide = wide_path(path);
     memset(stamp, 0, sizeof(*stamp));
     if (wide && GetFileAttributesExW(wide, GetFileExInfoStandard, &data)) {
         stamp->present = true;
@@ -1130,6 +1162,289 @@ static const char *failure_reason(const xfu_request *request, xx_file_type_t typ
         *password_failure = true;
         return request->password ? "wrong password, or damaged encrypted data" : "encrypted; a password is needed";
     }
+    return NULL;
+}
+
+/* Members of one archive with the same path. The first keeps its name, a later
+ * one gets the first of "name_2.ext", "name_3.ext", ... that no member of this
+ * run was written to, as the Qt XFileUnpacker names them. Readers choose the
+ * path they write themselves, so the earlier member's file steps aside while
+ * the later one is extracted, and then gets its name back. A file that was
+ * there before the run is replaced as always.
+ *
+ * The paths of this run are kept as hashes with a seed of this run: a wrong
+ * match (practically impossible) only costs a needless number. */
+typedef struct written_path {
+    uint64_t hash[2]; /* both 0: a free slot */
+    uint32_t next;    /* the number to try first for the next member of this name */
+} written_path;
+typedef struct written_paths {
+    written_path *slots;
+    size_t capacity, count; /* capacity: 0 or a power of two */
+    uint64_t seed;
+    bool incomplete; /* no memory for a path: it is not known any more what is ours */
+} written_paths;
+
+static uint64_t written_mix(uint64_t value)
+{
+    value = (value ^ (value >> 30)) * UINT64_C(0xBF58476D1CE4E5B9);
+    value = (value ^ (value >> 27)) * UINT64_C(0x94D049BB133111EB);
+    return value ^ (value >> 31);
+}
+
+/* The hash of a path as the file system compares it: separators and "."
+ * folders count once, and on Windows letter case and the dots and spaces a
+ * name ends in do not count. */
+static bool written_hash(const written_paths *paths, const char *path, uint64_t hash[2])
+{
+    uint64_t a = written_mix(paths->seed + UINT64_C(0x9E3779B97F4A7C15)), b = written_mix(~paths->seed);
+#ifdef _WIN32
+    wchar_t *text = xx_str_utf8_to_unicode(path);
+    size_t length = text ? wcslen(text) : 0U, at = 0U;
+    if (!text) return false;
+    if (!length || length > INT_MAX || LCMapStringW(LOCALE_INVARIANT, LCMAP_UPPERCASE, text, (int)length, text, (int)length) != (int)length) {
+        xx_str_wfree(text);
+        return false;
+    }
+#else
+    const char *text = path;
+    size_t length = strlen(path), at = 0U;
+#endif
+    while (at < length) {
+        size_t end = at, stop;
+        while (end < length && text[end] != '/'
+#ifdef _WIN32
+               && text[end] != '\\'
+#endif
+        )
+            ++end;
+        stop = end;
+        if (stop == at || (stop == at + 1U && text[at] == '.')) {
+            at = end + 1U;
+            continue;
+        }
+#ifdef _WIN32
+        if (!(stop == at + 2U && text[at] == '.' && text[at + 1U] == '.'))
+            while (stop > at && (text[stop - 1U] == '.' || text[stop - 1U] == ' ')) --stop;
+#endif
+        a = written_mix(a ^ '/');
+        b = written_mix(b + '/');
+        for (; at < stop; ++at) {
+#ifdef _WIN32
+            uint64_t unit = (uint64_t)text[at] + 1U;
+#else
+            uint64_t unit = (uint64_t)(unsigned char)text[at] + 1U;
+#ifdef __APPLE__
+            if (unit >= 'a' + 1U && unit <= 'z' + 1U) unit -= 'a' - 'A';
+#endif
+#endif
+            a = written_mix(a ^ unit);
+            b = written_mix(b + unit);
+        }
+        at = end + 1U;
+    }
+#ifdef _WIN32
+    xx_str_wfree(text);
+#endif
+    hash[0] = a;
+    hash[1] = b | 1U; /* never a free slot */
+    return true;
+}
+
+/* The slot of a hash, or the free one where it belongs; NULL without slots. */
+static written_path *written_slot(const written_paths *paths, const uint64_t hash[2])
+{
+    size_t at;
+    if (!paths->capacity) return NULL;
+    for (at = (size_t)hash[0] & (paths->capacity - 1U);; at = (at + 1U) & (paths->capacity - 1U)) {
+        written_path *slot = &paths->slots[at];
+        if ((!slot->hash[0] && !slot->hash[1]) || (slot->hash[0] == hash[0] && slot->hash[1] == hash[1])) return slot;
+    }
+}
+
+static written_path *written_find(const written_paths *paths, const char *path)
+{
+    uint64_t hash[2];
+    written_path *slot = paths->capacity && written_hash(paths, path, hash) ? written_slot(paths, hash) : NULL;
+    return slot && (slot->hash[0] || slot->hash[1]) ? slot : NULL;
+}
+
+static bool written_add(written_paths *paths, const char *path)
+{
+    uint64_t hash[2];
+    written_path *slot;
+    if (!written_hash(paths, path, hash)) return false;
+    if (paths->count >= paths->capacity / 2U) {
+        written_paths grown = *paths;
+        size_t i;
+        grown.capacity = paths->capacity ? paths->capacity * 2U : 64U;
+        if (grown.capacity > SIZE_MAX / sizeof(*grown.slots)) return false;
+        grown.slots = (written_path *)calloc(grown.capacity, sizeof(*grown.slots));
+        if (!grown.slots) return false;
+        for (i = 0; i < paths->capacity; ++i)
+            if (paths->slots[i].hash[0] || paths->slots[i].hash[1]) *written_slot(&grown, paths->slots[i].hash) = paths->slots[i];
+        free(paths->slots);
+        *paths = grown;
+    }
+    slot = written_slot(paths, hash);
+    if (!slot->hash[0] && !slot->hash[1]) {
+        slot->hash[0] = hash[0];
+        slot->hash[1] = hash[1];
+        slot->next = 2U;
+        ++paths->count;
+    }
+    return true;
+}
+
+/* Moves a file to a name in its folder that nothing has. */
+static bool move_to_free(const char *from, const char *to)
+{
+#ifdef _WIN32
+    return xx_io_file_replace_a(from, to, false);
+#else
+    return !xx_io_file_exists_a(to) && xx_io_file_replace_a(from, to, true);
+#endif
+}
+
+static size_t leaf_offset(const char *path)
+{
+    size_t i, leaf = 0;
+    for (i = 0; path[i]; ++i)
+        if (path[i] == '/'
+#ifdef _WIN32
+            || path[i] == '\\'
+#endif
+        )
+            leaf = i + 1;
+    return leaf;
+}
+
+/* path with the last name as the folder has it: a later member may spell it
+ * in another letter case. */
+static char *path_on_disk(const char *path)
+{
+    size_t length = strlen(path);
+    char *copy = (char *)malloc(length + 1U);
+#ifdef _WIN32
+    WIN32_FIND_DATAW found;
+    wchar_t *wide = wide_path(path);
+    HANDLE search = wide && !wcspbrk(wide + (wcsncmp(wide, L"\\\\?\\", 4) ? 0 : 4), L"*?") ? FindFirstFileW(wide, &found) : INVALID_HANDLE_VALUE;
+    if (search != INVALID_HANDLE_VALUE) {
+        char *leaf = xx_str_unicode_to_utf8(found.cFileName);
+        size_t folder = leaf_offset(path), leaf_length = leaf ? strlen(leaf) : 0U;
+        char *spelled = leaf_length ? (char *)malloc(folder + leaf_length + 1U) : NULL;
+        FindClose(search);
+        if (spelled) {
+            memcpy(spelled, path, folder);
+            memcpy(spelled + folder, leaf, leaf_length + 1U);
+            free(copy);
+            copy = NULL;
+        }
+        xx_str_free(leaf);
+        xx_str_wfree(wide);
+        if (spelled) return spelled;
+    } else if (wide) xx_str_wfree(wide);
+#endif
+    if (copy) memcpy(copy, path, length + 1U);
+    return copy;
+}
+
+/* Moves the file at path to a temporary name in its folder, "a.txt.~xfu0.tmp",
+ * or "~xfu0.tmp" where that is too long: a run that is killed meanwhile leaves
+ * the file under a name that tells what it is. NULL: it could not be moved. */
+static char *step_aside(const char *path)
+{
+    size_t length = strlen(path), leaf = leaf_offset(path);
+    char *aside = (char *)malloc(length + 32U);
+    unsigned attempt, plain;
+    if (!aside) return NULL;
+    memcpy(aside, path, length);
+    for (plain = 0; plain < 2U; ++plain) {
+        size_t at = plain ? leaf : length;
+        for (attempt = 0; attempt < 100U; ++attempt) {
+            (void)snprintf(aside + at, 32U, plain ? "~xfu%u.tmp" : ".~xfu%u.tmp", attempt);
+            if (xx_io_file_exists_a(aside)) continue;
+            if (move_to_free(path, aside)) return aside;
+            if (!xx_io_file_exists_a(aside)) break;
+        }
+    }
+    free(aside);
+    return NULL;
+}
+
+/* Moves a file that stepped aside back; a scanner may hold it for a moment. */
+static bool step_back(const char *aside, const char *path)
+{
+    unsigned attempt;
+    for (attempt = 0; attempt < 10U; ++attempt) {
+        if (move_to_free(aside, path)) return true;
+        if (xx_io_file_exists_a(path)) break;
+#ifdef _WIN32
+        Sleep(50);
+#else
+        break;
+#endif
+    }
+    return false;
+}
+
+/* Removes what this run wrote of a member, also when it is read-only; a
+ * scanner may hold it for a moment. */
+static bool remove_written(const char *path)
+{
+    unsigned attempt;
+    if (xx_io_file_remove_a(path)) return true;
+#ifdef _WIN32
+    {
+        wchar_t *wide = wide_path(path);
+        DWORD attributes = wide ? GetFileAttributesW(wide) : INVALID_FILE_ATTRIBUTES;
+        if (attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_READONLY)) (void)SetFileAttributesW(wide, attributes & ~(DWORD)FILE_ATTRIBUTE_READONLY);
+        if (wide) xx_str_wfree(wide);
+    }
+#endif
+    for (attempt = 0; attempt < 10U; ++attempt) {
+        if (xx_io_file_remove_a(path) || !xx_io_file_exists_a(path)) return true;
+#ifdef _WIN32
+        Sleep(50);
+#else
+        break;
+#endif
+    }
+    return false;
+}
+
+/* Gives the file at destination its numbered name. The new path, or NULL;
+ * *replaced: a file from before this run was there. */
+static char *number_file(written_paths *paths, const char *destination, const char *archive, bool *replaced)
+{
+    size_t length = strlen(destination), leaf = leaf_offset(destination), dot = length, i;
+    char *path = (char *)malloc(length + 16U);
+    written_path *slot = written_find(paths, destination);
+    uint32_t number = slot ? slot->next : 2U;
+    bool moved;
+    *replaced = false;
+    if (!path) return NULL;
+    /* A name that starts with its only dot (".profile") has no extension. */
+    for (i = leaf + 1; i < length; ++i)
+        if (destination[i] == '.' && destination[i + 1]) dot = i;
+    memcpy(path, destination, dot);
+    for (; number < UINT32_MAX; ++number) {
+        int digits = snprintf(path + dot, 16U, "_%lu", (unsigned long)number);
+        path_stamp stamp;
+        memcpy(path + dot + digits, destination + dot, length - dot + 1);
+        if (written_find(paths, path)) continue;
+        stamp_path(path, &stamp);
+        if (stamp.present && (stamp.is_directory || is_archive_file(path, archive))) continue;
+        *replaced = stamp.present;
+        moved = xx_io_file_replace_a(destination, path, true);
+        if (moved && !written_add(paths, path)) paths->incomplete = true;
+        /* Adding may have moved the slots. A number that failed is not tried
+         * again for the next member. */
+        if ((slot = written_find(paths, destination)) != NULL) slot->next = number + 1U;
+        if (moved) return path;
+        break;
+    }
+    free(path);
     return NULL;
 }
 
@@ -1745,6 +2060,7 @@ static int walk_device(const xfu_request *request, const char *unpack_to, xx_pd_
      * Extract say after the walk whether they read one (unverified). */
     bool unverified_note = false, unverified = false;
     test_monitor monitor = {0};
+    written_paths written = {0};
 
 #if XFU_FORMAT_SUPPORT_FULL
     if (request->reader_name && !strncmp(request->reader_name, "native", 6)) {
@@ -2633,6 +2949,7 @@ reader_opened:
         monitor.previous = xx_pd_set_observer(pd, test_observe, &monitor);
     }
     progress(request, 0, known_total, NULL);
+    written.seed = (uint64_t)time(NULL) ^ (uint64_t)clock() << 40 ^ (uint64_t)(uintptr_t)state << 8;
     for (;;) {
         const xx_archive_record *record;
         char *owned = NULL;
@@ -2687,6 +3004,9 @@ reader_opened:
             int64_t salvage_declared = -1;
             bool encrypted = entry.is_encrypted;
             char *destination = NULL;
+            char *aside = NULL, *home = NULL, *numbered = NULL; /* see written_paths */
+            bool twin = false, numbered_replaced = false;
+            size_t name_at = 0; /* where the member's name starts in destination */
             char *output_name = unpack_to ? mapped_extract_name(opened.type, entry.name, (size_t)visited) : NULL;
             path_stamp before = {0};
             unsigned long refusals;
@@ -2740,6 +3060,17 @@ reader_opened:
 
                 if (itself) success = false;
                 xx_io_extract_clear();
+                if (destination) name_at = strlen(destination) - strlen(output_name);
+                if (success && destination && !before.is_directory && written_find(&written, destination) && (before.present || xx_io_file_exists_a(destination))) {
+                    twin = true;
+                    home = path_on_disk(destination);
+                    aside = home ? step_aside(home) : NULL;
+                    if (aside) memset(&before, 0, sizeof(before));
+                    else success = false;
+                } else if (success && destination && before.present && !before.is_directory && written.incomplete) {
+                    twin = true; /* perhaps: rather no file than one lost */
+                    success = false;
+                }
             }
             refusals = xx_io_memory_only_refusals();
             if (success && !root_folder) success = xx_format_unpack_current_archive_record(opened.format, state, pd);
@@ -2749,6 +3080,7 @@ reader_opened:
             if (!success && !cut)
                 entry.failure = unsafe                                      ? "unsafe member path"
                                 : itself                                    ? "it would replace the archive"
+                                : twin && !aside                            ? "a file with this name, perhaps of another member, could not be set aside"
                                 : file_named_as_folder(opened.type, &entry) ? "the name ends in a separator"
                                                                             : failure_reason(request, opened.type, entry.name, encrypted, destination, &before,
                                                                                              xx_io_memory_only_refusals() != refusals, &password_failure);
@@ -2774,7 +3106,28 @@ reader_opened:
                 else if (!(salvaged = xx_io_extract_salvage(&salvage_written, &salvage_declared))) entry.failure = "stream damaged; no readable part was recovered";
             }
 
-            free(destination);
+            if (aside) {
+                /* What this member left at the path, all of it or a part,
+                 * gets a number; then the earlier member's file returns. */
+                if (xx_io_file_exists_a(destination)) {
+                    numbered = success || salvaged ? number_file(&written, destination, request->archive_path, &numbered_replaced) : NULL;
+                    if (!numbered) {
+                        if (!remove_written(destination)) {
+                            char *left = step_aside(destination);
+                            if (left) emit(request, true, "  %s -- what was written of it could not be removed: %s", entry.name, left);
+                            free(left);
+                        }
+                        if (success || salvaged) entry.failure = "another member has this name, and it could not be given a numbered one";
+                        success = salvaged = false;
+                    }
+                }
+                if (!step_back(aside, home)) {
+                    emit(request, true, "  %s -- the file of the earlier member with this name is now %s", entry.name, aside);
+                    status = 1;
+                }
+                free(aside);
+            } else if ((success || salvaged) && destination && !entry.is_directory && !root_folder && !written_add(&written, destination)) written.incomplete = true;
+
             xx_str_free(output_name);
             if (cut) {
                 /* Cut short by Cancel: not a defect of the member, so it is
@@ -2785,6 +3138,9 @@ reader_opened:
                 if (!testing && request->callbacks.extract_result)
                     request->callbacks.extract_result(request->callbacks.user, &entry, success, salvaged);
                 if (testing && request->callbacks.test_result) request->callbacks.test_result(request->callbacks.user, &entry, success);
+                else if (success && numbered)
+                    emit(request, false, numbered_replaced ? "  %s -- saved as %s, replaced an existing file" : "  %s -- saved as %s", entry.name,
+                         numbered + name_at);
                 else if (success && before.present) emit(request, false, "  %s -- replaced an existing file", entry.name);
                 else if (success) emit(request, false, testing ? "  %s -- OK" : "  %s", entry.name);
                 else if (salvaged && salvage_declared >= 0 && salvage_written < (uint64_t)salvage_declared)
@@ -2792,7 +3148,11 @@ reader_opened:
                 else if (salvaged) emit(request, true, "  %s -- PARTIAL (%llu bytes kept; stream damaged)", entry.name, (unsigned long long)salvage_written);
                 else if (entry.failure) emit(request, true, "  %s -- FAILED (%s)", entry.name, entry.failure);
                 else emit(request, true, "  %s -- FAILED", entry.name);
+                if (salvaged && numbered) emit(request, true, "  %s -- the part is saved as %s", entry.name, numbered + name_at);
             }
+            free(destination);
+            free(home);
+            free(numbered);
             if (!success && !cut) {
                 if (salvaged) ++salvaged_members;
                 else ++failed;
@@ -2866,6 +3226,7 @@ reader_opened:
         request->callbacks.walk_end(request->callbacks.user, reached_end && !request->extract_selected && !xx_pd_is_stopped(pd) &&
                                                                  (!known_total || total == known_total) && !xxfc_is_incomplete(&opened));
 done:
+    free(written.slots);
     xxfc_close(&opened);
     xx_io_close(device);
     return status;
@@ -3005,8 +3366,8 @@ static void compatibility_writer(const char *path, const char **format, const ch
 static bool same_file(const char *left, const char *right)
 {
 #ifdef _WIN32
-    wchar_t *a = xx_str_utf8_to_unicode(left);
-    wchar_t *b = xx_str_utf8_to_unicode(right);
+    wchar_t *a = wide_path(left);
+    wchar_t *b = wide_path(right);
     HANDLE ah = INVALID_HANDLE_VALUE, bh = INVALID_HANDLE_VALUE;
     BY_HANDLE_FILE_INFORMATION ai, bi;
     bool same = false;

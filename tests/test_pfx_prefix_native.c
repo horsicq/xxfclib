@@ -162,9 +162,61 @@ static int check_prefix(void)
     CHECK(!xx_sfx_lha_check_is_valid(&r.format, NULL)); xx_sfx_lha_destroy(&r); xx_io_close(d);
     return 0;
 }
+/* Walks a plain LHA image and verifies every record (no output path).
+ * Returns 2 when the reader refuses the image. */
+static int lha_walk(const uint8_t *bytes, size_t n, size_t *count, unsigned *failed, unsigned *bad, int64_t *size, char *third, size_t third_size)
+{
+    xx_io_device *d = xx_io_mem_open_ro(bytes, n); xx_lha r; xx_archive_record_state *s; unsigned i = 0;
+    CHECK(d); xx_lha_init(&r, d, 0);
+    *count = 0; *failed = 0; *bad = 0; *size = 0; third[0] = '\0';
+    if (!xx_lha_handle_base_info(&r.format, NULL)) { xx_lha_destroy(&r); xx_io_close(d); return 2; }
+    *count = (size_t)r.format.number_of_archive_records; *size = r.format.format_size;
+    s = xx_format_create_archive_records_reading(&r.format, NULL, NULL); CHECK(s);
+    while (xx_format_get_current_archive_record(&r.format, s)) {
+        const char *name = xx_archive_record_get_original_name(xx_format_get_current_archive_record(&r.format, s));
+        if (i == 2 && name) (void)snprintf(third, third_size, "%s", name);
+        if (!xx_format_unpack_current_archive_record(&r.format, s, NULL)) { ++*failed; *bad |= 1u << i; }
+        ++i;
+        if (!xx_format_archive_record_move_to_next(&r.format, s, NULL)) break;
+    }
+    CHECK(i == *count);
+    xx_format_free_archive_records_reading(&r.format, s); xx_lha_destroy(&r); xx_io_close(d);
+    return 0;
+}
+/* Plain LHA after two complete members: a cut payload and a damaged header
+ * are listed and fail on extraction, members behind a damaged header are
+ * recovered, and bytes without a method tag stay quiet trailing data. */
+static int check_plain_damage(void)
+{
+    uint8_t intact[1024], bytes[1200]; const uint8_t plain[] = {'h', 'e', 'l', 'l', 'o'};
+    const char *names[4] = {"a.txt", "b.txt", "c.txt", "d.txt"};
+    size_t at[4], n = 0, count; unsigned failed, bad, i; int64_t size; char third[64];
+    memset(intact, 0, sizeof(intact));
+    for (i = 0; i < 4; ++i) { at[i] = n; n += member(intact + n, names[i], "-lh0-", plain, 5, 5, crc16(plain, 5)); }
+    CHECK(!lha_walk(intact, n, &count, &failed, &bad, &size, third, sizeof(third)) && count == 4 && !failed && size == (int64_t)n);
+    /* The file ends inside the last payload. */
+    CHECK(!lha_walk(intact, n - 2, &count, &failed, &bad, &size, third, sizeof(third)) && count == 4 && failed == 1 && bad == 8u);
+    /* The file ends inside the third payload. */
+    CHECK(!lha_walk(intact, at[2] + 29 + 2, &count, &failed, &bad, &size, third, sizeof(third)) && count == 3 && failed == 1 && bad == 4u &&
+          !strcmp(third, "c.txt"));
+    /* The third header's checksum is damaged: a damaged region, then d.txt. */
+    memcpy(bytes, intact, n); bytes[at[2] + 1] ^= 0x55;
+    CHECK(!lha_walk(bytes, n, &count, &failed, &bad, &size, third, sizeof(third)) && count == 4 && failed == 1 && bad == 4u &&
+          !strncmp(third, "damaged_", 8));
+    /* One byte of its method tag is damaged: the same. */
+    memcpy(bytes, intact, n); bytes[at[2] + 3] = 'X';
+    CHECK(!lha_walk(bytes, n, &count, &failed, &bad, &size, third, sizeof(third)) && count == 4 && failed == 1 && bad == 4u);
+    /* Junk after the chain is trailing data: the format ends before it. */
+    memcpy(bytes, intact, n); memset(bytes + n, 0x41, 40);
+    CHECK(!lha_walk(bytes, n + 40, &count, &failed, &bad, &size, third, sizeof(third)) && count == 4 && !failed && size == (int64_t)n);
+    /* A damaged second header leaves too short a chain to trust: refused. */
+    memcpy(bytes, intact, n); bytes[at[1] + 1] ^= 0x55;
+    CHECK(lha_walk(bytes, n, &count, &failed, &bad, &size, third, sizeof(third)) == 2);
+    return 0;
+}
 int main(void)
 {
-    CHECK(!check_pfx()); CHECK(!check_prefix());
-    puts("PFX producer and strict incomplete SFX prefix regressions passed");
+    CHECK(!check_pfx()); CHECK(!check_prefix()); CHECK(!check_plain_damage());
+    puts("PFX producer, strict incomplete SFX prefix and plain LHA cut/damage regressions passed");
     return 0;
 }
