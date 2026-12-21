@@ -734,8 +734,8 @@ static bool splits_backslash(xx_file_type_t type)
     (void)type;
     return true;
 #else
-    return type == XX_FILE_TYPE_ZIP || type == XX_FILE_TYPE_ZIP64 || type == XX_FILE_TYPE_TAR || type == XX_FILE_TYPE_CPIO || type == XX_FILE_TYPE_7ZIP ||
-           is_compressed_tar_type(type);
+    return type == XX_FILE_TYPE_ZIP || type == XX_FILE_TYPE_ZIP64 || type == XX_FILE_TYPE_TAR || type == XX_FILE_TYPE_TAR_NEXTSTEP || type == XX_FILE_TYPE_NPM ||
+           type == XX_FILE_TYPE_CPIO || type == XX_FILE_TYPE_7ZIP || is_compressed_tar_type(type);
 #endif
 }
 
@@ -1323,10 +1323,17 @@ static const char *failure_reason(const xfu_request *request, xx_file_type_t typ
  * the later one is extracted, and then gets its name back. A file that was
  * there before the run is replaced as always.
  *
+ * A TAR is different: an archiver updates a member by adding it again, and the
+ * last copy is the file (tar -r, -u). There a member with the very name of the
+ * one that has the path replaces it once it is extracted whole; names that
+ * only share the path (letter case on Windows, '_' for a character it cannot
+ * store) are different files and get numbers as elsewhere.
+ *
  * The paths of this run are kept as hashes with a seed of this run: a wrong
  * match (practically impossible) only costs a needless number. */
 typedef struct written_path {
     uint64_t hash[2]; /* both 0: a free slot */
+    uint64_t name;    /* member_name_hash of the member that has the path; 0: not known */
     uint32_t next;    /* the number to try first for the next member of this name */
 } written_path;
 typedef struct written_paths {
@@ -1402,6 +1409,30 @@ static bool written_hash(const written_paths *paths, const char *path, uint64_t 
     return true;
 }
 
+/* Whether the last of several members with one name is the file. */
+static bool last_copy_counts(xx_file_type_t type)
+{
+    return type == XX_FILE_TYPE_TAR || type == XX_FILE_TYPE_TAR_NEXTSTEP || type == XX_FILE_TYPE_SFX_TAR || type == XX_FILE_TYPE_NPM ||
+           is_compressed_tar_type(type);
+}
+
+/* The hash of a member name as the archive has it, never 0. Only empty and "."
+ * components do not count: "./a" is an update of "a", "A" is not. */
+static uint64_t member_name_hash(const written_paths *paths, const char *name)
+{
+    uint64_t hash = written_mix(paths->seed ^ UINT64_C(0xD6E8FEB86659FD93));
+    while (*name) {
+        size_t length = strcspn(name, "/"), i;
+        if (length && !(length == 1U && name[0] == '.')) {
+            hash = written_mix(hash ^ 0x100U);
+            for (i = 0; i < length; ++i) hash = written_mix(hash ^ (unsigned char)name[i]);
+        }
+        name += length;
+        if (*name) ++name;
+    }
+    return hash ? hash : 1U;
+}
+
 /* The slot of a hash, or the free one where it belongs; NULL without slots. */
 static written_path *written_slot(const written_paths *paths, const uint64_t hash[2])
 {
@@ -1420,7 +1451,7 @@ static written_path *written_find(const written_paths *paths, const char *path)
     return slot && (slot->hash[0] || slot->hash[1]) ? slot : NULL;
 }
 
-static bool written_add(written_paths *paths, const char *path)
+static bool written_add(written_paths *paths, const char *path, uint64_t name)
 {
     uint64_t hash[2];
     written_path *slot;
@@ -1444,6 +1475,7 @@ static bool written_add(written_paths *paths, const char *path)
         slot->next = 2U;
         ++paths->count;
     }
+    slot->name = name; /* of the file that is there now */
     return true;
 }
 
@@ -1588,7 +1620,7 @@ static char *number_file(written_paths *paths, const char *destination, const ch
         if (stamp.present && (stamp.is_directory || is_archive_file(path, archive))) continue;
         *replaced = stamp.present;
         moved = xx_io_file_replace_a(destination, path, true);
-        if (moved && !written_add(paths, path)) paths->incomplete = true;
+        if (moved && !written_add(paths, path, 0U)) paths->incomplete = true;
         /* Adding may have moved the slots. A number that failed is not tried
          * again for the next member. */
         if ((slot = written_find(paths, destination)) != NULL) slot->next = number + 1U;
@@ -3225,7 +3257,9 @@ reader_opened:
             bool encrypted = entry.is_encrypted;
             char *destination = NULL;
             char *aside = NULL, *home = NULL, *numbered = NULL; /* see written_paths */
-            bool twin = false, numbered_replaced = false, replaced;
+            const written_path *earlier = NULL;
+            uint64_t name_hash = 0;
+            bool twin = false, update = false, numbered_replaced = false, replaced;
             size_t name_at = 0; /* where the member's name starts in destination */
             char *output_name = NULL;
             bool renamed = false; /* '_' was written for a character of its name */
@@ -3292,8 +3326,11 @@ reader_opened:
                 if (itself) success = false;
                 xx_io_extract_clear();
                 if (destination) name_at = strlen(destination) - strlen(output_name);
-                if (success && destination && !before.is_directory && written_find(&written, destination) && (before.present || xx_io_file_exists_a(destination))) {
+                if (destination && last_copy_counts(opened.type)) name_hash = member_name_hash(&written, entry.name);
+                if (success && destination && !before.is_directory) earlier = written_find(&written, destination);
+                if (earlier && (before.present || xx_io_file_exists_a(destination))) {
                     twin = true;
+                    update = name_hash && earlier->name == name_hash;
                     home = path_on_disk(destination);
                     aside = home ? step_aside(home) : NULL;
                     if (aside) memset(&before, 0, sizeof(before));
@@ -3341,9 +3378,17 @@ reader_opened:
                 else if (!(salvaged = xx_io_extract_salvage(&salvage_written, &salvage_declared))) entry.failure = "stream damaged; no readable part was recovered";
             }
 
-            if (aside) {
+            if (aside && update && success && xx_io_file_exists_a(destination)) {
+                if (!remove_written(aside)) {
+                    emit(request, true, "  %s -- the earlier copy could not be removed: %s", entry.name, aside);
+                    update = false;
+                    status = 1;
+                }
+                free(aside);
+            } else if (aside) {
                 /* What this member left at the path, all of it or a part,
                  * gets a number; then the earlier member's file returns. */
+                update = false;
                 if (xx_io_file_exists_a(destination)) {
                     numbered = success || salvaged ? number_file(&written, destination, request->archive_path, &numbered_replaced) : NULL;
                     if (!numbered) {
@@ -3361,7 +3406,7 @@ reader_opened:
                     status = 1;
                 }
                 free(aside);
-            } else if ((success || salvaged) && destination && !entry.is_directory && !root_folder && !written_add(&written, destination)) written.incomplete = true;
+            } else if ((success || salvaged) && destination && !entry.is_directory && !root_folder && !written_add(&written, destination, name_hash)) written.incomplete = true;
 
             (void)xx_io_extract_map_names(names_before);
             if (cut) {
@@ -3376,6 +3421,9 @@ reader_opened:
                 else if (success && numbered)
                     emit(request, false, numbered_replaced ? "  %s -- saved as %s, replaced an existing file" : "  %s -- saved as %s", entry.name,
                          numbered + name_at);
+                else if (success && update && renamed)
+                    emit(request, false, "  %s -- saved as %s, replaced the earlier copy in this archive", entry.name, output_name);
+                else if (success && update) emit(request, false, "  %s -- replaced the earlier copy in this archive", entry.name);
                 else if (success && renamed && !testing)
                     emit(request, false, replaced ? "  %s -- saved as %s, replaced an existing file" : "  %s -- saved as %s", entry.name, output_name);
                 else if (success && replaced) emit(request, false, "  %s -- replaced an existing file", entry.name);
