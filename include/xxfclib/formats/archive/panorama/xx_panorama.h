@@ -53,6 +53,8 @@ XXFC_API void xx_panorama_free_archive_records_reading(Abstractformat *self, xx_
 
 XXFC_API uint32_t xx_panorama_get_seed(const xx_panorama *archive);
 XXFC_API int64_t xx_panorama_get_archive_size(const xx_panorama *archive);
+/* Writes the decoded member to destination. */
+XXFC_API bool xx_panorama_unpack_to_device(xx_panorama *archive, xx_io_device *destination, xx_pd_struct *pd);
 
 static inline Abstractformat *xx_panorama_to_format(xx_panorama *archive)
 {

@@ -20,6 +20,7 @@ typedef struct xx_sfx_zipcentral {
     bool checked_absolute;
     bool checked_relative;
     bool checked_crypto;
+    bool checked_cut;
 } xx_sfx_zipcentral;
 XXFC_API void xx_sfx_zipcentral_init(xx_sfx_zipcentral *, xx_io_device *, int64_t);
 XXFC_API xx_sfx_zipcentral *xx_sfx_zipcentral_create(xx_io_device *, int64_t);

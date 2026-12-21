@@ -335,7 +335,7 @@ static bool cab_resource_limits_allow(const cab_limits *limits, const cab_contex
 static bool cab_read(xx_io_device *d, int64_t o, void *p, size_t n)
 {
     size_t x = 0;
-    if (!d || o < 0 || o > LONG_MAX || xx_io_seek(d, (long)o, SEEK_SET)) return false;
+    if (!d || o < 0 || xx_io_seek64(d, o, SEEK_SET)) return false;
     while (x < n) {
         ssize_t r = xx_io_read(d, (uint8_t *)p + x, n - x);
         if (r <= 0 || (size_t)r > n - x) return false;
@@ -357,7 +357,7 @@ typedef struct cab_walk_s {
 /* Reads n bytes at o; the caller has checked that n <= end - o. */
 static bool cab_walk_read(cab_walk *w, int64_t o, int64_t end, uint8_t *dst, size_t n)
 {
-    if (o < 0 || o > LONG_MAX) return false; /* as cab_read */
+    if (o < 0) return false; /* as cab_read */
     if (o > end || (uint64_t)(end - o) < n) return false;
     if (!w->buffer || n == 0 || n > CAB_WALK_WINDOW) return cab_read(w->device, o, dst, n);
     if (o < w->base || o - w->base > (int64_t)w->length || n > w->length - (size_t)(o - w->base)) {
@@ -659,9 +659,7 @@ static bool cab_load_raw(Abstractformat *f, const cab_folder *folder, cab_budget
     const bool track_budget = budget && budget->limits_active;
     *out = NULL;
     if (out_cap) *out_cap = 0;
-    /* The per-block reads this replaces required every header and payload
-     * start to be seekable with a long offset; keep rejecting the rest. */
-    if (start < 0 || start > LONG_MAX || (int64_t)folder->last_payload > LONG_MAX - start) return false;
+    if (start < 0 || (int64_t)folder->last_payload > INT64_MAX - start) return false;
     if (track_budget && !cab_budget_reserve(budget, alloc_size, pd)) return false;
     raw = (uint8_t *)xx_mem_alloc(alloc_size);
     if (!raw) {
@@ -952,7 +950,7 @@ static bool cab_decode_single(Abstractformat *f, const cab_context *c, const cab
     bool ok = false;
     xx_mem_zero(&slice, sizeof(slice));
     slice.capacity = cab_stream_input_size(folder);
-    if (start < 0 || start > LONG_MAX || (int64_t)folder->last_payload > LONG_MAX - start) return false;
+    if (start < 0 || (int64_t)folder->last_payload > INT64_MAX - start) return false;
     if (!cab_budget_reserve(budget, charge, pd)) return false;
     slice.data = (uint8_t *)xx_mem_alloc(slice.capacity);
     output = (uint8_t *)xx_mem_alloc(output_capacity);
@@ -1214,7 +1212,7 @@ static int cab_decode_lzx_async(Abstractformat *f, const cab_context *c, const c
     if (track_budget) {
         uint64_t b_sz = 0, pk_sz = 0, pl_sz = 0;
         /* As cab_load_raw. */
-        if (start < 0 || start > LONG_MAX || (int64_t)folder->last_payload > LONG_MAX - start) return 0;
+        if (start < 0 || (int64_t)folder->last_payload > INT64_MAX - start) return 0;
         if (!cab_mul_u64(folder->blocks, sizeof(*j.blocks), &b_sz) || b_sz > SIZE_MAX ||
             !cab_mul_u64(folder->blocks, sizeof(*j.packed_sizes), &pk_sz) || pk_sz > SIZE_MAX ||
             !cab_mul_u64(folder->blocks, sizeof(*j.plain_sizes), &pl_sz) || pl_sz > SIZE_MAX) {
@@ -1250,7 +1248,7 @@ static int cab_decode_lzx_async(Abstractformat *f, const cab_context *c, const c
             goto cleanup;
         }
         /* As cab_load_raw. */
-        if (start < 0 || start > LONG_MAX || (int64_t)folder->last_payload > LONG_MAX - start) goto cleanup;
+        if (start < 0 || (int64_t)folder->last_payload > INT64_MAX - start) goto cleanup;
     }
     j.block_count = folder->blocks;
     j.window_bits = (folder->type >> 8U) & 31U;

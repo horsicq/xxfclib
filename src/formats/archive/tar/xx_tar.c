@@ -955,6 +955,8 @@ static bool xx_tar_parse_archive(Abstractformat *self, xx_tar_private **out_priv
             if (end_offset < total_size && xx_tar_all_zero_range(self->device, end_offset, total_size - end_offset)) {
                 end_offset = total_size;
             }
+            /* Blank blocks and then data: a disk image, not an empty TAR. */
+            if (offset == self->base_address && end_offset < total_size) goto cleanup;
             priv->archive_end = end_offset;
             success = true;
             break;
@@ -2152,8 +2154,8 @@ xx_archive_write_state *xx_tar_create_archive_records_writing(Abstractformat *se
     xx_archive_write_state *state;
     xx_tar_write_stream *stream;
     xx_tar *tar;
-    if (!self || !self->device || !self->device->write || !self->device->seek || self->base_address < 0 || (uint64_t)self->base_address > (uint64_t)LONG_MAX ||
-        (pd && xx_pd_is_stopped(pd)) || xx_io_seek(self->device, (long)self->base_address, SEEK_SET) != 0) {
+    if (!self || !self->device || !self->device->write || !self->device->seek || self->base_address < 0 ||
+        (pd && xx_pd_is_stopped(pd)) || xx_io_seek64(self->device, self->base_address, SEEK_SET) != 0) {
         return NULL;
     }
     state = (xx_archive_write_state *)xx_mem_alloc(sizeof(*state));

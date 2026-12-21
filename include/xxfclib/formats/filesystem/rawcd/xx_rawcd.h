@@ -97,6 +97,14 @@ XXFC_API void xx_rawcd_free_archive_records_reading(Abstractformat *self, xx_arc
  */
 XXFC_API bool xx_rawcd_cook_to_device(xx_rawcd *archive, xx_io_device *destination, xx_pd_struct *pd);
 
+/**
+ * @brief A read-only device over the cooked image (image.iso) that cooks
+ * sectors as they are read, without a copy of the image.  The archive's
+ * device stays the caller's and must outlive the view, which moves its
+ * cursor; the archive itself may be destroyed.  Close with xx_io_close().
+ */
+XXFC_API xx_io_device *xx_rawcd_open_image(xx_rawcd *archive, xx_pd_struct *pd);
+
 static inline Abstractformat *xx_rawcd_to_format(xx_rawcd *archive)
 {
     return archive ? &archive->format : NULL;

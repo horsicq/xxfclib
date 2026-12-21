@@ -116,6 +116,7 @@ typedef struct xx_iso9660_private_s {
     uint32_t volume_space_size;
     size_t *output_slots;
     size_t output_capacity;
+    bool cut; /* the file ends inside the volume */
 } xx_iso9660_private;
 
 typedef struct xx_iso9660_archive_stream_s {
@@ -129,7 +130,7 @@ static bool xx_iso9660_read_at(xx_io_device *device, int64_t offset, void *data,
 {
     uint8_t *out = (uint8_t *)data;
     size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || offset > LONG_MAX || xx_io_seek(device, (long)offset, SEEK_SET) != 0) {
+    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
         return false;
     }
     while (done < size) {
@@ -443,6 +444,7 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
     uint64_t position = 0U;
     uint8_t continuation_name[222], continuation_length = 0;
     size_t continuation_entry = 0;
+    bool rest_cut = false;
     if (!self || !parsed || depth > XX_ISO9660_MAX_DEPTH || size == 0U || (pd && xx_pd_is_stopped(pd)) ||
         !xx_iso9660_extent_offset(self, extent, parsed->block_size, &directory_offset)) {
         return false;
@@ -450,7 +452,11 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
     if (xx_iso9660_seen_directory(parsed, extent, size)) return true;
     total_size = xx_io_total_size(self->device);
     if (directory_offset > total_size || size > (uint64_t)(total_size - directory_offset)) {
-        return false;
+        /* What a cut image still has of a folder is read; the folder itself
+         * fails when it is unpacked. The root has no record that could. */
+        if (!parsed->cut || depth == 0U) return false;
+        rest_cut = true;
+        size = directory_offset > total_size ? 0U : (uint32_t)((total_size - directory_offset) / parsed->block_size * parsed->block_size);
     }
     while (position < size) {
         uint8_t record[255];
@@ -500,9 +506,11 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
          * directories. */
         if (data_size == 0U && (record[25] & UINT8_C(0x02)) == 0U) {
             data_offset = self->base_address;
-        } else if (!xx_iso9660_extent_offset(self, data_extent, parsed->block_size, &data_offset) || data_offset > total_size ||
-                   data_size > (uint64_t)(total_size - data_offset)) {
+        } else if (!xx_iso9660_extent_offset(self, data_extent, parsed->block_size, &data_offset)) {
             return false;
+        } else {
+            int64_t limit = parsed->cut ? parsed->volume_end : total_size;
+            if (data_offset > limit || data_size > (uint64_t)(limit - data_offset)) return false;
         }
         if ((record[25] & UINT8_C(0x02)) == 0U && !xx_iso_zisofs_parse_record(record, record_length, &zisofs, &is_zisofs)) return false;
         if (continuation_length || (record[25] & UINT8_C(0x80))) {
@@ -565,6 +573,11 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
         }
         position += record_length;
     }
+    if (continuation_length && rest_cut) {
+        /* The records of the file's other parts are cut off: it fails. */
+        parsed->entries[continuation_entry].data_offset = parsed->volume_end;
+        continuation_length = 0U;
+    }
     return continuation_length == 0U;
 }
 
@@ -623,8 +636,11 @@ static bool xx_iso9660_parse(Abstractformat *self, xx_iso9660_private *parsed, x
     block_size_be = xx_data_get_u16(pvd + 130U, 2, 0, true);
     if (volume_space_le == 0U || volume_space_le != volume_space_be || block_size_le != XX_ISO9660_SECTOR_SIZE || block_size_le != block_size_be ||
         volume_space_le > UINT64_MAX / block_size_le || !xx_iso9660_add(self->base_address, (uint64_t)volume_space_le * block_size_le, &parsed->volume_end) ||
-        parsed->volume_end > total_size || pvd[156] < 34U)
+        pvd[156] < 34U)
         goto fail;
+    /* A cut image: all members are there, and those behind the cut fail. */
+    parsed->cut = parsed->volume_end > total_size;
+    if (parsed->cut && self->base_address != 0) goto fail; /* one inside another file is whole */
     root_extent = xx_data_get_u32(pvd + 158U, 4, 0, false);
     root_extent_be = xx_data_get_u32(pvd + 162U, 4, 0, true);
     root_size = xx_data_get_u32(pvd + 166U, 4, 0, false);
@@ -727,8 +743,8 @@ bool xx_iso9660_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
     iso->logical_block_size = parsed->block_size;
     iso->volume_space_size = parsed->volume_space_size;
     iso->volume_end = parsed->volume_end;
-    self->format_size = parsed->volume_end - self->base_address;
     total_size = xx_io_total_size(self->device);
+    self->format_size = (parsed->cut ? total_size : parsed->volume_end) - self->base_address;
     if (total_size > parsed->volume_end) {
         self->overlay_offset = parsed->volume_end;
         self->overlay_size = total_size - parsed->volume_end;
@@ -875,9 +891,10 @@ bool xx_iso9660_unpack_current_archive_record(Abstractformat *self, xx_archive_r
     name = xx_archive_record_get_original_name(record);
     if (!xx_iso9660_safe_name(name)) return false;
     option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
-    if (!option) {
+    if (!option || (stream->parsed.cut && (entry->flags & UINT8_C(0x02)) != 0U)) {
         int64_t total = xx_io_total_size(self->device);
-        return record->data_offset >= 0 && record->compressed_size >= 0 && record->data_offset <= total && record->compressed_size <= total - record->data_offset;
+        bool complete = record->data_offset >= 0 && record->compressed_size >= 0 && record->data_offset <= total && record->compressed_size <= total - record->data_offset;
+        if (!option || !complete) return complete;
     }
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(option);

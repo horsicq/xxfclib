@@ -443,6 +443,9 @@ static bool xx_uefi_capsule_parse(Abstractformat *self, xx_uefi_capsule_private 
     if (xx_uefi_capsule_all_bytes(header, XX_UEFI_CAPSULE_GUID_SIZE, 0x00U) || xx_uefi_capsule_all_bytes(header, XX_UEFI_CAPSULE_GUID_SIZE, 0xFFU)) {
         return false;
     }
+    /* A header is made of 4-byte fields: 70 bytes are none (a Battle Isle
+     * library passed all the other checks). */
+    if (!known && (header_size & 3U) != 0U) return false;
     if (!known && (flags & (XX_UEFI_CAPSULE_FLAG_PERSIST_ACROSS_RESET | XX_UEFI_CAPSULE_FLAG_POPULATE_SYSTEM_TABLE | XX_UEFI_CAPSULE_FLAG_INITIATE_RESET)) == 0U &&
         self->base_address + (int64_t)image_size != total_size) {
         return false;

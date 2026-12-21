@@ -9,6 +9,7 @@
 #if XFU_FORMAT_SUPPORT_FULL
 #include "xxfclib/formats/archive/uue/xx_uue.h"
 #include "xxfclib/formats/archive/sfx_lha/xx_sfx_lha.h"
+#include "xxfclib/formats/archive/sfx_zipcentral/xx_sfx_zipcentral.h"
 #include "xxfclib/formats/archive/bigaf/xx_bigaf.h"
 #include "xxfclib/formats/archive/chz/xx_chz.h"
 #include "xxfclib/formats/archive/sfx_chz/xx_sfx_chz.h"
@@ -329,6 +330,7 @@ bool xxfc_is_incomplete(const xxfc_opened *opened)
         return archive->is_wrapped && !archive->is_terminated;
     }
     if (type == XX_FILE_TYPE_UUE) return !((const xx_uue *)opened->format)->is_terminated;
+    if (type == XX_FILE_TYPE_SFX_ZIPCENTRAL) return ((const xx_sfx_zipcentral *)opened->format)->inner_ready && ((const xx_sfx_zipcentral *)opened->format)->inner.directory_damaged;
     if (type == XX_FILE_TYPE_SFX_LHA) return ((const xx_sfx_lha *)opened->format)->incomplete_tail;
     if (type == XX_FILE_TYPE_BIGAF) return !((const xx_bigaf *)opened->format)->is_complete;
     if (type == XX_FILE_TYPE_CHZ) return !((const xx_chz *)opened->format)->is_complete;

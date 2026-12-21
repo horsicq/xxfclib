@@ -94,11 +94,11 @@ static bool xx_tar_xz_encode(Abstractformat *outer, const xx_list_s *options, xx
 
     if (compressed_size) *compressed_size = -1;
     if (!outer || !outer->device || !outer->device->write || !outer->device->seek || !tar_source || !compressed_size || tar_size <= 0 || outer->base_address < 0 ||
-        outer->base_address > (int64_t)LONG_MAX - (int64_t)(XX_TAR_XZ_STREAM_HEADER_SIZE + XX_TAR_XZ_BLOCK_HEADER_SIZE) || (pd && xx_pd_is_stopped(pd))) {
+        outer->base_address > INT64_MAX - (int64_t)(XX_TAR_XZ_STREAM_HEADER_SIZE + XX_TAR_XZ_BLOCK_HEADER_SIZE) || (pd && xx_pd_is_stopped(pd))) {
         return false;
     }
     payload_offset = outer->base_address + (int64_t)XX_TAR_XZ_STREAM_HEADER_SIZE + (int64_t)XX_TAR_XZ_BLOCK_HEADER_SIZE;
-    if (xx_io_seek(outer->device, (long)outer->base_address, SEEK_SET) != 0) {
+    if (xx_io_seek64(outer->device, outer->base_address, SEEK_SET) != 0) {
         return false;
     }
 
@@ -156,7 +156,7 @@ static bool xx_tar_xz_encode(Abstractformat *outer, const xx_list_s *options, xx
     }
     total_size = (int64_t)XX_TAR_XZ_STREAM_HEADER_SIZE + (int64_t)XX_TAR_XZ_BLOCK_HEADER_SIZE + lzma2_size + (int64_t)block_padding + (int64_t)XX_TAR_XZ_CHECK_SIZE +
                  (int64_t)index_size + (int64_t)XX_TAR_XZ_STREAM_FOOTER_SIZE;
-    if (total_size > INT64_MAX - outer->base_address || outer->base_address + total_size > (int64_t)LONG_MAX) {
+    if (total_size > INT64_MAX - outer->base_address) {
         return false;
     }
     stream_end = outer->base_address + total_size;
@@ -167,8 +167,8 @@ static bool xx_tar_xz_encode(Abstractformat *outer, const xx_list_s *options, xx
     block_header[3] = 1U;    /* One filter-property byte. */
     block_header[4] = lzma2_property;
     xx_data_set_u32(block_header + 8U, 4, 0, xx_crc32_calc(0U, block_header, 8U), false);
-    if (xx_io_seek(outer->device, (long)(payload_offset - (int64_t)XX_TAR_XZ_BLOCK_HEADER_SIZE), SEEK_SET) != 0 ||
-        !xx_tar_xz_write_exact(outer->device, block_header, sizeof(block_header), pd) || xx_io_seek(outer->device, (long)stream_end, SEEK_SET) != 0) {
+    if (xx_io_seek64(outer->device, payload_offset - (int64_t)XX_TAR_XZ_BLOCK_HEADER_SIZE, SEEK_SET) != 0 ||
+        !xx_tar_xz_write_exact(outer->device, block_header, sizeof(block_header), pd) || xx_io_seek64(outer->device, stream_end, SEEK_SET) != 0) {
         return false;
     }
 

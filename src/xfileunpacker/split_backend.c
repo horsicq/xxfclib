@@ -688,6 +688,45 @@ done:
     return result;
 }
 
+xx_io_device *xfu_split_open(const char *path, char **name, xx_pd_struct *pd)
+{
+    xx_io_volume *volumes = (xx_io_volume *)calloc(SP_MAX_PARTS, sizeof(*volumes));
+    char *prefix = path && xfu_split_is_first_volume(path) ? sp_prefix(path) : NULL;
+    const char *leaf = prefix ? sp_leaf(prefix) : NULL;
+    xx_io_device *joined = NULL;
+    int64_t total = 0;
+    unsigned count = 0, i;
+    bool ok = volumes && name && leaf && sp_leaf_safe(leaf);
+    int kind = 0;
+    if (name) *name = NULL;
+    for (i = 0; ok && i <= SP_MAX_PARTS; ++i) {
+        char *part = sp_part_path(prefix, i + 1U);
+        ok = part && sp_probe(part, &kind, NULL) && kind <= 1 && !(kind && (i == SP_MAX_PARTS || i != count)) && !(pd && xx_pd_is_stopped(pd));
+        if (ok && kind) {
+            xx_io_device *device = xx_io_file_open(part, "rb");
+            int64_t size = device ? xx_io_total_size(device) : -1;
+            /* As sp_read asks: all but the last volume have one size. */
+            ok = size > 0 && size <= INT64_MAX - total && (!count || (size <= volumes[0].size && volumes[count - 1U].size == volumes[0].size));
+            if (device) {
+                volumes[count].device = device;
+                volumes[count++].size = size;
+            }
+            if (ok) total += size;
+        }
+        free(part);
+    }
+    if (ok && count) joined = xx_io_multivolume_open(volumes, count, true);
+    if (joined && (*name = (char *)malloc(strlen(leaf) + 1U)) != NULL) strcpy(*name, leaf);
+    else if (joined) {
+        xx_io_close(joined);
+        joined = NULL;
+    } else
+        for (i = 0; i < count; ++i) xx_io_close(volumes[i].device);
+    free(volumes);
+    free(prefix);
+    return joined;
+}
+
 int xfu_split_run(const xfu_request *request, xx_pd_struct *pd)
 {
     if (!request || !request->archive_path || !request->archive_path[0]) return 2;

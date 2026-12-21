@@ -397,6 +397,24 @@ static void rawcd_build_members(const Abstractformat *format, const rawcd_geomet
     }
 }
 
+/* The user data of one raw sector of the data run. */
+static void rawcd_cook_sector(const rawcd_geometry *geometry, const uint8_t *sector, uint8_t *target)
+{
+    uint32_t offset = geometry->data_offset;
+    if (geometry->has_sync && rawcd_is_sync(sector)) {
+        /* Bits 5..7 of the mode byte are block indicators on
+         * recordable media; bits 0..1 are the mode. */
+        uint8_t mode = (uint8_t)(sector[15] & 0x03U);
+        if (mode == 0U) {
+            xx_rt_memset(target, 0, XX_RAWCD_USER_DATA);
+            return;
+        }
+        if (mode == 1U) offset = 16U;
+        else if (mode == 2U) offset = 24U;
+    }
+    xx_rt_memcpy(target, sector + offset, XX_RAWCD_USER_DATA);
+}
+
 /* Streams a member through fixed buffers: user data (or zeros for mode 0)
  * per sector for the data run, the first 2352 bytes per sector for audio. */
 static bool rawcd_write_member(Abstractformat *format, const rawcd_geometry *geometry, const rawcd_member *member, xx_io_device *destination, xx_pd_struct *pd)
@@ -437,23 +455,8 @@ static bool rawcd_write_member(Abstractformat *format, const rawcd_geometry *geo
         for (index = 0U; index < count; ++index) {
             const uint8_t *sector = input + index * (size_t)stride;
             uint8_t *target = output + index * frame;
-            uint32_t offset = geometry->data_offset;
-            if (member->audio) {
-                xx_rt_memcpy(target, sector, XX_RAWCD_AUDIO_FRAME);
-                continue;
-            }
-            if (geometry->has_sync && rawcd_is_sync(sector)) {
-                /* Bits 5..7 of the mode byte are block indicators on
-                 * recordable media; bits 0..1 are the mode. */
-                uint8_t mode = (uint8_t)(sector[15] & 0x03U);
-                if (mode == 0U) {
-                    xx_rt_memset(target, 0, XX_RAWCD_USER_DATA);
-                    continue;
-                }
-                if (mode == 1U) offset = 16U;
-                else if (mode == 2U) offset = 24U;
-            }
-            xx_rt_memcpy(target, sector + offset, XX_RAWCD_USER_DATA);
+            if (member->audio) xx_rt_memcpy(target, sector, XX_RAWCD_AUDIO_FRAME);
+            else rawcd_cook_sector(geometry, sector, target);
         }
         if ((destination && gb_rawcd_write(destination, output, count * frame, capacity) != (ssize_t)(count * frame))) {
             result = false;
@@ -589,6 +592,111 @@ bool xx_rawcd_cook_to_device(xx_rawcd *archive, xx_io_device *destination, xx_pd
     rawcd_load_geometry(archive, &geometry);
     rawcd_build_members(&archive->format, &geometry, &stream);
     return rawcd_write_member(&archive->format, &geometry, &stream.items[0], destination, pd);
+}
+
+/* The view of xx_rawcd_open_image: the sectors around the cursor, cooked. */
+typedef struct rawcd_view_s {
+    xx_io_device device;
+    xx_io_device *source;
+    rawcd_geometry geometry;
+    int64_t base;
+    int64_t position;
+    int64_t size;
+    int64_t first; /* sectors [first, first + count) are in cooked */
+    size_t count;
+    uint8_t raw[RAWCD_CHUNK_SECTORS * RAWCD_MAX_SECTOR];
+    uint8_t cooked[RAWCD_CHUNK_SECTORS * XX_RAWCD_USER_DATA];
+} rawcd_view;
+
+static bool rawcd_view_load(rawcd_view *view, int64_t sector)
+{
+    int64_t left = view->size / XX_RAWCD_USER_DATA - sector;
+    size_t stride = view->geometry.sector_size, index;
+    size_t count = left > (int64_t)RAWCD_CHUNK_SECTORS ? RAWCD_CHUNK_SECTORS : (size_t)left;
+    view->count = 0U;
+    if (!rawcd_read_at(view->source, view->base + sector * (int64_t)stride, view->raw, count * stride)) {
+        /* One sector that cannot be read must not take the others along. */
+        count = 1U;
+        if (!rawcd_read_at(view->source, view->base + sector * (int64_t)stride, view->raw, stride)) return false;
+    }
+    for (index = 0U; index < count; ++index) rawcd_cook_sector(&view->geometry, view->raw + index * stride, view->cooked + index * XX_RAWCD_USER_DATA);
+    view->first = sector;
+    view->count = count;
+    return true;
+}
+
+static ssize_t rawcd_view_read(xx_io_device *device, void *buffer, size_t size)
+{
+    rawcd_view *view = (rawcd_view *)device->priv;
+    size_t done = 0U;
+    if (!buffer && size) return -1;
+    if (size > (size_t)PTRDIFF_MAX) size = (size_t)PTRDIFF_MAX;
+    if ((uint64_t)size > (uint64_t)(view->size - view->position)) size = (size_t)(view->size - view->position);
+    while (done < size) {
+        int64_t sector = view->position / XX_RAWCD_USER_DATA, at;
+        size_t part;
+        if ((!view->count || sector < view->first || sector >= view->first + (int64_t)view->count) && !rawcd_view_load(view, sector)) return done ? (ssize_t)done : -1;
+        at = view->position - view->first * XX_RAWCD_USER_DATA;
+        part = view->count * XX_RAWCD_USER_DATA - (size_t)at;
+        if (part > size - done) part = size - done;
+        xx_rt_memcpy((uint8_t *)buffer + done, view->cooked + at, part);
+        done += part;
+        view->position += (int64_t)part;
+    }
+    return (ssize_t)done;
+}
+
+static int rawcd_view_seek64(xx_io_device *device, int64_t offset, int whence)
+{
+    rawcd_view *view = (rawcd_view *)device->priv;
+    int64_t from = whence == SEEK_SET ? 0 : whence == SEEK_CUR ? view->position : view->size;
+    if ((whence != SEEK_SET && whence != SEEK_CUR && whence != SEEK_END) || offset < -from || offset > view->size - from) return -1;
+    view->position = from + offset;
+    return 0;
+}
+
+static int rawcd_view_seek(xx_io_device *device, long offset, int whence)
+{
+    return rawcd_view_seek64(device, (int64_t)offset, whence);
+}
+
+static int64_t rawcd_view_tell(xx_io_device *device)
+{
+    return ((rawcd_view *)device->priv)->position;
+}
+
+static int64_t rawcd_view_size(xx_io_device *device)
+{
+    return ((rawcd_view *)device->priv)->size;
+}
+
+static int rawcd_view_close(xx_io_device *device)
+{
+    xx_mem_free(device->priv);
+    return 0;
+}
+
+xx_io_device *xx_rawcd_open_image(xx_rawcd *archive, xx_pd_struct *pd)
+{
+    rawcd_view *view;
+    if (!archive || (!archive->format.base_info_handled && !xx_rawcd_handle_base_info(&archive->format, pd)) || archive->data_sectors < 1 ||
+        archive->sector_size < RAWCD_MODE2_SIZE || archive->sector_size > RAWCD_MAX_SECTOR || !(view = (rawcd_view *)xx_mem_alloc(sizeof(*view))))
+        return NULL;
+    xx_rt_memset(view, 0, sizeof(*view));
+    rawcd_load_geometry(archive, &view->geometry);
+    view->source = archive->format.device;
+    view->base = archive->format.base_address;
+    view->size = archive->data_sectors * XX_RAWCD_USER_DATA;
+    view->device.read = rawcd_view_read;
+    view->device.seek = rawcd_view_seek;
+    view->device.seek64 = rawcd_view_seek64;
+    view->device.tell = rawcd_view_tell;
+    view->device.close = rawcd_view_close;
+    view->device.total_size = rawcd_view_size;
+    view->device.get_total_size = rawcd_view_size;
+    view->device.size = rawcd_view_size;
+    view->device.priv = view;
+    return &view->device;
 }
 
 xx_archive_record_state *xx_rawcd_create_archive_records_reading(Abstractformat *format, const xx_list_s *options, xx_pd_struct *pd)

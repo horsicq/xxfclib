@@ -47,7 +47,7 @@ typedef struct xx_arj_stream_s {
 static bool xx_arj_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
 {
     size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || offset > LONG_MAX || xx_io_seek(device, (long)offset, SEEK_SET)) return false;
+    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET)) return false;
     while (done < size) {
         ssize_t amount = xx_io_read(device, (uint8_t *)buffer + done, size - done);
         if (amount <= 0 || (size_t)amount > size - done) return false;

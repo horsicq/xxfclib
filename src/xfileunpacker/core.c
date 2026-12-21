@@ -58,6 +58,10 @@
 #include <xxfclib/formats/executable/upx_engine/xx_upx_engine.h>
 #include <xxfclib/formats/executable/molebox/xx_molebox.h>
 #include <xxfclib/formats/archive/cpio/xx_cpio.h>
+#include <xxfclib/formats/archive/zie/xx_zie.h>
+#include <xxfclib/formats/archive/panorama/xx_panorama.h>
+#include <xxfclib/formats/archive/brotli/xx_brotli.h>
+#include <xxfclib/formats/filesystem/rawcd/xx_rawcd.h>
 #include <xxfclib/formats/archive/tar/xx_tar.h>
 #endif
 
@@ -544,7 +548,13 @@ static char *mapped_extract_name(xx_file_type_t type, const char *name, size_t o
 #if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_RESOURCEFORK)
         case XX_FILE_TYPE_RESOURCEFORK: return rsrc_output_name(name, ordinal);
 #endif
-#if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_ARQ) || defined(XFU_SUPPORT_FORMAT_SFX_ARQ)
+#if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_AIXBFF)
+        case XX_FILE_TYPE_AIXBFF:
+#ifndef _WIN32
+            return xx_str_dup(name);
+#endif
+#endif
+#if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_ARQ) || defined(XFU_SUPPORT_FORMAT_SFX_ARQ) || defined(XFU_SUPPORT_FORMAT_AIXBFF)
         case XX_FILE_TYPE_ARQ:
         case XX_FILE_TYPE_SFX_ARQ: {
             char *mapped;
@@ -957,6 +967,122 @@ static bool handle_nested_carrier(xx_io_device *device, xx_file_type_t detected,
     return nested;
 }
 
+#if XFU_FORMAT_SUPPORT_FULL
+/* Whether a device holds an archive with a reader here, and something in it.
+ * A stream with a real signature counts as it is: its reader has to say when
+ * it is damaged. The device's cursor ends at 0. */
+static bool holds_archive(xx_io_device *device, xx_pd_struct *pd)
+{
+    xxfc_opened candidate = {0};
+    xx_file_type_t detected = xx_io_seek64(device, 0, SEEK_SET) == 0 ? xx_format_get_file_type_device(device) : XX_FILE_TYPE_UNKNOWN;
+    bool archive = (handle_generic_carrier(detected) && !handle_sfx_carrier(detected) && detected != XX_FILE_TYPE_ZLIB && detected != XX_FILE_TYPE_LZMA &&
+                    detected != XX_FILE_TYPE_UNIX_COMPRESS) ||
+                   (detected != XX_FILE_TYPE_UNKNOWN && detected != XX_FILE_TYPE_BINARY && xxfc_open_type(&candidate, device, 0, detected) &&
+                    candidate.format->is_archive && xx_format_is_valid(candidate.format, pd) && xx_format_handle_base_info(candidate.format, pd) &&
+                    candidate.format->number_of_archive_records > 0U);
+    xxfc_close(&candidate);
+    if (!archive) xx_pd_clear_error(pd);
+    return xx_io_seek64(device, 0, SEEK_SET) == 0 && archive && !xx_pd_is_stopped(pd);
+}
+
+/* Whether a file's first bytes are of the archive type its name says. Then a
+ * reader has to say what is wrong with it: a volume is missing, or its list
+ * of members is encrypted. The device's cursor ends at 0. */
+static xx_file_type_t stream_of(xx_file_type_t type);
+static bool is_what_name_says(xx_io_device *device, const char *name)
+{
+    xxfc_opened candidate = {0};
+    bool same;
+    xx_file_type_t named = xx_format_get_file_type_extension(name);
+    xx_file_type_t detected = xx_io_seek64(device, 0, SEEK_SET) == 0 ? xx_format_get_file_type_device(device) : XX_FILE_TYPE_UNKNOWN;
+    if (is_compressed_tar_type(named) && !is_compressed_tar_type(detected)) named = stream_of(named);
+    same = detected != XX_FILE_TYPE_UNKNOWN && detected != XX_FILE_TYPE_BINARY && detected == named && xxfc_open_type(&candidate, device, 0, detected) &&
+           xx_format_is_archive(candidate.format);
+    xxfc_close(&candidate);
+    return xx_io_seek64(device, 0, SEEK_SET) == 0 && same;
+}
+
+/* Readers that find one archive in another file and list it as it is
+ * ("0000-payload.arc"): self-extractors and a few wrappers. */
+static bool is_payload_carrier(xx_file_type_t type)
+{
+    return handle_sfx_carrier(type) || type == XX_FILE_TYPE_PMARC_SFX || type == XX_FILE_TYPE_ZIE || type == XX_FILE_TYPE_GEMDOS_LHA ||
+           type == XX_FILE_TYPE_SUN_JAVA_BINSH || type == XX_FILE_TYPE_PANORAMA || type == XX_FILE_TYPE_RPM || type == XX_FILE_TYPE_MAKESELF ||
+           type == XX_FILE_TYPE_RAWCD || type == XX_FILE_TYPE_BROTLI;
+}
+
+/* Whether a record of such a reader is the archive itself: stored, and under
+ * the name the reader made up. Some of them ("sfx lha", "SFX embedded
+ * archive") list real members, whose packed bytes are no archive. */
+static bool is_payload_record(xx_file_type_t type, const xx_archive_record *record, const char *name)
+{
+    if (type == XX_FILE_TYPE_RAWCD) return !strcmp(name, "image.iso");
+    if (type == XX_FILE_TYPE_BROTLI) return true;
+    if (handle_sfx_carrier(type) && type != XX_FILE_TYPE_SFX_PACKAGEFORTHEWEB && strncmp(name, "0000-payload.", 13) != 0) return false;
+    return xx_archive_record_get_meta_u64(record, XX_META_ID_COMPRESSION_METHOD, 0U) == 0U &&
+           xx_archive_record_get_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, (uint64_t)record->compressed_size) == (uint64_t)record->compressed_size;
+}
+
+/* The archive in such a file, when it is the reader's one member: a view of
+ * its bytes in the file (device stays the caller's and must outlive it; for
+ * a raw CD the disc image in its sectors), or for ZIE and Panorama, which
+ * hide them, and Brotli, which has no signature to be found by as the other
+ * streams are, a decoded copy; and its name (free it). NULL
+ * otherwise, also when the bytes there are no archive as they are: the
+ * reader's own member is what there is to show. */
+static xx_io_device *carrier_payload(const xxfc_opened *opened, xx_io_device *device, char **name, xx_pd_struct *pd)
+{
+    xx_archive_record_state *state;
+    const xx_archive_record *record;
+    xx_io_device *payload = NULL;
+    int64_t total = xx_io_total_size(device), at = -1, size = 0;
+    bool hidden = opened->type == XX_FILE_TYPE_ZIE || opened->type == XX_FILE_TYPE_PANORAMA || opened->type == XX_FILE_TYPE_BROTLI;
+    bool whole = hidden || opened->type == XX_FILE_TYPE_RAWCD;
+    *name = NULL;
+    if (!opened->format || !is_payload_carrier(opened->type) || xxfc_is_incomplete(opened) || total <= 0) return NULL;
+    state = xx_format_create_archive_records_reading(opened->format, NULL, pd);
+    record = state ? xx_format_get_current_archive_record(opened->format, state) : NULL;
+    if (record && record->data_offset >= 0 && record->compressed_size > 0 && (whole || record->compressed_size < total) &&
+        record->data_offset <= total - record->compressed_size &&
+        !xx_archive_record_get_meta_bool(record, XX_META_ID_IS_FOLDER, false) && !xx_archive_record_get_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false)) {
+        char *owned = NULL;
+        const char *text = record_name(record, &owned);
+        at = record->data_offset;
+        size = record->compressed_size;
+        if (text && is_payload_record(opened->type, record, text) && (*name = (char *)malloc(strlen(text) + 1U)) != NULL) strcpy(*name, text);
+        xx_str_free(owned);
+        if (!*name || xx_format_archive_record_move_to_next(opened->format, state, pd) || (pd && pd->last_error)) at = -1;
+    }
+    if (state) xx_format_free_archive_records_reading(opened->format, state);
+    /* Test keeps what it decodes in memory: a stream too large for that is
+     * tested as the one file it is. */
+    if (opened->type == XX_FILE_TYPE_BROTLI && xx_io_memory_only_active() &&
+        xx_brotli_get_uncompressed_size((const xx_brotli *)opened->format) > xx_io_memory_only_available())
+        at = -1;
+    if (at >= 0 && hidden) {
+        payload = xx_io_temp_open();
+        if (payload && !(opened->type == XX_FILE_TYPE_ZIE      ? xx_zie_unpack_to_device((xx_zie *)opened->format, payload, pd)
+                         : opened->type == XX_FILE_TYPE_BROTLI ? xx_brotli_unpack_to_device((xx_brotli *)opened->format, payload, pd)
+                                                               : xx_panorama_unpack_to_device((xx_panorama *)opened->format, payload, pd))) {
+            xx_io_close(payload);
+            payload = NULL;
+        }
+    } else if (at >= 0 && opened->type == XX_FILE_TYPE_RAWCD) payload = xx_rawcd_open_image((xx_rawcd *)opened->format, pd);
+    else if (at >= 0) payload = xx_io_sub_open_ro(device, at, size);
+    if (payload && !holds_archive(payload, pd)) {
+        xx_io_close(payload);
+        payload = NULL;
+    }
+    if (!payload) {
+        free(*name);
+        *name = NULL;
+        if (!xx_pd_is_stopped(pd)) xx_pd_clear_error(pd);
+        (void)xx_io_seek64(device, 0, SEEK_SET);
+    }
+    return payload;
+}
+#endif
+
 static bool handle_confirms_inferred_archive(xx_io_device *device, xx_file_type_t candidate, const char *path)
 {
     Abstractformat *format;
@@ -989,6 +1115,8 @@ static bool is_stream_type(xx_file_type_t type)
         case XX_FILE_TYPE_LZ4:
         case XX_FILE_TYPE_LZOP:
         case XX_FILE_TYPE_ZSTD:
+        case XX_FILE_TYPE_LZ5:
+        case XX_FILE_TYPE_LIZARD:
         case XX_FILE_TYPE_UNIX_COMPRESS: return true;
         default: return is_compressed_tar_type(type);
     }
@@ -2066,6 +2194,7 @@ static int walk_device(const xfu_request *request, const char *unpack_to, xx_pd_
     if (request->reader_name && !strncmp(request->reader_name, "native", 6)) {
         if (!xfu_native_reader_resolve(request->reader_name, &resolved_reader, &raw_reader)) {
             emit(request, true, "%s: invalid native reader selection", archive_path);
+            if (preopened) xx_io_close(preopened);
             return 2;
         }
         resolved_request = *request;
@@ -2101,7 +2230,7 @@ static int walk_device(const xfu_request *request, const char *unpack_to, xx_pd_
         if (preopened) xx_io_close(preopened);
         return xfu_native_empty_read(request, pd);
     }
-    if (!request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && xfu_split_is_first_volume(archive_path) && !cancelled(request, pd)) {
+    if (!nested_depth && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && xfu_split_is_first_volume(archive_path) && !cancelled(request, pd)) {
         const char *numbered_reader = numbered_ms_dos_backup2(archive_path, preopened, pd)   ? "ms_dos_backup2"
                                       : numbered_instalit(archive_path, preopened, pd)       ? "instalit_data"
                                       : numbered_ibmpack(archive_path, preopened, pd)        ? "ibmpack"
@@ -2125,10 +2254,28 @@ static int walk_device(const xfu_request *request, const char *unpack_to, xx_pd_
     }
     if ((request->reader_name && !strcmp(request->reader_name, "split")) ||
         (!request->reader_name &&
-         (request->file_type == XX_FILE_TYPE_NUMBERED_SPLIT || (request->file_type == XX_FILE_TYPE_UNKNOWN && xfu_split_is_first_volume(archive_path))))) {
+         (request->file_type == XX_FILE_TYPE_NUMBERED_SPLIT || (!nested_depth && request->file_type == XX_FILE_TYPE_UNKNOWN && xfu_split_is_first_volume(archive_path))))) {
         /* A split series has no password: one typed for another archive,
          * or an explicitly empty one, does not stop it from being read. */
         xfu_request split = *request;
+        /* An archive that was split is read as that archive, unless the
+         * series itself was picked. */
+        if (!preopened && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && request->handle.type == XX_FILE_TYPE_UNKNOWN &&
+            request->command != XFU_COMMAND_ADD) {
+            char *whole_name = NULL;
+            xx_io_device *whole = xfu_split_open(archive_path, &whole_name, pd);
+            if (whole && (holds_archive(whole, pd) || is_what_name_says(whole, whole_name))) {
+                outer_layers next;
+                int result;
+                layers_add(&next, outer, XX_FILE_TYPE_NUMBERED_SPLIT, XX_FILE_TYPE_UNKNOWN);
+                next.name = whole_name;
+                result = walk_device(request, unpack_to, pd, whole, nested_depth + 1U, &next, stream);
+                free(whole_name);
+                return result;
+            }
+            if (whole) xx_io_close(whole);
+            free(whole_name);
+        }
         split.password = NULL;
         if (preopened) xx_io_close(preopened);
         return xfu_split_run(&split, pd);
@@ -2446,6 +2593,37 @@ layers:
         if (extension_opened) xxfc_close(&opened);
         xx_io_close(device);
         return 1;
+    }
+    if (request->file_type != XX_FILE_TYPE_UNKNOWN && !type_matches && !raw_reader && nested_depth < 8U && is_payload_carrier(detected)) {
+        /* The type of the archive in a carrier, picked from the list of the
+         * nested read. */
+        xxfc_opened carrier = {0};
+        char *payload_name = NULL;
+        xx_io_device *payload = NULL;
+        if (extension_opened) payload = carrier_payload(&opened, device, &payload_name, pd);
+        else if (xxfc_open_type(&carrier, device, 0, detected) && xx_format_is_valid(carrier.format, pd) && xx_format_handle_base_info(carrier.format, pd))
+            payload = carrier_payload(&carrier, device, &payload_name, pd);
+        xxfc_close(&carrier);
+        if (payload) {
+            outer_layers next;
+            if (extension_opened) xxfc_close(&opened);
+            layers_add(&next, outer, detected, XX_FILE_TYPE_UNKNOWN);
+            next.name = payload_name;
+            stream_detach(stream);
+            status = walk_device(request, unpack_to, pd, payload, nested_depth + 1U, &next, stream);
+            free(payload_name);
+            xx_io_close(device);
+            return status;
+        }
+        if (cancelled(request, pd)) {
+            emit(request, true, "operation cancelled");
+            if (extension_opened) xxfc_close(&opened);
+            stream_detach(stream);
+            xx_io_close(device);
+            return 1;
+        }
+        xx_pd_clear_error(pd);
+        (void)xx_io_seek64(device, 0, SEEK_SET);
     }
     if (request->file_type != XX_FILE_TYPE_UNKNOWN && !type_matches) {
         /* A damaged stream picked as the File type list offers it (below):
@@ -2772,6 +2950,25 @@ reader_opened:
         status = xx_pd_is_stopped(pd) ? 1 : 2;
         goto done;
     }
+#if XFU_FORMAT_SUPPORT_FULL
+    /* A carrier's one archive is what the user is after: read that. With the
+     * carrier's own type (or reader) picked, the carrier's member is shown. */
+    if (!raw_reader && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && request->handle.type == XX_FILE_TYPE_UNKNOWN && nested_depth < 8U) {
+        char *payload_name = NULL;
+        xx_io_device *payload = carrier_payload(&opened, device, &payload_name, pd);
+        if (payload) {
+            outer_layers next;
+            layers_add(&next, outer, opened.type, XX_FILE_TYPE_UNKNOWN);
+            next.name = payload_name;
+            xxfc_close(&opened);
+            stream_detach(stream);
+            status = walk_device(request, unpack_to, pd, payload, nested_depth + 1U, &next, stream);
+            free(payload_name);
+            xx_io_close(device);
+            return status;
+        }
+    }
+#endif
     xxfc_attach_source_files(&opened, archive_path);
     xxfc_refresh_sevenzip_type(&opened);
     if (opened.format->is_crypted) encryption_detected(request, &reported_encryption, NULL);

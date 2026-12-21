@@ -60,7 +60,7 @@ static bool xx_gz_read_exact_at(xx_io_device *device, int64_t offset, void *buff
     size_t transfer_capacity = xx_get_file_buffer_size();
     uint8_t *bytes = (uint8_t *)buffer;
     size_t done = 0U;
-    if (!device || (!buffer && size != 0U) || offset < 0 || offset > LONG_MAX || xx_io_seek(device, (long)offset, SEEK_SET) != 0) {
+    if (!device || (!buffer && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
         return false;
     }
     while (done < size) {
@@ -161,7 +161,7 @@ static bool xx_gz_inflate_member(xx_io_device *source, int64_t offset, int64_t a
     uint64_t unread;
     bool result;
     if (ran_out) *ran_out = false;
-    if (!source || offset < 0 || offset > LONG_MAX || available <= 0 || !consumed || !written || !crc32 || xx_io_seek(source, (long)offset, SEEK_SET) != 0 ||
+    if (!source || offset < 0 || available <= 0 || !consumed || !written || !crc32 || xx_io_seek64(source, offset, SEEK_SET) != 0 ||
         !xx_br_init(&reader, source, NULL, 0U, available)) {
         return false;
     }

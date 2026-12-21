@@ -74,7 +74,7 @@ static bool xx_tar_lz4_read_all_at(xx_io_device *device, int64_t offset, void *d
 {
     uint8_t *bytes = (uint8_t *)data;
     size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || offset > LONG_MAX || xx_io_seek(device, (long)offset, SEEK_SET) != 0) {
+    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET) != 0) {
         return false;
     }
     while (done < size) {
@@ -310,7 +310,7 @@ static bool xx_tar_lz4_encode(Abstractformat *outer, const xx_list_s *options, x
     (void)options;
     if (compressed_size) *compressed_size = -1;
     if (!outer || !outer->device || !outer->device->write || !outer->device->seek || !tar_source || !compressed_size || tar_size <= 0 || outer->base_address < 0 ||
-        outer->base_address > LONG_MAX || (pd && xx_pd_is_stopped(pd))) {
+        (pd && xx_pd_is_stopped(pd))) {
         return false;
     }
     header[0] = 0x04U;
@@ -321,7 +321,7 @@ static bool xx_tar_lz4_encode(Abstractformat *outer, const xx_list_s *options, x
     header[5] = 0x40U; /* 64 KiB maximum block size */
     xx_data_set_u64(header + 6U, 8, 0, (uint64_t)tar_size, false);
     header[14] = (uint8_t)(xx_tar_lz4_xxh32(header + 4U, 10U) >> 8U);
-    if (xx_io_seek(outer->device, (long)outer->base_address, SEEK_SET) != 0 || !xx_tar_lz4_write_all(outer->device, header, sizeof(header), pd)) {
+    if (xx_io_seek64(outer->device, outer->base_address, SEEK_SET) != 0 || !xx_tar_lz4_write_all(outer->device, header, sizeof(header), pd)) {
         return false;
     }
     remaining = tar_size;

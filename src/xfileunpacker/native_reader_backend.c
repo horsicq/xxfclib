@@ -32,6 +32,8 @@
 #include <xxfclib/formats/archive/unixcompress/xx_unixcompress.h>
 #include <xxfclib/formats/archive/uue/xx_uue.h>
 #include <xxfclib/formats/archive/is_stored/xx_is_stored.h>
+#include <xxfclib/formats/archive/lz5/xx_lz5.h>
+#include <xxfclib/formats/archive/lizard/xx_lizard.h>
 #include <xxfclib/strings/xx_string.h>
 
 #ifdef _WIN32
@@ -168,6 +170,10 @@ static bool native_is_filter_type(xx_file_type_t type)
         case XX_FILE_TYPE_LZOP:
         case XX_FILE_TYPE_ZSTD:
         case XX_FILE_TYPE_UNIX_COMPRESS:
+#if XFU_FORMAT_SUPPORT_FULL
+        case XX_FILE_TYPE_LZ5:
+        case XX_FILE_TYPE_LIZARD:
+#endif
         case XX_FILE_TYPE_UUE:
         case XX_FILE_TYPE_IS_STORED: return true;
         default: return false;
@@ -485,6 +491,10 @@ static const char *native_filter_reader(xx_file_type_t filter_type)
         case XX_FILE_TYPE_ZSTD: return "zstd";
         case XX_FILE_TYPE_UNIX_COMPRESS: return "unixcompress";
         case XX_FILE_TYPE_IS_STORED: return "is_stored";
+#if XFU_FORMAT_SUPPORT_FULL
+        case XX_FILE_TYPE_LZ5: return "lz5";
+        case XX_FILE_TYPE_LIZARD: return "lizard";
+#endif
         default: return NULL;
     }
 }
@@ -503,6 +513,8 @@ static bool native_filter_unpack(Abstractformat *format, xx_file_type_t filter_t
         case XX_FILE_TYPE_UNIX_COMPRESS: return xx_unixcompress_unpack_to_device((xx_unixcompress *)format, destination, pd);
 #if XFU_FORMAT_SUPPORT_FULL
         case XX_FILE_TYPE_IS_STORED: return xx_is_stored_unpack_to_device((xx_is_stored *)format, destination, pd);
+        case XX_FILE_TYPE_LZ5: return xx_lz5_unpack_to_device((xx_lz5 *)format, destination, pd);
+        case XX_FILE_TYPE_LIZARD: return xx_lizard_unpack_to_device((xx_lizard *)format, destination, pd);
 #endif
         default: return false;
     }
@@ -519,11 +531,11 @@ static bool native_open_filter(xx_io_device *source, xx_file_type_t filter_type,
     return false;
 }
 
-/* zstd and LZ4: readers that decode their whole stream in memory before
+/* zstd, LZ4, LZ5 and Lizard: readers that decode their whole stream in memory before
  * they write any of it, so that a prefix of it costs a whole decode. */
 static bool native_one_shot(xx_file_type_t filter_type)
 {
-    return filter_type == XX_FILE_TYPE_ZSTD || filter_type == XX_FILE_TYPE_LZ4;
+    return filter_type == XX_FILE_TYPE_ZSTD || filter_type == XX_FILE_TYPE_LZ4 || filter_type == XX_FILE_TYPE_LZ5 || filter_type == XX_FILE_TYPE_LIZARD;
 }
 
 static uint64_t native_filter_size(const xxfc_opened *opened, xx_file_type_t filter_type);

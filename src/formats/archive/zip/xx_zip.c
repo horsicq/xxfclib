@@ -494,9 +494,11 @@ bool xx_zip_handle_split_format(Abstractformat *self, xx_pd_struct *pd)
         uint32_t signature = xx_zip_split_u32(first);
         if (signature == 0x08074B50U || signature == 0x30304B50U) marker = 4;
     }
-    eocd_offset = xx_zip_split_find_eocd(self->device, supplied > 1 || marker != 0);
+    /* Without a marker it can be one ordinary ZIP cut into parts as it was:
+     * data may follow its end records, or it has none. */
+    eocd_offset = xx_zip_split_find_eocd(self->device, marker != 0);
     if (eocd_offset < 0) {
-        if (supplied <= 1 && !marker) return true; /* includes an empty writer */
+        if (!marker) return true; /* includes an empty writer */
         xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "Incomplete multi-volume ZIP: EOCD not found");
         return false;
     }
@@ -810,6 +812,7 @@ typedef struct xx_zip_run {
     int64_t end; /* where the run stops */
     uint64_t records;
     bool zip64;
+    bool cut; /* a local header, or the part of one the file still has, follows */
 } xx_zip_run;
 
 /* The local run of the ZIP at its base, accepted when at least one record
@@ -821,11 +824,12 @@ typedef struct xx_zip_run {
  * whole archive with data appended), in the window after the run, and in the
  * tail window. NULL when there is none, or on a stop request.
  *
- * What stops the run is deliberately not judged: a local header that is cut
- * off, or whose data runs past the end of the file, leaves the complete
- * records before it as the archive and itself as overlay. Such a file is most
- * often a truncated ZIP, and XArchive lists and extracts the members of one
- * before the cut too; only its end records are gone for certain. */
+ * What stops the run does not refuse it: a local header that is cut off, or
+ * whose data runs past the end of the file, leaves the complete records
+ * before it as the archive and itself as overlay, as XArchive has it. Such a
+ * file is a truncated ZIP, or one with a member only the lost directory
+ * describes: `cut` says that a member follows which is not in the run. A run
+ * that ends with the file, or before anything else, is taken as whole. */
 static const xx_zip_run *xx_zip_local_run(xx_zip *zip, xx_pd_struct *pd)
 {
     xx_io_device *device = zip->format.device;
@@ -834,6 +838,9 @@ static const xx_zip_run *xx_zip_local_run(xx_zip *zip, xx_pd_struct *pd)
     xx_zip_window window;
     xx_zip_local_info info;
     const uint8_t *entry;
+    static const uint8_t local[4] = {0x50U, 0x4BU, 0x03U, 0x04U};
+    uint8_t follows[4];
+    size_t rest;
     uint64_t n = 0, i;
     bool zip64 = false;
     if (zip->is_split || zip->split_marker_size) return NULL;
@@ -870,6 +877,8 @@ static const xx_zip_run *xx_zip_local_run(xx_zip *zip, xx_pd_struct *pd)
     run->end = at;
     run->records = n;
     run->zip64 = zip64;
+    rest = total - at < (int64_t)sizeof(follows) ? (size_t)(total - at) : sizeof(follows);
+    run->cut = rest && xx_zip_read_exact_at(device, at, follows, rest) && !xx_rt_memcmp(follows, local, rest);
     zip->format.priv = run;
     return run;
 }
@@ -974,6 +983,7 @@ bool xx_zip_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
         /* A run of another base or device: nothing of it counts here. */
         zip->number_of_records = 0;
         zip->is_zip64 = false;
+        zip->directory_damaged = false;
         self->number_of_archive_records = 0;
         self->format_size = -1;
         self->overlay_offset = -1;
@@ -1006,6 +1016,7 @@ bool xx_zip_handle_base_info(Abstractformat *self, xx_pd_struct *pd)
         zip->cd_size = 0;
         zip->number_of_records = run->records;
         zip->is_zip64 = run->zip64;
+        zip->directory_damaged = run->cut;
         zip->comment[0] = '\0';
         self->format_size = run->end;
         self->overlay_offset = total_size > run->end ? run->end : -1;

@@ -53,10 +53,10 @@ bool xx_bz2_read_exact_at(xx_io_device *device, int64_t offset, void *buffer, si
 {
     size_t done = 0U;
     uint8_t *bytes = (uint8_t *)buffer;
-    if (!device || (!buffer && size != 0U) || offset < 0 || offset > LONG_MAX) {
+    if (!device || (!buffer && size != 0U) || offset < 0) {
         return false;
     }
-    if (xx_io_seek(device, (long)offset, SEEK_SET) != 0) {
+    if (xx_io_seek64(device, offset, SEEK_SET) != 0) {
         return false;
     }
     while (done < size) {
@@ -111,7 +111,7 @@ static bool xx_bz2_decode_streams(Abstractformat *self, xx_io_device *destinatio
     bool first = true;
 
     if (ran_out) *ran_out = false;
-    if (!self || !self->device || self->base_address < 0 || self->base_address > LONG_MAX || !uncompressed_size || !stream_size || !first_block_size) {
+    if (!self || !self->device || self->base_address < 0 || !uncompressed_size || !stream_size || !first_block_size) {
         return false;
     }
     total_size = xx_io_total_size(self->device);
@@ -135,8 +135,8 @@ static bool xx_bz2_decode_streams(Abstractformat *self, xx_io_device *destinatio
         bz2_bit_reader reader;
         bool result;
 
-        if (available < XX_BZ2_MIN_STREAM_SIZE || offset > LONG_MAX || !xx_bz2_read_exact_at(self->device, offset, header, sizeof(header)) ||
-            !xx_bz2_header_is_valid(header) || xx_io_seek(self->device, (long)offset, SEEK_SET) != 0) {
+        if (available < XX_BZ2_MIN_STREAM_SIZE || !xx_bz2_read_exact_at(self->device, offset, header, sizeof(header)) ||
+            !xx_bz2_header_is_valid(header) || xx_io_seek64(self->device, offset, SEEK_SET) != 0) {
             /* A later stream, whose header the end of this loop found,
              * that the end of the file cuts before its first Block's or its
              * end's: a cut file. */

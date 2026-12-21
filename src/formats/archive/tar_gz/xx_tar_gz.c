@@ -104,14 +104,14 @@ static bool xx_tar_gz_encode(Abstractformat *outer, const xx_list_s *options, xx
     uint32_t crc32 = 0U;
     int level;
     if (compressed_size) *compressed_size = -1;
-    if (!outer || !outer->device || !tar_source || !compressed_size || tar_size <= 0 || outer->base_address < 0 || outer->base_address > LONG_MAX ||
+    if (!outer || !outer->device || !tar_source || !compressed_size || tar_size <= 0 || outer->base_address < 0 ||
         (pd && xx_pd_is_stopped(pd))) {
         return false;
     }
     level = xx_tar_gz_compression_level(options);
     if (level == XX_DEFLATE_LEVEL_BEST) header[8] = 2U;
     else if (level == XX_DEFLATE_LEVEL_FASTEST) header[8] = 4U;
-    if (xx_io_seek(outer->device, (long)outer->base_address, SEEK_SET) != 0 || !xx_tar_gz_write_all(outer->device, header, sizeof(header)) ||
+    if (xx_io_seek64(outer->device, outer->base_address, SEEK_SET) != 0 || !xx_tar_gz_write_all(outer->device, header, sizeof(header)) ||
         !xx_deflate_pack_source(tar_source, NULL, &measured_tar_size, &deflate_size, &crc32, outer->device, level, false, pd) || measured_tar_size != tar_size ||
         deflate_size < 0 || deflate_size > INT64_MAX - 18) {
         return false;

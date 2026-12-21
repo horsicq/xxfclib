@@ -35,7 +35,7 @@ typedef struct {
 static bool read_at(xx_io_device *d, int64_t o, void *p, size_t n)
 {
     size_t at = 0;
-    if (!d || o < 0 || o > LONG_MAX || xx_io_seek(d, (long)o, SEEK_SET)) return false;
+    if (!d || o < 0 || xx_io_seek64(d, o, SEEK_SET)) return false;
     while (at < n) {
         ssize_t x = xx_io_read(d, (uint8_t *)p + at, n - at);
         if (x <= 0 || (size_t)x > n - at) return false;

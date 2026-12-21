@@ -7,6 +7,7 @@
 #include "xxfclib/formats/document/ue2_documents/xx_ue2_documents.h"
 #include "../../xx_payload_members.h"
 #include "xxfclib/data/xx_data.h"
+#include "xxfclib/formats/archive/uue/xx_uue.h"
 
 typedef struct doc_bytes {
     uint8_t *p;
@@ -542,14 +543,80 @@ static bool doc_decode(doc_bytes *out, const uint8_t *p, size_t n, const char *e
         return false;
     return doc_append(out, p, n);
 }
-static bool doc_mime_part(Abstractformat *f, pm_stream *s, const uint8_t *p, size_t n, unsigned depth, size_t *budget, xx_pd_struct *pd)
+static bool doc_damaged(Abstractformat *f, pm_member *m, xx_io_device *output, xx_pd_struct *pd)
+{
+    (void)f;
+    (void)m;
+    (void)output;
+    (void)pd;
+    return false;
+}
+static ssize_t doc_bytes_write(xx_io_device *device, const void *p, size_t n)
+{
+    return doc_append((doc_bytes *)device->priv, p, n) ? (ssize_t)n : -1;
+}
+/* The files that a letter without MIME parts carries in its text, uuencoded
+ * or xxencoded ("begin 644 name"). One that cannot be decoded is a member
+ * that fails. False only on Cancel and without memory. */
+static bool doc_uuencoded(Abstractformat *f, pm_stream *s, const uint8_t *p, size_t n, size_t *budget, const char *prefix, xx_pd_struct *pd)
+{
+    size_t at = 0;
+    unsigned tries = 0;
+    bool ok = true, found = false;
+    while (ok && !found && at < n && tries < 64U) {
+        size_t line = at;
+        while (at < n && p[at] != '\n') ++at;
+        if (at < n) ++at;
+        if (at - line >= 10 && !xx_rt_memcmp(p + line, "begin ", 6) && p[line + 6] >= '0' && p[line + 6] <= '7') {
+            xx_io_device *text = xx_io_mem_open_ro(p + line, n - line);
+            xx_uue *files = text ? xx_uue_create(text, 0) : NULL;
+            ++tries;
+            if (!files) ok = false;
+            else if (xx_uue_check_is_valid(&files->format, pd) && xx_uue_handle_base_info(&files->format, pd)) {
+                xx_archive_record_state *state = xx_uue_create_archive_records_reading(&files->format, NULL, pd);
+                uint64_t number = 0;
+                const xx_archive_record *record;
+                found = true;
+                ok = state != NULL;
+                while (ok && (record = xx_uue_get_current_archive_record(&files->format, state)) != NULL) {
+                    const char *file = xx_archive_record_get_original_name(record);
+                    char name[320];
+                    doc_bytes data = {0};
+                    xx_io_device sink = {0};
+                    data.limit = *budget;
+                    sink.write = doc_bytes_write;
+                    sink.priv = &data;
+                    xx_rt_snprintf(name, sizeof(name), "%s%s", prefix, file ? file : "payload");
+                    /* The last one of a text that is cut has no end line. */
+                    if ((++number == files->number_of_records && !files->is_terminated) || !xx_uue_unpack_current_to_device(&files->format, state, &sink, pd)) {
+                        xx_mem_free(data.p);
+                        ok = !(pd && xx_pd_is_stopped(pd)) && pm_add(f, s, name, 0, 0);
+                        if (ok) s->items[s->count - 1].read_all = doc_damaged;
+                    } else {
+                        *budget -= data.n;
+                        ok = doc_member(f, s, name, &data);
+                        if (!ok) xx_mem_free(data.p);
+                    }
+                    if (ok && !xx_uue_archive_record_move_to_next(&files->format, state, pd)) break;
+                }
+                if (state) xx_uue_free_archive_records_reading(&files->format, state);
+            }
+            xx_uue_free(files);
+            if (text) xx_io_close(text);
+            if (pd && xx_pd_is_stopped(pd)) ok = false;
+        }
+    }
+    return ok;
+}
+/* prefix: of the member names, "" or "msg2-" for a message of a mailbox. */
+static bool doc_mime_part(Abstractformat *f, pm_stream *s, const uint8_t *p, size_t n, unsigned depth, size_t *budget, const char *prefix, xx_pd_struct *pd)
 {
     doc_mime_header h = {0};
     size_t body = 0;
-    char boundary[256], name[1024];
+    char boundary[256], name[1024], member[1056];
     doc_bytes data = {0};
     bool ok = false;
-    if (depth > 32 || (pd && xx_pd_is_stopped(pd)) || !doc_headers(p, n, &body, &h) || (!depth && !h.marker)) return false;
+    if (depth > 32 || (pd && xx_pd_is_stopped(pd)) || !doc_headers(p, n, &body, &h) || (!depth && !prefix[0] && !h.marker)) return false;
     if (xx_rt_strlen(h.type) == 9 && doc_ci((const uint8_t *)h.type, 9, "multipart")) return false; /* bare token has no subtype */
     if (xx_rt_strlen(h.type) > 10 && doc_ci((const uint8_t *)h.type, 10, "multipart/")) {
         size_t at = body, part = SIZE_MAX;
@@ -576,7 +643,7 @@ static bool doc_mime_part(Abstractformat *f, pm_stream *s, const uint8_t *p, siz
                     --stop;
                     if (stop > part && p[stop - 1] == '\r') --stop;
                 }
-                if (!doc_mime_part(f, s, p + part, stop - part, depth + 1, budget, pd)) return false;
+                if (!doc_mime_part(f, s, p + part, stop - part, depth + 1, budget, prefix, pd)) return false;
             }
             if (closing) {
                 closed = true;
@@ -589,7 +656,7 @@ static bool doc_mime_part(Abstractformat *f, pm_stream *s, const uint8_t *p, siz
     data.limit = *budget;
     if (!doc_decode(&data, p + body, n - body, h.encoding)) goto done;
     if (xx_rt_strlen(h.type) >= 14 && doc_ci((const uint8_t *)h.type, 14, "message/rfc822")) {
-        ok = doc_mime_part(f, s, data.p, data.n, depth + 1, budget, pd);
+        ok = doc_mime_part(f, s, data.p, data.n, depth + 1, budget, prefix, pd);
         goto done;
     }
     name[0] = 0;
@@ -608,10 +675,71 @@ static bool doc_mime_part(Abstractformat *f, pm_stream *s, const uint8_t *p, siz
         goto done;
     }
     *budget -= data.n;
-    ok = doc_member(f, s, name, &data);
+    xx_rt_snprintf(member, sizeof(member), "%s%s", prefix, name);
+    ok = doc_member(f, s, member, &data);
+    if (ok && !depth && (!h.type[0] || (xx_rt_strlen(h.type) >= 10 && doc_ci((const uint8_t *)h.type, 10, "text/plain")))) {
+        const pm_member *text = &s->items[s->count - 1];
+        ok = doc_uuencoded(f, s, text->memory, (size_t)text->size, budget, prefix, pd);
+    }
 done:
     xx_mem_free(data.p);
     return ok;
+}
+/* The next message separator of a mailbox (RFC 4155) from the line at `at`:
+ * a "From " line with a time ("From ann@example.org Mon Dec 21 04:00:00
+ * 2026"), at the start or behind an empty line, and whole headers after it.
+ * A sentence of a letter ("From here:") is none. n when there is none. */
+static size_t doc_mbox_next(const uint8_t *p, size_t n, size_t at, bool empty)
+{
+    while (at < n) {
+        size_t next = at, c;
+        while (next < n && p[next] != '\n') ++next;
+        if (next < n) ++next;
+        if (empty && next - at > 11 && !xx_rt_memcmp(p + at, "From ", 5)) {
+            for (c = at + 5; c + 5 <= next; ++c)
+                if (p[c] >= '0' && p[c] <= '9' && p[c + 1] >= '0' && p[c + 1] <= '9' && p[c + 2] == ':' && p[c + 3] >= '0' && p[c + 3] <= '9' && p[c + 4] >= '0' &&
+                    p[c + 4] <= '9')
+                    break;
+            if (c + 5 <= next) {
+                doc_mime_header h = {0};
+                if (doc_headers(p + next, n - next, &c, &h)) return at;
+            }
+        }
+        empty = next - at == 1 || (next - at == 2 && p[at] == '\r');
+        at = next;
+    }
+    return n;
+}
+/* A mailbox: each message as it is, and then its parts. When a message has
+ * parts that cannot be decoded, a member that fails stands for them. */
+static bool doc_mbox(Abstractformat *f, pm_stream *s, const uint8_t *p, size_t n, size_t *budget, xx_pd_struct *pd)
+{
+    size_t at = 0, number = 0;
+    if (doc_mbox_next(p, n, 0, true) != 0) return false;
+    while (at < n) {
+        char name[64], prefix[32];
+        size_t start = at, stop, end, body;
+        doc_mime_header h = {0};
+        while (start < n && p[start] != '\n') ++start;
+        if (start < n) ++start;
+        stop = end = doc_mbox_next(p, n, start, false);
+        if (!doc_headers(p + start, end - start, &body, &h) || (!number && !h.marker)) return false;
+        /* The empty line behind a message is the mailbox's, but not the one
+         * that ends the headers. */
+        if (end - start >= body + 1 && p[end - 1] == '\n' && p[end - 2] == '\n') --end;
+        else if (end - start >= body + 2 && p[end - 1] == '\n' && p[end - 2] == '\r' && p[end - 3] == '\n') end -= 2;
+        xx_rt_snprintf(prefix, sizeof(prefix), "msg%u-", (unsigned)++number);
+        xx_rt_snprintf(name, sizeof(name), "%smessage.eml", prefix);
+        if (!pm_add(f, s, name, (int64_t)start, (int64_t)(end - start))) return false;
+        if (!doc_mime_part(f, s, p + start, end - start, 0, budget, prefix, pd)) {
+            if (pd && xx_pd_is_stopped(pd)) return false;
+            xx_rt_snprintf(name, sizeof(name), "%sparts.damaged", prefix);
+            if (!pm_add(f, s, name, (int64_t)start, 0)) return false;
+            s->items[s->count - 1].read_all = doc_damaged;
+        }
+        at = stop;
+    }
+    return true;
 }
 static bool doc_hlp(Abstractformat *f, pm_stream *s, const uint8_t *p, size_t n, xx_pd_struct *pd)
 {
@@ -713,7 +841,8 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     else if (f->file_type == XX_FILE_TYPE_QT_QM) ok = doc_qm(f, s, p, n, pd);
     else if (f->file_type == XX_FILE_TYPE_MIME_MESSAGE) {
         budget = limit - n;
-        ok = doc_mime_part(f, s, p, n, 0, &budget, pd);
+        ok = n > 5 && !xx_rt_memcmp(p, "From ", 5) && doc_mbox(f, s, p, n, &budget, pd);
+        if (!ok && !s->count) ok = doc_mime_part(f, s, p, n, 0, &budget, "", pd);
     } else if (f->file_type == XX_FILE_TYPE_WINDOWS_HELP) ok = doc_hlp(f, s, p, n, pd);
     if (f->file_type != XX_FILE_TYPE_WINDOWS_HELP) {
         s->size = available;

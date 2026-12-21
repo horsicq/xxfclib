@@ -42,7 +42,7 @@ static bool inf_range(uint64_t total, uint64_t at, uint64_t size)
 static bool inf_read(Abstractformat *f, int64_t at, void *data, size_t size)
 {
     size_t done = 0;
-    if (!f || !f->device || at < 0 || f->base_address < 0 || at > LONG_MAX - f->base_address || xx_io_seek(f->device, (long)(f->base_address + at), SEEK_SET))
+    if (!f || !f->device || at < 0 || f->base_address < 0 || at > INT64_MAX - f->base_address || xx_io_seek64(f->device, f->base_address + at, SEEK_SET))
         return false;
     while (done < size) {
         ssize_t got = xx_io_read(f->device, (uint8_t *)data + done, size - done);

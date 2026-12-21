@@ -215,7 +215,10 @@ static bool sfx_carrier_absolute_ensure(xx_sfx_zipcentral *r, xx_pd_struct *pd)
         if (bytes > (uint64_t)eocd || offset == UINT32_MAX) continue;
         dir = eocd - bytes;
         if (dir != (int64_t)offset || !sfx_carrier_absolute_directory(f, low, dir, eocd, count, &first, &legacy_local, legacy_name, pd)) continue;
-        xx_zip_init(&r->inner, f->device, first);
+        /* The offsets count from the start of the file, so the reader starts
+         * there too: the first member, at `first`, is behind the program. */
+        xx_zip_init(&r->inner, f->device, 0);
+        r->inner.allow_leading_data = true;
         /* The PE/demolition descent supplies its own recovered password; keep
          * the key-state dictionary off this reader so it never shadows it. */
         r->inner.zc_dictionary_enabled = false;
@@ -390,6 +393,47 @@ done:
 #include "xx_dos_zip_duplicate.h"
 #include "xx_dos_zip_crypto.h"
 
+/* A self-extractor that is cut off (a broken download): the directory at the
+ * end of its ZIP is gone. The members ahead of the cut are read from their
+ * local headers, as in a ZIP that is cut, and the archive counts as damaged
+ * (inner.directory_damaged). Only when the member at the cut runs past the end
+ * of the file and no end record is left: an intact file is never taken. */
+static bool sfx_carrier_cut_ensure(xx_sfx_zipcentral *r, xx_pd_struct *pd)
+{
+    static const uint8_t local[4] = {0x50U, 0x4BU, 0x03U, 0x04U}, ends[4] = {0x50U, 0x4BU, 0x05U, 0x06U};
+    Abstractformat *f = &r->format;
+    int64_t limit = pm_available(f), low, at, rest;
+    sfx_carrier_view *view;
+    uint8_t head[30];
+    if (r->checked_cut) return false;
+    r->checked_cut = true;
+    if (f->base_address != 0 || limit < 22 || !sfx_carrier_zip_carrier(f, &low, pd) || low <= 0 || low >= limit) return false;
+    rest = limit - low;
+    at = xx_io_find_bytes_buffer_optimize_ex(f->device, low, rest > 65536 ? 65536 : rest, local, sizeof(local), xx_get_file_buffer_size(), pd);
+    if (at < low || carrier_stop(pd)) return false;
+    view = (sfx_carrier_view *)xx_mem_alloc(sizeof(*view));
+    if (!view) return false;
+    sfx_carrier_view_init(view, f->device, at, limit - at);
+    xx_zip_init(&r->inner, &view->device, 0);
+    r->inner.zc_dictionary_enabled = false;
+    if (xx_zip_check_is_valid(&r->inner.format, pd) && xx_zip_handle_base_info(&r->inner.format, pd) && r->inner.eocd_offset < 0 && r->inner.directory_damaged) {
+        int64_t end = at + r->inner.format.format_size;
+        bool cut = limit - end < (int64_t)sizeof(head);
+        if (!cut && pm_read(f, end, head, sizeof(head)))
+            cut = !(xx_data_get_u16(head + 6, 2, 0, false) & 0x0008U) &&
+                  30 + (int64_t)xx_data_get_u16(head + 26, 2, 0, false) + xx_data_get_u16(head + 28, 2, 0, false) + (int64_t)xx_data_get_u32(head + 18, 4, 0, false) >
+                      limit - end;
+        if (cut && xx_io_find_bytes_buffer_optimize_ex(f->device, end, limit - end, ends, sizeof(ends), xx_get_file_buffer_size(), pd) < 0 && !carrier_stop(pd)) {
+            r->relative_view = view;
+            r->inner_ready = true;
+            return true;
+        }
+    }
+    xx_zip_destroy(&r->inner);
+    xx_mem_free(view);
+    return false;
+}
+
 static bool sfx_carrier_ensure(xx_sfx_zipcentral *r, xx_pd_struct *pd)
 {
     int resource;
@@ -414,7 +458,7 @@ static bool sfx_carrier_ensure(xx_sfx_zipcentral *r, xx_pd_struct *pd)
     if (sfx_carrier_absolute_ensure(r, pd) || sfx_carrier_relative_ensure(r, pd)) return true;
     /* Last: an encrypted DOS self-extractor ZIP recoverable via the key-state
      * dictionary (only claims the file when a key is actually confirmed). */
-    return sfx_dos_zip_crypto_ensure(r, pd) > 0;
+    return sfx_dos_zip_crypto_ensure(r, pd) > 0 || sfx_carrier_cut_ensure(r, pd);
 }
 
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)

@@ -155,6 +155,11 @@ cleanup:
     return result;
 }
 
+bool xx_panorama_unpack_to_device(xx_panorama *archive, xx_io_device *destination, xx_pd_struct *pd)
+{
+    return archive && destination && xx_panorama_decode(&archive->format, destination, pd);
+}
+
 static bool xx_panorama_set_record(xx_archive_record *record, const xx_panorama *archive)
 {
     if (!record || !archive || archive->archive_size < 0) return false;

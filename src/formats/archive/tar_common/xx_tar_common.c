@@ -238,7 +238,7 @@ bool xx_tar_common_load(xx_tar_common *common, Abstractformat *outer, xx_tar_com
     int64_t total_size;
     int64_t compressed_size = -1;
     bool decoded;
-    if (!common || !outer || !outer->device || !decode || outer->base_address < 0 || outer->base_address > LONG_MAX) {
+    if (!common || !outer || !outer->device || !decode || outer->base_address < 0) {
         return false;
     }
     if (common->attempted) return common->valid;
@@ -602,7 +602,7 @@ xx_archive_write_state *xx_tar_common_create_archive_records_writing(Abstractfor
 {
     xx_archive_write_state *state;
     xx_tar_common_writer *writer;
-    if (!outer || !outer->device || !outer->device->write || !outer->device->seek || !encode || outer->base_address < 0 || outer->base_address > LONG_MAX ||
+    if (!outer || !outer->device || !outer->device->write || !outer->device->seek || !encode || outer->base_address < 0 ||
         (pd && xx_pd_is_stopped(pd))) {
         return NULL;
     }

@@ -299,6 +299,22 @@ static bool xx_zie_decode(Abstractformat *self, const xx_zie_member *member, uin
     return true;
 }
 
+bool xx_zie_unpack_to_device(xx_zie *archive, xx_io_device *destination, xx_pd_struct *pd)
+{
+    xx_zie_stream *stream = archive && destination ? xx_zie_parse(&archive->format, pd) : NULL;
+    uint8_t *plain = NULL;
+    size_t size = 0U, written = 0U;
+    bool ok = stream && stream->count == 1U && xx_zie_decode(&archive->format, &stream->items[0], &plain, &size, pd);
+    while (ok && written < size) {
+        ssize_t amount = xx_io_write(destination, plain + written, size - written);
+        if (amount <= 0 || (size_t)amount > size - written) ok = false;
+        else written += (size_t)amount;
+    }
+    if (plain) xx_mem_free(plain);
+    if (stream) xx_zie_stream_free(stream);
+    return ok;
+}
+
 /* ---------------------------------------------------------- lifecycle --- */
 
 void xx_zie_init(xx_zie *archive, xx_io_device *device, int64_t base_address)

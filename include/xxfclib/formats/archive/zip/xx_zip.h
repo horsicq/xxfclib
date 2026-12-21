@@ -90,7 +90,8 @@ struct xx_zip {
     int64_t zip64_eocd_size;    /**< Validated ZIP64 EOCD record size. */
     void *analysis;             /**< Owned native signature-query cache. */
     /** A central directory entry before the EOCD's count did not hold up
-     * while the records were read: the members after it are missing. */
+     * while the records were read, or a ZIP without one ends inside a member
+     * (xx_zip_handle_base_info): the members after it are missing. */
     bool directory_damaged;
     /** Set by the archive opener before validation: the ZIP may follow other
      * data (a self-extractor stub, a script), found from its end records. */

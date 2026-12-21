@@ -36,6 +36,8 @@ XXFC_API uint64_t xx_zie_get_number_of_archive_records(Abstractformat *self, xx_
 XXFC_API xx_archive_record_state *xx_zie_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd);
 XXFC_API const xx_archive_record *xx_zie_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state);
 XXFC_API bool xx_zie_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd);
+/** Decodes the one archive the file holds and writes it to destination. */
+XXFC_API bool xx_zie_unpack_to_device(xx_zie *archive, xx_io_device *destination, xx_pd_struct *pd);
 XXFC_API bool xx_zie_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd);
 XXFC_API void xx_zie_free_archive_records_reading(Abstractformat *self, xx_archive_record_state *state);
 

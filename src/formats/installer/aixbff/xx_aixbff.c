@@ -69,7 +69,7 @@ static int64_t xx_bff_align(int64_t value, int64_t alignment)
 static bool xx_bff_read(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
     size_t done = 0U;
-    if (!device || (!data && size != 0U) || offset < 0 || offset > LONG_MAX || xx_io_seek(device, (long)offset, SEEK_SET)) return false;
+    if (!device || (!data && size != 0U) || offset < 0 || xx_io_seek64(device, offset, SEEK_SET)) return false;
     while (done < size) {
         ssize_t amount = xx_io_read(device, (uint8_t *)data + done, size - done);
         if (amount <= 0 || (size_t)amount > size - done) return false;
@@ -282,11 +282,10 @@ static bool xx_bff_safe_name(const char *name, bool folder)
     const char *part;
     const char *p;
     if (!name || !name[0] || name[0] == '/' || name[0] == '\\') return false;
-    if (name[1] == ':' && ((name[0] >= 'A' && name[0] <= 'Z') || (name[0] >= 'a' && name[0] <= 'z'))) return false;
     part = name;
     for (p = name;; ++p) {
         unsigned char c = (unsigned char)*p;
-        if (c == ':' || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*' || (c && c < 32U)) return false;
+        if (c && c < 32U) return false;
         if (c == '/' || c == '\\' || c == 0U) {
             size_t n = (size_t)(p - part);
             /* ".." would climb out of the destination directory. A single "."
@@ -307,13 +306,36 @@ static bool xx_bff_safe_name(const char *name, bool folder)
 /* AIX members may differ only by case. Windows folds those names onto the
  * same destination, so preserve the later member with the same numbered
  * prefix that the reference reader's auto-rename extraction uses. */
+static char *xx_bff_output_name(const char *name);
+static bool xx_bff_same_output(const char *a, const char *b)
+{
+    char *left = xx_bff_output_name(a), *right = xx_bff_output_name(b);
+    bool same = !left || !right || xx_str_iequals(left, right);
+    if (left) xx_str_free(left);
+    if (right) xx_str_free(right);
+    return same;
+}
 static bool xx_bff_earlier_member_collides(const xx_bff_stream *stream)
 {
     size_t i;
     const xx_bff_member *current = &stream->items[stream->index];
     for (i = 0U; i < stream->index; ++i)
-        if (!stream->items[i].folder && xx_str_iequals(stream->items[i].name, current->name)) return true;
+        if (!stream->items[i].folder && xx_bff_same_output(stream->items[i].name, current->name)) return true;
     return false;
+}
+
+/* The name a member is written under. Man pages are called "File::Copy.3";
+ * Windows has no such file names, so there a '_' takes the place of what it
+ * does not allow (as xfu's engine expects it: mapped_extract_name). */
+static char *xx_bff_output_name(const char *name)
+{
+    char *mapped = xx_str_dup(name);
+#ifdef _WIN32
+    char *p;
+    for (p = mapped; p && *p; ++p)
+        if (*p == ':' || *p == '<' || *p == '>' || *p == '"' || *p == '|' || *p == '?' || *p == '*') *p = '_';
+#endif
+    return mapped;
 }
 
 static char *xx_bff_unique_output_path(const char *path)
@@ -521,7 +543,7 @@ bool xx_aixbff_unpack_current_archive_record(Abstractformat *format, xx_archive_
     const xx_var *option;
     const char *base = NULL;
     char *owned_base = NULL;
-    char *path = NULL;
+    char *path = NULL, *relative = NULL;
     uint8_t *plain = NULL;
     size_t plain_size = 0U;
     bool ok = false;
@@ -541,9 +563,9 @@ bool xx_aixbff_unpack_current_archive_record(Abstractformat *format, xx_archive_
         owned_base = xx_str_unicode_to_utf8(xx_var_get_wstr(option));
         base = owned_base;
     }
-    if (!base) goto done;
-    if (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') path = xx_str_concat3(base, "/", member->name);
-    else path = xx_str_concat(base, member->name);
+    if (!base || !(relative = xx_bff_output_name(member->name))) goto done;
+    if (base[0] && base[xx_str_len(base) - 1U] != '/' && base[xx_str_len(base) - 1U] != '\\') path = xx_str_concat3(base, "/", relative);
+    else path = xx_str_concat(base, relative);
     if (!path) goto done;
     if (member->folder) {
         ok = xx_store_create_dirs_a(path, true);
@@ -576,6 +598,7 @@ done:
     if (!ok && path && !member->folder && created) xx_rt_remove(path);
     if (plain) xx_mem_free(plain);
     if (path) xx_str_free(path);
+    if (relative) xx_str_free(relative);
     if (owned_base) xx_str_free(owned_base);
     return ok;
 }

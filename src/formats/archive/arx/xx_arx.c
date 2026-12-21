@@ -40,7 +40,7 @@ typedef struct xx_arx_stream_s {
 static bool xx_arx_read(xx_io_device *device, int64_t offset, void *data, size_t size)
 {
     size_t done = 0U;
-    if (!device || offset < 0 || offset > LONG_MAX || xx_io_seek(device, (long)offset, SEEK_SET)) return false;
+    if (!device || offset < 0 || xx_io_seek64(device, offset, SEEK_SET)) return false;
     while (done < size) {
         ssize_t amount = xx_io_read(device, (uint8_t *)data + done, size - done);
         if (amount <= 0 || (size_t)amount > size - done) return false;

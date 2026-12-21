@@ -52,7 +52,7 @@ static bool ace_read(xx_io_device *d, int64_t off, void *out, size_t n)
 {
     size_t at = 0;
     uint8_t *p = (uint8_t *)out;
-    if (!d || (!out && n) || off < 0 || off > LONG_MAX || xx_io_seek(d, (long)off, SEEK_SET) != 0) return false;
+    if (!d || (!out && n) || off < 0 || xx_io_seek64(d, off, SEEK_SET) != 0) return false;
     while (at < n) {
         ssize_t got = xx_io_read(d, p + at, n - at);
         if (got <= 0 || (size_t)got > n - at) return false;
