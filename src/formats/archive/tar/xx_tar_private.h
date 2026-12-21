@@ -10,6 +10,7 @@
 #include "xxfclib/formats/archive/tar/xx_tar.h"
 #include "xx_tar_defs.h"
 #include "xxfclib/algo/store/xx_store.h"
+#include "xxfclib/codepages/xx_codepage_names.h"
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/io/xx_io.h"
 #include "xxfclib/memory/xx_memory.h"

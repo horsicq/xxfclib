@@ -197,6 +197,7 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/history/xx_history.h
     include/xxfclib/process/xx_process_structs.h
     include/xxfclib/codepages/xx_codepage.h
+    include/xxfclib/codepages/xx_codepage_names.h
     include/xxfclib/formats/executable/pyc/xx_pyc.h
     include/xxfclib/formats/document/pdf/xxpdf.h
     include/xxfclib/formats/installer/mozilla_mar/xx_mozilla_mar.h
@@ -6407,7 +6408,7 @@ xxfclib_configure_arm_accel_sources("${CMAKE_CURRENT_SOURCE_DIR}")
 # link remaining reader dependencies from the static library.
 if(XXFC_BUILD_CODEPAGE_TESTS AND TARGET xxfclib AND NOT BUILD_SHARED_LIBS)
     add_custom_target(xxfc_format_codepage_tests)
-    foreach(_cp_format bgi zip cab macbinary hfs vmarc emt arcfs smart_install_maker t64 adf)
+    foreach(_cp_format bgi zip names cab macbinary hfs vmarc emt arcfs smart_install_maker t64 adf)
         add_executable(xxfc_format_codepage_${_cp_format} tests/test_format_codepages.c)
         target_compile_definitions(xxfc_format_codepage_${_cp_format} PRIVATE XX_TEST_${_cp_format})
         target_include_directories(xxfc_format_codepage_${_cp_format} PRIVATE $<TARGET_PROPERTY:xxfclib,INCLUDE_DIRECTORIES>)

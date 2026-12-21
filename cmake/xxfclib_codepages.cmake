@@ -8,20 +8,28 @@ option(XXFC_CODEPAGE_JAPANESE "Include the Japanese Shift-JIS codepage (CP932)" 
 option(XXFC_CODEPAGE_CHINESE "Include the Chinese GBK (CP936) and Big5 (CP950) codepages" ON)
 option(XXFC_CODEPAGE_KOREAN "Include the Korean Unified Hangul codepage (CP949)" ON)
 # Every build needs the registry, the shared decoders, the Unicode encodings
-# and CP437 (ZIP names without the UTF-8 flag). XXFC_CODEPAGE_ALL adds the
+# and CP437 (ZIP names without the UTF-8 flag), and the pages that
+# xx_codepage_names.c reads TAR names in. XXFC_CODEPAGE_ALL adds the
 # other single-byte pages and, subject to the three options above, the East
 # Asian ones. Without it xx_codepage.c is compiled with
 # XXFC_CODEPAGE_CP437_ONLY, so xx_codepage_by_number() and xx_codepage_find()
 # know only CP437 and the Unicode encodings. The consoles of
 # XCArchiveCollection turn it off. A build that does not go through this file
 # keeps every page.
-option(XXFC_CODEPAGE_ALL "Include every codepage table; OFF keeps CP437 and the Unicode encodings only" ON)
+option(XXFC_CODEPAGE_ALL "Include every codepage table; OFF keeps CP437, the Unicode encodings and the pages of TAR names only" ON)
 
 set(XXFC_CODEPAGE_SOURCES
     "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_dbcs.c"
     "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage.c"
     "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_unicode.c"
     "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp437.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_names.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1251.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1252.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp850.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp866.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_iso8859_5.c"
+    "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_koi8_u.c"
 )
 
 set(_xxfc_codepage_definitions "")
@@ -37,7 +45,6 @@ if(XXFC_CODEPAGE_ALL)
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_iso8859_2.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_iso8859_3.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_iso8859_4.c"
-        "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_iso8859_5.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_iso8859_6.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_iso8859_7.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_iso8859_8.c"
@@ -49,15 +56,12 @@ if(XXFC_CODEPAGE_ALL)
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_iso8859_15.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_iso8859_16.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1250.c"
-        "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1251.c"
-        "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1252.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1253.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1254.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1255.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1256.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1257.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp1258.c"
-        "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp850.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp852.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp855.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp857.c"
@@ -68,14 +72,12 @@ if(XXFC_CODEPAGE_ALL)
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp863.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp864.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp865.c"
-        "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp866.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp869.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_tis_620.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp874.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_mac_roman.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_hp_roman8.c"
         "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_koi8_r.c"
-        "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_koi8_u.c"
     )
     if(XXFC_CODEPAGE_JAPANESE)
         list(APPEND XXFC_CODEPAGE_SOURCES "${CMAKE_CURRENT_LIST_DIR}/../src/codepages/xx_codepage_cp932.c")

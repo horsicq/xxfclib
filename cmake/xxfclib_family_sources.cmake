@@ -463,6 +463,7 @@ set(XXFCLIB_FAMILY_RUNTIME_SOURCES
     src/codepages/xx_codepage_koi8_r.c
     src/codepages/xx_codepage_koi8_u.c
     src/codepages/xx_codepage_mac_roman.c
+    src/codepages/xx_codepage_names.c
     src/codepages/xx_codepage_petscii_lower.c
     src/codepages/xx_codepage_petscii_upper.c
     src/codepages/xx_codepage_riscos.c

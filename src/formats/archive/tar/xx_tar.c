@@ -861,6 +861,28 @@ static bool xx_tar_all_zero_range(xx_io_device *device, int64_t offset, int64_t 
     return buffer_result;
 }
 
+/* A TAR does not say how its names are encoded; GNU tar and others store the
+ * bytes the system had. Names that are not UTF-8 are read in the codepage
+ * they look like (xx_codepage_names.h), and link names with them. */
+static bool xx_tar_names_to_utf8(xx_tar_private *priv)
+{
+    char ***names;
+    size_t i, count = 0U;
+    bool result;
+    if (priv->count == 0U) return true;
+    if (priv->count > SIZE_MAX / sizeof(*names) / 2U) return false;
+    names = (char ***)xx_mem_alloc(priv->count * 2U * sizeof(*names));
+    if (!names) return false;
+    for (i = 0U; i < priv->count; ++i) {
+        if (priv->members[i].metadata) continue;
+        names[count++] = &priv->members[i].name;
+        names[count++] = &priv->members[i].linkname;
+    }
+    result = xx_codepage_names_to_utf8(names, count);
+    xx_mem_free(names);
+    return result;
+}
+
 /* With prefix, the device holds only the start of the archive (a cut
  * compressed stream's decoded data): the walk ends where that data ends, in
  * a header or in a member's data, as it would at an end marker. A member
@@ -1171,7 +1193,7 @@ cleanup:
     xx_tar_pax_cleanup(&global_pax);
     xx_tar_pax_cleanup(&local_pax);
     if (xx_io_seek64(self->device, saved_position, SEEK_SET) != 0) success = false;
-    if (!success || priv->archive_end <= self->base_address) {
+    if (!success || priv->archive_end <= self->base_address || !xx_tar_names_to_utf8(priv)) {
         xx_tar_private_free(priv);
         return false;
     }
