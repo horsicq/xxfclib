@@ -552,9 +552,9 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
     if (xx_iso9660_seen_directory(parsed, extent, size)) return true;
     total_size = xx_io_total_size(self->device);
     if (directory_offset > total_size || size > (uint64_t)(total_size - directory_offset)) {
-        /* What a cut image still has of a folder is read; the folder itself
+        /* What the image still has of a folder is read; the folder itself
          * fails when it is unpacked. The root has no record that could. */
-        if (!parsed->cut || depth == 0U) return false;
+        if (self->base_address != 0 || depth == 0U) return false;
         rest_cut = true;
         size = directory_offset > total_size ? 0U : (uint32_t)((total_size - directory_offset) / parsed->block_size * parsed->block_size);
     }
@@ -594,6 +594,14 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
         if ((size_t)33U + identifier_length > record_length) {
             return false;
         }
+        /* The records of the folder itself and of its parent name no member,
+         * and nothing is read through them: one with a damaged extent (a game
+         * disc has it) must not cost the whole image. */
+        if (identifier_length == 1U && (record[33] == 0U || record[33] == 1U)) {
+            if (continuation_length) return false;
+            position += record_length;
+            continue;
+        }
         data_extent = xx_data_get_u32(record + 2U, 4, 0, false);
         data_extent_be = xx_data_get_u32(record + 6U, 4, 0, true);
         data_size = xx_data_get_u32(record + 10U, 4, 0, false);
@@ -603,15 +611,18 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
         }
         /* Some ISO writers leave an out-of-range extent in an empty regular
          * file. No sector is read for that entry; give it a bounded offset
-         * while retaining the strict extent check for nonempty files and
+         * while retaining the extent check for nonempty files and
          * directories. */
         if (data_size == 0U && (record[25] & UINT8_C(0x02)) == 0U) {
             data_offset = self->base_address;
         } else if (!xx_iso9660_extent_offset(self, data_extent, parsed->block_size, &data_offset)) {
             return false;
         } else {
-            int64_t limit = parsed->cut ? parsed->volume_end : total_size;
-            if (data_offset > limit || data_size > (uint64_t)(limit - data_offset)) return false;
+            /* Copy protections put files with impossible sizes on a disc. Like
+             * those behind the end of a cut image they are listed, and fail
+             * when they are unpacked; the others stay readable. An image
+             * inside another file has to be whole. */
+            if (self->base_address != 0 && (data_offset > total_size || data_size > (uint64_t)(total_size - data_offset))) return false;
         }
         if ((record[25] & UINT8_C(0x02)) == 0U && !xx_iso_zisofs_parse_record(record, record_length, &zisofs, &is_zisofs)) return false;
         if (continuation_length || (record[25] & UINT8_C(0x80))) {
@@ -628,10 +639,8 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
                 continue;
             }
         }
-        component = NULL;
-        if (identifier_length != 1U || (record[33] != 0U && record[33] != 1U))
-            component = parsed->joliet ? xx_iso9660_name_from_joliet(record + 33U, identifier_length)
-                                       : xx_iso9660_name_from_rock_ridge(self, parsed->block_size, record, record_length, identifier_length);
+        component = parsed->joliet ? xx_iso9660_name_from_joliet(record + 33U, identifier_length)
+                                   : xx_iso9660_name_from_rock_ridge(self, parsed->block_size, record, record_length, identifier_length);
         if (!parsed->joliet && (!component || !xx_iso9660_is_utf8(component))) {
             if (!component) component = xx_iso9660_name_from_identifier(record + 33U, identifier_length, true);
             if (component) parsed->short_names = true;
@@ -675,14 +684,15 @@ static bool xx_iso9660_parse_directory(Abstractformat *self, xx_iso9660_private 
             if ((record[25] & UINT8_C(0x02)) != 0U && !xx_iso9660_parse_directory(self, parsed, data_extent, data_size, full_name, output_name, depth + 1U, pd)) {
                 return false;
             }
-        } else if (identifier_length != 1U || (record[33] != 0U && record[33] != 1U)) {
+        } else {
             return false;
         }
         position += record_length;
     }
     if (continuation_length && rest_cut) {
-        /* The records of the file's other parts are cut off: it fails. */
-        parsed->entries[continuation_entry].data_offset = parsed->volume_end;
+        /* The records of the file's other parts are cut off: it fails, as
+         * nothing of the image is behind its end or that of the volume. */
+        parsed->entries[continuation_entry].data_offset = total_size > parsed->volume_end ? total_size : parsed->volume_end;
         continuation_length = 0U;
     }
     return continuation_length == 0U;
@@ -754,7 +764,7 @@ static bool xx_iso9660_output_folders(const xx_iso9660_private *parsed, char **n
 
 /* Both trees name the same files as a rule. A file that only the primary tree
  * names is not lost: a copy of its entry follows the Joliet members. */
-static bool xx_iso9660_take_unnamed(xx_iso9660_private *parsed, const xx_iso9660_private *primary)
+static bool xx_iso9660_take_unnamed(xx_iso9660_private *parsed, const xx_iso9660_private *primary, int64_t total_size)
 {
     xx_iso9660_extent *extents;
     size_t count = 0U, index;
@@ -773,15 +783,18 @@ static bool xx_iso9660_take_unnamed(xx_iso9660_private *parsed, const xx_iso9660
         xx_iso9660_entry copy;
         xx_iso9660_extent wanted;
         size_t low = 0U, high = count;
+        /* A size that the image cannot hold is a lie, or its end is cut off:
+         * the file is the one that starts at the same place. */
+        bool complete = entry->data_offset <= total_size && entry->data_size <= (uint64_t)(total_size - entry->data_offset);
         if ((entry->flags & UINT8_C(0x02)) != 0U || entry->data_size == 0U) continue;
         wanted.offset = entry->data_offset;
-        wanted.size = entry->data_size;
+        wanted.size = complete ? entry->data_size : 0U;
         while (low < high) {
             size_t middle = low + (high - low) / 2U;
             if (xx_iso9660_compare_extents(&extents[middle], &wanted) < 0) low = middle + 1U;
             else high = middle;
         }
-        if (low < count && xx_iso9660_compare_extents(&extents[low], &wanted) == 0) continue;
+        if (low < count && extents[low].offset == wanted.offset && (!complete || extents[low].size == wanted.size)) continue;
         copy = *entry;
         copy.name = xx_str_dup(entry->name);
         copy.output_name = xx_str_dup(entry->output_name);
@@ -878,7 +891,7 @@ static bool xx_iso9660_parse(Abstractformat *self, xx_iso9660_private *parsed, b
      * zisofs has packed. Without them the Joliet names are the long ones; a
      * damaged Joliet tree leaves the short names of the primary tree. */
     if (joliet_level != 0U && (!primary || (names && (parsed->count == 0U || (parsed->short_names && !parsed->has_zisofs))))) {
-        if (xx_iso9660_parse_tree(self, &other, joliet, pd) && (!primary || (other.count != 0U && xx_iso9660_take_unnamed(&other, parsed)))) {
+        if (xx_iso9660_parse_tree(self, &other, joliet, pd) && (!primary || (other.count != 0U && xx_iso9660_take_unnamed(&other, parsed, total_size)))) {
             xx_iso9660_private_cleanup(parsed);
             *parsed = other;
             return true;
@@ -1116,6 +1129,8 @@ bool xx_iso9660_unpack_current_archive_record(Abstractformat *self, xx_archive_r
     char *owned_base = NULL;
     char *owned_name = NULL;
     char *destination = NULL;
+    int64_t total;
+    bool complete;
     bool folder;
     bool overwrite;
     bool result;
@@ -1127,11 +1142,10 @@ bool xx_iso9660_unpack_current_archive_record(Abstractformat *self, xx_archive_r
     name = xx_archive_record_get_original_name(record);
     if (!xx_iso9660_safe_name(name)) return false;
     option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
-    if (!option || (stream->parsed.cut && (entry->flags & UINT8_C(0x02)) != 0U)) {
-        int64_t total = xx_io_total_size(self->device);
-        bool complete = record->data_offset >= 0 && record->compressed_size >= 0 && record->data_offset <= total && record->compressed_size <= total - record->data_offset;
-        if (!option || !complete) return complete;
-    }
+    /* Nothing is written for a member that is not wholly in the image. */
+    total = xx_io_total_size(self->device);
+    complete = record->data_offset >= 0 && record->compressed_size >= 0 && record->data_offset <= total && record->compressed_size <= total - record->data_offset;
+    if (!option || !complete) return complete;
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(option);
     } else if (option->type == XX_VAR_TYPE_WSTRING || option->type == XX_VAR_TYPE_WSTRING_VIEW) {
