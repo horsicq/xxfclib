@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(warc
     FORMATS WARC
+    SORT
     SOURCES
         src/formats/archive/warc/xx_warc.c
         src/formats/archive/warc/xx_warc_extractor.c)

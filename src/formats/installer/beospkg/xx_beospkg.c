@@ -583,7 +583,7 @@ bool xx_beospkg_unpack_current_archive_record(Abstractformat *format, xx_archive
     if (!plain) goto done;
     {
         size_t produced = 0U;
-        if (!xx_zlib_stream_decode_memory(stream->image + member->stream_offset, (size_t)member->compressed_size, plain, plain_size, &produced) || produced != plain_size)
+        if (!xx_zlib_stream_decode_memory_checked(stream->image + member->stream_offset, (size_t)member->compressed_size, plain, plain_size, &produced, NULL, 0U) || produced != plain_size)
             goto done;
     }
     path_option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);

@@ -693,7 +693,7 @@ static bool xx_starkit_decode(Abstractformat *self, const xx_starkit_member *mem
         return true;
     }
     plain = (uint8_t *)xx_mem_alloc(member->unpacked_size != 0U ? (size_t)member->unpacked_size : 1U);
-    if (!plain || !xx_zlib_stream_decode_memory(packed, (size_t)member->packed_size, plain, (size_t)member->unpacked_size, &written) ||
+    if (!plain || !xx_zlib_stream_decode_memory_checked(packed, (size_t)member->packed_size, plain, (size_t)member->unpacked_size, &written, NULL, 0U) ||
         written != member->unpacked_size) {
         xx_mem_free(packed);
         xx_mem_free(plain);

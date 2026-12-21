@@ -474,7 +474,7 @@ static uint16_t *lx_read_object_string(xx_io_device *device, const lx_layout *l,
         length = payload;
     } else if (l->method == 1U) {
         plain = (uint8_t *)xx_mem_alloc(LX_MAX_STRING_OUT);
-        if (!plain || !xx_zlib_stream_decode_memory(packed, payload, plain, LX_MAX_STRING_OUT, &length)) goto done;
+        if (!plain || !xx_zlib_stream_decode_memory_checked(packed, payload, plain, LX_MAX_STRING_OUT, &length, NULL, 0U)) goto done;
     } else {
         goto done;
     }

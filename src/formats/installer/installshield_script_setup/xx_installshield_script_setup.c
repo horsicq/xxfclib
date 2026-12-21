@@ -117,7 +117,7 @@ static bool iss_read_all(Abstractformat *f, pm_member *m, xx_io_device *device, 
     if (ok && ctx->compressed) {
         /* A zlib stream: two header bytes, then raw Deflate, then Adler-32. */
         xx_io_device *out = device ? device : xx_io_temp_open();
-        ok = packed > 6U && out != NULL && xx_deflate_unpack_device(decoded, 2, (int64_t)packed - 2, out, false, pd);
+        ok = packed > 6U && out != NULL && xx_zlib_stream_unpack_device_checked(decoded, 0, (int64_t)packed, out, NULL, 0U, pd);
         if (out && !device) xx_io_close(out);
     }
     if (buffer) xx_mem_free(buffer);

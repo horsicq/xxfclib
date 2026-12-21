@@ -440,7 +440,7 @@ static bool vis_inflate(xx_io_device *source, int64_t offset, int64_t packed, vi
 {
     uint8_t header[2];
     if (packed < 2 || !vis_read_at(source, offset, header, sizeof(header)) || !xx_zlib_stream_header_is_valid(header, sizeof(header))) return false;
-    return xx_deflate_unpack_device(source, offset + 2, packed - 2, &limit->device, false, pd) && limit->written == limit->limit;
+    return xx_zlib_stream_unpack_device_checked(source, offset, packed, &limit->device, NULL, 0U, pd) && limit->written == limit->limit;
 }
 
 static bool vis_unpack_chunks(xx_io_device *device, int64_t data, const vis_member *member, const uint8_t *key, xx_io_device *destination, xx_pd_struct *pd)

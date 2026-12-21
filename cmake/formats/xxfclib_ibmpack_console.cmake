@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(ibmpack
     FORMATS IBMPACK
+    SORT
     SOURCES
         src/formats/archive/ibmpack/xx_ibmpack.c
         src/formats/archive/ibmpack/xx_ibmpack_extractor.c)

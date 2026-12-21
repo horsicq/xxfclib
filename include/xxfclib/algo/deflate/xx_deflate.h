@@ -317,7 +317,9 @@ XXFC_API bool xx_zlib_stream_header_is_valid(const uint8_t *input, size_t input_
  *
  * The trailing Adler-32 is not required to be present, because a container
  * that records a member's exact compressed length may cut the stream at its
- * last Deflate byte. Use xx_zlib_stream_trailer_matches() where it is.
+ * last Deflate byte. The Adler-32 is NOT verified: a reader of members uses
+ * xx_zlib_stream_decode_memory_checked(); this function is for probes and
+ * for decoding a prefix.
  */
 XXFC_API bool xx_zlib_stream_decode_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written);
 
@@ -331,6 +333,85 @@ XXFC_API uint32_t xx_zlib_stream_adler32(const uint8_t *data, size_t size);
  * must only use this where the container guarantees the full stream.
  */
 XXFC_API bool xx_zlib_stream_trailer_matches(const uint8_t *input, size_t input_size, const uint8_t *plain, size_t plain_size);
+
+/* ---- Checked decoding ------------------------------------------------- */
+
+/** Flag of the *_checked decoders: the member must carry its Adler-32. Without
+ * it a member that ends exactly at its last Deflate byte is accepted, for the
+ * containers whose stored length cuts the trailer off. */
+#define XX_ZLIB_STREAM_TRAILER_REQUIRED 0x1U
+
+/**
+ * @brief The trailer rule of the checked decoders, for a reader that decodes
+ * the Deflate part itself.
+ *
+ * @p tail points at the first byte after the last Deflate byte and
+ * @p tail_size is what is left of the member there; @p adler is the Adler-32
+ * of the decoded bytes. Four or more bytes left: the first four are the
+ * big-endian trailer and must equal @p adler (what follows them is the
+ * container's padding and is not examined). One to three bytes left: a cut
+ * trailer, false. None left: true unless XX_ZLIB_STREAM_TRAILER_REQUIRED.
+ */
+XXFC_API bool xx_zlib_stream_trailer_check(const uint8_t *tail, size_t tail_size, uint32_t adler, unsigned flags);
+
+/**
+ * @brief xx_zlib_stream_decode_memory() that also verifies the Adler-32.
+ *
+ * Decodes like the unchecked function (same header test, same Deflate
+ * decoder, same treatment of @p output_size) except that @p output must not
+ * be NULL (there is no count-only mode: the sum is taken over the output;
+ * use xx_zlib_stream_unpack_memory_to_device_checked() with a sink to decode
+ * without keeping the bytes), then applies the rule of
+ * xx_zlib_stream_trailer_check() to the bytes of @p input that follow the
+ * Deflate data. @p consumed, when not NULL, receives the length of the stream
+ * inside @p input: header, Deflate data and the trailer when one was there.
+ * On failure false is returned; @p consumed is then zero, except when the
+ * Deflate data decoded and only the trailer is wrong (or cut): it is then the
+ * offset of the trailer, so that a caller growing its buffer can tell a
+ * damaged stream from one that did not fit. @p written still tells how many
+ * bytes were decoded into @p output, which must then be treated as damaged. Code that decodes only a prefix of a stream, or probes
+ * for one, keeps using the unchecked functions.
+ */
+XXFC_API bool xx_zlib_stream_decode_memory_checked(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written, size_t *consumed,
+                                                  unsigned flags);
+
+/**
+ * @brief Checked decoding of a zlib stream held in memory into a device.
+ *
+ * The Adler-32 is accumulated while the decoder writes to @p dst_dev: no
+ * second pass and no buffering of the output. @p dst_dev has received the
+ * decoded bytes also when false is returned; the caller discards them.
+ */
+XXFC_API bool xx_zlib_stream_unpack_memory_to_device_checked(const uint8_t *input, size_t input_size, xx_io_device *dst_dev, size_t *consumed, unsigned flags,
+                                                            xx_pd_struct *pd);
+
+/**
+ * @brief Checked decoding of a zlib stream from a device into a device.
+ *
+ * @p src_offset is the position of the two-byte header (-1: the current
+ * position); @p comp_size is the size of the member, header and trailer
+ * included (-1: up to the end of @p src_dev). The position of @p src_dev
+ * afterwards is not defined. Otherwise as the memory-to-device function.
+ */
+XXFC_API bool xx_zlib_stream_unpack_device_checked(xx_io_device *src_dev, int64_t src_offset, int64_t comp_size, xx_io_device *dst_dev, int64_t *consumed,
+                                                  unsigned flags, xx_pd_struct *pd);
+
+/**
+ * @brief A write-only pass-through device that keeps the Adler-32 of what is
+ * written through it, for a reader that drives the raw Deflate decoder itself
+ * and then calls xx_zlib_stream_trailer_check().
+ *
+ * xx_zlib_stream_adler_sink_init() fills @p sink (caller storage, nothing to
+ * release); pass &sink->device as the destination. @p target may be NULL to
+ * only checksum and count.
+ */
+typedef struct xx_zlib_stream_adler_sink {
+    xx_io_device device;
+    xx_io_device *target;
+    uint32_t adler;
+    uint64_t written;
+} xx_zlib_stream_adler_sink;
+XXFC_API void xx_zlib_stream_adler_sink_init(xx_zlib_stream_adler_sink *sink, xx_io_device *target);
 
 #ifdef __cplusplus
 }

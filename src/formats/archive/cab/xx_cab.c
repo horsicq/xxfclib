@@ -20,6 +20,10 @@
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/threads/xx_threads.h"
 #include "../../../algo/lzx/xx_lzx_gated.h"
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#include <emmintrin.h>
+#define CAB_SSE2 1 /* as LZX_SSE2 in xx_lzx.c */
+#endif
 
 /* CAB-private decoder instance. Allocation failure is read from the bit
  * reader's per-invocation decode status; no compiler or OS TLS is required. */
@@ -79,6 +83,11 @@ typedef struct cab_folder_s {
      * the blocks' plain sizes. */
     uint32_t raw_size, last_payload, plain_total;
     bool lzx_valid;
+    /* Set by cab_decode_current once a decode found the folder's data damaged: only the first good_blocks blocks
+     * (good_size plain bytes) can be decoded. */
+    bool damaged;
+    uint16_t good_blocks;
+    uint32_t good_size;
 } cab_folder;
 typedef struct cab_file_s {
     uint32_t size, folder_offset;
@@ -684,6 +693,67 @@ static bool cab_next_block(const cab_context *c, const uint8_t *raw, size_t raw_
     return true;
 }
 
+/* The CFDATA checksum (CAB specification, CSUMCompute): the XOR of the little-endian 32-bit words, with the last
+ * one to three bytes taken in the opposite byte order.  Word-wise: every CFDATA block of every folder goes through
+ * here before it is decoded. */
+#define CAB_LE32(p) ((uint32_t)(p)[0] | ((uint32_t)(p)[1] << 8U) | ((uint32_t)(p)[2] << 16U) | ((uint32_t)(p)[3] << 24U))
+static uint32_t cab_sum(const uint8_t *p, size_t n, uint32_t sum)
+{
+#ifdef CAB_SSE2
+    if (n >= 64U) {
+        /* Four words a register: lane k is the XOR of the words at offsets 4k, 4k + 16, ... */
+        __m128i a = _mm_setzero_si128(), b = a, c = a, d = a;
+        do {
+            a = _mm_xor_si128(a, _mm_loadu_si128((const __m128i *)(const void *)p));
+            b = _mm_xor_si128(b, _mm_loadu_si128((const __m128i *)(const void *)(p + 16)));
+            c = _mm_xor_si128(c, _mm_loadu_si128((const __m128i *)(const void *)(p + 32)));
+            d = _mm_xor_si128(d, _mm_loadu_si128((const __m128i *)(const void *)(p + 48)));
+            p += 64;
+            n -= 64U;
+        } while (n >= 64U);
+        a = _mm_xor_si128(_mm_xor_si128(a, b), _mm_xor_si128(c, d));
+        a = _mm_xor_si128(a, _mm_srli_si128(a, 8));
+        a = _mm_xor_si128(a, _mm_srli_si128(a, 4));
+        sum ^= (uint32_t)_mm_cvtsi128_si32(a);
+    }
+#endif
+    while (n >= 4U) {
+        sum ^= CAB_LE32(p);
+        p += 4;
+        n -= 4U;
+    }
+    if (n == 3U) sum ^= ((uint32_t)p[0] << 16U) | ((uint32_t)p[1] << 8U) | (uint32_t)p[2];
+    else if (n == 2U) sum ^= ((uint32_t)p[0] << 8U) | (uint32_t)p[1];
+    else if (n == 1U) sum ^= (uint32_t)p[0];
+    return sum;
+}
+
+/* Verifies the checksum of one CFDATA block: `data` are its `packed` bytes, directly behind its header and reserve
+ * bytes. The sum covers the data, then the header from cbData on (cbData, cbUncomp, reserve). A stored 0 means that
+ * the writer made none. Every decode path calls this on bytes it has in memory anyway, before it decodes them. */
+static bool cab_block_sum_ok(const cab_context *c, const uint8_t *data, size_t packed)
+{
+    const uint8_t *header = data - (8U + c->data_reserve);
+    uint32_t stored = CAB_LE32(header);
+    if (!stored) return true;
+    return cab_sum(header + 4, 4U + c->data_reserve, cab_sum(data, packed, 0U)) == stored;
+}
+
+/* What a folder decode found. A damaged block (bad checksum, bad block header, data its codec refuses) ends the
+ * decode, and the decode still succeeds with the output of the blocks before it: files that lie completely in those
+ * bytes are intact. A stop, a memory limit, a failed allocation or a read error is a failed decode instead. */
+typedef struct cab_damage_s {
+    bool found;
+    size_t good_blocks; /* blocks before the damaged one */
+} cab_damage;
+
+/* A decode result that holds only a prefix of the allocation; never NULL for a non-NULL buffer. */
+static uint8_t *cab_shrink(uint8_t *buffer, size_t size)
+{
+    uint8_t *smaller = (uint8_t *)xx_mem_realloc(buffer, size ? size : 1U);
+    return smaller ? smaller : buffer;
+}
+
 /* ---- LZX folders: decode on a worker thread while the calling thread loads the input and writes the record ----
  *
  * The calling thread (the owner) keeps every access to the io devices: it reads the folder's data area in slices,
@@ -831,7 +901,8 @@ static bool cab_sink_write_data(cab_sink *k, const uint8_t *data, size_t count)
 
 static bool cab_sink_write(cab_sink *k, const uint8_t *folder, size_t count)
 {
-    return cab_sink_write_data(k, folder + k->offset + k->done, count);
+    /* count 0: an empty record, whose offset may lie past the decoded part of a damaged folder */
+    return cab_sink_write_data(k, count ? folder + k->offset + k->done : NULL, count);
 }
 
 /* Keeps a bounded input slice, preserving any CFDATA header/payload split at
@@ -897,8 +968,12 @@ static bool cab_decode_single(Abstractformat *f, const cab_context *c, const cab
         if (!cab_slice_ensure(f, folder, &slice, header)) goto done;
         packed = xx_data_get_u16(slice.data + slice.pos + 4U, 2, 0, false);
         plain = xx_data_get_u16(slice.data + slice.pos + 6U, 2, 0, false);
-        if (!packed || !plain || used > SIZE_MAX - plain || !cab_slice_ensure(f, folder, &slice, header + packed)) goto done;
+        if (!packed || !plain) goto damaged;
+        /* A block that does not fit into the rest of the data area is damage; a failed read is not. */
+        if (header + packed > folder->raw_size - (slice.loaded - (slice.size - slice.pos))) goto damaged;
+        if (used > SIZE_MAX - plain || !cab_slice_ensure(f, folder, &slice, header + packed)) goto done;
         in = slice.data + slice.pos + header;
+        if (!cab_block_sum_ok(c, in, packed)) goto damaged;
         if (history + plain > output_capacity) {
             /* Only needed if the device changed its sizes since cab_parse.
              * Still bound the buffer by one block plus the history. */
@@ -917,14 +992,17 @@ static bool cab_decode_single(Abstractformat *f, const cab_context *c, const cab
             output = grown;
         }
         if (method == CAB_METHOD_STORE) {
-            if (packed != plain) goto done;
+            if (packed != plain) goto damaged;
             xx_mem_copy(output + history, in, plain);
         } else {
             bool decoded, out_of_memory;
-            if (packed < 2U || in[0] != 'C' || in[1] != 'K') goto done;
+            if (packed < 2U || in[0] != 'C' || in[1] != 'K') goto damaged;
             decoded = cab_mszip_decode(in + 2, packed - 2U, output + history, plain, &wrote, output, history, &out_of_memory);
-            if (out_of_memory) (void)cab_out_of_memory(pd);
-            if (!decoded || wrote != plain) goto done;
+            if (out_of_memory) {
+                (void)cab_out_of_memory(pd);
+                goto done;
+            }
+            if (!decoded || wrote != plain) goto damaged;
         }
         /* A single record may cover only part of its folder. Decode and check
          * every block, but stage only the record's intersection with this one. */
@@ -943,7 +1021,12 @@ static bool cab_decode_single(Abstractformat *f, const cab_context *c, const cab
         history = combined > 32768U ? 32768U : combined;
         xx_rt_memmove(output, output + combined - history, history);
     }
-    ok = x->folder_offset <= used && x->size <= used - x->folder_offset && !(pd && xx_pd_is_stopped(pd));
+damaged:
+    /* Also after a damaged block: `used` bytes of the folder are good, and a record that ends before the damage
+     * has all its bytes in the sink (an empty record needs none). Any other record fails, and the caller discards
+     * what the sink got. */
+    ok = ((x->folder_offset <= used && x->size <= used - x->folder_offset) || (!x->size && x->folder_offset <= folder->plain_total)) &&
+         !(pd && xx_pd_is_stopped(pd));
 done:
     xx_mem_free(output);
     xx_mem_free(slice.data);
@@ -1043,13 +1126,16 @@ typedef struct cab_feed_s {
     size_t raw_loaded, parse_off; /* input bytes read; offset of the first block header not stepped over */
     size_t ready, plain_ready;    /* blocks stepped over, and the sum of their plain sizes */
     size_t touched;               /* output touch points (one per page) below this offset are done */
+    bool bad;                     /* block `ready` is damaged (header or checksum): nothing more is fed */
 } cab_feed;
 
-/* Loads the next slice of the data area, steps over the blocks that are complete in what is loaded, and touches
- * their output pages.  False when the input cannot be read or is not the block chain cab_parse measured. */
+/* Loads the next slice of the data area, steps over the blocks that are complete in what is loaded, verifies their
+ * checksums (here, on the owner's thread, before the decoder may use them) and touches their output pages.  False
+ * when the input cannot be read; a damaged block sets s->bad instead and is not handed to the decoder. */
 static bool cab_feed_step(Abstractformat *f, const cab_context *c, const cab_folder *folder, cab_job *j, cab_feed *s)
 {
     size_t limit;
+    if (s->bad) return true;
     if (s->raw_loaded < folder->raw_size) {
         size_t n = folder->raw_size - s->raw_loaded, got = 0;
         if (n > CAB_ASYNC_READ_SLICE) n = CAB_ASYNC_READ_SLICE;
@@ -1071,9 +1157,14 @@ static bool cab_feed_step(Abstractformat *f, const cab_context *c, const cab_fol
         uint16_t packed, plain;
         if (!cab_next_block(c, s->raw, s->raw_loaded, &off, &data, &packed, &plain)) {
             if (s->raw_loaded < folder->raw_size) break; /* perhaps only not loaded yet */
-            return false;
+            s->bad = true;
+            break;
         }
-        if (plain > CAB_FRAME || (s->ready + 1U < j->block_count && plain != CAB_FRAME) || plain > j->output_size - s->plain_ready) return false;
+        if (plain > CAB_FRAME || (s->ready + 1U < j->block_count && plain != CAB_FRAME) || plain > j->output_size - s->plain_ready ||
+            !cab_block_sum_ok(c, data, packed)) {
+            s->bad = true;
+            break;
+        }
         j->blocks[s->ready] = data;
         j->packed_sizes[s->ready] = packed;
         j->plain_sizes[s->ready] = plain;
@@ -1093,11 +1184,18 @@ static bool cab_feed_step(Abstractformat *f, const cab_context *c, const cab_fol
     return true;
 }
 
-/* Decodes an LZX folder on a worker thread.  Returns 1 with the folder in *out, 0 when the folder cannot be decoded
- * (or the caller asked to stop), -1 when nothing was started and the caller should decode on its own thread.  When
- * `sink` is not NULL, the bytes of its record are written as they become final; the caller writes the rest. */
+/* Decodes an LZX folder on a worker thread.  Returns 1 with the folder in *out, 0 when the decode failed (a read
+ * error, no memory, or the caller asked to stop), -1 when nothing was started and the caller should decode on its own
+ * thread.  When `sink` is not NULL, the bytes of its record are written as they become final; the caller writes the
+ * rest.
+ *
+ * A damaged block also returns 1, with *damage set and the output of the blocks before it in *out.  The owner finds a
+ * bad header or checksum in cab_feed_step and never publishes that block: the decoder then stops in the gate of that
+ * block, with every earlier block done.  Data that the decoder itself refuses fails its block; the last gate call
+ * named that block, and the blocks before it had passed all of the decoder's checks.  Either way the good output is
+ * decoded_blocks whole frames, and bytes the sink got earlier lie in them: they were final. */
 static int cab_decode_lzx_async(Abstractformat *f, const cab_context *c, const cab_folder *folder, xx_pd_struct *p, cab_budget *budget, cab_sink *sink, uint8_t **out,
-                                size_t *out_size)
+                                size_t *out_size, cab_damage *damage)
 {
     const int64_t start = f->base_address + (int64_t)folder->data_offset;
     const size_t total = folder->plain_total;
@@ -1110,8 +1208,7 @@ static int cab_decode_lzx_async(Abstractformat *f, const cab_context *c, const c
     bool failed = false;
     const bool track_budget = budget && budget->limits_active;
     uint64_t sync_charge = 0, blocks_charge = 0, packed_charge = 0, plain_charge = 0, raw_charge = 0, output_charge = 0, codec_charge = 0;
-    if (!folder->lzx_valid) return 0;
-    if (total < CAB_ASYNC_MIN_OUTPUT || folder->raw_size == 0) return -1;
+    if (!folder->lzx_valid || total < CAB_ASYNC_MIN_OUTPUT || folder->raw_size == 0) return -1;
     xx_mem_zero(&j, sizeof(j));
     xx_mem_zero(&feed, sizeof(feed));
     if (track_budget) {
@@ -1173,6 +1270,7 @@ static int cab_decode_lzx_async(Abstractformat *f, const cab_context *c, const c
     }
     /* The first slice before the thread exists: an unreadable or foreign data area costs no thread. */
     if (!cab_feed_step(f, c, folder, &j, &feed)) goto cleanup;
+    if (feed.bad && !feed.ready) goto finish; /* the first block is damaged: nothing to decode */
     j.ready_blocks = feed.ready;
     thread = xx_thread_create(cab_job_thread, &j);
     if (!thread) {
@@ -1190,9 +1288,10 @@ static int cab_decode_lzx_async(Abstractformat *f, const cab_context *c, const c
         xx_mutex_lock(j.mutex);
         done = j.done;
         decoded = j.decoded_blocks;
+        if (feed.bad && decoded >= feed.ready) done = true; /* the decoder waits at the damaged block */
         settled = j.settled_bytes & ~(size_t)(CAB_FRAME - 1U); /* whole frames */
         translation = j.translation;                            /* 0 while the decoder is in block 0, as is settled */
-        need_feed = feed.ready < j.block_count && feed.ready - decoded < CAB_ASYNC_LOOKAHEAD;
+        need_feed = !feed.bad && feed.ready < j.block_count && feed.ready - decoded < CAB_ASYNC_LOOKAHEAD;
         can_translate = translation && settled - translated >= CAB_ASYNC_WRITE_MIN;
         final_bytes = translation ? translated : settled;
         if (sink && !sink->failed) {
@@ -1202,13 +1301,14 @@ static int cab_decode_lzx_async(Abstractformat *f, const cab_context *c, const c
         }
         if (!done && !need_feed && !can_translate && !can_write) {
             /* need_feed is false: either every block is ready or at least CAB_ASYNC_LOOKAHEAD of them are */
-            j.wake_blocks = feed.ready < j.block_count ? feed.ready - CAB_ASYNC_LOOKAHEAD + 1U : SIZE_MAX;
+            if (feed.bad) j.wake_blocks = feed.ready;
+            else j.wake_blocks = feed.ready < j.block_count ? feed.ready - CAB_ASYNC_LOOKAHEAD + 1U : SIZE_MAX;
             if (translation) j.wake_settled = translated + CAB_ASYNC_WRITE_MIN;
             else j.wake_settled = sink && !sink->failed && position < sink_end ? target : SIZE_MAX;
             j.owner_waiting = true;
             timed_out = xx_cond_wait(j.owner_cond, j.mutex, CAB_ASYNC_POLL_MS) != XX_WAIT_OK;
             j.owner_waiting = false;
-            done = j.done;
+            done = j.done || (feed.bad && j.decoded_blocks >= feed.ready);
         }
         xx_mutex_unlock(j.mutex);
         if (done) break;
@@ -1243,11 +1343,19 @@ static int cab_decode_lzx_async(Abstractformat *f, const cab_context *c, const c
     xx_mutex_unlock(j.mutex);
     xx_thread_join(thread, NULL);
     if (j.decoder_out_of_memory) (void)cab_out_of_memory(p);
-    if (j.ok && !failed) {
-        /* The worker is gone: the rest of the output is settled. */
-        xx_lzx_cab_translate(j.output, translated, total, j.translation);
-        *out = j.output;
-        *out_size = total;
+finish:
+    if (!failed && !j.decoder_out_of_memory) {
+        /* The worker is gone (or was never started): its counters are final and the rest of the output is settled.
+         * Every block before the folder's last one is one frame. */
+        size_t good_size = total;
+        if (!j.ok) {
+            damage->found = true;
+            damage->good_blocks = j.decoded_blocks;
+            good_size = j.decoded_blocks * (size_t)CAB_FRAME;
+        }
+        if (translated < good_size) xx_lzx_cab_translate(j.output, translated, good_size, j.translation);
+        *out = j.ok ? j.output : cab_shrink(j.output, good_size);
+        *out_size = good_size;
         j.output = NULL;
         output_charge = 0;
         result = 1;
@@ -1273,25 +1381,42 @@ cleanup:
     return result;
 }
 
-static bool cab_decode_folder_advanced(Abstractformat *f, const cab_context *c, const cab_folder *folder, uint16_t method, xx_pd_struct *p, cab_budget *budget,
-                                       cab_sink *sink, uint8_t **out, size_t *out_size)
+/* xx_lzx_cab_gate_fn of a decode on the calling thread: notes the block the decoder is about to start, and stops
+ * the decoder before block `stop`. */
+typedef struct cab_gate_s {
+    size_t entered, stop;
+} cab_gate;
+
+static bool cab_count_gate(void *context, size_t entry, size_t settled_bytes)
+{
+    cab_gate *gate = (cab_gate *)context;
+    (void)settled_bytes;
+    gate->entered = entry;
+    return entry < gate->stop;
+}
+
+/* LZX and Quantum folders: decodes the first `limit` blocks (1 .. folder->blocks) of the folder.  See cab_damage. */
+static bool cab_decode_folder_advanced(Abstractformat *f, const cab_context *c, const cab_folder *folder, uint16_t method, size_t limit, xx_pd_struct *p,
+                                       cab_budget *budget, cab_sink *sink, uint8_t **out, size_t *out_size, cab_damage *damage)
 {
     const uint8_t **blocks = NULL;
     uint8_t *raw = NULL, *result = NULL;
-    size_t *packed_sizes = NULL, *plain_sizes = NULL, total = 0, wrote = 0, off = 0, i, raw_charge = 0;
+    size_t *packed_sizes = NULL, *plain_sizes = NULL, total = 0, wrote = 0, off = 0, i, raw_charge = 0, count, good_size, result_size;
     uint64_t blocks_charge = 0, packed_charge = 0, plain_charge = 0, result_charge = 0, codec_charge = 0;
     bool ok = false;
     unsigned window_bits = (folder->type >> 8U) & 31U;
     const bool track_budget = budget && budget->limits_active;
-    if (method == CAB_METHOD_LZX) {
-        int r = cab_decode_lzx_async(f, c, folder, p, budget, sink, out, out_size);
+    /* A window size its decoder refuses: no block can be decoded. */
+    const bool usable = method == CAB_METHOD_LZX ? cab_lzx_type_ok(folder->type) : window_bits >= 10U && window_bits <= 21U;
+    if (method == CAB_METHOD_LZX && limit == folder->blocks) {
+        int r = cab_decode_lzx_async(f, c, folder, p, budget, sink, out, out_size, damage);
         if (r >= 0) return r > 0;
     }
     if (track_budget) {
         uint64_t b_sz = 0, pk_sz = 0, pl_sz = 0;
-        if (!cab_mul_u64(folder->blocks, sizeof(*blocks), &b_sz) || b_sz > SIZE_MAX ||
-            !cab_mul_u64(folder->blocks, sizeof(*packed_sizes), &pk_sz) || pk_sz > SIZE_MAX ||
-            !cab_mul_u64(folder->blocks, sizeof(*plain_sizes), &pl_sz) || pl_sz > SIZE_MAX) {
+        if (!cab_mul_u64(limit, sizeof(*blocks), &b_sz) || b_sz > SIZE_MAX ||
+            !cab_mul_u64(limit, sizeof(*packed_sizes), &pk_sz) || pk_sz > SIZE_MAX ||
+            !cab_mul_u64(limit, sizeof(*plain_sizes), &pl_sz) || pl_sz > SIZE_MAX) {
             goto done;
         }
         if (!cab_budget_reserve(budget, b_sz, p)) goto done;
@@ -1301,51 +1426,120 @@ static bool cab_decode_folder_advanced(Abstractformat *f, const cab_context *c, 
         if (!cab_budget_reserve(budget, pl_sz, p)) goto done;
         plain_charge = pl_sz;
     }
-    blocks = (const uint8_t **)xx_mem_calloc(folder->blocks, sizeof(*blocks));
-    packed_sizes = (size_t *)xx_mem_calloc(folder->blocks, sizeof(*packed_sizes));
-    plain_sizes = (size_t *)xx_mem_calloc(folder->blocks, sizeof(*plain_sizes));
+    blocks = (const uint8_t **)xx_mem_calloc(limit, sizeof(*blocks));
+    packed_sizes = (size_t *)xx_mem_calloc(limit, sizeof(*packed_sizes));
+    plain_sizes = (size_t *)xx_mem_calloc(limit, sizeof(*plain_sizes));
     if (!blocks || !packed_sizes || !plain_sizes) {
         (void)cab_out_of_memory(p);
         goto done;
     }
     if (!cab_load_raw(f, folder, budget, p, &raw, &raw_charge)) goto done;
-    for (i = 0; i < folder->blocks; i++) {
+    /* The blocks up to the first one with a bad header or checksum; for LZX also up to the first one that is not a
+     * whole frame before the folder's last block (cab_parse: lzx_valid), which the decoder would refuse. */
+    for (i = 0; i < limit; i++) {
         uint16_t packed, plain;
-        if (!cab_next_block(c, raw, folder->raw_size, &off, &blocks[i], &packed, &plain) || plain > SIZE_MAX - total) goto done;
+        if (!usable || !cab_next_block(c, raw, folder->raw_size, &off, &blocks[i], &packed, &plain) || !cab_block_sum_ok(c, blocks[i], packed) ||
+            (method == CAB_METHOD_LZX && (plain > CAB_FRAME || (i + 1U < folder->blocks && plain != CAB_FRAME)))) {
+            damage->found = true;
+            damage->good_blocks = i;
+            break;
+        }
+        if (plain > SIZE_MAX - total) goto done;
         packed_sizes[i] = packed;
         plain_sizes[i] = plain;
         total += plain;
     }
+    count = i;
+    /* An LZX prefix is decoded as the start of the whole folder (see below), into a buffer of the whole folder's
+     * size, as cab_decode_lzx_async does: the decoder's bounds are the same on both paths, every pointer it forms
+     * lies in the buffer, and the charge is what cab_resource_limits_allow counted.  The unused rest is given back
+     * below (and is never touched).  No block to decode: no output, no decoder. */
+    result_size = !count ? 0U : method == CAB_METHOD_LZX && count < folder->blocks ? (size_t)folder->plain_total : total;
+    if (result_size < total) goto done; /* only if the device changed since cab_parse */
     if (track_budget) {
-        size_t result_alloc = total ? total : 1U;
-        uint64_t codec_bytes = method == CAB_METHOD_LZX ? (uint64_t)CAB_LZX_DECODER_STATE_BYTES : (uint64_t)CAB_QUANTUM_DECODER_STATE_BYTES;
+        size_t result_alloc = result_size ? result_size : 1U;
+        uint64_t codec_bytes = !count ? 0U : method == CAB_METHOD_LZX ? (uint64_t)CAB_LZX_DECODER_STATE_BYTES : (uint64_t)CAB_QUANTUM_DECODER_STATE_BYTES;
         if (!cab_budget_reserve(budget, result_alloc, p)) goto done;
         result_charge = result_alloc;
         if (codec_bytes && !cab_budget_reserve(budget, codec_bytes, p)) goto done;
         codec_charge = codec_bytes;
-        result = (uint8_t *)xx_mem_alloc(result_alloc);
-    } else {
-        result = (uint8_t *)xx_mem_alloc(total);
     }
+    result = (uint8_t *)xx_mem_alloc(result_size ? result_size : 1U);
     if (!result) {
         (void)cab_out_of_memory(p);
         goto done;
     }
-    if (method == CAB_METHOD_LZX) {
+    good_size = total;
+    if (!count) {
+        /* the first block is damaged: nothing to decode */
+    } else if (method == CAB_METHOD_LZX) {
+        /* With a gate and its own E8 translation, as the worker thread's decode: after a failure the gate's last
+         * call names the block the decoder refused, the blocks before it are complete, and their output is still
+         * untranslated as a whole.
+         * Fewer blocks than the folder has cannot be decoded as a folder of their own: an LZX block may run on into
+         * the blocks that are left out, and the decoder refuses a block that does not fit the output or is not
+         * finished at the end.  So the decoder is given the whole folder, with the block count and the output size
+         * cab_decode_lzx_async gives it (blocks at and after `count`, whose array entries do not exist, are never
+         * read: xx_lzx_gated.h), and the gate stops it before block `count`.  The good blocks are then the same
+         * whichever of the two paths decodes the folder. */
+        const bool prefix = count < folder->blocks;
         bool out_of_memory = false;
-        ok = xx_lzx_cab_decode_gated_status(blocks, packed_sizes, plain_sizes, folder->blocks, window_bits, result, total, &wrote,
-                                             NULL, NULL, NULL, &out_of_memory);
-        if (out_of_memory) (void)cab_out_of_memory(p);
+        cab_gate gate;
+        int32_t translation = 0;
+        gate.entered = 0;
+        gate.stop = count;
+        if (!xx_lzx_cab_decode_gated_status(blocks, packed_sizes, plain_sizes, prefix ? folder->blocks : count, window_bits, result,
+                                            result_size, &wrote, cab_count_gate, &gate, &translation, &out_of_memory) ||
+            wrote != total) {
+            if (out_of_memory) {
+                (void)cab_out_of_memory(p);
+                goto done;
+            }
+            /* gate.entered == count: stopped by the gate, as wanted, after the damage found above. */
+            if (gate.entered < count) {
+                damage->found = true;
+                damage->good_blocks = gate.entered;
+                for (good_size = 0, i = 0; i < gate.entered; i++) good_size += plain_sizes[i];
+            }
+        }
+        xx_lzx_cab_translate(result, 0, good_size, translation);
+    } else {
+        /* The Quantum decoder does not tell where it failed.  It writes the output front to back and reads only
+         * what it wrote, so after a failure the output of every block before the failing one is complete and right,
+         * and the last byte of the failing block (and of every later one) is untouched.  Those last bytes are
+         * marked before the decode; a block whose mark is gone was decoded.  A decoded byte may equal the mark, so
+         * a failed decode is run once more with another mark: a block is whole when either run changed its mark,
+         * and the whole blocks are a run of leading ones.  Two decodes at most, however the folder is made. */
+        size_t at, whole = 0;
+        unsigned pass;
+        for (pass = 0; pass < 2U; pass++) {
+            const uint8_t mark = pass ? 0xFFU : 0U;
+            if (pass && p && xx_pd_is_stopped(p)) goto done;
+            for (at = 0, i = 0; i < count; i++) {
+                at += plain_sizes[i];
+                result[at - 1U] = mark;
+            }
+            if (xx_quantum_cab_decode(blocks, packed_sizes, plain_sizes, count, window_bits, result, total, &wrote) && wrote == total) {
+                whole = count;
+                break;
+            }
+            for (at = 0, i = 0; i < count; i++) {
+                at += plain_sizes[i];
+                if (result[at - 1U] != mark && whole < i + 1U) whole = i + 1U;
+            }
+        }
+        if (whole < count) {
+            /* `result` holds the second run: the output of the first `whole` blocks. */
+            damage->found = true;
+            damage->good_blocks = whole;
+            for (good_size = 0, i = 0; i < whole; i++) good_size += plain_sizes[i];
+        }
     }
-    else ok = xx_quantum_cab_decode(blocks, packed_sizes, plain_sizes, folder->blocks, window_bits, result, total, &wrote);
-    if (!ok || wrote != total) {
-        ok = false;
-        goto done;
-    }
-    *out = result;
-    *out_size = total;
+    *out = good_size < result_size ? cab_shrink(result, good_size) : result;
+    *out_size = good_size;
     result = NULL;
     result_charge = 0;
+    ok = true;
 done:
     if (result) xx_mem_free(result);
     if (raw) xx_mem_free(raw);
@@ -1363,26 +1557,44 @@ done:
     return ok;
 }
 
-/* Decodes folder fi.  `p`, `budget` and `sink` may be NULL; see cab_decode_lzx_async. */
-static bool cab_decode_folder(Abstractformat *f, const cab_context *c, uint16_t fi, xx_pd_struct *p, cab_budget *budget, cab_sink *sink, uint8_t **out,
-                              size_t *out_size)
+/* Decodes the first `limit` blocks of folder fi (all of them: folder->blocks) into *out, never NULL on success.
+ * `p`, `budget` and `sink` may be NULL; see cab_decode_lzx_async.  True with *damage set when a block is damaged:
+ * *out then holds the output of the blocks before it (see cab_damage). */
+static bool cab_decode_folder(Abstractformat *f, const cab_context *c, uint16_t fi, size_t limit, xx_pd_struct *p, cab_budget *budget, cab_sink *sink,
+                              uint8_t **out, size_t *out_size, cab_damage *damage)
 {
     const cab_folder *folder = &c->folders[fi];
-    uint16_t method = folder->type & 15U, j;
-    size_t cap = 0, used = 0, off = 0, raw_charge = 0;
+    uint16_t method = folder->type & 15U;
+    size_t cap = 0, used = 0, off = 0, raw_charge = 0, j;
     uint8_t *raw = NULL, *result = NULL;
     const bool track_budget = budget && budget->limits_active;
-    if (method == CAB_METHOD_LZX || method == CAB_METHOD_QUANTUM) return cab_decode_folder_advanced(f, c, folder, method, p, budget, sink, out, out_size);
-    if (method != CAB_METHOD_STORE && method != CAB_METHOD_MSZIP) return false;
+    damage->found = false;
+    damage->good_blocks = 0;
+    if (limit > folder->blocks) limit = folder->blocks;
+    /* One rule for a folder none of whose blocks can be decoded, whether its first block is damaged, its method is
+     * unknown or its window size is one the decoder refuses (cab_decode_folder_advanced): it is a damaged folder
+     * with no good block.  Its files fail, except the empty ones (cab_record_decoded). */
+    if (method != CAB_METHOD_STORE && method != CAB_METHOD_MSZIP && method != CAB_METHOD_LZX && method != CAB_METHOD_QUANTUM) {
+        damage->found = true;
+        limit = 0;
+    }
+    if (!limit) {
+        if (!(result = (uint8_t *)xx_mem_alloc(1U))) return cab_out_of_memory(p);
+        *out = result;
+        *out_size = 0;
+        return true;
+    }
+    if (method == CAB_METHOD_LZX || method == CAB_METHOD_QUANTUM) return cab_decode_folder_advanced(f, c, folder, method, limit, p, budget, sink, out, out_size, damage);
     if (!cab_load_raw(f, folder, budget, p, &raw, &raw_charge)) return false;
-    for (j = 0; j < folder->blocks; j++) {
+    for (j = 0; j < limit; j++) {
         const uint8_t *in;
         uint16_t packed, plain;
         size_t wrote = 0;
 #ifdef CAB_X86_STREAM
         if (p && xx_pd_is_stopped(p)) goto fail;
 #endif
-        if (!cab_next_block(c, raw, folder->raw_size, &off, &in, &packed, &plain) || used > SIZE_MAX - plain) goto fail;
+        if (!cab_next_block(c, raw, folder->raw_size, &off, &in, &packed, &plain) || !cab_block_sum_ok(c, in, packed)) goto damaged;
+        if (used > SIZE_MAX - plain) goto fail;
         if (used + plain > cap) {
             /* Grow geometrically (the old code grew by one block, copying
              * the whole output each time), but only as far as blocks have
@@ -1413,20 +1625,34 @@ static bool cab_decode_folder(Abstractformat *f, const cab_context *c, uint16_t 
             cap = want;
         }
         if (method == CAB_METHOD_STORE) {
-            if (packed != plain) goto fail;
+            if (packed != plain) goto damaged;
             xx_mem_copy(result + used, in, plain);
             wrote = plain;
         } else {
             bool ok, out_of_memory;
-            if (packed < 2 || in[0] != 'C' || in[1] != 'K') goto fail;
+            if (packed < 2 || in[0] != 'C' || in[1] != 'K') goto damaged;
             if (track_budget && !cab_budget_reserve(budget, CAB_MSZIP_DECODER_STATE_BYTES, p)) goto fail;
             ok = cab_mszip_decode(in + 2, packed - 2, result + used, plain, &wrote,
                                    result + used - (used > 32768U ? 32768U : used), used > 32768U ? 32768U : used, &out_of_memory);
-            if (out_of_memory) (void)cab_out_of_memory(p);
             if (track_budget) cab_budget_release(budget, CAB_MSZIP_DECODER_STATE_BYTES);
-            if (!ok || wrote != plain) goto fail;
+            if (out_of_memory) {
+                (void)cab_out_of_memory(p);
+                goto fail;
+            }
+            if (!ok || wrote != plain) goto damaged;
         }
         used += plain;
+    }
+    if (j < limit) {
+    damaged:
+        /* Block j is damaged; `used` bytes of the blocks before it are good. */
+        damage->found = true;
+        damage->good_blocks = j;
+        if (!result && !(result = (uint8_t *)xx_mem_alloc(1U))) {
+            (void)cab_out_of_memory(p);
+            goto fail;
+        }
+        if (used < cap) result = cab_shrink(result, used);
     }
     xx_mem_free(raw);
     if (track_budget) cab_budget_release(budget, raw_charge);
@@ -1441,6 +1667,42 @@ fail:
     xx_mem_free(raw);
     if (track_budget) cab_budget_release(budget, raw_charge);
     return false;
+}
+
+/* Decodes folder fi into the iteration's cache.  When its data is damaged the cache holds the bytes before the damaged
+ * block, and the folder remembers how many blocks those are: its later files neither decode the damaged rest again
+ * (an 88 MB cabinet took 885 s that way) nor, once the cache was given to another folder, more than the good blocks.
+ * Only damage is remembered: a stop, a memory limit, a failed allocation or a read error fails the decode without a
+ * cab_damage (see there), and says nothing about the data. */
+static bool cab_decode_current(Abstractformat *f, cab_context *c, uint16_t fi, xx_pd_struct *p, cab_budget *budget, cab_sink *sink)
+{
+    cab_folder *folder = &c->folders[fi];
+    cab_damage damage;
+    if (!cab_decode_folder(f, c, fi, folder->damaged ? folder->good_blocks : folder->blocks, p, budget, sink, &c->decoded_folder, &c->decoded_size, &damage))
+        return false;
+    if (damage.found) {
+        folder->damaged = true;
+        folder->good_blocks = (uint16_t)damage.good_blocks;
+        folder->good_size = (uint32_t)c->decoded_size;
+    }
+    c->decoded_index = fi;
+    return true;
+}
+
+/* True when the record's bytes all lie in the first decoded_size bytes of its folder.  An empty record needs no
+ * data: in a damaged folder it only has to lie in the folder (7-Zip extracts these too). */
+static bool cab_record_decoded(const cab_context *c, const cab_file *x, size_t decoded_size)
+{
+    const cab_folder *folder = &c->folders[x->folder];
+    if (!x->size && folder->damaged) return x->folder_offset <= folder->plain_total;
+    return x->folder_offset <= decoded_size && x->size <= decoded_size - x->folder_offset;
+}
+
+/* True when the record needs bytes of a block that is known to be damaged, or of a later one. */
+static bool cab_record_lost(const cab_context *c, const cab_file *x)
+{
+    const cab_folder *folder = &c->folders[x->folder];
+    return folder->damaged && !cab_record_decoded(c, x, folder->good_size);
 }
 
 void xx_cab_init(xx_cab *a, xx_io_device *d, int64_t b)
@@ -1580,6 +1842,9 @@ bool xx_cab_unpack_current_archive_record(Abstractformat *f, xx_archive_record_s
     sink.stage_seq = &c->stage_seq;
     sink.offset = x->folder_offset;
     sink.size = x->size;
+    /* A record that needs a damaged block fails here, or at the size check below when this call finds the damage:
+     * nothing was written for it, or the sink is discarded. */
+    if (cab_record_lost(c, x)) goto done;
     if (c->decoded_folder && c->decoded_index != x->folder) {
         xx_mem_free(c->decoded_folder);
         c->decoded_folder = NULL;
@@ -1600,13 +1865,10 @@ bool xx_cab_unpack_current_archive_record(Abstractformat *f, xx_archive_record_s
         goto commit;
     }
 #endif
-    if (!c->decoded_folder) {
-        if (!cab_decode_folder(f, c, x->folder, p, decode_budget, path ? &sink : NULL, &c->decoded_folder, &c->decoded_size)) goto done;
-        c->decoded_index = x->folder;
-    }
+    if (!c->decoded_folder && !cab_decode_current(f, c, x->folder, p, decode_budget, path ? &sink : NULL)) goto done;
     folder = c->decoded_folder;
     folder_size = c->decoded_size;
-    if (x->folder_offset > folder_size || x->size > folder_size - x->folder_offset) goto done;
+    if (!cab_record_decoded(c, x, folder_size)) goto done;
     if (!o) {
         ok = true;
         goto done;
@@ -1648,6 +1910,7 @@ bool xx_cab_unpack_file_to_device(xx_io_device *device, int64_t base_address, si
     uint8_t *folder = NULL;
     size_t folder_size = 0;
     const cab_file *x;
+    cab_damage damage;
     size_t at = 0;
     bool ok = false;
 
@@ -1663,9 +1926,11 @@ bool xx_cab_unpack_file_to_device(xx_io_device *device, int64_t base_address, si
         xx_mem_copy(name, x->name, n);
         name[n] = 0;
     }
-    /* No sink: the caller's device gets no bytes unless the whole folder decodes, as before. */
-    if (!cab_decode_folder(&cab.format, c, x->folder, NULL, NULL, NULL, &folder, &folder_size)) goto done;
-    if (x->folder_offset > folder_size || x->size > folder_size - x->folder_offset) goto done;
+    /* No sink: the caller's device gets no bytes unless the record's bytes all decoded (they lie before any damaged
+     * block: folder_size ends there). */
+    if (!cab_decode_folder(&cab.format, c, x->folder, c->folders[x->folder].blocks, NULL, NULL, NULL, &folder, &folder_size, &damage)) goto done;
+    c->folders[x->folder].damaged = damage.found;
+    if (!cab_record_decoded(c, x, folder_size)) goto done;
     ok = true;
     while (at < x->size) {
         ssize_t n = xx_io_write(out, folder + x->folder_offset + at, x->size - at);
@@ -1697,16 +1962,14 @@ bool xx_cab_unpack_record_to_device(Abstractformat *f, xx_archive_record_state *
     if (limits.limits_active && !cab_resource_limits_allow(&limits, c, x, &budget, &decode_budget, p)) return false;
     /* The iteration's folder cache, as in xx_cab_unpack_current_archive_record:
      * records of one folder asked for in any order decode it once. */
+    if (cab_record_lost(c, x)) return false;
     if (c->decoded_folder && c->decoded_index != x->folder) {
         xx_mem_free(c->decoded_folder);
         c->decoded_folder = NULL;
         c->decoded_size = 0;
     }
-    if (!c->decoded_folder) {
-        if (!cab_decode_folder(f, c, x->folder, p, decode_budget, NULL, &c->decoded_folder, &c->decoded_size)) return false;
-        c->decoded_index = x->folder;
-    }
-    if (x->folder_offset > c->decoded_size || x->size > c->decoded_size - x->folder_offset) return false;
+    if (!c->decoded_folder && !cab_decode_current(f, c, x->folder, p, decode_budget, NULL)) return false;
+    if (!cab_record_decoded(c, x, c->decoded_size)) return false;
     while (out && at < x->size) {
         ssize_t n;
         if (p && xx_pd_is_stopped(p)) return false;

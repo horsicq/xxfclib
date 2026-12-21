@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(trdos
     FORMATS TRDOS
+    SORT
     SOURCES
         src/formats/filesystem/trdos/xx_trdos.c
         src/formats/filesystem/trdos/xx_trdos_extractor.c)

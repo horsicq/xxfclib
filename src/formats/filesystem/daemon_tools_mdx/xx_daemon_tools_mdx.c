@@ -892,7 +892,7 @@ static bool mdx_copy_grouped(const mdx_image *image, xx_io_device *device, const
     packed = (uint8_t *)xx_mem_alloc(0x8000U);
     if (!raw_table || !table || !group_buffer || !packed) goto done;
     if (!mdx_read_at(device, (int64_t)(footer->data_offset + footer->table_offset), raw_table, table_read) ||
-        !xx_zlib_stream_decode_memory(raw_table, table_read, (uint8_t *)table, (size_t)groups * 2U, &written) || written != (size_t)groups * 2U)
+        !xx_zlib_stream_decode_memory_checked(raw_table, table_read, (uint8_t *)table, (size_t)groups * 2U, &written, NULL, 0U) || written != (size_t)groups * 2U)
         goto done;
     cursor = footer->data_offset;
     for (g = 0; g < groups; ++g) {

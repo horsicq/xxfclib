@@ -851,7 +851,7 @@ static bool xx_dmg_emit_compressed(xx_io_device *source, int64_t offset, int64_t
             /* hdiutil writes a complete RFC 1950 stream per run, header and
              * all, not the raw Deflate a negative-window caller would
              * produce, so the zlib wrapper is what is fed here. */
-            decoded = xx_zlib_stream_decode_memory(input, (size_t)input_size, output, (size_t)output_size, &written);
+            decoded = xx_zlib_stream_decode_memory_checked(input, (size_t)input_size, output, (size_t)output_size, &written, NULL, 0U);
             break;
         case XX_DMG_RUN_BZIP2: decoded = xx_bzip2_decompress_memory(input, (size_t)input_size, output, (size_t)output_size, &written); break;
         case XX_DMG_RUN_LZFSE: decoded = xx_lzfse_decompress_memory(input, (size_t)input_size, output, (size_t)output_size, &written); break;

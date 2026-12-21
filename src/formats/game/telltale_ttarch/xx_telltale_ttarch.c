@@ -168,7 +168,7 @@ static bool tt_load_chunk(tt_ctx *ctx, uint32_t index)
     if (ok) ok = last ? (written > 0U && written <= ctx->chunk_size) : written == ctx->chunk_size;
     if (!ok && xx_zlib_stream_header_is_valid(ctx->cbuf, size)) {
         written = 0U;
-        ok = xx_zlib_stream_decode_memory(ctx->cbuf, size, ctx->obuf, ctx->chunk_size, &written);
+        ok = xx_zlib_stream_decode_memory_checked(ctx->cbuf, size, ctx->obuf, ctx->chunk_size, &written, NULL, 0U);
         if (ok) ok = last ? (written > 0U && written <= ctx->chunk_size) : written == ctx->chunk_size;
     }
     if (!ok) return false;

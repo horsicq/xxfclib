@@ -50,20 +50,23 @@ static uint16_t cp_u16(const uint8_t *p)
     return xx_data_get_u16(p, 2, 0, false);
 }
 /* A zlib stream of unknown plaintext size: grow the buffer until the stream
- * fits, bounded by the archive memory budget. */
-static bool cp_inflate(ac_blob *b, const uint8_t *in, uint32_t n, uint8_t **out, uint32_t *produced)
+ * fits, bounded by the archive memory budget. The Adler-32 of the stream is
+ * verified; *damaged tells the caller that the stream decoded to its end and
+ * failed that test, which costs the members built from it and nothing else. */
+static bool cp_inflate(ac_blob *b, const uint8_t *in, uint32_t n, uint8_t **out, uint32_t *produced, bool *damaged)
 {
     uint32_t cap = n < 4096U ? 16384U : (n > AC_MAX_BYTES / 8U ? AC_MAX_BYTES : n * 8U);
     *out = NULL;
     *produced = 0;
+    *damaged = false;
     if (n < 2U || !xx_zlib_stream_header_is_valid(in, n)) return false;
     for (;;) {
-        size_t written = 0;
+        size_t written = 0, consumed = 0;
         uint8_t *p;
         if (!ac_poll(b)) return false;
         p = ac_alloc(b, cap);
         if (!p) return false;
-        if (xx_zlib_stream_decode_memory(in, n, p, cap, &written) && written < cap) {
+        if (xx_zlib_stream_decode_memory_checked(in, n, p, cap, &written, &consumed, 0U) && written < cap) {
             if (!ac_compact(b, &p, cap, (uint32_t)written)) {
                 ac_release(b, p, cap);
                 return false;
@@ -73,6 +76,12 @@ static bool cp_inflate(ac_blob *b, const uint8_t *in, uint32_t n, uint8_t **out,
             return true;
         }
         ac_release(b, p, cap);
+        /* The whole stream fitted and its Adler-32 is wrong: a larger buffer
+         * cannot help, the stream is damaged. */
+        if (consumed != 0U && written < cap) {
+            *damaged = true;
+            return false;
+        }
         if (cap >= AC_MAX_BYTES) return false;
         cap = cap > AC_MAX_BYTES / 2U ? AC_MAX_BYTES : cap * 2U;
     }
@@ -128,6 +137,24 @@ static bool cp_emit(cp_state *st, char *display, uint8_t *data, uint32_t n)
     xx_rt_snprintf(m->name, sizeof(m->name), "%s", display);
     return true;
 }
+/* A member whose zlib stream failed its Adler-32: it stays in the listing
+ * under its name and is refused when read, so the damage is reported for
+ * this member and the others are extracted. */
+static bool cp_refuse(Abstractformat *f, pm_member *m, xx_io_device *out, xx_pd_struct *pd)
+{
+    (void)f;
+    (void)m;
+    (void)out;
+    (void)pd;
+    return false;
+}
+static bool cp_emit_damaged(cp_state *st, char *display)
+{
+    uint8_t *empty = ac_alloc(st->b, 0);
+    if (!empty || !cp_emit(st, display, empty, 0)) return false;
+    st->s->items[st->s->count - 1U].read_all = cp_refuse;
+    return true;
+}
 /* Walk the sub-chunks of [p, p + n): calls back nothing, just validates one step. */
 static bool cp_chunk(const uint8_t *p, uint32_t left, uint16_t *tag, uint32_t *size)
 {
@@ -157,10 +184,13 @@ static bool cp_text(cp_state *st, const uint8_t *p, uint32_t n)
         if (tag == 0x0175U) {
             uint8_t *part;
             uint32_t got;
-            bool ok;
-            if (!cp_inflate(st->b, p + 8, size - 8U, &part, &got)) {
+            bool ok, damaged;
+            if (!cp_inflate(st->b, p + 8, size - 8U, &part, &got, &damaged)) {
+                /* A damaged chunk decides the member: nothing after it is
+                 * decoded or walked, so no later failure can take the
+                 * archive, or this member, away. */
                 ac_release(st->b, text, cap);
-                return false;
+                return damaged ? cp_emit_damaged(st, name) : false;
             }
             ok = cp_append(st->b, &text, &len, &cap, part, got);
             ac_release(st->b, part, got);
@@ -213,10 +243,11 @@ static bool cp_object(cp_state *st, const uint8_t *p, uint32_t n, uint32_t paren
             }
             if (data) {
                 char label[300], prefix[16];
-                uint8_t *out;
-                uint32_t out_n;
+                uint8_t *out = NULL;
+                uint32_t out_n = 0;
+                bool damaged = false;
                 if (packed) {
-                    if (!cp_inflate(st->b, data, data_n, &out, &out_n)) return false;
+                    if (!cp_inflate(st->b, data, data_n, &out, &out_n, &damaged) && !damaged) return false;
                 } else {
                     out = ac_alloc(st->b, data_n);
                     if (!out) return false;
@@ -231,7 +262,7 @@ static bool cp_object(cp_state *st, const uint8_t *p, uint32_t n, uint32_t paren
                     static const char *const ext[] = {"bmp", "bmp", "png", "jpg"};
                     xx_rt_snprintf(label, sizeof(label), "%05u.%05u.%s", (unsigned)parent, (unsigned)(*images)++, format < 4U ? ext[format] : "bin");
                 }
-                if (!cp_emit(st, label, out, out_n)) return false;
+                if (damaged ? !cp_emit_damaged(st, label) : !cp_emit(st, label, out, out_n)) return false;
             }
         }
         p += size;
@@ -244,7 +275,7 @@ static bool cp_document(cp_state *st, const uint8_t *p, uint32_t n)
     uint8_t *types = NULL, *block = NULL;
     uint32_t *sizes = NULL, slices = 0, slice_cap = 0, block_n = 0, block_cap = 0, parent = st->texts, images = 0, i;
     uint64_t total = 0;
-    bool saw_data = false, ok = true;
+    bool saw_data = false, ok = true, lost = false;
     while (n && ok) {
         uint16_t tag;
         uint32_t size;
@@ -300,13 +331,22 @@ static bool cp_document(cp_state *st, const uint8_t *p, uint32_t n)
                 q += z;
                 left -= z;
             }
+        } else if (tag == 0x00F1U && lost) {
+            /* The block is already lost: the rest of it is not decoded. */
         } else if (tag == 0x00F1U) {
             saw_data = true;
             if (size - 8U >= 2U && p[8] == 0x78U && p[9] == 0x9CU) {
                 uint8_t *part;
                 uint32_t got;
-                if (!cp_inflate(st->b, p + 8, size - 8U, &part, &got)) ok = false;
-                else {
+                bool damaged;
+                if (!cp_inflate(st->b, p + 8, size - 8U, &part, &got, &damaged)) {
+                    if (damaged) {
+                        lost = true;
+                        ac_release(st->b, block, block_cap);
+                        block = NULL;
+                        block_n = block_cap = 0;
+                    } else ok = false;
+                } else {
                     ok = cp_append(st->b, &block, &block_n, &block_cap, part, got);
                     ac_release(st->b, part, got);
                 }
@@ -315,7 +355,26 @@ static bool cp_document(cp_state *st, const uint8_t *p, uint32_t n)
         p += size;
         n -= size;
     }
-    if (ok && total == block_n) {
+    if (ok && lost) {
+        /* A damaged block stream takes every member of the document with it.
+         * The slice table is still known: each text keeps its running number
+         * (the names of all later members depend on it) and is listed as a
+         * member that cannot be read; the objects, whose names were inside
+         * the block, are represented by one such member when there is no
+         * text to carry the failure. */
+        char name[32];
+        uint32_t texts = 0;
+        for (i = 0; i < slices && ok; ++i) {
+            if (types[i] != 0x12U) continue;
+            xx_rt_snprintf(name, sizeof(name), "%05u.txt", (unsigned)st->texts++);
+            ok = cp_emit_damaged(st, name);
+            ++texts;
+        }
+        if (ok && !texts) {
+            xx_rt_snprintf(name, sizeof(name), "%05u.damaged", (unsigned)parent);
+            ok = cp_emit_damaged(st, name);
+        }
+    } else if (ok && total == block_n) {
         uint32_t at = 0;
         for (i = 0; i < slices && ok; ++i) {
             if (types[i] == 0x12U) ok = cp_text(st, block + at, sizes[i]);

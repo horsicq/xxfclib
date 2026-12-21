@@ -201,7 +201,7 @@ static bool xx_csman_load_plain(Abstractformat *self, xx_csman_private *parsed, 
         xx_mem_free(raw);
         return false;
     }
-    if (!xx_zlib_stream_decode_memory(raw, parsed->compressed_size, plain, parsed->decompressed_size, &written) || written == 0U || written > parsed->decompressed_size) {
+    if (!xx_zlib_stream_decode_memory_checked(raw, parsed->compressed_size, plain, parsed->decompressed_size, &written, NULL, 0U) || written == 0U || written > parsed->decompressed_size) {
         xx_mem_free(raw);
         xx_mem_free(plain);
         return false;

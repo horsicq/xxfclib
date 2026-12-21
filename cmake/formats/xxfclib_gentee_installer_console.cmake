@@ -11,4 +11,6 @@ xxfclib_add_family_console(gentee_installer
         src/formats/installer/gentee_installer/xx_gentee_installer_extractor.c
         src/formats/installer/gentee_installer/xx_gentee_later.c
         src/formats/installer/gentee_installer/xx_gentee_lzge.c
-        src/formats/installer/gentee_installer/xx_gentee_ppm.c)
+        src/formats/installer/gentee_installer/xx_gentee_ppm.c
+        src/fs/platforms/xx_fs_posix.c
+        src/fs/platforms/xx_fs_windows.c)

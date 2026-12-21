@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(teacy
     FORMATS TEACY
+    SORT
     SOURCES
         src/formats/game/teacy/xx_teacy.c
         src/formats/game/teacy/xx_teacy_extractor.c)

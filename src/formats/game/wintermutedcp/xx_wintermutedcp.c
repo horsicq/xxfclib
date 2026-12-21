@@ -386,7 +386,7 @@ static bool xx_wintermutedcp_decode(Abstractformat *self, const xx_wintermutedcp
     packed = (uint8_t *)xx_mem_alloc((size_t)member->packed_size);
     plain = (uint8_t *)xx_mem_alloc(member->unpacked_size != 0U ? (size_t)member->unpacked_size : 1U);
     if (!packed || !plain || !xx_wintermutedcp_read_at(self, member->data_offset, packed, (size_t)member->packed_size) ||
-        !xx_zlib_stream_decode_memory(packed, (size_t)member->packed_size, plain, (size_t)member->unpacked_size, &written) || written != member->unpacked_size) {
+        !xx_zlib_stream_decode_memory_checked(packed, (size_t)member->packed_size, plain, (size_t)member->unpacked_size, &written, NULL, 0U) || written != member->unpacked_size) {
         xx_mem_free(packed);
         xx_mem_free(plain);
         return false;

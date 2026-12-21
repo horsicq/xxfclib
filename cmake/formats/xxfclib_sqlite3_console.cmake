@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(sqlite3
     FORMATS SQLITE3
+    SORT
     SOURCES
         src/formats/database/sqlite3/xx_sqlite3.c
         src/formats/database/sqlite3/xx_sqlite3_extractor.c)

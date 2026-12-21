@@ -266,6 +266,11 @@ static mfi_work *mfi_work_create(const mfi_table *t)
     return w;
 }
 
+/* For the sector scan. The Adler-32 of the track is deliberately not tested
+ * here: every sector found in the flux carries its own CRC-16, and a track
+ * with one damaged cell still yields its other sectors, where refusing the
+ * whole track would turn them into zeros. A track handed out as a member
+ * (mfi_decode_track) is checked. */
 static bool mfi_inflate(xx_io_device *device, int64_t base, const mfi_entry *e, mfi_work *w)
 {
     size_t written = 0U;
@@ -807,7 +812,7 @@ static bool mfi_decode_track(Abstractformat *format, const mfi_member *m, uint8_
     packed = (uint8_t *)xx_mem_alloc(e->compressed);
     output = (uint8_t *)xx_mem_alloc(e->uncompressed);
     if (!packed || !output || !mfi_read_at(format->device, format->base_address + (int64_t)e->offset, packed, e->compressed) ||
-        !xx_zlib_stream_decode_memory(packed, e->compressed, output, e->uncompressed, &written) || written != e->uncompressed)
+        !xx_zlib_stream_decode_memory_checked(packed, e->compressed, output, e->uncompressed, &written, NULL, 0U) || written != e->uncompressed)
         goto done;
     *plain = output;
     *plain_size = written;

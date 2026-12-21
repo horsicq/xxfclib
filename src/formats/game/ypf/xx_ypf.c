@@ -509,7 +509,7 @@ static bool ypf_unpack_zlib(xx_io_device *source, const ypf_member *member, xx_i
     limit.device.write = ypf_limit_write;
     limit.target = destination;
     limit.limit = (uint64_t)member->unpacked;
-    return xx_deflate_unpack_device(source, member->data_offset + 2, member->packed - 2, &limit.device, false, pd) && limit.written == (uint64_t)member->unpacked;
+    return xx_zlib_stream_unpack_device_checked(source, member->data_offset, member->packed, &limit.device, NULL, 0U, pd) && limit.written == (uint64_t)member->unpacked;
 }
 
 static bool ypf_unpack_member(xx_io_device *source, const ypf_member *member, xx_io_device *destination, xx_pd_struct *pd)

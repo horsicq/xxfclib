@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(is3
     FORMATS IS3
+    SORT
     SOURCES
         src/algo/dcl/xx_dcl.c
         src/formats/installer/is3/xx_is3.c

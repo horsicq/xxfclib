@@ -363,7 +363,7 @@ static bool xx_dpk_decode(Abstractformat *self, const xx_dpk_member *member, uin
         xx_mem_free(packed);
         return false;
     }
-    if (!xx_zlib_stream_decode_memory(packed, (size_t)member->compressed_size, plain, (size_t)member->uncompressed_size, &written)) {
+    if (!xx_zlib_stream_decode_memory_checked(packed, (size_t)member->compressed_size, plain, (size_t)member->uncompressed_size, &written, NULL, 0U)) {
         xx_mem_free(plain);
         xx_mem_free(packed);
         return false;

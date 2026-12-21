@@ -59,7 +59,7 @@ static bool mp_read_packed(Abstractformat *f, pm_member *m, xx_io_device *device
     height = mp_u32(packed + 4);
     method = mp_u32(packed + 8);
     if (method == 1U) {
-        ok = xx_zlib_stream_decode_memory(packed + MP_SUBHEADER, (size_t)m->packed_size - MP_SUBHEADER, plain, out, &written) && written == out;
+        ok = xx_zlib_stream_decode_memory_checked(packed + MP_SUBHEADER, (size_t)m->packed_size - MP_SUBHEADER, plain, out, &written, NULL, 0U) && written == out;
     } else if (method == 0U) {
         if ((uint64_t)width * height * 3U == (uint64_t)out && (size_t)m->packed_size - MP_SUBHEADER >= out) {
             xx_rt_memcpy(plain, packed + MP_SUBHEADER, out);

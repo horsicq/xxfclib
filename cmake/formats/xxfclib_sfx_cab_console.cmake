@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(sfx_cab
     FORMATS SFX_CAB
+    SORT
     CODEPAGES
     SOURCES
         src/algo/lzx/xx_lzx.c

@@ -532,7 +532,7 @@ static bool isz_rebuild(Abstractformat *format, const isz_context *context, cons
                 break;
             case ISZ_TYPE_ZLIB:
                 if (!isz_read_at(format->device, position, packed, length) || (key_size && !isz_ecb_decrypt(packed, length, key, key_size)) ||
-                    !xx_zlib_stream_decode_memory(packed, length, plain, context->chunk_size, &written) || written < expected)
+                    !xx_zlib_stream_decode_memory_checked(packed, length, plain, context->chunk_size, &written, NULL, 0U) || written < expected)
                     goto done;
                 break;
             default:

@@ -108,6 +108,7 @@ typedef struct xx_squashfs_chunk_s {
     int64_t out_size; /* bytes this chunk contributes to the member */
     int64_t skip;     /* bytes to drop off the front of the produced block */
     uint32_t kind;
+    bool fragment; /* a fragment block, shared with other members */
 } xx_squashfs_chunk;
 
 typedef struct xx_squashfs_member_s {
@@ -155,9 +156,20 @@ typedef struct xx_squashfs_meta_stream_s {
     int64_t offset;
 } xx_squashfs_meta_stream;
 
+/* The last decoded fragment block. Small files share one block, and the
+ * members are visited in an order that keeps them together, so one entry
+ * saves decoding the same block once per member. */
+typedef struct xx_squashfs_frag_cache_s {
+    int64_t offset;
+    int64_t on_disk;
+    uint8_t *data;
+    size_t size;
+} xx_squashfs_frag_cache;
+
 typedef struct xx_squashfs_archive_stream_s {
     xx_squashfs_private parsed;
     size_t index;
+    xx_squashfs_frag_cache fragment;
 } xx_squashfs_archive_stream;
 
 static void xx_squashfs_vtable_destroy(Abstractformat *self);
@@ -243,7 +255,7 @@ static bool xx_squashfs_decompress_with(uint32_t compressor, const uint8_t *inpu
     switch (compressor) {
         case XX_SQUASHFS_COMPRESSOR_GZIP:
             /* SquashFS "gzip" blocks are bare zlib streams, not gzip members. */
-            if (!xx_zlib_stream_decode_memory(input, input_size, output, output_cap, &produced)) {
+            if (!xx_zlib_stream_decode_memory_checked(input, input_size, output, output_cap, &produced, NULL, 0U)) {
                 return false;
             }
             break;
@@ -784,6 +796,7 @@ static bool xx_squashfs_append_chunk(xx_squashfs_chunk **chunks, size_t *count, 
     (*chunks)[*count].out_size = out_size;
     (*chunks)[*count].skip = skip;
     (*chunks)[*count].kind = kind;
+    (*chunks)[*count].fragment = false;
     ++(*count);
     return true;
 }
@@ -956,6 +969,7 @@ static bool xx_squashfs_file_data(xx_squashfs_walk *walk, xx_squashfs_meta_strea
                                       (fragment_size & 0x1000000) ? XX_SQUASHFS_KIND_STORED : XX_SQUASHFS_KIND_COMPRESSED)) {
             goto fail;
         }
+        chunks[chunk_count - 1U].fragment = true;
     }
 
     /* The smallest byte range holding every chunk becomes the record's
@@ -1278,7 +1292,7 @@ fail:
 
 /* Decodes one member's chunks straight into `destination`. */
 static bool xx_squashfs_extract_member(Abstractformat *self, const xx_squashfs_private *parsed, const xx_squashfs_member *member, xx_io_device *destination,
-                                       xx_pd_struct *pd)
+                                       xx_squashfs_frag_cache *cache, xx_pd_struct *pd)
 {
     uint8_t *packed = NULL;
     uint8_t *plain = NULL;
@@ -1287,8 +1301,11 @@ static bool xx_squashfs_extract_member(Abstractformat *self, const xx_squashfs_p
     int64_t produced_total = 0;
     size_t index;
     bool result = false;
+    bool plain_is_zero = false;
 
     if (!self || !parsed || !member || !destination) return false;
+    /* An empty member has nothing to read and needs no buffers. */
+    if (member->chunk_count == 0U) return member->uncompressed_size == 0;
 
     for (index = 0U; index < member->chunk_count; ++index) {
         const xx_squashfs_chunk *chunk = &member->chunks[index];
@@ -1320,7 +1337,10 @@ static bool xx_squashfs_extract_member(Abstractformat *self, const xx_squashfs_p
         if (chunk->kind == XX_SQUASHFS_KIND_SPARSE) {
             /* A sparse block expands to zeros and reads nothing from disk. */
             size_t left = (size_t)chunk->out_size;
-            xx_mem_zero(plain, plain_capacity);
+            if (!plain_is_zero) {
+                xx_mem_zero(plain, plain_capacity);
+                plain_is_zero = true;
+            }
             while (left != 0U) {
                 size_t step = (left < plain_capacity) ? left : plain_capacity;
                 if (xx_io_write(destination, plain, step) != (ssize_t)step) {
@@ -1332,10 +1352,13 @@ static bool xx_squashfs_extract_member(Abstractformat *self, const xx_squashfs_p
             continue;
         }
 
-        if (chunk->on_disk <= 0 || (size_t)chunk->on_disk > packed_capacity || !xx_squashfs_read_at(self, chunk->offset, packed, (size_t)chunk->on_disk)) {
+        if (cache && chunk->fragment && chunk->kind == XX_SQUASHFS_KIND_COMPRESSED && cache->data && cache->offset == chunk->offset &&
+            cache->on_disk == chunk->on_disk) {
+            emit = cache->data;
+            emit_size = cache->size;
+        } else if (chunk->on_disk <= 0 || (size_t)chunk->on_disk > packed_capacity || !xx_squashfs_read_at(self, chunk->offset, packed, (size_t)chunk->on_disk)) {
             goto cleanup;
-        }
-        if (chunk->kind == XX_SQUASHFS_KIND_STORED) {
+        } else if (chunk->kind == XX_SQUASHFS_KIND_STORED) {
             emit = packed;
             emit_size = (size_t)chunk->on_disk;
         } else {
@@ -1350,8 +1373,20 @@ static bool xx_squashfs_extract_member(Abstractformat *self, const xx_squashfs_p
             if (!exact_lzma && !xx_squashfs_decompress(&parsed->super, packed, (size_t)chunk->on_disk, plain, plain_capacity, &produced)) {
                 goto cleanup;
             }
+            plain_is_zero = false;
             emit = plain;
             emit_size = produced;
+            if (cache && chunk->fragment && !exact_lzma && produced != 0U) {
+                /* Keep the block for the next member that shares it. Failing
+                 * to allocate only loses the shortcut. */
+                uint8_t *copy = (uint8_t *)xx_mem_alloc(produced);
+                if (cache->data) xx_mem_free(cache->data);
+                cache->data = copy;
+                cache->size = copy ? produced : 0U;
+                cache->offset = chunk->offset;
+                cache->on_disk = chunk->on_disk;
+                if (copy) xx_rt_memcpy(copy, plain, produced);
+            }
         }
         /* A fragment shares its block with other members, so the leading
          * `skip` bytes belong to somebody else. */
@@ -1402,6 +1437,7 @@ static void xx_squashfs_archive_stream_free(void *pointer)
     xx_squashfs_archive_stream *stream = (xx_squashfs_archive_stream *)pointer;
     if (!stream) return;
     xx_squashfs_private_cleanup(&stream->parsed);
+    if (stream->fragment.data) xx_mem_free(stream->fragment.data);
     xx_mem_free(stream);
 }
 
@@ -1605,6 +1641,13 @@ static xx_io_device *xx_squashfs_stage(const char *destination, char **stage_pat
     return NULL;
 }
 
+static ssize_t xx_squashfs_discard(xx_io_device *device, const void *data, size_t size)
+{
+    (void)device;
+    (void)data;
+    return (ssize_t)size;
+}
+
 bool xx_squashfs_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
     xx_squashfs_archive_stream *stream;
@@ -1631,9 +1674,16 @@ bool xx_squashfs_unpack_current_archive_record(Abstractformat *self, xx_archive_
     overwrite_option = xx_format_resolve_extra_parameter(self, &state->options, XX_META_ID_OPT_OVERWRITE);
     overwrite = overwrite_option && xx_var_get_bool(overwrite_option);
     if (!option) {
-        /* No destination: report whether the member's span is addressable. */
-        return member->span_offset >= 0 && member->span_size >= 0 && member->span_offset <= stream->parsed.image_size &&
-               member->span_size <= stream->parsed.image_size - member->span_offset;
+        /* No destination: the member is decoded into nothing, so that a test
+         * reports a block that does not decode, or fails its checksum, the
+         * same way an extraction does. */
+        xx_io_device discard;
+        if (member->span_offset < 0 || member->span_size < 0 || member->span_offset > stream->parsed.image_size ||
+            member->span_size > stream->parsed.image_size - member->span_offset)
+            return false;
+        xx_mem_zero(&discard, sizeof(discard));
+        discard.write = xx_squashfs_discard;
+        return xx_squashfs_extract_member(self, &stream->parsed, member, &discard, &stream->fragment, pd);
     }
     if (option->type == XX_VAR_TYPE_STRING || option->type == XX_VAR_TYPE_STRING_VIEW) {
         base = xx_var_get_str(option);
@@ -1652,7 +1702,7 @@ bool xx_squashfs_unpack_current_archive_record(Abstractformat *self, xx_archive_
     if (!xx_store_create_dirs_a(destination_path, false)) goto cleanup;
     destination = xx_squashfs_stage(destination_path, &stage_path);
     if (!destination) goto cleanup;
-    result = xx_squashfs_extract_member(self, &stream->parsed, member, destination, pd);
+    result = xx_squashfs_extract_member(self, &stream->parsed, member, destination, &stream->fragment, pd);
     if (xx_io_close(destination)) result = false;
     destination = NULL;
     if (pd && xx_pd_is_stopped(pd)) result = false;

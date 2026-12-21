@@ -59,6 +59,7 @@
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
+#include "xxfclib/algo/crc/xx_crc.h"
 #include <stdio.h>
 #include "xxfclib/data/xx_data.h"
 
@@ -73,6 +74,8 @@ typedef struct xx_tgcf_member_s {
     int64_t uncompressed_size;
     uint32_t method;
     uint64_t timestamp;
+    uint32_t crc32;
+    bool has_crc; /**< crc32 is the CRC-32 of the member's plain bytes */
     bool is_folder;
 } xx_tgcf_member;
 
@@ -249,6 +252,7 @@ static xx_tgcf_stream *xx_tgcf_parse(Abstractformat *self, xx_pd_struct *pd)
         int64_t name_length[2];
         int64_t chosen;
         uint32_t timestamp;
+        uint32_t member_crc;
         uint16_t split;
         uint16_t method;
         int which;
@@ -278,7 +282,8 @@ static xx_tgcf_stream *xx_tgcf_parse(Abstractformat *self, xx_pd_struct *pd)
         timestamp = xx_data_get_u32(window + 0x10, 4, 0, true);
         compressed_size = (int64_t)xx_data_get_u32(window + 0x14, 4, 0, true);
         uncompressed_size = (int64_t)xx_data_get_u32(window + 0x18, 4, 0, true);
-        /* 0x1c member CRC and 0x20 attributes are not carried by a member. */
+        /* 0x20 attributes are not carried by a member. */
+        member_crc = xx_data_get_u32(window + 0x1c, 4, 0, true);
 
         cursor = XX_TGCF_RECORD_SIZE;
         for (which = 0; which < 2; ++which) {
@@ -350,6 +355,16 @@ static xx_tgcf_stream *xx_tgcf_parse(Abstractformat *self, xx_pd_struct *pd)
              * shows what the archive says; decode does the mapping. */
             member.method = method;
             member.timestamp = timestamp;
+            /* Before 0x0160 the member CRC is the plain CRC-32 (seed and
+             * final complement of all ones) of the member's uncompressed
+             * bytes, in a record that is not a split piece; it is compared
+             * on extraction. The 0x0160 writer uses another convention (seed
+             * zero, no complement, by the Qt reader's account) of which no
+             * sample has been seen: not compared. The header CRC and the
+             * record CRC follow no CRC-32 convention that could be matched
+             * to the samples and are not compared either. */
+            member.crc32 = member_crc;
+            member.has_crc = !extended && split == 0U;
             if (!xx_tgcf_add(stream, &member)) {
                 xx_str_free(name);
                 goto fail;
@@ -423,6 +438,10 @@ static bool xx_tgcf_decode(Abstractformat *self, const xx_tgcf_member *member, u
             xx_mem_free(packed);
             return false;
         }
+        if (member->has_crc && xx_crc32_calc(0U, packed, packed_size) != member->crc32) {
+            xx_mem_free(packed);
+            return false;
+        }
         *out = packed;
         *out_size = packed_size;
         return true;
@@ -440,11 +459,10 @@ static bool xx_tgcf_decode(Abstractformat *self, const xx_tgcf_member *member, u
         xx_mem_free(packed);
         return false;
     }
-    /* The container records the exact compressed length, so the Adler-32 may
-     * or may not be inside it; the length check below is what authenticates
-     * the result, not the trailer. */
-    if (!xx_zlib_stream_header_is_valid(packed, packed_size) || !xx_zlib_stream_decode_memory(packed, packed_size, plain, plain_size, &written) ||
-        written != plain_size) {
+    /* The member is a whole zlib stream: its Adler-32 is verified when the
+     * compressed length leaves room for it, then the member CRC. */
+    if (!xx_zlib_stream_header_is_valid(packed, packed_size) || !xx_zlib_stream_decode_memory_checked(packed, packed_size, plain, plain_size, &written, NULL, 0U) ||
+        written != plain_size || (member->has_crc && xx_crc32_calc(0U, plain, plain_size) != member->crc32)) {
         xx_mem_free(packed);
         xx_mem_free(plain);
         return false;

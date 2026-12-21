@@ -439,7 +439,7 @@ static bool xx_ewf2_read_meta_text(xx_io_device *device, const xx_ewf2_private *
     }
     if (parsed->method == 1U) {
         if (!xx_zlib_stream_header_is_valid(packed, (size_t)packed_size) ||
-            !xx_zlib_stream_decode_memory(packed, (size_t)packed_size, plain, XX_EWF2_MAX_META_TEXT, &written)) {
+            !xx_zlib_stream_decode_memory_checked(packed, (size_t)packed_size, plain, XX_EWF2_MAX_META_TEXT, &written, NULL, 0U)) {
             goto done;
         }
     } else if (parsed->method == 2U) {

@@ -529,7 +529,7 @@ static bool lm_unpack_zlib_device(xx_io_device *source, int64_t offset, int64_t 
     lm_limit limit;
     if (size < 2 || !lm_read_at(source, offset, header, sizeof(header)) || !xx_zlib_stream_header_is_valid(header, sizeof(header))) return false;
     lm_limit_init(&limit, destination, size);
-    return xx_deflate_unpack_device(source, offset + 2, size - 2, &limit.device, false, pd);
+    return xx_zlib_stream_unpack_device_checked(source, offset, size, &limit.device, NULL, 0U, pd);
 }
 
 static bool lm_unpack_scrambled(xx_io_device *source, const lm_member *member, xx_io_device *destination, xx_pd_struct *pd)
@@ -570,7 +570,7 @@ static bool lm_unpack_scrambled(xx_io_device *source, const lm_member *member, x
         lm_limit limit;
         if (length < 2U || !xx_zlib_stream_header_is_valid(output, 2U)) goto done;
         lm_limit_init(&limit, destination, (int64_t)length);
-        ok = xx_deflate_unpack_memory_to_device(output + 2, length - 2U, &limit.device, false, pd);
+        ok = xx_zlib_stream_unpack_memory_to_device_checked(output, length, &limit.device, NULL, 0U, pd);
     }
 done:
     if (input) xx_mem_free(input);

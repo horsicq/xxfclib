@@ -389,7 +389,7 @@
    "label": "AMIGALZX",
    "directory": "archive/amigalzx",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "crc"
@@ -1561,13 +1561,25 @@
    "sort": false,
    "codepages": false,
    "codecs": [
-    "chieflz"
+    "chieflz",
+    "crc"
    ],
    "formats": [
     "archive/chieflz"
    ],
    "sources": [
     "src/algo/chieflz/xx_chieflz.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/formats/archive/chieflz/xx_chieflz.c",
     "src/formats/archive/chieflz/xx_chieflz_extractor.c"
    ]
@@ -1602,13 +1614,25 @@
    "sort": false,
    "codepages": false,
    "codecs": [
-    "chieflz"
+    "chieflz",
+    "crc"
    ],
    "formats": [
     "archive/chieflzmulti"
    ],
    "sources": [
     "src/algo/chieflz/xx_chieflz.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/formats/archive/chieflzmulti/xx_chieflzmulti.c",
     "src/formats/archive/chieflzmulti/xx_chieflzmulti_extractor.c"
    ]
@@ -1640,7 +1664,7 @@
    "label": "CLAYLZ",
    "directory": "archive/claylz",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "claylz"
@@ -2778,12 +2802,24 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "lzh"
    ],
    "formats": [
     "archive/fiz"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/lzh/xx_lzh5.c",
     "src/formats/archive/fiz/xx_fiz.c",
     "src/formats/archive/fiz/xx_fiz_extractor.c"
@@ -3407,7 +3443,7 @@
    "label": "IBMPACK",
    "directory": "archive/ibmpack",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [],
    "formats": [
@@ -3473,12 +3509,24 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "lzh"
    ],
    "formats": [
     "archive/igf1"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/lzh/xx_lzh5.c",
     "src/formats/archive/igf1/xx_igf1.c",
     "src/formats/archive/igf1/xx_igf1_extractor.c"
@@ -4060,7 +4108,7 @@
    "label": "LHA",
    "directory": "archive/lha",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "crc",
@@ -4122,12 +4170,24 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "lim"
    ],
    "formats": [
     "archive/lim"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/lim/xx_lim.c",
     "src/formats/archive/lim/xx_lim.c",
     "src/formats/archive/lim/xx_lim_extractor.c"
@@ -4732,11 +4792,24 @@
    "own_component": false,
    "sort": false,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "crc"
+   ],
    "formats": [
     "archive/marc"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/formats/archive/marc/xx_marc.c",
     "src/formats/archive/marc/xx_marc_extractor.c"
    ]
@@ -5100,11 +5173,24 @@
    "own_component": false,
    "sort": false,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "crc"
+   ],
    "formats": [
     "archive/packit"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/formats/archive/packit/xx_packit.c",
     "src/formats/archive/packit/xx_packit_extractor.c"
    ]
@@ -5152,12 +5238,24 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "pakleo"
    ],
    "formats": [
     "archive/pakleo"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/pakleo/xx_pakleo.c",
     "src/formats/archive/pakleo/xx_pakleo.c",
     "src/formats/archive/pakleo/xx_pakleo_extractor.c"
@@ -5387,7 +5485,7 @@
    "label": "PackageForTheWeb encoded CAB",
    "directory": "archive/pftw_pkg",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": true,
    "codecs": [
     "lzx",
@@ -5551,12 +5649,24 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "lzh"
    ],
    "formats": [
     "archive/povlablzh"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/lzh/xx_lzh5.c",
     "src/formats/archive/povlablzh/xx_povlablzh.c",
     "src/formats/archive/povlablzh/xx_povlablzh_extractor.c"
@@ -5717,7 +5827,7 @@
    "label": "Quantum archive",
    "directory": "archive/quantum",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "quantum"
@@ -6589,7 +6699,7 @@
    "label": "sfx cab",
    "directory": "archive/sfx_cab",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": true,
    "codecs": [
     "lzx",
@@ -7183,6 +7293,7 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "sqz"
    ],
    "formats": [
@@ -7190,6 +7301,17 @@
     "archive/sqz"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/sqz/xx_sqz.c",
     "src/formats/archive/sfx_sqz/xx_sfx_sqz.c",
     "src/formats/archive/sfx_sqz/xx_sfx_sqz_extractor.c",
@@ -7252,7 +7374,7 @@
    "label": "sfx swag",
    "directory": "archive/sfx_swag",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "crc",
@@ -7555,7 +7677,7 @@
    "label": "SHAR",
    "directory": "archive/shar",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "compress"
@@ -7780,6 +7902,7 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "ppmd8",
     "sqx"
    ],
@@ -7787,6 +7910,17 @@
     "archive/sqx"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/ppmd8/xx_ppmd8_common.c",
     "src/algo/ppmd8/xx_ppmd8_dec.c",
     "src/algo/sqx/xx_sqx.c",
@@ -7805,12 +7939,24 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "sqz"
    ],
    "formats": [
     "archive/sqz"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/sqz/xx_sqz.c",
     "src/formats/archive/sqz/xx_sqz.c",
     "src/formats/archive/sqz/xx_sqz_extractor.c"
@@ -8080,7 +8226,7 @@
    "label": "SWAG",
    "directory": "archive/swag",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "crc",
@@ -9092,7 +9238,7 @@
    "label": "WARC",
    "directory": "archive/warc",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [],
    "formats": [
@@ -10022,6 +10168,7 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "lzh",
     "zoo"
    ],
@@ -10029,6 +10176,17 @@
     "archive/zoo"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/lzh/xx_lzh5.c",
     "src/algo/zoo/xx_zoo.c",
     "src/formats/archive/zoo/xx_zoo.c",
@@ -10171,12 +10329,24 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "zxzip"
    ],
    "formats": [
     "archive/zxzip"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/zxzip/xx_zxzip.c",
     "src/formats/archive/zxzip/xx_zxzip.c",
     "src/formats/archive/zxzip/xx_zxzip_extractor.c"
@@ -10411,7 +10581,7 @@
    "label": "sqlite3",
    "directory": "database/sqlite3",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [],
    "formats": [
@@ -10581,12 +10751,24 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "dcl"
    ],
    "formats": [
     "document/lsz"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/dcl/xx_dcl.c",
     "src/formats/document/lsz/xx_lsz.c",
     "src/formats/document/lsz/xx_lsz_extractor.c"
@@ -10658,7 +10840,7 @@
    "label": "NoteTab",
    "directory": "document/notetab",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [],
    "formats": [
@@ -10856,12 +11038,24 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "stylus"
    ],
    "formats": [
     "document/stylus"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/stylus/xx_stylus.c",
     "src/formats/document/stylus/xx_stylus.c",
     "src/formats/document/stylus/xx_stylus_extractor.c"
@@ -12188,7 +12382,7 @@
    "label": "CRAMFS",
    "directory": "filesystem/cramfs",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "adler32",
@@ -13480,7 +13674,7 @@
    "label": "TRDOS",
    "directory": "filesystem/trdos",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [],
    "formats": [
@@ -13982,6 +14176,7 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "dcl",
     "rompaq"
    ],
@@ -13989,6 +14184,17 @@
     "firmware/rompaq"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/dcl/xx_dcl.c",
     "src/algo/rompaq/xx_rompaq.c",
     "src/formats/firmware/rompaq/xx_rompaq.c",
@@ -15870,7 +16076,7 @@
    "label": "Teacy",
    "directory": "game/teacy",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [],
    "formats": [
@@ -16946,7 +17152,7 @@
    "label": "BeOSPackage",
    "directory": "installer/beospkg",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "adler32",
@@ -17866,7 +18072,9 @@
     "src/formats/installer/gentee_installer/xx_gentee_installer_extractor.c",
     "src/formats/installer/gentee_installer/xx_gentee_later.c",
     "src/formats/installer/gentee_installer/xx_gentee_lzge.c",
-    "src/formats/installer/gentee_installer/xx_gentee_ppm.c"
+    "src/formats/installer/gentee_installer/xx_gentee_ppm.c",
+    "src/fs/platforms/xx_fs_posix.c",
+    "src/fs/platforms/xx_fs_windows.c"
    ]
   },
   "ghost_installer": {
@@ -18193,20 +18401,37 @@
    "label": "Instalit data streams",
    "directory": "installer/instalit_data",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
+    "crc",
     "dcl"
    ],
    "formats": [
     "archive/dclraw",
-    "installer/instalit_data"
+    "executable/pe",
+    "installer/instalit_data",
+    "installer/sfx_hci_instalit"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/dcl/xx_dcl.c",
     "src/formats/archive/dclraw/xx_dclraw.c",
+    "src/formats/executable/pe/xx_pe.c",
+    "src/formats/executable/pe/xx_pe_stream_common.c",
     "src/formats/installer/instalit_data/xx_instalit_data.c",
-    "src/formats/installer/instalit_data/xx_instalit_data_extractor.c"
+    "src/formats/installer/instalit_data/xx_instalit_data_extractor.c",
+    "src/formats/installer/sfx_hci_instalit/xx_sfx_hci_instalit.c"
    ]
   },
   "install4j": {
@@ -18401,11 +18626,37 @@
    "own_component": false,
    "sort": true,
    "codepages": true,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
    "formats": [
     "installer/installshield_3"
    ],
    "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
     "src/formats/installer/installshield_3/xx_installshield_3.c",
     "src/formats/installer/installshield_3/xx_installshield_3_extractor.c"
    ]
@@ -18535,6 +18786,7 @@
     "src/algo/deflate/xx_deflate.c",
     "src/algo/deflate/xx_deflate_dec.c",
     "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
     "src/formats/installer/installshield_script_setup/xx_installshield_script_setup.c",
     "src/formats/installer/installshield_script_setup/xx_installshield_script_setup_extractor.c"
    ]
@@ -18610,7 +18862,7 @@
    "label": "IS3",
    "directory": "installer/is3",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
     "dcl"
@@ -19616,15 +19868,27 @@
    "label": "QUALITAS",
    "directory": "installer/qualitas",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
    "codecs": [
+    "crc",
     "dcl"
    ],
    "formats": [
     "installer/qualitas"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/dcl/xx_dcl.c",
     "src/formats/installer/qualitas/xx_qualitas.c",
     "src/formats/installer/qualitas/xx_qualitas_extractor.c"
@@ -19641,12 +19905,24 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "crc",
     "dcl"
    ],
    "formats": [
     "installer/quarterdeckqp"
    ],
    "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
     "src/algo/dcl/xx_dcl.c",
     "src/formats/installer/quarterdeckqp/xx_quarterdeckqp.c",
     "src/formats/installer/quarterdeckqp/xx_quarterdeckqp_extractor.c"
@@ -19766,11 +20042,14 @@
    "own_component": false,
    "sort": false,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "md5"
+   ],
    "formats": [
     "installer/rpm"
    ],
    "sources": [
+    "src/algo/md5/xx_md5.c",
     "src/formats/installer/rpm/xx_rpm.c",
     "src/formats/installer/rpm/xx_rpm_extractor.c"
    ]
@@ -20106,7 +20385,7 @@
    "label": "sfx inftool",
    "directory": "installer/sfx_inftool",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": true,
    "codecs": [
     "adler32",
@@ -20200,6 +20479,7 @@
     "src/algo/wavpack/xx_wavpack_dec.c",
     "src/algo/winzipjpeg/xx_winzipjpeg.c",
     "src/algo/zipcrypto/xx_zipcrypto.c",
+    "src/algo/zipcrypto/xx_zipcrypto_keystates.c",
     "src/algo/zstd/xx_zstd.c",
     "src/algo/zstd/xx_zstd_dec.c",
     "src/formats/archive/7zip/xx_7zip_branch.c",
@@ -21050,8 +21330,8 @@
    "label": "Tarma Installer",
    "directory": "installer/tarma_installer",
    "own_component": false,
-   "sort": false,
-   "codepages": false,
+   "sort": true,
+   "codepages": true,
    "codecs": [
     "adler32",
     "crc",

@@ -204,14 +204,22 @@ static bool sfx_cab_skip_string(Abstractformat *format, int64_t *at, int64_t lim
 /* A cabinet whose header survives inside foreign framing (7-Zip keeps an
  * incompressible file as raw LZMA2 chunks that cut it every 64 KiB) parses
  * but cannot be read. The first data blocks of the first folder, 128 KiB
- * or four blocks, must carry correct checksums when they carry any. */
+ * or four blocks, must carry correct checksums when they carry any.
+ *
+ * A wrong checksum alone can also be plain damage, and then the cabinet must
+ * stay: refusing it would hide its files, or list the next cabinet of the
+ * carrier, without a word. Foreign framing shifts everything behind the cut,
+ * so the two differ in what follows: after damage the next block is correct
+ * again. (Where the chain ends says nothing: the block lengths come from the
+ * headers, which a cut behind the last header leaves intact.) A wrong last
+ * block stays a refusal. */
 static bool sfx_cab_blocks_ok(Abstractformat *format, int64_t at, const uint8_t *header, xx_pd_struct *pd)
 {
     uint8_t folder[8], block[8 + 255], *data;
     uint32_t cabinet = xx_data_get_u32(header + 8, 4, 0, false), start;
     uint16_t flags = xx_data_get_u16(header + 30, 2, 0, false), count, i, data_reserve = 0;
     int64_t limit = at + cabinet, folder_at = at + 36, p;
-    bool ok = true;
+    bool ok = true, mismatch = false;
     if (flags & 4U) {
         uint8_t reserve[4];
         if (folder_at > limit - 4 || !pm_read(format, folder_at, reserve, sizeof(reserve))) return false;
@@ -225,11 +233,11 @@ static bool sfx_cab_blocks_ok(Abstractformat *format, int64_t at, const uint8_t 
     start = xx_data_get_u32(folder, 4, 0, false);
     count = xx_data_get_u16(folder + 4, 2, 0, false);
     if (!count || start < 36U || start >= cabinet) return false;
-    if (count > 4U) count = 4U;
     data = (uint8_t *)xx_mem_alloc(65536U);
     if (!data) return false;
     p = at + start;
-    for (i = 0; ok && i < count; ++i) {
+    /* Four blocks, and up to four more to settle a mismatch. */
+    for (i = 0; ok && i < count && (i < 4U || (mismatch && i < 8U)); ++i) {
         uint32_t csum;
         uint16_t bytes;
         if (carrier_stop(pd) || p > limit - (8 + data_reserve) || !pm_read(format, p, block, 8U + data_reserve)) {
@@ -243,9 +251,10 @@ static bool sfx_cab_blocks_ok(Abstractformat *format, int64_t at, const uint8_t 
             ok = false;
             break;
         }
-        if (csum && sfx_cab_csum(block + 4, 4U + data_reserve, sfx_cab_csum(data, bytes, 0)) != csum) ok = false;
+        if (csum) mismatch = sfx_cab_csum(block + 4, 4U + data_reserve, sfx_cab_csum(data, bytes, 0)) != csum;
         p += bytes;
     }
+    if (mismatch) ok = false;
     xx_mem_free(data);
     return ok;
 }

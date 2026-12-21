@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(notetab
     FORMATS NOTETAB
+    SORT
     SOURCES
         src/formats/document/notetab/xx_notetab.c
         src/formats/document/notetab/xx_notetab_extractor.c)

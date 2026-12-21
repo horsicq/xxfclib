@@ -489,7 +489,7 @@ static bool sqlz_decompress(const uint8_t *input, size_t input_size, uint8_t *ou
 
     /* zlib: CMF 0x78 and a valid FCHECK. */
     if (input_size >= 2U && input[0] == 0x78U && (((unsigned)input[0] << 8) | input[1]) % 31U == 0U) {
-        if (xx_zlib_stream_decode_memory(input, input_size, output, output_cap, &produced) && produced != 0U && (!exact || produced == output_cap)) {
+        if (xx_zlib_stream_decode_memory_checked(input, input_size, output, output_cap, &produced, NULL, 0U) && produced != 0U && (!exact || produced == output_cap)) {
             *written = produced;
             return true;
         }
@@ -1609,6 +1609,13 @@ bool xx_squashfs_sqlz_archive_record_move_to_next(Abstractformat *self, xx_archi
     return true;
 }
 
+static ssize_t sqlz_discard(xx_io_device *device, const void *data, size_t size)
+{
+    (void)device;
+    (void)data;
+    return (ssize_t)size;
+}
+
 bool xx_squashfs_sqlz_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
 {
     sqlz_session *session;
@@ -1631,8 +1638,16 @@ bool xx_squashfs_sqlz_unpack_current_archive_record(Abstractformat *self, xx_arc
 
     option = xx_format_find_option(&state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!option) {
-        return member->span_offset >= 0 && member->span_size >= 0 && member->span_offset <= session->parsed.image_size &&
-               member->span_size <= session->parsed.image_size - member->span_offset;
+        /* No destination: the member is decoded into nothing, so that a test
+         * reports a block that does not decode, or fails its checksum, the
+         * same way an extraction does. */
+        xx_io_device discard;
+        if (member->span_offset < 0 || member->span_size < 0 || member->span_offset > session->parsed.image_size ||
+            member->span_size > session->parsed.image_size - member->span_offset)
+            return false;
+        xx_mem_zero(&discard, sizeof(discard));
+        discard.write = sqlz_discard;
+        return sqlz_extract_member(self, session, member, &discard, pd);
     }
     /* A repeated name is refused so it can never overwrite the first. */
     if (!sqlz_seen_add(&session->seen, member->name)) return false;

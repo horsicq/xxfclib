@@ -485,7 +485,7 @@ static bool xx_mva_decode(Abstractformat *self, const xx_mva_member *member, uin
         xx_mem_free(packed);
         return false;
     }
-    if (!xx_zlib_stream_decode_memory(packed, packed_size, plain, plain_size, &written) || written != plain_size) {
+    if (!xx_zlib_stream_decode_memory_checked(packed, packed_size, plain, plain_size, &written, NULL, 0U) || written != plain_size) {
         xx_mem_free(plain);
         xx_mem_free(packed);
         return false;

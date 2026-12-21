@@ -27,5 +27,6 @@ xxfclib_add_family_console(installshield_script_setup
         src/algo/deflate/xx_deflate.c
         src/algo/deflate/xx_deflate_dec.c
         src/algo/deflate/xx_deflate_enc.c
+        src/algo/deflate/xx_zlib_stream.c
         src/formats/installer/installshield_script_setup/xx_installshield_script_setup.c
         src/formats/installer/installshield_script_setup/xx_installshield_script_setup_extractor.c)

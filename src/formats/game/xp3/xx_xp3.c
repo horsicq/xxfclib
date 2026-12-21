@@ -222,7 +222,7 @@ static bool xp3_load_index(Abstractformat *format, const xp3_layout *layout, uin
     }
     packed = (uint8_t *)xx_mem_alloc((size_t)layout->index_packed);
     if (!packed || !xp3_read_at(format->device, origin + 17, packed, (size_t)layout->index_packed) ||
-        !xx_zlib_stream_decode_memory(packed, (size_t)layout->index_packed, index, (size_t)layout->index_size, &written) || written != (size_t)layout->index_size)
+        !xx_zlib_stream_decode_memory_checked(packed, (size_t)layout->index_packed, index, (size_t)layout->index_size, &written, NULL, 0U) || written != (size_t)layout->index_size)
         goto fail;
     xx_mem_free(packed);
     *result = index;
@@ -638,7 +638,10 @@ static bool xp3_unpack_member(Abstractformat *format, const xp3_stream *stream, 
             limit.device.write = xp3_limit_write;
             limit.target = destination;
             limit.limit = segment->original;
-            if (!xx_deflate_unpack_device(format->device, at + 2, (int64_t)segment->packed - 2, &limit.device, false, pd) || limit.written != segment->original)
+            /* A segment is a whole zlib stream: its Adler-32 is the only
+             * check a compressed segment has, and it is verified. */
+            if (!xx_zlib_stream_unpack_device_checked(format->device, at, (int64_t)segment->packed, &limit.device, NULL, 0U, pd) ||
+                limit.written != segment->original)
                 return false;
         }
     }

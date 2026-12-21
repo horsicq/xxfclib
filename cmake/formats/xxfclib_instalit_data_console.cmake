@@ -4,8 +4,23 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(instalit_data
     FORMATS INSTALIT_DATA
+    SORT
     SOURCES
+        src/algo/crc/platforms/xx_crc32_arm.c
+        src/algo/crc/platforms/xx_crc32_arm_pmull.c
+        src/algo/crc/platforms/xx_crc32c_sse42.c
+        src/algo/crc/platforms/xx_crc64_avx2.c
+        src/algo/crc/platforms/xx_crc64_sse2.c
+        src/algo/crc/platforms/xx_crc64_vpclmul.c
+        src/algo/crc/xx_crc.c
+        src/algo/crc/xx_crc16.c
+        src/algo/crc/xx_crc32.c
+        src/algo/crc/xx_crc64.c
+        src/algo/crc/xx_crc8.c
         src/algo/dcl/xx_dcl.c
         src/formats/archive/dclraw/xx_dclraw.c
+        src/formats/executable/pe/xx_pe.c
+        src/formats/executable/pe/xx_pe_stream_common.c
         src/formats/installer/instalit_data/xx_instalit_data.c
-        src/formats/installer/instalit_data/xx_instalit_data_extractor.c)
+        src/formats/installer/instalit_data/xx_instalit_data_extractor.c
+        src/formats/installer/sfx_hci_instalit/xx_sfx_hci_instalit.c)

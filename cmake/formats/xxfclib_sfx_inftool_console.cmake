@@ -4,6 +4,7 @@ include_guard(GLOBAL)
 include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(sfx_inftool
     FORMATS SFX_INFTOOL
+    SORT
     CODEPAGES
     SOURCES
         src/algo/adler32/platforms/xx_adler32_arm_dotprod.c

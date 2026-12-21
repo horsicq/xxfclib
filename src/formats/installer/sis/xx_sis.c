@@ -940,7 +940,7 @@ static uint8_t *sisx_load_controller(sis_ctx *ctx, const sisx_field *field, size
     packed = (uint8_t *)xx_mem_alloc((size_t)stored);
     plain = (uint8_t *)xx_mem_alloc((size_t)declared);
     if (!packed || !plain || !sis_read(ctx, (int64_t)field->data + 12, packed, (size_t)stored) ||
-        !xx_zlib_stream_decode_memory(packed, (size_t)stored, plain, (size_t)declared, &written) || written != (size_t)declared) {
+        !xx_zlib_stream_decode_memory_checked(packed, (size_t)stored, plain, (size_t)declared, &written, NULL, 0U) || written != (size_t)declared) {
         if (packed) xx_mem_free(packed);
         if (plain) xx_mem_free(plain);
         return NULL;
@@ -1116,7 +1116,7 @@ static bool sis_decode_entry(sis_ctx *ctx, const sis_entry *entry, xx_io_device 
     } else {
         uint8_t head[2];
         if (entry->size < 2 || !sis_read(ctx, entry->offset, head, 2U) || !xx_zlib_stream_header_is_valid(head, 2U)) return false;
-        if (!xx_deflate_unpack_device(ctx->device, ctx->base + entry->offset + 2, entry->size - 2, &sink.device, false, pd)) return false;
+        if (!xx_zlib_stream_unpack_device_checked(ctx->device, ctx->base + entry->offset, entry->size, &sink.device, NULL, 0U, pd)) return false;
         return !sink.overflow && sink.total == (uint64_t)entry->unpacked;
     }
 }
