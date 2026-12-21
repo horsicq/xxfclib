@@ -35,14 +35,20 @@ function(xxfclib_select_stream_sources source_list)
                 BASE_DIR "${CMAKE_CURRENT_SOURCE_DIR}")
         endif()
         get_filename_component(_name "${_source}" NAME)
-        # A reader source named *_data.c that only sets up data-struct callbacks
-        # belongs to the optional data stream, unlike core readers whose actual
-        # format name happens to end in data.
-        if(NOT XXFC_ENABLE_STREAM_DATASTRUCTS AND _absolute MATCHES "/src/formats/")
-            if(_name MATCHES "_data\\.c$")
+        # Older synced trees can still contain the retired C schema engine
+        # and its include-only units. DataStructs now lives in xxdatastructs.
+        # Match the include, not just the suffix: xx_lmdb_data.c is a reader.
+        if(_absolute MATCHES "/src/formats/")
+            if(_name MATCHES "^xx_format_schema_.*[.]c$" OR
+               (_name MATCHES "_datastructs[.]c$" AND NOT _name STREQUAL "xx_stream_datastructs.c") OR
+               _name STREQUAL "xx_tar_common_data.c")
+                continue()
+            endif()
+            if(_name MATCHES "_data[.]c$")
                 file(STRINGS "${_absolute}" _data_provider_markers
-                    REGEX "setup_data_struct_callbacks")
-                if(_data_provider_markers)
+                    REGEX "xx_format_schema_.*[.]h|setup_data_struct_callbacks")
+                if(_data_provider_markers MATCHES "xx_format_schema_" OR
+                   (NOT XXFC_ENABLE_STREAM_DATASTRUCTS AND _data_provider_markers))
                     continue()
                 endif()
             endif()
@@ -64,9 +70,7 @@ function(xxfclib_select_stream_sources source_list)
                     # names such as xx_dotnet_metadata.c, are not capabilities.
                     if((_reader_name IN_LIST _XXFC_STREAM_NATIVE_READERS AND
                         EXISTS "${_reader}") OR
-                       _reader_name STREQUAL "stream" OR
-                       (_cap STREQUAL "datastructs" AND
-                        _reader_name STREQUAL "format"))
+                       _reader_name STREQUAL "stream")
                         set(_optional TRUE)
                         string(TOUPPER "${_cap}" _flag)
                         if(XXFC_ENABLE_STREAM_${_flag})
@@ -96,7 +100,8 @@ function(xxfclib_select_stream_sources source_list)
             set(_reader_name "${CMAKE_MATCH_1}")
             if(_reader_name IN_LIST _XXFC_STREAM_NATIVE_READERS OR
                _reader_name STREQUAL "format")
-                foreach(_cap datastructs import export resources metadata symbols)
+                # DataStructs has a shared stream, but no per-reader C providers.
+                foreach(_cap import export resources metadata symbols)
                     string(TOUPPER "${_cap}" _flag)
                     string(REGEX REPLACE "\\.c$" "_${_cap}.c" _peer "${_source}")
                     if(XXFC_ENABLE_STREAM_${_flag} AND EXISTS "${_peer}")
