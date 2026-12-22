@@ -1371,6 +1371,7 @@ set(XXFCLIB_ARCHIVE_FAMILY_lpaq8_FLAG LPAQ8)
 set(XXFCLIB_ARCHIVE_FAMILY_lpaq8_LABEL "LPAQ8")
 set(XXFCLIB_ARCHIVE_FAMILY_lpaq8_SORT OFF)
 set(XXFCLIB_ARCHIVE_FAMILY_lpaq8_SOURCES
+    src/algo/lpaq/xx_lpaq.c
     src/formats/archive/lpaq8/xx_lpaq8.c
     src/formats/archive/lpaq8/xx_lpaq8_extractor.c
 )

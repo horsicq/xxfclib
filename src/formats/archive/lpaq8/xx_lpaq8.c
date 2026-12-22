@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com> */
 
-/* SPDX-License-Identifier: MIT. RAM-only LPAQ8 adapter; retained GPL codec runs separately. */
+/* SPDX-License-Identifier: MIT. RAM-only LPAQ8 adapter over the native decoder (algo/lpaq). */
 /* Request POSIX before any header; a strict -std=c11 hides it otherwise. */
 #if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
 #define _POSIX_C_SOURCE 200809L
@@ -10,7 +10,22 @@
 #endif
 #include "xxfclib/formats/archive/lpaq8/xx_lpaq8.h"
 #include "../../xx_legacy_archive.h"
-#include "../../xx_archive_codec_pipe.h"
+#include "xxfclib/algo/lpaq/xx_lpaq.h"
+/* The level digit sets the model's table sizes (about 3 MiB << level); the tables count against the
+ * operation's memory limit like the decoder workspace always did. */
+static bool lp_decode(ac_blob *b, uint8_t *out, uint32_t size)
+{
+    uint64_t need = xx_lpaq_memory_required(8, (unsigned)(b->p[3] - '0')), budget;
+    xx_lpaq_status st;
+    if (b->used > b->limit) return ac_error(b, "decoder workspace exceeds archive memory limit");
+    budget = b->limit - b->used;
+    if (!need || need > budget) return ac_error(b, "LPAQ level needs more memory than the archive memory limit");
+    st = xx_lpaq_decode_status(8, b->p, b->n, out, size, b->pd);
+    if (st == XX_LPAQ_OK) return true;
+    if (st == XX_LPAQ_NO_MEMORY) return ac_error(b, "LPAQ model tables could not be allocated");
+    if (st != XX_LPAQ_STOPPED && ac_poll(b)) ac_error(b, "LPAQ stream is damaged, truncated or not a standard build");
+    return false;
+}
 static bool lp_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
 {
     xx_lpaq8 *r = (xx_lpaq8 *)f;
@@ -22,7 +37,7 @@ static bool lp_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
         return false;
     out = ac_alloc(b, size);
     if (!out) return false;
-    ok = af_decode(b, 3, out, size);
+    ok = lp_decode(b, out, size);
     if (!ok) {
         ac_release(b, out, size);
         return false;

@@ -4302,11 +4302,14 @@
    "own_component": false,
    "sort": false,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "lpaq"
+   ],
    "formats": [
     "archive/lpaq8"
    ],
    "sources": [
+    "src/algo/lpaq/xx_lpaq.c",
     "src/formats/archive/lpaq8/xx_lpaq8.c",
     "src/formats/archive/lpaq8/xx_lpaq8_extractor.c"
    ]

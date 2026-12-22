@@ -18,8 +18,8 @@ extern "C" {
  * LPAQ8 is Matt Mahoney's lightweight PAQ variant. Unlike BCM the container
  * carries a real nine-byte header -- magic, a memory-level digit, the original
  * size and a data mode -- so those are reported here. What follows is a single
- * context-mixing bitstream, which this reader decodes with a separately licensed
- * RAM-only helper. The decoded stream is exposed as one archive member.
+ * context-mixing bitstream, which this reader decodes in RAM with the native
+ * decoder in algo/lpaq. The decoded stream is exposed as one archive member.
  *
  * A NULL destination still decodes the complete stream under the operation's
  * memory limit. This wire format does not contain a payload checksum.

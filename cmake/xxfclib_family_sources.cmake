@@ -569,6 +569,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/algo/gamos
     src/algo/gashuff
     src/algo/genius
+    src/algo/grzip_codec
     src/algo/gtu
     src/algo/ha
     src/algo/hap
@@ -586,6 +587,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/algo/literal_nocase
     src/algo/lizard
     src/algo/lofi
+    src/algo/lpaq
     src/algo/lz4
     src/algo/lz5
     src/algo/lzdiet
@@ -618,6 +620,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/algo/packmp3
     src/algo/pakleo
     src/algo/panorama
+    src/algo/paq8l_store
     src/algo/pcommos2
     src/algo/pcsecure
     src/algo/pkcs7
@@ -627,6 +630,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/algo/ppmd8
     src/algo/qda
     src/algo/qnxbase
+    src/algo/quad_codec
     src/algo/quantum
     src/algo/rar
     src/algo/reduce
@@ -1671,6 +1675,20 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzma_alone
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzmat
     src/algo/lzmat/xx_lzmat.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lpaq
+    src/algo/lpaq/xx_lpaq.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_grzip_codec
+    src/algo/grzip_codec/xx_grzip_codec.c
+    src/algo/grzip_codec/xx_grzip_entropy.c
+    src/algo/grzip_codec/xx_grzip_transform.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_paq8l_store
+    src/algo/paq8l_store/xx_paq8l_store.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_quad_codec
+    src/algo/quad_codec/xx_quad_codec.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_aplib
     src/algo/aplib/xx_aplib.c

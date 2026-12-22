@@ -423,6 +423,10 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/algo/crc/xx_crc.h
     include/xxfclib/algo/md5/xx_md5.h
     include/xxfclib/algo/aplib/xx_aplib.h
+    include/xxfclib/algo/quad_codec/xx_quad_codec.h
+    include/xxfclib/algo/paq8l_store/xx_paq8l_store.h
+    include/xxfclib/algo/grzip_codec/xx_grzip_codec.h
+    include/xxfclib/algo/lpaq/xx_lpaq.h
     include/xxfclib/algo/andpakk_cm/xx_andpakk_cm.h
     include/xxfclib/algo/sha/xx_sha.h
     include/xxfclib/algo/literal/xx_literal.h
@@ -2446,6 +2450,12 @@ set(XXFCLIB_SOURCES
     src/algo/lzma_alone/xx_lzma_alone.c
     src/algo/lzmat/xx_lzmat.c
     src/algo/aplib/xx_aplib.c
+    src/algo/quad_codec/xx_quad_codec.c
+    src/algo/paq8l_store/xx_paq8l_store.c
+    src/algo/grzip_codec/xx_grzip_codec.c
+    src/algo/grzip_codec/xx_grzip_entropy.c
+    src/algo/grzip_codec/xx_grzip_transform.c
+    src/algo/lpaq/xx_lpaq.c
     src/algo/andpakk_cm/xx_andpakk_cm.c
     src/algo/lzo/xx_lzo.c
     src/algo/lzop/xx_lzop.c
