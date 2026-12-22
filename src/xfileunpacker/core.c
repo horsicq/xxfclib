@@ -196,6 +196,31 @@ xfu_command xfu_parse_command(const char *text)
     }
 }
 
+/* The reader's own words for a member that failed: the message it set with
+ * xx_pd_set_error while it unpacked that member (run_member_reader clears the
+ * slot before the call). The --force hint is added only when the words say
+ * the data is damaged; "not supported", password and limit messages stand
+ * alone, since recovering a part does not help with those. */
+static bool reader_message_is_damage(const char *text)
+{
+    static const char *const other[] = {"not supported", "unsupported", "password", "encipher", "encrypt", "limit", "key"};
+    static const char *const words[] = {"damaged", "corrupt", "mismatch", "checksum", "check failed", "truncated", "cannot be read", "invalid"};
+    size_t i;
+    for (i = 0; i < sizeof(other) / sizeof(other[0]); ++i)
+        if (strstr(text, other[i])) return false;
+    for (i = 0; i < sizeof(words) / sizeof(words[0]); ++i)
+        if (strstr(text, words[i])) return true;
+    return false;
+}
+
+static const char *reader_failure_text(char *buffer, size_t size, const char *message, bool extracting, bool force)
+{
+    if (!message || !message[0]) return NULL;
+    if (!extracting || !reader_message_is_damage(message)) snprintf(buffer, size, "%s", message);
+    else snprintf(buffer, size, force ? "%s; no readable part was recovered" : "%s; try --force to recover what is readable", message);
+    return buffer;
+}
+
 static bool cancelled(const xfu_request *request, xx_pd_struct *pd)
 {
     if (request->callbacks.cancelled && request->callbacks.cancelled(request->callbacks.user)) xx_pd_stop(pd);
@@ -3371,6 +3396,10 @@ upx_stub_kept:
         const xx_archive_record *record;
         char *owned = NULL;
         xfu_entry entry;
+        char reader_failure[sizeof(((xx_pd_struct *)0)->error_string) + 64];
+        char saved_error[sizeof(((xx_pd_struct *)0)->error_string)];
+        int saved_code = 0;
+        bool reader_said = false;
         xfu_property *properties = NULL;
         if (cancelled(request, pd)) {
             emit(request, true, "operation cancelled");
@@ -3506,7 +3535,20 @@ upx_stub_kept:
                 }
             }
             refusals = xx_io_memory_only_refusals();
-            if (success && !root_folder) success = xx_format_unpack_current_archive_record(opened.format, state, pd);
+            if (success && !root_folder) {
+                /* An error message the reader sets from here on is this
+                 * member's; an older one comes back when it sets none. */
+                saved_code = pd->last_error;
+                memcpy(saved_error, pd->error_string, sizeof(saved_error));
+                pd->last_error = 0;
+                pd->error_string[0] = 0;
+                success = xx_format_unpack_current_archive_record(opened.format, state, pd);
+                reader_said = !success && pd->error_string[0] && !xx_pd_is_stopped(pd);
+                if (!reader_said && !pd->last_error && !pd->error_string[0]) {
+                    pd->last_error = saved_code;
+                    memcpy(pd->error_string, saved_error, sizeof(saved_error));
+                }
+            }
             /* A reader that writes a solid block at once has written this
              * member's file before its turn: nothing was replaced then,
              * unless the reader says so by counting a file. */
@@ -3539,9 +3581,16 @@ upx_stub_kept:
              * encrypted member: those have a reason above); without it the
              * line names the flag. */
             if (!success && !cut && unpack_to && !entry.failure) {
-                if (!request->force) entry.failure = "stream damaged; try --force to recover what is readable";
-                else if (!(salvaged = xx_io_extract_salvage(&salvage_written, &salvage_declared))) entry.failure = "stream damaged; no readable part was recovered";
+                if (!request->force)
+                    entry.failure = reader_said ? reader_failure_text(reader_failure, sizeof(reader_failure), pd->error_string, true, false)
+                                                : "stream damaged; try --force to recover what is readable";
+                else if (!(salvaged = xx_io_extract_salvage(&salvage_written, &salvage_declared)))
+                    entry.failure = reader_said ? reader_failure_text(reader_failure, sizeof(reader_failure), pd->error_string, true, true)
+                                                : "stream damaged; no readable part was recovered";
             }
+            /* Testing: the reader's words, when it gave any. */
+            if (!success && !cut && testing && !entry.failure && reader_said)
+                entry.failure = reader_failure_text(reader_failure, sizeof(reader_failure), pd->error_string, false, false);
 
             if (aside && update && success && xx_io_file_exists_a(destination)) {
                 if (!remove_written(aside)) {
