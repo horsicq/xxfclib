@@ -518,6 +518,7 @@ const char *xx_format_file_type_to_string(xx_file_type_t type)
         case XX_FILE_TYPE_ASCEND: return "ASCEND";
         case XX_FILE_TYPE_ASAR: return "ASAR";
         case XX_FILE_TYPE_XDF_EBT: return "XDF EBT";
+        case XX_FILE_TYPE_EBT: return "EBT e-book (zlib SWF)";
         case XX_FILE_TYPE_NINTENDO_XCI: return "Nintendo Switch XCI";
         case XX_FILE_TYPE_SONY_PS3_PUP: return "PlayStation 3 PUP";
         case XX_FILE_TYPE_SONY_PSVITA_PUP: return "PlayStation Vita PUP";

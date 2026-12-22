@@ -23,6 +23,7 @@
 #include "xxfclib/formats/archive/csd/xx_csd.h"
 #include "xxfclib/formats/installer/instalit_data/xx_instalit_data.h"
 #include "xxfclib/formats/archive/chieflz_v1/xx_chieflz_v1.h"
+#include "xxfclib/formats/archive/ebt/xx_ebt.h"
 #include "xxfclib/formats/archive/createinstall_pak/xx_createinstall_pak.h"
 #include "xxfclib/formats/game/impressions_res/xx_impressions_res.h"
 #include "xxfclib/formats/archive/chasm_csid/xx_chasm_csid.h"
@@ -353,6 +354,15 @@ xx_file_type_t xx_format_detect_additional(xx_io_device *device)
                       11U) &&
         xx_chieflz_v1_fast_detect(device, 0, false)) {
         result = XX_FILE_TYPE_CHIEFLZ_V1;
+        goto done;
+    }
+    /* Loose EBT e-book files: the h.ebt header ("YBD" 02, zero dword, zlib
+     * at 40) or a page (zlib at 32 that inflates to a DefineSprite tag). */
+    if (prefix_size >= 48U &&
+        ((!xx_rt_memcmp(prefix, "YBD\x02\0\0\0\0", 8U) && prefix[40] == 0x78U) ||
+         (prefix[32] == 0x78U && (prefix[33] == 0x01U || prefix[33] == 0x5EU || prefix[33] == 0x9CU || prefix[33] == 0xDAU))) &&
+        xx_ebt_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_EBT;
         goto done;
     }
     /* Impressions ".RES" resource archive (extension .gob; the reader validates

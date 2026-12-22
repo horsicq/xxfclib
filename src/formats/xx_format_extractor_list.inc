@@ -951,6 +951,7 @@ extern xx_format_extractor xx_artipack_extractor;
 extern xx_format_extractor xx_arx_extractor;
 extern xx_format_extractor xx_asar_extractor;
 extern xx_format_extractor xx_xdf_ebt_extractor;
+extern xx_format_extractor xx_ebt_extractor;
 extern xx_format_extractor xx_ascend_extractor;
 extern xx_format_extractor xx_ascendbackup_extractor;
 extern xx_format_extractor xx_ash0_extractor;
@@ -2428,6 +2429,7 @@ static const struct {
     { XX_FILE_TYPE_ARX, &xx_arx_extractor },
     { XX_FILE_TYPE_ASAR, &xx_asar_extractor },
     { XX_FILE_TYPE_XDF_EBT, &xx_xdf_ebt_extractor },
+    { XX_FILE_TYPE_EBT, &xx_ebt_extractor },
     { XX_FILE_TYPE_ASCEND, &xx_ascend_extractor },
     { XX_FILE_TYPE_ASCENDBACKUP, &xx_ascendbackup_extractor },
     { XX_FILE_TYPE_ASH0, &xx_ash0_extractor },

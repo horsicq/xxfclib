@@ -954,6 +954,7 @@ extern Abstractextractor *xx_artipack_get_abstract_extractor(void);
 extern Abstractextractor *xx_arx_get_abstract_extractor(void);
 extern Abstractextractor *xx_asar_get_abstract_extractor(void);
 extern Abstractextractor *xx_xdf_ebt_get_abstract_extractor(void);
+extern Abstractextractor *xx_ebt_get_abstract_extractor(void);
 extern Abstractextractor *xx_ascend_get_abstract_extractor(void);
 extern Abstractextractor *xx_ascendbackup_get_abstract_extractor(void);
 extern Abstractextractor *xx_ash0_get_abstract_extractor(void);
@@ -2470,6 +2471,7 @@ extern Abstractdetector *xx_artipack_get_abstract_detector(void);
 extern Abstractdetector *xx_arx_get_abstract_detector(void);
 extern Abstractdetector *xx_asar_get_abstract_detector(void);
 extern Abstractdetector *xx_xdf_ebt_get_abstract_detector(void);
+extern Abstractdetector *xx_ebt_get_abstract_detector(void);
 extern Abstractdetector *xx_ascend_get_abstract_detector(void);
 extern Abstractdetector *xx_ascendbackup_get_abstract_detector(void);
 extern Abstractdetector *xx_ash0_get_abstract_detector(void);
@@ -4810,6 +4812,7 @@ static const struct {
     { &xx_arx_extractor, xx_arx_get_abstract_extractor, xx_arx_get_abstract_detector },
     { &xx_asar_extractor, xx_asar_get_abstract_extractor, xx_asar_get_abstract_detector },
     { &xx_xdf_ebt_extractor, xx_xdf_ebt_get_abstract_extractor, xx_xdf_ebt_get_abstract_detector },
+    { &xx_ebt_extractor, xx_ebt_get_abstract_extractor, xx_ebt_get_abstract_detector },
     { &xx_ascend_extractor, xx_ascend_get_abstract_extractor, xx_ascend_get_abstract_detector },
     { &xx_ascendbackup_extractor, xx_ascendbackup_get_abstract_extractor, xx_ascendbackup_get_abstract_detector },
     { &xx_ash0_extractor, xx_ash0_get_abstract_extractor, xx_ash0_get_abstract_detector },
