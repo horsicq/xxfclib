@@ -966,12 +966,18 @@ typedef struct handle_validation {
  * of an unpacker wants from it is the archive. */
 static bool upx_pe_has_overlay(xx_io_device *device)
 {
+#if XFU_FORMAT_SUPPORT_FULL
     int64_t saved = xx_io_tell(device);
     xx_pe *pe = xx_pe_create(device, 0);
     bool overlay = pe && xx_pe_handle_base_info(&pe->format, NULL) && pe->format.overlay_size > 0;
     xx_pe_free(pe);
     if (saved >= 0) (void)xx_io_seek64(device, saved, SEEK_SET);
     return overlay;
+#else
+    /* Family builds without the PE reader: no overlay check. */
+    (void)device;
+    return false;
+#endif
 }
 
 static bool handle_may_replace(xx_io_device *device, xx_file_type_t detected, xx_file_type_t candidate, handle_validation *cache)

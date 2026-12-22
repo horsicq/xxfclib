@@ -92,6 +92,10 @@ XXFC_API JSProgramCache *js_program_cache_new(size_t nLimit);
 XXFC_API void js_program_cache_free(JSProgramCache *pCache);
 XXFC_API void js_set_program_cache(JSCtx *pCtx, JSProgramCache *pCache);
 
+/* Parse a source span (no NULs) or decode xx_js bytecode without running
+ * any code. Returns 1 on success. On failure js_error supplies the reason. */
+XXFC_API int js_check_program(JSCtx *pCtx, const void *pData, size_t nSize, const char *pName);
+
 /* Evaluates a program in the global scope. Returns 0 on error and stores the
  * message (owned by the context) in *ppError.                              */
 XXFC_API int js_eval(JSCtx *pCtx, const char *pSource, const char *pName, JSVal *pResult);

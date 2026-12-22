@@ -2235,9 +2235,7 @@
    "codecs": [],
    "formats": [
     "archive/dgca",
-    "archive/legacy_archive_engine",
-    "archive/sevenzip_backend",
-    "archive/sevenzip_engine"
+    "archive/legacy_archive_engine"
    ],
    "sources": [
     "src/formats/archive/dgca/xx_dgca_adapter.c",
@@ -2250,8 +2248,7 @@
     "src/formats/archive/dgca/xx_dgca_range.c",
     "src/formats/archive/dgca/xx_dgca_transform.c",
     "src/formats/archive/legacy_archive_engine/xx_legacy_archive_engine.c",
-    "src/formats/archive/sevenzip_backend/xx_sevenzip_backend.c",
-    "src/formats/archive/sevenzip_engine/xx_sevenzip_engine.c"
+    "src/formats/archive/uharc/xx_uharc.c"
    ]
   },
   "dh": {
@@ -11934,16 +11931,18 @@
    "own_component": false,
    "sort": true,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "deflate",
+    "lzma",
+    "sha",
+    "ucl"
+   ],
    "formats": [
-    "archive/sevenzip_backend",
-    "archive/sevenzip_engine",
     "executable/pe",
     "executable/upx_engine"
    ],
    "sources": [
-    "src/formats/archive/sevenzip_backend/xx_sevenzip_backend.c",
-    "src/formats/archive/sevenzip_engine/xx_sevenzip_engine.c",
     "src/formats/executable/pe/xx_pe.c",
     "src/algo/ucl/xx_ucl.c",
     "src/formats/executable/upx_engine/xx_upx_engine.c",

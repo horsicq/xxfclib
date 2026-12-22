@@ -422,6 +422,34 @@ int js_eval_nested_bytecode(JSCtx *pCtx, const void *pBytecode, size_t nSize, co
     return eval_nested_data(pCtx, pBytecode, nSize, pName, 1);
 }
 
+int js_check_program(JSCtx *pCtx, const void *pData, size_t nSize, const char *pName)
+{
+    char *pError = NULL;
+    JSNode *pRoot = NULL;
+    if (!pCtx) return 0;
+    js_clear_error(pCtx);
+    if (!pData || nSize == SIZE_MAX) {
+        pError = xx_js_strdup("Invalid program buffer");
+    } else if (js_is_bytecode(pData, nSize)) {
+        pRoot = js_parse_bytecode(pData, nSize);
+        if (!pRoot) pError = xx_js_strdup("Corrupt bytecode stream");
+    } else if (xx_rt_memchr(pData, 0, nSize)) {
+        pError = xx_js_strdup("embedded NUL in script source");
+    } else {
+        char *pSource = xx_js_strndup((const char *)pData, nSize);
+        pRoot = js_parse_program(pCtx, pSource, pName, &pError);
+        xx_js_free(pSource);
+    }
+    if (pRoot) {
+        js_free_node(pRoot);
+        return 1;
+    }
+    pCtx->pErrorText = pError ? pError : xx_js_strdup("SyntaxError");
+    pCtx->bException = 1;
+    pCtx->exception = js_str(pCtx, pCtx->pErrorText);
+    return 0;
+}
+
 int js_eval(JSCtx *pCtx, const char *pSource, const char *pName, JSVal *pResult)
 {
     char *pError = NULL;

@@ -5,9 +5,9 @@ include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(upx_engine
     FORMATS UPX
     SORT
+    CODECS adler32 deflate lzma sha ucl
     SOURCES
-        src/formats/archive/sevenzip_backend/xx_sevenzip_backend.c
-        src/formats/archive/sevenzip_engine/xx_sevenzip_engine.c
         src/formats/executable/pe/xx_pe.c
         src/formats/executable/upx_engine/xx_upx_engine.c
-        src/formats/executable/upx_engine/xx_upx_engine_extractor.c)
+        src/formats/executable/upx_engine/xx_upx_engine_extractor.c
+        src/formats/executable/upx_engine/xx_upx_native.c)

@@ -20,12 +20,6 @@ set(CMAKE_NINJA_FORCE_RESPONSE_FILE ON)
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_streams.cmake")
 
-option(XXFC_ENABLE_BUNDLED_UPX_HELPER "Allow the bundled Windows UPX decoder in helper-disabled builds" OFF)
-if(WIN32 AND XXFC_ENABLE_BUNDLED_UPX_HELPER)
-    set_property(SOURCE src/formats/archive/sevenzip_backend/xx_sevenzip_backend.c
-        APPEND PROPERTY COMPILE_DEFINITIONS XXFC_ENABLE_BUNDLED_UPX_HELPER=1)
-endif()
-
 option(XXFC_BUILD_TRANSLATION_TESTS "Build standalone PO translation regression tests" OFF)
 if(XXFC_BUILD_TRANSLATION_TESTS)
     enable_testing()
@@ -5342,7 +5336,7 @@ list(APPEND XXFCLIB_SOURCES
     src/formats/database/sqlite_sql/xx_sqlite_amalgamation.c
     src/formats/archive/chromium_pak/xx_chromium_pak.c
     src/formats/image/windows_thumbnail_cache/xx_windows_thumbnail_cache.c)
-list(APPEND XXFCLIB_SOURCES src/formats/executable/enigma_virtual_box/xx_enigma_virtual_box.c src/formats/video/media_engine/xx_media_engine.c)
+list(APPEND XXFCLIB_SOURCES src/formats/executable/enigma_virtual_box/xx_enigma_virtual_box.c)
 list(APPEND XXFCLIB_SOURCES src/formats/installer/bitrock/xx_bitrock.c)
 list(APPEND XXFCLIB_SOURCES src/formats/installer/smart_install_maker/xx_smart_install_maker.c)
 list(APPEND XXFCLIB_SOURCES src/formats/executable/upx_engine/xx_upx_engine.c)

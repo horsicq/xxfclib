@@ -5,6 +5,7 @@
 #include "xx_format_fast_detect_rules.h"
 #include "xx_format_handle_policy.h"
 #include "xxfclib/formats/executable/upx_engine/xx_upx_engine.h"
+#include "xxfclib/formats/xx_format_support.h"
 #include "xxfclib/formats/executable/pe/xx_pe.h"
 #include "xxfclib/formats/executable/molebox/xx_molebox.h"
 #include "xxfclib/formats/archive/zip/xx_zip.h"
@@ -372,6 +373,7 @@ static void xx_handle_order(xx_list_t *types)
  * its handle was never listed. */
 static bool xx_handle_only_packed_stub(xx_io_device *dev, const xx_list_t *types)
 {
+#if XFU_FORMAT_SUPPORT_FULL || defined(XFU_SUPPORT_FORMAT_UPX)
     xx_pe *pe;
     bool overlay;
     if (xx_list_count(types) != 1U || ((const xx_unpack_handle_t *)xx_list_at(types, 0))->type != XX_FILE_TYPE_UPX) return false;
@@ -379,6 +381,12 @@ static bool xx_handle_only_packed_stub(xx_io_device *dev, const xx_list_t *types
     overlay = pe && xx_pe_handle_base_info(&pe->format, NULL) && pe->format.overlay_size > 0;
     xx_pe_free(pe);
     return overlay;
+#else
+    /* Family builds without the UPX and PE readers never list a UPX handle. */
+    (void)dev;
+    (void)types;
+    return false;
+#endif
 }
 
 xx_list_t *xx_format_get_unpack_handle_types_device(xx_io_device *dev, bool deep)

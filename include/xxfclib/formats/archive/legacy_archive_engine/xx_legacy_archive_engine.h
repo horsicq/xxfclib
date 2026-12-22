@@ -6,7 +6,7 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/** Windows RAM file API compatibility bridge for original UnUHARC 0.6b. */
+/** UHARC payload: the native UHARC 0.4 reader (xx_uharc.h); free with xx_legacy_archive_free. */
 XXFC_API Abstractformat *xx_uharc_payload_create(xx_io_device *device, int64_t base_address);
 /** Independent native DGCA reader; borrowed source IO and bounded RAM payloads. */
 XXFC_API Abstractformat *xx_dgca_create(xx_io_device *device, int64_t base_address);

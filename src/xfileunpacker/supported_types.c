@@ -8,16 +8,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-#ifdef XFU_XXFCLIB_ONLY
-#define XFU_CODEC_READ "no"
-#define XFU_ENGINE_READ "no"
-#elif defined(XFU_NATIVE_CODEC_LIBRARIES)
-#define XFU_CODEC_READ "partial"
-#define XFU_ENGINE_READ "helper"
-#else
-#define XFU_CODEC_READ "helper"
-#define XFU_ENGINE_READ "helper"
-#endif
 
 char *xfu_capabilities_text(void)
 {
@@ -37,31 +27,19 @@ char *xfu_capabilities_text(void)
         "native zpaq read=partial create=no\n"
         "native pea read=partial create=yes\n"
         "native freearc read=partial create=yes\n"
-        "native paq8 read=" XFU_CODEC_READ
-        " create=no\n"
-        "native paq8f read=" XFU_CODEC_READ
-        " create=no\n"
-        "native paq8jd read=" XFU_CODEC_READ
-        " create=no\n"
-        "native paq8l read=" XFU_CODEC_READ
-        " create=no\n"
-        "native paq8o read=" XFU_CODEC_READ
-        " create=no\n"
-        "native lpaq1 read=" XFU_CODEC_READ
-        " create=no\n"
-        "native lpaq5 read=" XFU_CODEC_READ
-        " create=no\n"
-        "native lpaq8 read=" XFU_CODEC_READ
-        " create=no\n"
-        "native quad read=" XFU_CODEC_READ
-        " create=no\n"
+        "native paq8 read=partial create=no\n"
+        "native paq8f read=no create=no\n"
+        "native paq8jd read=no create=no\n"
+        "native paq8l read=partial create=no\n"
+        "native paq8o read=no create=no\n"
+        "native lpaq1 read=yes create=no\n"
+        "native lpaq5 read=yes create=no\n"
+        "native lpaq8 read=yes create=no\n"
+        "native quad read=yes create=no\n"
         "native balz read=partial create=no\n"
         "native bcm read=partial create=no\n"
         "native split read=partial create=yes\n"
-        "native sevenzip_engine read=" XFU_ENGINE_READ
-        " create=no\n"
-        "native upx read=" XFU_CODEC_READ
-        " create=no\n"
+        "native upx read=yes create=no\n"
         "native zim read=partial create=no\n"
         "native rar read=partial create=no\n"
         "native ace read=partial create=no\n"
@@ -122,10 +100,10 @@ char *xfu_supported_types_text(size_t *count)
                             "CPIO and compressed TAR (native).\n"
                             "In-process creation also includes PEA, stored/LZMA FreeArc\n"
                             "and numbered split volumes. Formats without writers report create=no;\n"
-                            "helper-only readers report read=no.\n"
+                            "unsupported readers report read=no.\n"
                             "Raw compressed or encoded streams hold one input file.\n"
-                            "External 7-Zip, media, GARbro, UPX, UHARC, filesystem and codec\n"
-                            "helper processes are disabled in this build.\n"
+                            "PAQ8 and PAQ8L: stored (-0) streams only. BeOS BFS, AtheOS and ReFS\n"
+                            "volumes show their details but no file list yet.\n"
                             "Documents: native PDF streams and attachments;\n"
                             "MIME bodies and attachments;\n"
                             "gettext MO to PO; Qt QM to TS;\n"

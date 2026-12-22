@@ -7,8 +7,9 @@
  *
  * The file table is plain in every archive, so all members are listed.
  * Algorithm 0 stores the data as is and is extracted here, each member
- * checked against the byte sum its entry carries. Algorithms 1..7 are
- * decoded in the separately licensed, bounded RAM-only codec helper.
+ * checked against the byte sum its entry carries. Algorithms 1..7 (the
+ * PAQ-based compressors) are not supported: extraction refuses them with a
+ * message that names the method.
  * Every member checksum is verified before any output file is opened.
  *
  * Hostile input: the entry count is bounded by what the file can hold, each
@@ -44,7 +45,7 @@
 #include <stdio.h>
 #include "xxfclib/data/xx_data.h"
 
-/* The private codec pipe operates only on this explicitly bounded blob. */
+/* The solid stream as read from the file, with its memory accounting. */
 typedef struct ac_blob {
     uint8_t *p;
     uint32_t n;
@@ -56,7 +57,6 @@ static bool ac_error(ac_blob *b, const char *why)
     xx_pd_set_error(b->pd, 1, why);
     return false;
 }
-#include "../../xx_archive_codec_pipe.h"
 
 /* Registration placeholder: picks up the real file type as soon as
  * KGB_ARCHIVER is registered in xxfc_defs.h. */
@@ -406,7 +406,12 @@ static bool kgb_decode_stream(Abstractformat *format, xx_archive_record_state *s
     xx_mem_zero(&blob, sizeof(blob));
     if (stream->decoded_valid) return true;
     blob.pd = pd;
-    /* Algorithms 4/5 have fixed workspaces larger than 256 MiB. */
+    if (stream->header.algorithm != XX_KGB_ARCHIVER_METHOD_STORED) {
+        char why[96];
+        xx_rt_snprintf(why, sizeof(why), "KGB compression method %u is not supported (only stored archives can be extracted)", (unsigned)stream->header.algorithm);
+        return ac_error(&blob, why);
+    }
+    /* Default limit for the stream buffers (the stream itself is at most 64 MiB). */
     blob.limit = UINT64_C(512) * 1024U * 1024U;
     option = xx_format_resolve_extra_parameter(format, &state->options, XX_META_ID_OPT_MEMORY_LIMIT);
     if (option) blob.limit = xx_var_get_u64(option);
@@ -458,16 +463,14 @@ static bool kgb_decode_stream(Abstractformat *format, xx_archive_record_state *s
             ac_error(&blob, "KGB password incorrect or encrypted payload damaged");
             goto done;
         }
-        /* The helper flag 2 means authenticated ECB padding may remain. */
         xx_rt_memmove(blob.p + begin - 8U, blob.p + begin, packed);
         blob.n -= 8U;
-        blob.p[8] = 2U;
     }
-    if (stream->header.algorithm == XX_KGB_ARCHIVER_METHOD_STORED) {
+    {
         uint32_t begin = (uint32_t)stream->header.entries_end;
         if (stream->header.total > blob.n - begin || blob.n - begin - stream->header.total > 15U) goto done;
         xx_rt_memcpy(stream->decoded, blob.p + begin, (size_t)stream->header.total);
-    } else if (!af_decode(&blob, stream->header.algorithm + 6U, stream->decoded, (uint32_t)stream->header.total)) goto done;
+    }
     for (index = 0U; index < stream->count; ++index) {
         uint64_t sum = 0U;
         for (uint64_t byte = 0U; byte < stream->items[index].size; ++byte) {

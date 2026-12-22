@@ -896,8 +896,6 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/seaarc
     src/formats/archive/secura
     src/formats/archive/self_unstuffer
-    src/formats/archive/sevenzip_backend
-    src/formats/archive/sevenzip_engine
     src/formats/archive/sfx_7zip
     src/formats/archive/sfx_ace
     src/formats/archive/sfx_ain
@@ -2832,12 +2830,6 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_secura
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_self_unstuffer
     src/formats/archive/self_unstuffer/xx_self_unstuffer.c
     src/formats/archive/self_unstuffer/xx_self_unstuffer_extractor.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_sevenzip_backend
-    src/formats/archive/sevenzip_backend/xx_sevenzip_backend.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_sevenzip_engine
-    src/formats/archive/sevenzip_engine/xx_sevenzip_engine.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_sfx_7zip
     src/formats/archive/sfx_7zip/xx_sfx_7zip.c
