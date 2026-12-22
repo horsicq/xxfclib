@@ -75,6 +75,11 @@ typedef struct xx_spis_small_context_s {
     size_t size;
     int64_t base;
     uint32_t key;
+    /* Byte offset within @snapshot of the little-endian stored checksum that the
+     * recovered mask is verified against. The type-1 single-member path sets it
+     * to the record header's field (XX_SPIS_HEADER_SIZE + 17); the type-0
+     * single-member path sets it to the archive header's field (13). */
+    size_t stored_off;
 } xx_spis_small_context;
 
 typedef struct xx_spis_stream_s {
@@ -1167,6 +1172,7 @@ static bool xx_spis_small_prepare(Abstractformat *self, xx_archive_record_state 
     if (!context) return false;
     context->base = self->base_address;
     context->size = (size_t)stream->archive_size;
+    context->stored_off = XX_SPIS_HEADER_SIZE + 17U;
     context->snapshot = (uint8_t *)xx_mem_alloc(context->size);
     if (!context->snapshot || !xx_spis_read_at(self, context->base, context->snapshot, context->size) || xx_rt_memcmp(header, context->snapshot, sizeof(header)) != 0) {
         result = false;
@@ -1239,7 +1245,7 @@ static bool xx_spis_small_decode(Abstractformat *self, xx_archive_record_state *
     input = (uint8_t *)xx_mem_alloc((size_t)m->compressed_size);
     plain = (uint8_t *)xx_mem_alloc((size_t)m->uncompressed_size);
     if (!input || !plain) goto done;
-    stored = xx_data_get_u32(c->snapshot + XX_SPIS_HEADER_SIZE + 17U, 4, 0, false);
+    stored = xx_data_get_u32(c->snapshot + c->stored_off, 4, 0, false);
     if (!xx_spis_small_candidate(c->snapshot + (size_t)(m->data_offset - c->base), (size_t)m->compressed_size, input, plain, (size_t)m->uncompressed_size, stored,
                                  c->key) ||
         !xx_spis_small_unchanged(self, c, pd))
@@ -1251,6 +1257,116 @@ static bool xx_spis_small_decode(Abstractformat *self, xx_archive_record_state *
 done:
     xx_mem_free(input);
     xx_mem_free(plain);
+    return result;
+}
+
+/* A type-0 single-payload archive carries its mask flag and stored checksum in
+ * the 21-byte archive header (flags at +17, checksum at +13); the whole file
+ * behind the header is one LH5 member and there is no record header. The
+ * type-1 small path above cannot cover it, so this is a parallel, equally
+ * bounded recovery for that layout. It reuses the pure helpers
+ * (xx_spis_small_candidate / _unchanged / _limits / _publish) and only differs
+ * in how the member header is validated and where the stored checksum lives.
+ *
+ * Raw cap is 4096 (the type-0 corpus runs ~1.5-4 KiB). This stays a strict DoS
+ * ceiling: the search is at most 255*raw candidates, capped below, and memory
+ * is charged through xx_spis_small_limits exactly as the type-1 path is. */
+#define XX_SPIS_SINGLE0_RAW 4096U
+#define XX_SPIS_SINGLE0_PACKED 8192U
+/* Candidate ceiling for the mask search: at most 255*raw masks are tried, each
+ * one a single bounded LH5 attempt that aborts on the first inconsistent token.
+ * The ceiling caps that count directly; memory stays governed by
+ * xx_spis_small_limits (snapshot + one input + one output buffer). */
+#define XX_SPIS_SINGLE0_MAX_CANDIDATES (255U * XX_SPIS_SINGLE0_RAW)
+
+static bool xx_spis_single0_shape(Abstractformat *self, const xx_spis_stream *stream, const uint8_t *header)
+{
+    const xx_spis_member *m = &stream->items[0];
+    return xx_rt_memcmp(header, "SPIS\x1aLH5", 8U) == 0 && header[12] == 0U &&
+           xx_data_get_u32(header + 8, 4, 0, false) == (uint32_t)m->uncompressed_size && xx_data_get_u32(header + 17, 4, 0, false) == 2U &&
+           m->header_offset == self->base_address && m->header_size == XX_SPIS_HEADER_SIZE && m->data_offset == self->base_address + XX_SPIS_HEADER_SIZE &&
+           m->data_offset - self->base_address + m->compressed_size == stream->archive_size;
+}
+
+static bool xx_spis_single0_prepare(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd)
+{
+    xx_spis_stream *stream = (xx_spis_stream *)state->internal_state;
+    const xx_spis_member *m;
+    xx_spis_small_context *context = NULL;
+    uint8_t header[XX_SPIS_HEADER_SIZE];
+    uint8_t *input = NULL, *plain = NULL, *legacy = NULL;
+    size_t legacy_size = 0U;
+    uint32_t stored, bound, delta;
+    xx_spis_key_selection selection = {0U, 0U};
+    bool result = true;
+    if (pd && xx_pd_is_stopped(pd)) return false;
+    /* Only engage when the type-1 small/multi paths have NOT already produced a
+     * context, and only for the exact single type-0 LH5 layout. */
+    if (stream->small || stream->multi || stream->count != 1U || stream->truncated_tail) return true;
+    m = &stream->items[0];
+    if (m->is_folder || m->method != XX_SPIS_METHOD_LH5 || m->uncompressed_size <= 0 || m->uncompressed_size > XX_SPIS_SINGLE0_RAW || m->compressed_size <= 0 ||
+        m->compressed_size > XX_SPIS_SINGLE0_PACKED || m->header_size != XX_SPIS_HEADER_SIZE || self->base_address < 0 ||
+        self->base_address > INT64_MAX - XX_SPIS_HEADER_SIZE || stream->archive_size != XX_SPIS_HEADER_SIZE + m->compressed_size ||
+        xx_io_total_size(self->device) - self->base_address != stream->archive_size)
+        return true;
+    bound = (uint32_t)m->uncompressed_size * 255U;
+    if (bound > XX_SPIS_SINGLE0_MAX_CANDIDATES || !xx_spis_small_limits(self, state, stream)) return true;
+    if (!xx_spis_read_at(self, self->base_address, header, sizeof(header))) return false;
+    if (!xx_spis_single0_shape(self, stream, header)) return true;
+    if (!xx_spis_small_name_safe(m->name)) return true;
+    context = (xx_spis_small_context *)xx_mem_calloc(1U, sizeof(*context));
+    if (!context) return false;
+    context->base = self->base_address;
+    context->size = (size_t)stream->archive_size;
+    context->stored_off = 13U;
+    context->snapshot = (uint8_t *)xx_mem_alloc(context->size);
+    if (!context->snapshot || !xx_spis_read_at(self, context->base, context->snapshot, context->size) || xx_rt_memcmp(header, context->snapshot, sizeof(header)) != 0) {
+        result = false;
+        goto done;
+    }
+    /* Preserve the historical default-key acceptance first: a type-0 member
+     * that already decodes under the default mask is left to the ordinary
+     * decode path, exactly as the type-1 small path does. */
+    if (xx_spis_decode(self, m, XX_SPIS_FLAG_KEY, &legacy, &legacy_size, pd)) goto done;
+    if (pd && xx_pd_is_stopped(pd)) {
+        result = false;
+        goto done;
+    }
+    input = (uint8_t *)xx_mem_alloc((size_t)m->compressed_size);
+    plain = (uint8_t *)xx_mem_alloc((size_t)m->uncompressed_size);
+    if (!input || !plain) {
+        result = false;
+        goto done;
+    }
+    stored = xx_data_get_u32(context->snapshot + context->stored_off, 4, 0, false);
+    for (delta = 0U; delta <= bound; ++delta) {
+        uint32_t candidate = stored - delta;
+        if ((pd && xx_pd_is_stopped(pd)) || !xx_spis_small_limits(self, state, stream)) {
+            result = false;
+            goto done;
+        }
+        if (xx_spis_small_candidate(context->snapshot + (size_t)(m->data_offset - self->base_address), (size_t)m->compressed_size, input, plain,
+                                    (size_t)m->uncompressed_size, stored, candidate))
+            xx_spis_key_selection_add(&selection, candidate);
+    }
+    if (!xx_spis_small_unchanged(self, context, pd)) {
+        result = false;
+        goto done;
+    }
+    /* Reject ambiguity: only a single distinct recovered mask is trusted. */
+    if (xx_spis_key_selection_unique(&selection)) {
+        context->key = selection.key;
+        stream->small = context;
+        context = NULL;
+    }
+done:
+    xx_mem_free(legacy);
+    xx_mem_free(input);
+    xx_mem_free(plain);
+    if (context) {
+        xx_mem_free(context->snapshot);
+        xx_mem_free(context);
+    }
     return result;
 }
 
@@ -1620,7 +1736,7 @@ xx_archive_record_state *xx_spis_create_archive_records_reading(Abstractformat *
     state->free_internal = xx_spis_stream_free;
     state->total_records = (int64_t)stream->count;
     if (!xx_format_append_options(&state->options, options) || !xx_spis_small_prepare(self, state, pd) || !xx_spis_multi_prepare(self, state, pd) ||
-        (stream->count != 0U && !xx_spis_set_record(&state->current_record, &stream->items[0]))) {
+        !xx_spis_single0_prepare(self, state, pd) || (stream->count != 0U && !xx_spis_set_record(&state->current_record, &stream->items[0]))) {
         xx_archive_record_state_free(state);
         return NULL;
     }

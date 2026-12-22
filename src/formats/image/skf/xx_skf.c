@@ -117,6 +117,10 @@ static bool skf_skf(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         if (version_name[6] < '0' || version_name[6] > '9' || version_name[7]) return false;
         version = version / 100U * 100U + (unsigned)(version_name[5] - '0') * 10U + (unsigned)(version_name[6] - '0');
     }
+    /* SKF3.0 keeps the SKF2.19+ layout (10 header strings, 4-byte record
+     * prefix, 24-byte record trailer, 210-byte settings tail): verified on
+     * 21 SkinCrafter 3 skins. Other 3.x minors are unverified and rejected. */
+    if (version == 300U) version = 219U;
     if (version < 200U || version > 299U) return false;
     for (i = 0; i < (version > 218U ? 10U : 4U); ++i)
         if (!skf_name(f, &at, NULL, 0, true)) return false;
@@ -192,7 +196,8 @@ xx_file_type_t xx_skf_detect(xx_io_device *d, int64_t base)
     n = pm_available(&f);
     if (n > 32) n = 32;
     if (!pm_read(&f, 0, h, (size_t)n)) goto done;
-    if (n >= 7 && (h[0] == 6 || h[0] == 7) && !xx_mem_compare(h + 1, "SKF2.", 5)) type = XX_FILE_TYPE_SKF;
+    if (n >= 7 && (h[0] == 6 || h[0] == 7) && (!xx_mem_compare(h + 1, "SKF2.", 5) || !xx_mem_compare(h + 1, "SKF3.0", 6)))
+        type = XX_FILE_TYPE_SKF;
 done:
     if (xx_io_seek64(d, cursor, SEEK_SET)) return XX_FILE_TYPE_UNKNOWN;
     return type;

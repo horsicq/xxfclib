@@ -21,6 +21,18 @@
  * not plain cpio: a bare cpio file starts with a cpio header, this one starts
  * with the ASCII banner, so the two readers cannot collide on dispatch.
  *
+ * Interleaved floppy images.  UnixWare / SVR4.2 package floppies imaged
+ * from ImageDisk files (.IMD -> .ima) often come out in PHYSICAL sector
+ * order: every 18-sector track of a 1.44 MB image holds the logical sectors
+ * 0,9,1,10,2,11,...,8,17 (2:1 interleave).  The banner sector reads fine but
+ * the cpio at +0x200 is then logical sector 9.  When a 1,474,560-byte image
+ * does not parse as stored, it is read through the 2:1 de-interleave (logical
+ * sector l of a track is physical slot 2l for l < 9, else 2(l - 9) + 1); the
+ * first part must then end with its TRAILER!!!.  Such an image is a medium:
+ * its format size is the whole image (the space after the last part is
+ * unused floppy space).  Verified on ten VR4 floppies: every member present
+ * matches the size and checksum its pkgmap gives.
+ *
  * Layout ported from XArchive packages/xsolarispackage.cpp.
  */
 #include "../../xx_format_io_helpers.h"
@@ -48,6 +60,8 @@
 
 #define SOLPKG_MAGIC_SIZE 21U
 #define SOLPKG_BLOCK_SIZE 512
+#define SOLPKG_FLOPPY_SIZE INT64_C(1474560)
+#define SOLPKG_FLOPPY_SECTORS 18
 #define SOLPKG_NEWC_HEADER_SIZE 110U
 #define SOLPKG_ODC_HEADER_SIZE 76U
 #define SOLPKG_BINARY_HEADER_SIZE 26U
@@ -88,6 +102,7 @@ typedef struct solpkg_stream_s {
     size_t count;
     size_t index;
     int64_t archive_size;
+    bool deinterleaved; /* read through the 2:1 floppy de-interleave */
 } solpkg_stream;
 
 typedef struct solpkg_raw_s {
@@ -109,6 +124,28 @@ static bool solpkg_read_at(xx_io_device *device, int64_t offset, void *buffer, s
     const size_t io_capacity = xx_get_file_buffer_size();
     if (!device || (!buffer && size != 0U)) return false;
     return xx_format_read_exact_abs(device, offset, buffer, size, io_capacity);
+}
+
+/* Read `size` bytes at `offset` (relative to base).  With `deinterleave`
+ * the offset is logical and each 512-byte sector is fetched from its
+ * physical slot (see the header comment). */
+static bool solpkg_read_view(xx_io_device *device, int64_t base, bool deinterleave, int64_t offset, void *buffer, size_t size)
+{
+    uint8_t *out = (uint8_t *)buffer;
+    if (!deinterleave) return solpkg_read_at(device, base + offset, buffer, size);
+    if (offset < 0) return false;
+    while (size) {
+        int64_t sector = offset / SOLPKG_BLOCK_SIZE, track = sector / SOLPKG_FLOPPY_SECTORS;
+        int64_t logical = sector % SOLPKG_FLOPPY_SECTORS, within = offset % SOLPKG_BLOCK_SIZE;
+        int64_t slot = logical < SOLPKG_FLOPPY_SECTORS / 2 ? logical * 2 : (logical - SOLPKG_FLOPPY_SECTORS / 2) * 2 + 1;
+        size_t take = (size_t)(SOLPKG_BLOCK_SIZE - within);
+        if (take > size) take = size;
+        if (!solpkg_read_at(device, base + (track * SOLPKG_FLOPPY_SECTORS + slot) * SOLPKG_BLOCK_SIZE + within, out, take)) return false;
+        out += take;
+        offset += (int64_t)take;
+        size -= take;
+    }
+    return true;
 }
 
 static bool solpkg_range_within(int64_t total, int64_t offset, int64_t size)
@@ -177,6 +214,33 @@ static uint32_t solpkg_binary_word(const uint8_t *raw, size_t at, bool big_endia
 
 /* Strips "./" and leading separators so a member lands under the output root
  * instead of escaping it, and rejects control bytes outright. */
+/* Strict UTF-8 (no overlongs, surrogates or values above U+10FFFF). */
+static bool solpkg_utf8_valid(const uint8_t *p, size_t n)
+{
+    size_t i = 0U;
+    while (i < n) {
+        uint8_t c = p[i];
+        size_t extra, k;
+        uint32_t v;
+        if (c < 0x80U) {
+            ++i;
+            continue;
+        }
+        if (c >= 0xC2U && c <= 0xDFU) extra = 1U, v = c & 0x1FU;
+        else if (c >= 0xE0U && c <= 0xEFU) extra = 2U, v = c & 0x0FU;
+        else if (c >= 0xF0U && c <= 0xF4U) extra = 3U, v = c & 0x07U;
+        else return false;
+        if (n - i <= extra) return false;
+        for (k = 1U; k <= extra; ++k) {
+            if ((p[i + k] & 0xC0U) != 0x80U) return false;
+            v = (v << 6) | (p[i + k] & 0x3FU);
+        }
+        if ((extra == 2U && (v < 0x800U || (v >= 0xD800U && v <= 0xDFFFU))) || (extra == 3U && (v < 0x10000U || v > 0x10FFFFU))) return false;
+        i += extra + 1U;
+    }
+    return true;
+}
+
 static char *solpkg_normalize_name(const uint8_t *bytes, size_t size, bool *plain_equals_trailer)
 {
     size_t length = 0U;
@@ -194,6 +258,23 @@ static char *solpkg_normalize_name(const uint8_t *bytes, size_t size, bool *plai
         else if (bytes[start] == '/' || bytes[start] == '\\') start += 1U;
         else break;
     }
+    if (!solpkg_utf8_valid(bytes + start, length - start)) {
+        /* Not UTF-8: SVR4 packages of that era name files in ISO 8859-1.
+         * Each byte >= 0x80 becomes its two-byte UTF-8 form. */
+        size_t out = 0U;
+        name = (char *)xx_mem_alloc((length - start) * 2U + 1U);
+        if (!name) return NULL;
+        for (index = start; index < length; ++index) {
+            uint8_t c = bytes[index];
+            if (c < 0x80U) name[out++] = (char)c;
+            else {
+                name[out++] = (char)(0xC0U | (c >> 6));
+                name[out++] = (char)(0x80U | (c & 0x3FU));
+            }
+        }
+        name[out] = 0;
+        return name;
+    }
     name = (char *)xx_mem_alloc(length - start + 1U);
     if (!name) return NULL;
     if (length > start) xx_rt_memcpy(name, bytes + start, length - start);
@@ -209,7 +290,7 @@ static void solpkg_raw_cleanup(solpkg_raw *raw)
     }
 }
 
-static bool solpkg_read_raw_header(xx_io_device *device, int64_t base, int64_t offset, int64_t input_size, solpkg_raw *raw, bool *is_trailer)
+static bool solpkg_read_raw_header(xx_io_device *device, int64_t base, bool deinterleave, int64_t offset, int64_t input_size, solpkg_raw *raw, bool *is_trailer)
 {
     uint8_t header[SOLPKG_MAX_HEADER_SIZE];
     uint8_t name_bytes[SOLPKG_MAX_NAME_READ + 1];
@@ -226,7 +307,7 @@ static bool solpkg_read_raw_header(xx_io_device *device, int64_t base, int64_t o
     xx_mem_zero(raw, sizeof(*raw));
     *is_trailer = false;
     if (!solpkg_range_within(input_size, offset, 6)) return false;
-    if (!solpkg_read_at(device, base + offset, header, 6U)) return false;
+    if (!solpkg_read_view(device, base, deinterleave, offset, header, 6U)) return false;
     dialect = solpkg_classify(header);
     if (dialect == SOLPKG_DIALECT_UNKNOWN) return false;
     if (dialect == SOLPKG_DIALECT_NEWC || dialect == SOLPKG_DIALECT_CRC) {
@@ -240,7 +321,7 @@ static bool solpkg_read_raw_header(xx_io_device *device, int64_t base, int64_t o
         align_mask = 1;
     }
     if (!solpkg_range_within(input_size, offset, header_size)) return false;
-    if (!solpkg_read_at(device, base + offset, header, (size_t)header_size)) return false;
+    if (!solpkg_read_view(device, base, deinterleave, offset, header, (size_t)header_size)) return false;
 
     if (dialect == SOLPKG_DIALECT_NEWC || dialect == SOLPKG_DIALECT_CRC) {
         /* magic[6] ino[8] mode[8] uid[8] gid[8] nlink[8] mtime[8] size[8]
@@ -277,7 +358,7 @@ static bool solpkg_read_raw_header(xx_io_device *device, int64_t base, int64_t o
         name_read = SOLPKG_MAX_NAME_READ;
     }
     if (!solpkg_range_within(input_size, name_position, name_read + name_skip)) return false;
-    if (!solpkg_read_at(device, base + name_position, name_bytes, (size_t)name_read)) return false;
+    if (!solpkg_read_view(device, base, deinterleave, name_position, name_bytes, (size_t)name_read)) return false;
     name_bytes[name_read] = 0U;
     raw->name = solpkg_normalize_name(name_bytes, (size_t)name_read, is_trailer);
     if (!raw->name) return false;
@@ -323,9 +404,10 @@ static bool solpkg_add_member(solpkg_stream *stream, const solpkg_member *member
     return true;
 }
 
-static bool solpkg_parse(Abstractformat *format, solpkg_stream **result, xx_pd_struct *pd)
+static bool solpkg_parse_mode(Abstractformat *format, solpkg_stream **result, xx_pd_struct *pd, bool deinterleave)
 {
     uint8_t header_block[SOLPKG_BLOCK_SIZE];
+    bool first_trailer = false;
     solpkg_stream *stream = NULL;
     int64_t total, size, offset;
     int32_t part_index = 0;
@@ -335,7 +417,8 @@ static bool solpkg_parse(Abstractformat *format, solpkg_stream **result, xx_pd_s
     if (total < format->base_address) return false;
     size = total - format->base_address;
     if (size < (int64_t)SOLPKG_BLOCK_SIZE + (int64_t)SOLPKG_BINARY_HEADER_SIZE) return false;
-    if (!solpkg_read_at(format->device, format->base_address, header_block, sizeof(header_block))) return false;
+    if (deinterleave && size != SOLPKG_FLOPPY_SIZE) return false;
+    if (!solpkg_read_view(format->device, format->base_address, deinterleave, 0, header_block, sizeof(header_block))) return false;
     if (xx_rt_memcmp(header_block, "# PaCkAgE DaTaStReAm\n", (size_t)SOLPKG_MAGIC_SIZE) != 0) return false;
 
     stream = (solpkg_stream *)xx_mem_calloc(1U, sizeof(*stream));
@@ -352,12 +435,13 @@ static bool solpkg_parse(Abstractformat *format, solpkg_stream **result, xx_pd_s
             int64_t next;
             if (offset >= size) break;
             if (pd && xx_pd_is_stopped(pd)) goto fail;
-            if (!solpkg_read_raw_header(format->device, format->base_address, offset, size, &raw, &is_trailer)) break;
+            if (!solpkg_read_raw_header(format->device, format->base_address, deinterleave, offset, size, &raw, &is_trailer)) break;
             any_header = true;
             ++records;
             if (is_trailer) {
                 offset = raw.data_offset;
                 trailer = true;
+                if (part_index == 0) first_trailer = true;
                 solpkg_raw_cleanup(&raw);
                 break;
             }
@@ -396,13 +480,21 @@ static bool solpkg_parse(Abstractformat *format, solpkg_stream **result, xx_pd_s
         offset = (offset + (SOLPKG_BLOCK_SIZE - 1)) & ~(SOLPKG_BLOCK_SIZE - 1);
         if (offset >= size) break;
     }
-    if (!any_header) goto fail;
-    stream->archive_size = offset < size ? offset : size;
+    if (!any_header || (deinterleave && !first_trailer)) goto fail;
+    stream->archive_size = deinterleave ? size : offset < size ? offset : size;
+    stream->deinterleaved = deinterleave;
     *result = stream;
     return true;
 fail:
     solpkg_stream_free(stream);
     return false;
+}
+
+static bool solpkg_parse(Abstractformat *format, solpkg_stream **result, xx_pd_struct *pd)
+{
+    if (solpkg_parse_mode(format, result, pd, false)) return true;
+    if (pd && xx_pd_is_stopped(pd)) return false;
+    return solpkg_parse_mode(format, result, pd, true);
 }
 
 static bool solpkg_safe_output_name(const char *name)
@@ -568,7 +660,7 @@ bool xx_solarispkg_unpack_current_archive_record(Abstractformat *format, xx_arch
                 result = false;
                 break;
             }
-            if (!solpkg_read_at(format->device, cursor, buffer, chunk)) {
+            if (!solpkg_read_view(format->device, format->base_address, stream->deinterleaved, cursor - format->base_address, buffer, chunk)) {
                 result = false;
                 break;
             }

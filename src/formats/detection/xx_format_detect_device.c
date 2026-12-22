@@ -382,6 +382,7 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
 #include "xxfclib/formats/installer/rtpatch/xx_rtpatch.h"
 #include "xxfclib/formats/archive/softronics/xx_softronics.h"
 #include "xxfclib/formats/archive/vmssaveset/xx_vmssaveset.h"
+#include "xxfclib/formats/archive/simh_tap/xx_simh_tap.h"
 #include "xxfclib/formats/archive/boo/xx_boo.h"
 #include "xxfclib/formats/game/wolfft/xx_wolfft.h"
 #include "xxfclib/formats/game/settlersft/xx_settlersft.h"
@@ -7397,6 +7398,13 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
     if (xx_format_is_vmssaveset_device(dev)) {
         (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
         return XX_FILE_TYPE_VMSSAVESET;
+    }
+    /* SIMH tape of plain ANSI-labelled files; tapes holding BACKUP save sets
+     * were taken by the save-set check just above. */
+    (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
+    if (xx_simh_tap_fast_detect(dev, 0, false)) {
+        (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
+        return XX_FILE_TYPE_SIMH_TAP;
     }
     (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
     if (xx_format_is_rawstac_device(dev)) {

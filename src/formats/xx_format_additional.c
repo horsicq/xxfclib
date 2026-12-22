@@ -24,6 +24,11 @@
 #include "xxfclib/formats/installer/instalit_data/xx_instalit_data.h"
 #include "xxfclib/formats/archive/chieflz_v1/xx_chieflz_v1.h"
 #include "xxfclib/formats/archive/ebt/xx_ebt.h"
+#include "xxfclib/formats/archive/alphaskin_asz/xx_alphaskin_asz.h"
+#include "xxfclib/formats/game/gta_img_v1/xx_gta_img_v1.h"
+#include "xxfclib/formats/archive/onestore/xx_onestore.h"
+#include "xxfclib/formats/archive/cisco_sgz/xx_cisco_sgz.h"
+#include "xxfclib/formats/archive/sygic_pak/xx_sygic_pak.h"
 #include "xxfclib/formats/archive/createinstall_pak/xx_createinstall_pak.h"
 #include "xxfclib/formats/game/impressions_res/xx_impressions_res.h"
 #include "xxfclib/formats/archive/chasm_csid/xx_chasm_csid.h"
@@ -364,6 +369,44 @@ xx_file_type_t xx_format_detect_additional(xx_io_device *device)
         xx_ebt_fast_detect(device, 0, false)) {
         result = XX_FILE_TYPE_EBT;
         goto done;
+    }
+    /* AlphaControls skin package: "ASzf" + count + length-prefixed members. */
+    if (prefix_size >= 16U && !xx_rt_memcmp(prefix, "ASzf", 4U) && xx_alphaskin_asz_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_ALPHASKIN_ASZ;
+        goto done;
+    }
+    /* OneNote revision store: guidFileType (.one / .onetoc2) at 0, guidFileFormat at 0x30. */
+    if (prefix_size >= 64U &&
+        (!xx_rt_memcmp(prefix, "\xE4\x52\x5C\x7B\x8C\xD8\xA7\x4D\xAE\xB1\x53\x78\xD0\x29\x96\xD3", 16U) ||
+         !xx_rt_memcmp(prefix, "\xA1\x2F\xFF\x43\xD9\xEF\x76\x4C\x9E\xE2\x10\xEA\x57\x22\x76\x5F", 16U)) &&
+        !xx_rt_memcmp(prefix + 0x30, "\x3F\xDD\x9A\x10\x1B\x91\xF5\x49\xA5\xD0\x17\x91\xED\xC8\xAE\xD8", 16U) &&
+        xx_onestore_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_ONESTORE;
+        goto done;
+    }
+    /* Cisco ASDM/AnyConnect .sgz: u16 BE 1 then a gzip member at 0x16 (the
+     * 20-byte tag before it is opaque; the reader checks CRC-32 + records). */
+    if (prefix_size >= 32U && !prefix[20] && prefix[21] == 1U && prefix[22] == 0x1FU && prefix[23] == 0x8BU && prefix[24] == 8U &&
+        xx_cisco_sgz_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_CISCO_SGZ;
+        goto done;
+    }
+    /* Sygic Drive resource pack: "1kap", u16 count, UTF-16 names + "sffo". */
+    if (prefix_size >= 16U && !xx_rt_memcmp(prefix, "1kap", 4U) && xx_sygic_pak_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_SYGIC_PAK;
+        goto done;
+    }
+    /* GTA III/VC IMG v1 directory (.dir, no magic): the reader checks the name
+     * and every 32-byte entry, and needs the .img companion beside it. */
+    if (prefix_size >= 32U && (xx_io_total_size(device) % 32) == 0) {
+        const char *dir_path = xx_io_source_path(device);
+        size_t dir_len = dir_path ? xx_rt_strlen(dir_path) : 0U;
+        if (dir_len > 4U && dir_path[dir_len - 4U] == '.' && (dir_path[dir_len - 3U] | 0x20) == 'd' &&
+            (dir_path[dir_len - 2U] | 0x20) == 'i' && (dir_path[dir_len - 1U] | 0x20) == 'r' &&
+            xx_gta_img_v1_fast_detect(device, 0, false)) {
+            result = XX_FILE_TYPE_GTA_IMG_V1;
+            goto done;
+        }
     }
     /* Impressions ".RES" resource archive (extension .gob; the reader validates
      * the exact directory-tail size relation). */

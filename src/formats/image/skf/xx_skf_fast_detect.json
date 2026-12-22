@@ -6,7 +6,7 @@
       "sources": [
         "src/formats/image/skf/xx_skf.c"
       ],
-      "note": "Preserve both first-byte variants and supported SKF2 family. DIE archive_archives SKF3.0 pattern conflicts with this reader and is deliberately excluded.",
+      "note": "Preserve both first-byte variants and supported SKF2 family, plus SKF3.0 (same layout as SKF2.19+, verified on 21 SkinCrafter 3 skins, err7 lane misc1).",
       "rules": [
         {
           "tests": [
@@ -23,6 +23,15 @@
               "origin": "base",
               "offset": 0,
               "hex": "07 53 4b 46 32 2e"
+            }
+          ]
+        },
+        {
+          "tests": [
+            {
+              "origin": "base",
+              "offset": 0,
+              "hex": "06 53 4b 46 33 2e 30"
             }
           ]
         }

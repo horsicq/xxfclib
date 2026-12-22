@@ -72,20 +72,45 @@ cleanup:
     return result;
 }
 
+/* Member name: an old (1F 1F) pack file opened on its own is named after the file with
+ * its ".p" suffix removed (pack's convention); everything else stays "payload". */
+static void xx_unixpack_member_name(Abstractformat *self, char *out, size_t capacity)
+{
+    const xx_unixpack *archive = (const xx_unixpack *)self;
+    const char *path = self->device && self->base_address == 0 ? xx_io_source_path(self->device) : NULL;
+    const char *leaf;
+    const char *c;
+    size_t n;
+    xx_rt_snprintf(out, capacity, "%s", XX_UNIXPACK_PAYLOAD_NAME);
+    if (!path || !archive->is_old_version) return;
+    leaf = path;
+    for (c = path; *c; ++c) {
+        if (*c == '/' || *c == '\\') leaf = c + 1;
+    }
+    n = xx_str_len(leaf);
+    if (n < 3U || leaf[n - 2U] != '.' || (leaf[n - 1U] != 'p' && leaf[n - 1U] != 'P')) return;
+    n -= 2U;
+    if (n >= capacity) return;
+    xx_rt_memcpy(out, leaf, n);
+    out[n] = '\0';
+}
+
 static bool xx_unixpack_populate_record(Abstractformat *self, xx_archive_record *record)
 {
     const xx_unixpack *archive;
+    char member_name[256];
     if (!self || !record || !self->base_info_handled || !self->is_valid || self->format_size < 6) {
         return false;
     }
     archive = (const xx_unixpack *)self;
+    xx_unixpack_member_name(self, member_name, sizeof(member_name));
     xx_archive_record_cleanup(record);
     xx_archive_record_init(record);
     record->header_offset = self->base_address;
     record->header_size = 6;
     record->data_offset = self->base_address + 6;
     record->compressed_size = self->format_size;
-    return xx_archive_record_set_meta_str(record, XX_META_ID_ORIGINAL_NAME, XX_UNIXPACK_PAYLOAD_NAME) &&
+    return xx_archive_record_set_meta_str(record, XX_META_ID_ORIGINAL_NAME, member_name) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, archive->uncompressed_size) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, (uint64_t)self->format_size) &&
            xx_archive_record_set_meta_bool(record, XX_META_ID_IS_FOLDER, false) && xx_archive_record_set_meta_bool(record, XX_META_ID_IS_ENCRYPTED, false);
@@ -223,6 +248,7 @@ bool xx_unixpack_unpack_current_archive_record(Abstractformat *self, xx_archive_
     const char *base_path = NULL;
     char *owned_path = NULL;
     char *destination_path;
+    char member_name[256];
     bool result;
     bool created = false;
     xx_unixpack *archive = (xx_unixpack *)self;
@@ -247,10 +273,11 @@ bool xx_unixpack_unpack_current_archive_record(Abstractformat *self, xx_archive_
         if (owned_path) xx_str_free(owned_path);
         return false;
     }
+    xx_unixpack_member_name(self, member_name, sizeof(member_name));
     if (base_path[0] != '\0' && base_path[xx_str_len(base_path) - 1U] != '/' && base_path[xx_str_len(base_path) - 1U] != '\\') {
-        destination_path = xx_str_concat3(base_path, "/", XX_UNIXPACK_PAYLOAD_NAME);
+        destination_path = xx_str_concat3(base_path, "/", member_name);
     } else {
-        destination_path = xx_str_concat(base_path, XX_UNIXPACK_PAYLOAD_NAME);
+        destination_path = xx_str_concat(base_path, member_name);
     }
     if (owned_path) xx_str_free(owned_path);
     if (!destination_path || !xx_store_create_dirs_a(destination_path, false)) {

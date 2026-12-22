@@ -96,7 +96,7 @@ char *xfu_supported_types_text(size_t *count)
                             "Supported file types (xxfclib): %zu\n"
                             "Detection/inspection formats.\n"
                             "Extraction and writing depend on the format.\n"
-                            "\nArchive creation: 7z, ZIP, TAR, GZIP, BZIP2, XZ, stored WIM;\n"
+                            "\nArchive creation: 7z, ZIP, TAR, GZIP, BZIP2, XZ, WIM (stored, XPRESS, LZX, LZMS);\n"
                             "CPIO and compressed TAR (native).\n"
                             "In-process creation also includes PEA, stored/LZMA FreeArc\n"
                             "and numbered split volumes. Formats without writers report create=no;\n"

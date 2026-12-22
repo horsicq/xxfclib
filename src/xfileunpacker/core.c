@@ -4109,12 +4109,6 @@ static int add(const xfu_request *given, xx_pd_struct *pd)
     if (!strcmp(kind, "wim")) {
         const char *method = request->compression_method ? request->compression_method : "stored";
         uint64_t value;
-#ifdef XFU_XXFCLIB_ONLY
-        if (strcmp(method, "stored")) {
-            emit(request, true, "the xxfclib-only build supports stored WIM creation; external WIM compressors are disabled");
-            return 2;
-        }
-#endif
         if (!strcmp(method, "stored")) value = 0;
         else if (!strcmp(method, "xpress")) value = 1;
         else if (!strcmp(method, "lzx")) value = 2;

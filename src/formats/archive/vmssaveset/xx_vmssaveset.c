@@ -29,6 +29,26 @@
  * payloads of the FOLLOWING rtype-4 records concatenated, with interleaved
  * rtype-0 records skipped and the last record truncated to fit.
  *
+ * Block order.  BACKUP rewrites a block after a tape write error, and a save
+ * set copied off such a tape keeps both copies: the block number (+0x08)
+ * then steps back (1,2,1,2,3,2,3,4,...) and the later copy supersedes every
+ * earlier block from that number on.  The walk follows a block map built
+ * first: XOR redundancy blocks (applic 2) are left out, and a block whose
+ * number is not above the last kept one drops the kept blocks it supersedes.
+ * Without the map the files written across a rewrite come out short (their
+ * rtype-4 records are split over discarded and kept copies) and the parse
+ * fails.  A save set whose block numbers are zero is walked in file order.
+ *
+ * SIMH tape images (.tap: u32 length, record, padding to even length (some
+ * writers omit it), u32 length; u32 0 = tape mark) of ANSI-labelled tapes
+ * whose data files are all BACKUP save sets are read through the same block
+ * map: one tape record is one block.  With two or more save sets on the tape
+ * each member name gets the save-set name from its HDR1 label as a folder.
+ * A tape with any other data file is left to the simh_tap reader.
+ *
+ * A save set cut short (the last member's body runs past the end of the
+ * data) keeps its complete members; the cut member is omitted.
+ *
  * Ported from XArchive Algos/xvmssavesetdecoder.cpp and
  * packages/xvmssavesetarchive.cpp; the reference reader implements the same format as
  * archive/581 (class ghb, VMT 0x0066e658).
@@ -80,6 +100,7 @@ typedef struct vmssaveset_member_s {
     bool has_crc;
     bool encrypted;
     bool folder;
+    size_t next_block; /* block-map index after the block holding data_offset */
 } vmssaveset_member;
 
 typedef struct vmssaveset_stream_s {
@@ -90,6 +111,14 @@ typedef struct vmssaveset_stream_s {
     uint64_t aux0;
     uint64_t aux1;
     uint64_t aux2;
+    /* Block map: physical offsets (relative to the base) of the blocks to
+     * walk, in order, and the save-set segment of each. */
+    int64_t *blocks;
+    uint32_t *block_segment;
+    size_t block_count;
+    char (*segment_names)[24];
+    size_t segment_count;
+    bool truncated;
 } vmssaveset_stream;
 
 static bool vmssaveset_read_at(xx_io_device *device, int64_t offset, void *buffer, size_t size)
@@ -242,6 +271,9 @@ static void vmssaveset_stream_free(void *opaque)
     for (index = 0U; index < stream->count; ++index)
         if (stream->items[index].name) xx_mem_free(stream->items[index].name);
     if (stream->items) xx_mem_free(stream->items);
+    if (stream->blocks) xx_mem_free(stream->blocks);
+    if (stream->block_segment) xx_mem_free(stream->block_segment);
+    if (stream->segment_names) xx_mem_free(stream->segment_names);
     xx_mem_free(stream);
 }
 
@@ -283,6 +315,12 @@ typedef struct vmssaveset_walker_s {
     int64_t remaining;
     int32_t block_size;
     bool at_end;
+    /* Optional block map (see the header comment); NULL walks file order. */
+    const int64_t *blocks;
+    const uint32_t *block_segment;
+    size_t block_count;
+    size_t next_block;
+    uint32_t segment;
 } vmssaveset_walker;
 
 static bool vmssaveset_cursor_read(vmssaveset_cursor *cursor, size_t count, uint8_t *out)
@@ -332,7 +370,14 @@ static bool vmssaveset_next_record(vmssaveset_walker *walker, int32_t *record_si
         for (;;) {
             uint16_t applic;
             int32_t block;
-            if (walker->cursor->position == walker->cursor->size) {
+            if (walker->blocks) {
+                if (walker->next_block >= walker->block_count) {
+                    walker->at_end = true;
+                    return false;
+                }
+                walker->segment = walker->block_segment ? walker->block_segment[walker->next_block] : 0U;
+                if (!vmssaveset_cursor_seek(walker->cursor, walker->blocks[walker->next_block++])) return false;
+            } else if (walker->cursor->position == walker->cursor->size) {
                 walker->at_end = true;
                 return false;
             }
@@ -368,6 +413,200 @@ static bool vmssaveset_next_record(vmssaveset_walker *walker, int32_t *record_si
         walker->remaining -= *record_size;
     }
     return true;
+}
+
+#define VMSSAVESET_MAX_BLOCKS 4000000U
+#define VMSSAVESET_MAX_SEGMENTS 4096U
+
+typedef struct vmssaveset_map_s {
+    int64_t *at;
+    uint32_t *number;
+    uint32_t *segment;
+    size_t count, capacity;
+} vmssaveset_map;
+
+static void vmssaveset_map_free(vmssaveset_map *map)
+{
+    xx_mem_free(map->at);
+    xx_mem_free(map->number);
+    xx_mem_free(map->segment);
+    xx_mem_zero(map, sizeof(*map));
+}
+
+/* Append one non-XOR block in file order. */
+static bool vmssaveset_map_add(vmssaveset_map *map, int64_t at, uint32_t number, uint32_t segment)
+{
+    if (map->count == map->capacity) {
+        size_t capacity = map->capacity ? map->capacity * 2U : 256U;
+        int64_t *a;
+        uint32_t *n, *g;
+        if (capacity > VMSSAVESET_MAX_BLOCKS) return false;
+        a = (int64_t *)xx_mem_realloc(map->at, capacity * sizeof(*a));
+        if (!a) return false;
+        map->at = a;
+        n = (uint32_t *)xx_mem_realloc(map->number, capacity * sizeof(*n));
+        if (!n) return false;
+        map->number = n;
+        g = (uint32_t *)xx_mem_realloc(map->segment, capacity * sizeof(*g));
+        if (!g) return false;
+        map->segment = g;
+        map->capacity = capacity;
+    }
+    map->at[map->count] = at;
+    map->number[map->count] = number;
+    map->segment[map->count] = segment;
+    ++map->count;
+    return true;
+}
+
+/* Drop superseded blocks: within one segment, a block whose number is not
+ * above the last kept one replaces every kept block numbered at or above it.
+ * Blocks without numbers (all zero) keep file order. */
+static void vmssaveset_map_dedupe(vmssaveset_map *map)
+{
+    size_t i, kept = 0, start = 0;
+    for (i = 0; i < map->count; ++i)
+        if (!map->number[i]) return;
+    for (i = 0; i < map->count; ++i) {
+        if (i && map->segment[i] != map->segment[i - 1U]) start = kept;
+        while (kept > start && map->number[kept - 1U] >= map->number[i]) --kept;
+        map->at[kept] = map->at[i];
+        map->number[kept] = map->number[i];
+        map->segment[kept] = map->segment[i];
+        ++kept;
+    }
+    map->count = kept;
+}
+
+/* A disk save set: fixed-size blocks of the first header's block size. A
+ * short last block is left out (the walk then reports a cut save set). */
+static bool vmssaveset_map_disk(vmssaveset_cursor *cursor, int32_t block_size, vmssaveset_map *map, bool *cut)
+{
+    int64_t at;
+    xx_mem_zero(map, sizeof(*map));
+    *cut = false;
+    if (block_size <= VMSSAVESET_BLOCK_HEADER_SIZE) return false;
+    for (at = 0; at < cursor->size; at += block_size) {
+        uint8_t h[12];
+        if (block_size > cursor->size - at) {
+            *cut = true;
+            break;
+        }
+        if (!vmssaveset_read_at(cursor->device, cursor->base + at, h, sizeof(h))) return false;
+        if (xx_data_get_u16(h + 6U, 2, 0, false) == 2U) continue;
+        if (!vmssaveset_map_add(map, at, xx_data_get_u32(h + 8U, 4, 0, false), 0U)) return false;
+    }
+    vmssaveset_map_dedupe(map);
+    return map->count != 0;
+}
+
+/* A SIMH tape image of an ANSI-labelled tape whose data files are all BACKUP
+ * save sets.  Each segment (save set) is named from the HDR1 before it. */
+static bool vmssaveset_map_tape(vmssaveset_cursor *cursor, vmssaveset_map *map, char (**names)[24], size_t *name_count)
+{
+    int64_t at = 0;
+    unsigned marks = 0;
+    bool in_data = false, data_is_label = false, any = false;
+    char pending[24];
+    size_t file_records = 0;
+    xx_mem_zero(map, sizeof(*map));
+    *names = NULL;
+    *name_count = 0;
+    pending[0] = 0;
+    while (at <= cursor->size - 4) {
+        uint8_t h[VMSSAVESET_BLOCK_HEADER_SIZE];
+        uint32_t n, length, trailer;
+        int64_t pad;
+        if (!vmssaveset_read_at(cursor->device, cursor->base + at, h, 4)) return false;
+        n = xx_data_get_u32(h, 4, 0, false);
+        if (n == 0U) {
+            /* A tape mark ends a file. */
+            at += 4;
+            ++marks;
+            in_data = false;
+            file_records = 0;
+            continue;
+        }
+        if (n == UINT32_C(0xFFFFFFFF)) break;
+        length = n & UINT32_C(0x00FFFFFF);
+        if ((n & UINT32_C(0x80000000)) || !length || (int64_t)length > cursor->size - at - 8) {
+            if (marks >= 2U) break; /* junk after the logical end of tape */
+            return false;
+        }
+        pad = (int64_t)(length & 1U);
+        if (pad && (int64_t)length + 9 > cursor->size - at) pad = 0;
+        if (!vmssaveset_read_at(cursor->device, cursor->base + at + 4 + length + pad, h, 4)) return false;
+        trailer = xx_data_get_u32(h, 4, 0, false);
+        if (trailer != n && pad) {
+            if (!vmssaveset_read_at(cursor->device, cursor->base + at + 4 + length, h, 4)) return false;
+            trailer = xx_data_get_u32(h, 4, 0, false);
+            pad = 0;
+        }
+        if (trailer != n) {
+            if (marks >= 2U) break;
+            return false;
+        }
+        marks = 0;
+        {
+            size_t take = length < sizeof(h) ? length : sizeof(h);
+            if (!vmssaveset_read_at(cursor->device, cursor->base + at + 4, h, take)) return false;
+            if (!in_data) {
+                in_data = true;
+                data_is_label = length == 80U && (!xx_mem_compare(h, "VOL", 3) || !xx_mem_compare(h, "HDR", 3) || !xx_mem_compare(h, "EOF", 3) ||
+                                                  !xx_mem_compare(h, "EOV", 3) || !xx_mem_compare(h, "UHL", 3) || !xx_mem_compare(h, "UTL", 3));
+                if (!data_is_label) {
+                    char (*grown)[24];
+                    /* A data file: it must open with a BACKUP block header. */
+                    if (length < VMSSAVESET_BLOCK_HEADER_SIZE || !vmssaveset_block_header_ok(h) || *name_count >= VMSSAVESET_MAX_SEGMENTS) return false;
+                    grown = (char (*)[24])xx_mem_realloc(*names, (*name_count + 1U) * sizeof(**names));
+                    if (!grown) return false;
+                    *names = grown;
+                    memcpy((*names)[*name_count], pending, sizeof(pending));
+                    if (!(*names)[*name_count][0]) xx_rt_snprintf((*names)[*name_count], sizeof(**names), "saveset_%u", (unsigned)*name_count + 1U);
+                    ++*name_count;
+                    pending[0] = 0;
+                    any = true;
+                }
+            }
+            if (data_is_label) {
+                /* Only an 80-byte label record names the next save set; a
+                 * mangled record inside a label group is tolerated. */
+                if (length == 80U && !xx_mem_compare(h, "HDR1", 4)) {
+                    size_t k, end = 0;
+                    for (k = 0; k < 17U; ++k) {
+                        uint8_t c = h[4 + k];
+                        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == '$';
+                        pending[k] = ok ? (char)c : '_';
+                        if (c != ' ') end = k + 1U;
+                    }
+                    pending[end] = 0;
+                    if (end == 0) pending[0] = 0;
+                }
+            } else {
+                uint16_t applic = xx_data_get_u16(h + 6U, 2, 0, false);
+                /* Every block of a save set, one per record, sized as its
+                 * header says (XOR blocks carry no records). */
+                if (length < VMSSAVESET_BLOCK_HEADER_SIZE || xx_data_get_u16(h, 2, 0, false) != 0x100U) return false;
+                if (applic != 2U) {
+                    if (xx_data_get_u32(h + 0x28U, 4, 0, false) != length) return false;
+                    if (!vmssaveset_map_add(map, at + 4, xx_data_get_u32(h + 8U, 4, 0, false), (uint32_t)(*name_count - 1U))) return false;
+                }
+            }
+        }
+        ++file_records;
+        at += 8 + (int64_t)length + pad;
+    }
+    (void)file_records;
+    vmssaveset_map_dedupe(map);
+    return any && map->count != 0;
+}
+
+/* A SIMH tape image starts with an 80-byte VOL1 record. */
+static bool vmssaveset_is_tape(vmssaveset_cursor *cursor)
+{
+    uint8_t h[88];
+    return cursor->size >= 88 && vmssaveset_read_at(cursor->device, cursor->base, h, sizeof(h)) && xx_data_get_u32(h, 4, 0, false) == 80U &&
+           !xx_mem_compare(h + 4, "VOL1", 4) && xx_data_get_u32(h + 84, 4, 0, false) == 80U;
 }
 
 /* The rtype-3 file-attributes record. Attribute lengths exclude the two magic
@@ -515,10 +754,11 @@ static bool vmssaveset_body_present(const vmssaveset_walker *walker, bool *prese
 typedef struct vmssaveset_varrec_s {
     xx_io_device *destination;
     uint64_t produced;
+    uint64_t offset; /* logical file bytes consumed */
     uint32_t remaining;
     uint8_t header[2];
     unsigned header_have;
-    unsigned phase; /* 0 length word, 1 payload, 2 pad byte */
+    unsigned phase; /* 0 length word, 1 payload, 2 pad byte, 3 block filler */
     bool pad;
 } vmssaveset_varrec;
 
@@ -529,11 +769,23 @@ static bool vmssaveset_varrec_push(vmssaveset_varrec *state, const uint8_t *data
     size_t at = 0U;
     if (!state) return false;
     while (at < size) {
-        if (state->phase == 0U) {
+        if (state->phase == 3U) {
+            /* A length word of 0xFFFF ends the records of a 512-byte block
+             * (records that do not span blocks); the rest is filler. */
+            ++state->offset;
+            ++at;
+            if ((state->offset & 511U) == 0U) state->phase = 0U;
+        } else if (state->phase == 0U) {
+            ++state->offset;
             state->header[state->header_have++] = data[at++];
             if (state->header_have < 2U) continue;
             state->header_have = 0U;
             state->remaining = xx_data_get_u16(state->header, 2, 0, false);
+            if (state->remaining == 0xFFFFU) {
+                state->remaining = 0U;
+                if ((state->offset & 511U) != 0U) state->phase = 3U;
+                continue;
+            }
             state->pad = (state->remaining & 1U) != 0U;
             state->phase = 1U;
             if (state->remaining != 0U) continue;
@@ -545,6 +797,7 @@ static bool vmssaveset_varrec_push(vmssaveset_varrec *state, const uint8_t *data
             if (take > state->remaining) take = state->remaining;
             if (!vmssaveset_write_all(state->destination, data + at, take, pd)) return false;
             state->produced += take;
+            state->offset += take;
             at += take;
             state->remaining -= (uint32_t)take;
             if (state->remaining != 0U) continue;
@@ -552,6 +805,7 @@ static bool vmssaveset_varrec_push(vmssaveset_varrec *state, const uint8_t *data
             state->produced += 2U;
             state->phase = state->pad ? 2U : 0U;
         } else {
+            ++state->offset;
             ++at;
             state->phase = 0U;
         }
@@ -592,8 +846,9 @@ static bool vmssaveset_collect(vmssaveset_walker *walker, uint64_t size, xx_io_d
         }
         left -= (uint64_t)record_size < left ? (uint64_t)record_size : left;
     }
-    /* A variable-record stream that does not parse out exactly is malformed. */
-    if (convert && (convert->phase != 0U || convert->header_have != 0U)) return false;
+    /* A variable-record stream that does not parse out exactly is malformed
+     * (a trailing 0xFFFF block filler is a clean end). */
+    if (convert && ((convert->phase != 0U && convert->phase != 3U) || convert->header_have != 0U)) return false;
     return true;
 }
 
@@ -611,20 +866,43 @@ static bool vmssaveset_parse(Abstractformat *format, vmssaveset_stream **result)
     if (total < format->base_address) return false;
     size = total - format->base_address;
     if (size < VMSSAVESET_BLOCK_HEADER_SIZE || (uint64_t)size > VMSSAVESET_MAX_MEMBER ||
-        !vmssaveset_read_at(format->device, format->base_address, header, sizeof(header)) || !vmssaveset_block_header_ok(header))
+        !vmssaveset_read_at(format->device, format->base_address, header, sizeof(header)))
         return false;
-
-    stream = (vmssaveset_stream *)xx_mem_calloc(1U, sizeof(*stream));
-    if (!stream) return false;
-    stream->aux0 = xx_data_get_u32(header + 0x28U, 4, 0, false);
 
     cursor.device = format->device;
     cursor.base = format->base_address;
     cursor.size = size;
     cursor.position = 0;
+    xx_mem_zero(&walker, sizeof(walker));
     walker.cursor = &cursor;
     walker.remaining = 0;
     walker.block_size = 0;
+
+    stream = (vmssaveset_stream *)xx_mem_calloc(1U, sizeof(*stream));
+    if (!stream) return false;
+    {
+        vmssaveset_map map;
+        bool ok, cut = false;
+        if (vmssaveset_block_header_ok(header)) {
+            stream->aux0 = xx_data_get_u32(header + 0x28U, 4, 0, false);
+            ok = vmssaveset_map_disk(&cursor, (int32_t)stream->aux0, &map, &cut);
+        } else {
+            ok = vmssaveset_is_tape(&cursor) && vmssaveset_map_tape(&cursor, &map, &stream->segment_names, &stream->segment_count);
+        }
+        if (!ok) {
+            vmssaveset_map_free(&map);
+            goto fail;
+        }
+        stream->blocks = map.at;
+        stream->block_segment = map.segment;
+        stream->block_count = map.count;
+        stream->truncated = cut;
+        xx_mem_free(map.number);
+        walker.blocks = stream->blocks;
+        walker.block_segment = stream->block_segment;
+        walker.block_count = stream->block_count;
+        walker.next_block = 0;
+    }
 
     /* A useful prefix is not a complete save set. Unsupported metadata,
      * missing bodies or malformed trailing records must fail the parse. */
@@ -683,6 +961,7 @@ static bool vmssaveset_parse(Abstractformat *format, vmssaveset_stream **result)
         member.flags = var_rec ? VMSSAVESET_FLAG_VARREC : 0U;
         member.folder = is_directory;
         member.attributes = characteristics;
+        member.next_block = walker.next_block;
 
         /* A directory's body still has to be consumed or the walk
          * desynchronises, but the reference emits no member for it.  For a
@@ -690,15 +969,40 @@ static bool vmssaveset_parse(Abstractformat *format, vmssaveset_stream **result)
          * which is what the member then reports. */
         if (var_rec && !is_directory) {
             vmssaveset_varrec convert;
-            if (!vmssaveset_collect(&walker, file_size, NULL, &convert, NULL)) break;
-            member.unpacked_size = convert.produced;
+            vmssaveset_walker saved_walker = walker;
+            vmssaveset_cursor saved_cursor = cursor;
+            if (vmssaveset_collect(&walker, file_size, NULL, &convert, NULL)) {
+                member.unpacked_size = convert.produced;
+            } else if (walker.at_end) {
+                /* The data ends inside this body: a cut save set. */
+                if (stream->count) complete = stream->truncated = true;
+                break;
+            } else {
+                /* The FAT says variable records but the body is not (a file
+                 * written with block I/O): keep its bytes as they are. */
+                walker = saved_walker;
+                cursor = saved_cursor;
+                walker.cursor = &cursor;
+                member.flags &= ~VMSSAVESET_FLAG_VARREC;
+                member.unpacked_size = file_size;
+                if (!vmssaveset_collect(&walker, file_size, NULL, NULL, NULL)) {
+                    if (walker.at_end && stream->count) complete = stream->truncated = true;
+                    break;
+                }
+            }
         } else if (!vmssaveset_collect(&walker, file_size, NULL, NULL, NULL)) {
+            if (walker.at_end && stream->count) complete = stream->truncated = true;
             break;
         }
         member.packed_size = format->base_address + cursor.position - member.data_offset;
         if (is_directory) continue;
         if (name[0] == '\0') {
             member.name = vmssaveset_make_name("member_", (int64_t)stream->count, "");
+        } else if (stream->segment_count > 1U && walker.segment < stream->segment_count) {
+            /* Several save sets on one tape: the save-set name is a folder. */
+            char joined[VMSSAVESET_MAX_NAME + 32U];
+            xx_rt_snprintf(joined, sizeof(joined), "%s/%s", stream->segment_names[walker.segment], name);
+            member.name = vmssaveset_clean_name((const uint8_t *)joined, xx_str_len(joined));
         } else {
             member.name = vmssaveset_clean_name((const uint8_t *)name, xx_str_len(name));
         }
@@ -722,7 +1026,6 @@ static bool vmssaveset_write_member(Abstractformat *format, vmssaveset_stream *s
     vmssaveset_cursor cursor;
     vmssaveset_walker walker;
     int64_t total;
-    (void)stream;
     if (!format || !format->device || !member) return false;
     total = xx_io_total_size(format->device);
     if (total < format->base_address) return false;
@@ -731,9 +1034,16 @@ static bool vmssaveset_write_member(Abstractformat *format, vmssaveset_stream *s
     cursor.size = total - format->base_address;
     cursor.position = member->data_offset - format->base_address;
     if (cursor.position < 0 || cursor.position > cursor.size) return false;
+    xx_mem_zero(&walker, sizeof(walker));
     walker.cursor = &cursor;
     walker.remaining = (int64_t)member->aux0;
     walker.block_size = (int32_t)(uint32_t)member->aux1;
+    if (stream && stream->blocks) {
+        walker.blocks = stream->blocks;
+        walker.block_segment = stream->block_segment;
+        walker.block_count = stream->block_count;
+        walker.next_block = member->next_block;
+    }
     /* The body is the payloads of the following rtype-4 records concatenated,
      * with the variable-record-to-CRLF reformat applied when the FAT said the
      * file is one (flags bit 0). */

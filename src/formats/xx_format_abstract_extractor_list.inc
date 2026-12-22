@@ -955,6 +955,12 @@ extern Abstractextractor *xx_arx_get_abstract_extractor(void);
 extern Abstractextractor *xx_asar_get_abstract_extractor(void);
 extern Abstractextractor *xx_xdf_ebt_get_abstract_extractor(void);
 extern Abstractextractor *xx_ebt_get_abstract_extractor(void);
+extern Abstractextractor *xx_alphaskin_asz_get_abstract_extractor(void);
+extern Abstractextractor *xx_gta_img_v1_get_abstract_extractor(void);
+extern Abstractextractor *xx_onestore_get_abstract_extractor(void);
+extern Abstractextractor *xx_cisco_sgz_get_abstract_extractor(void);
+extern Abstractextractor *xx_sygic_pak_get_abstract_extractor(void);
+extern Abstractextractor *xx_simh_tap_get_abstract_extractor(void);
 extern Abstractextractor *xx_ascend_get_abstract_extractor(void);
 extern Abstractextractor *xx_ascendbackup_get_abstract_extractor(void);
 extern Abstractextractor *xx_ash0_get_abstract_extractor(void);
@@ -2472,6 +2478,12 @@ extern Abstractdetector *xx_arx_get_abstract_detector(void);
 extern Abstractdetector *xx_asar_get_abstract_detector(void);
 extern Abstractdetector *xx_xdf_ebt_get_abstract_detector(void);
 extern Abstractdetector *xx_ebt_get_abstract_detector(void);
+extern Abstractdetector *xx_alphaskin_asz_get_abstract_detector(void);
+extern Abstractdetector *xx_gta_img_v1_get_abstract_detector(void);
+extern Abstractdetector *xx_onestore_get_abstract_detector(void);
+extern Abstractdetector *xx_cisco_sgz_get_abstract_detector(void);
+extern Abstractdetector *xx_sygic_pak_get_abstract_detector(void);
+extern Abstractdetector *xx_simh_tap_get_abstract_detector(void);
 extern Abstractdetector *xx_ascend_get_abstract_detector(void);
 extern Abstractdetector *xx_ascendbackup_get_abstract_detector(void);
 extern Abstractdetector *xx_ash0_get_abstract_detector(void);
@@ -4813,6 +4825,12 @@ static const struct {
     { &xx_asar_extractor, xx_asar_get_abstract_extractor, xx_asar_get_abstract_detector },
     { &xx_xdf_ebt_extractor, xx_xdf_ebt_get_abstract_extractor, xx_xdf_ebt_get_abstract_detector },
     { &xx_ebt_extractor, xx_ebt_get_abstract_extractor, xx_ebt_get_abstract_detector },
+    { &xx_alphaskin_asz_extractor, xx_alphaskin_asz_get_abstract_extractor, xx_alphaskin_asz_get_abstract_detector },
+    { &xx_gta_img_v1_extractor, xx_gta_img_v1_get_abstract_extractor, xx_gta_img_v1_get_abstract_detector },
+    { &xx_onestore_extractor, xx_onestore_get_abstract_extractor, xx_onestore_get_abstract_detector },
+    { &xx_cisco_sgz_extractor, xx_cisco_sgz_get_abstract_extractor, xx_cisco_sgz_get_abstract_detector },
+    { &xx_sygic_pak_extractor, xx_sygic_pak_get_abstract_extractor, xx_sygic_pak_get_abstract_detector },
+    { &xx_simh_tap_extractor, xx_simh_tap_get_abstract_extractor, xx_simh_tap_get_abstract_detector },
     { &xx_ascend_extractor, xx_ascend_get_abstract_extractor, xx_ascend_get_abstract_detector },
     { &xx_ascendbackup_extractor, xx_ascendbackup_get_abstract_extractor, xx_ascendbackup_get_abstract_detector },
     { &xx_ash0_extractor, xx_ash0_get_abstract_extractor, xx_ash0_get_abstract_detector },
