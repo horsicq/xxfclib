@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "formats": [
+    {
+      "enum": "ALPHASKIN_ASZ",
+      "sources": [
+        "src/formats/archive/alphaskin_asz/xx_alphaskin_asz.c"
+      ],
+      "note": "AlphaControls skin package: \"ASzf\", u32 count, then u32 name length + name + u32 size + zlib stream per member.",
+      "rules": [
+        {
+          "tests": [
+            {
+              "origin": "base",
+              "offset": 0,
+              "hex": "41 53 7A 66"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

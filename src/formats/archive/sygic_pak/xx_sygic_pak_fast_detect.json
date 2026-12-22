@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "formats": [
+    {
+      "enum": "SYGIC_PAK",
+      "sources": [
+        "src/formats/archive/sygic_pak/xx_sygic_pak.c"
+      ],
+      "note": "Sygic Drive .pak: \"1kap\", u16 count, UTF-16LE names with an \"sffo\" offset/size tag.",
+      "rules": [
+        {
+          "tests": [
+            {
+              "origin": "base",
+              "offset": 0,
+              "hex": "31 6b 61 70"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

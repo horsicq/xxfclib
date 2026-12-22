@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "formats": [
+    {
+      "enum": "SIMH_TAP",
+      "sources": [
+        "src/formats/archive/simh_tap/xx_simh_tap.c"
+      ],
+      "note": "SIMH .tap of an ANSI-labelled tape: u32 80, VOL1 label, u32 80. vmssaveset must be tried first (it claims tapes whose data files are all BACKUP save sets).",
+      "rules": [
+        {
+          "tests": [
+            {
+              "origin": "base",
+              "offset": 0,
+              "hex": "50 00 00 00 56 4f 4c 31"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

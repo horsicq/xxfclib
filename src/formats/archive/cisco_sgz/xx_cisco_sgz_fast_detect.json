@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "formats": [
+    {
+      "enum": "CISCO_SGZ",
+      "sources": [
+        "src/formats/archive/cisco_sgz/xx_cisco_sgz.c"
+      ],
+      "note": "20-byte opaque tag, u16 BE 1, gzip member at 0x16; the reader checks the gzip CRC-32 and the record stream.",
+      "rules": [
+        {
+          "tests": [
+            {
+              "origin": "base",
+              "offset": 20,
+              "hex": "00 01 1f 8b 08"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
