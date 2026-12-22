@@ -60,6 +60,8 @@ static bool vr_info(Abstractformat *f, pm_stream *s, const char *extra)
 #include "xx_volume_modern_fs.inc"
 #include "../amiga_sfs/xx_amiga_sfs_files.inc"
 #include "../xfs/xx_xfs_files.inc"
+#include "../zfs/xx_zfs_files.inc"
+#include "../nilfs2/xx_nilfs2_files.inc"
 #include "xx_volume_filesystems.inc"
 #include "xx_volume_partitions.inc"
 #include "xx_volume_aff.inc"
@@ -134,6 +136,13 @@ static const xx_archive_record *vr_current(Abstractformat *f, xx_archive_record_
     const xx_archive_record *record = pm_current(f, state);
     xx_volume *r = (xx_volume *)f;
     if (record && r->capability && !xx_archive_record_set_meta_str(&state->current_record, XX_META_ID_COMMENT, r->capability)) return NULL;
+    /* A symbolic link listed by a native filesystem reader: its bytes are the
+     * target, which is also reported as link metadata. */
+    if (record && f->file_type == XX_FILE_TYPE_ZFS && state->internal_state) {
+        const pm_stream *stream = (const pm_stream *)state->internal_state;
+        const char *target = stream->index < stream->count ? vr_zfs_link_target(&stream->items[stream->index]) : NULL;
+        if (target && !xx_archive_record_set_meta_str(&state->current_record, XX_META_ID_LINK_TARGET, target)) return NULL;
+    }
     return record;
 }
 void xx_volume_init(xx_volume *r, xx_io_device *d, int64_t base, xx_file_type_t type, const char *ext)
