@@ -5,7 +5,32 @@ include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(unityfs
     FORMATS UNITYFS
     SORT
-    CODECS lz4 lzma sha
     SOURCES
+        src/algo/crc/platforms/xx_crc32_arm.c
+        src/algo/crc/platforms/xx_crc32_arm_pmull.c
+        src/algo/crc/platforms/xx_crc32c_sse42.c
+        src/algo/crc/platforms/xx_crc64_avx2.c
+        src/algo/crc/platforms/xx_crc64_sse2.c
+        src/algo/crc/platforms/xx_crc64_vpclmul.c
+        src/algo/crc/xx_crc.c
+        src/algo/crc/xx_crc16.c
+        src/algo/crc/xx_crc32.c
+        src/algo/crc/xx_crc64.c
+        src/algo/crc/xx_crc8.c
+        src/algo/lz4/xx_lz4.c
+        src/algo/lzma/platforms/xx_lzma_avx2.c
+        src/algo/lzma/platforms/xx_lzma_neon.c
+        src/algo/lzma/platforms/xx_lzma_sse2.c
+        src/algo/lzma/xx_lzma.c
+        src/algo/lzma/xx_lzma2_filters.c
+        src/algo/lzma/xx_lzma_dec.c
+        src/algo/lzma/xx_lzma_enc.c
+        src/algo/sha/platforms/xx_sha_arm_crypto.c
+        src/algo/sha/platforms/xx_sha_neon.c
+        src/algo/sha/xx_sha.c
+        src/algo/sha/xx_sha_simd.c
         src/formats/game/unityfs/xx_unityfs.c
-        src/formats/game/unityfs/xx_unityfs_extractor.c)
+        src/formats/game/unityfs/xx_unityfs_extractor.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

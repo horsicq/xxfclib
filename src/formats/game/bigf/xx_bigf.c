@@ -19,6 +19,10 @@
  * uninitialised-memory filler that stands in for a member rather than being
  * one. It is recognised and stops the walk; treating it as a member would
  * invent a 3.4 GB entry out of padding.
+ *
+ * EA's APT user-interface packages (FIFA "screens"/"components" .big files)
+ * end with a wildcard entry such as "*.wav" whose size is 0xFFFFFFFF and whose
+ * offset is the end of the archive. It is skipped the same way.
  */
 
 #include "../../xx_archive_reader_common.h"
@@ -128,6 +132,7 @@ static bool xx_bigf_decode(Abstractformat *self, const xx_bigf_member *member, u
 #define XX_BIGF_HEADER_SIZE 16
 #define XX_BIGF_ENTRY_FIXED 8
 #define XX_BIGF_SENTINEL 0xCDCDCDCDU
+#define XX_BIGF_PLACEHOLDER_SIZE 0xFFFFFFFFU
 #define XX_BIGF_MAX_MEMBERS 100000
 #define XX_BIGF_MAX_NAME 4096
 
@@ -167,6 +172,7 @@ static xx_bigf_stream *xx_bigf_parse(Abstractformat *self, xx_pd_struct *pd)
         int64_t data_offset;
         int64_t data_size;
         int64_t entry_offset = offset;
+        bool placeholder;
 
         if (pd && xx_pd_is_stopped(pd)) goto fail;
         if (!xx_bigf_range_within(span, offset, XX_BIGF_ENTRY_FIXED) || !xx_bigf_read_at(self, self->base_address + offset, entry, sizeof(entry))) {
@@ -181,7 +187,12 @@ static xx_bigf_stream *xx_bigf_parse(Abstractformat *self, xx_pd_struct *pd)
 
         data_offset = (int64_t)(int32_t)xx_data_get_u32(entry, 4, 0, true);
         data_size = (int64_t)(int32_t)xx_data_get_u32(entry + 4, 4, 0, true);
-        if (data_offset < 0 || data_size < 0) goto fail;
+        /* EA APT UI packages end the directory with a wildcard entry ("*.wav")
+         * whose size is 0xFFFFFFFF and whose offset is the archive end: a
+         * placeholder for streamed audio, not a member. */
+        placeholder = index == count - 1 && xx_data_get_u32(entry + 4, 4, 0, true) == XX_BIGF_PLACEHOLDER_SIZE &&
+                      (int64_t)xx_data_get_u32(entry, 4, 0, true) == span;
+        if (!placeholder && (data_offset < 0 || data_size < 0)) goto fail;
 
         /* The name is inline and NUL terminated, so its length is only known
          * by reading it. */
@@ -202,6 +213,10 @@ static xx_bigf_stream *xx_bigf_parse(Abstractformat *self, xx_pd_struct *pd)
             name[name_length++] = (char)byte;
         }
         name[name_length] = '\0';
+        if (placeholder) {
+            xx_str_free(name);
+            break;
+        }
         if (!xx_bigf_range_within(span, data_offset, data_size)) {
             xx_str_free(name);
             goto fail;

@@ -5,9 +5,45 @@ include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(upx_engine
     FORMATS UPX
     SORT
-    CODECS adler32 deflate lzma sha ucl
     SOURCES
+        src/algo/adler32/platforms/xx_adler32_arm_dotprod.c
+        src/algo/adler32/platforms/xx_adler32_avx2.c
+        src/algo/adler32/platforms/xx_adler32_neon.c
+        src/algo/adler32/platforms/xx_adler32_sse2.c
+        src/algo/adler32/xx_adler32.c
+        src/algo/crc/platforms/xx_crc32_arm.c
+        src/algo/crc/platforms/xx_crc32_arm_pmull.c
+        src/algo/crc/platforms/xx_crc32c_sse42.c
+        src/algo/crc/platforms/xx_crc64_avx2.c
+        src/algo/crc/platforms/xx_crc64_sse2.c
+        src/algo/crc/platforms/xx_crc64_vpclmul.c
+        src/algo/crc/xx_crc.c
+        src/algo/crc/xx_crc16.c
+        src/algo/crc/xx_crc32.c
+        src/algo/crc/xx_crc64.c
+        src/algo/crc/xx_crc8.c
+        src/algo/deflate/platforms/xx_deflate_avx2.c
+        src/algo/deflate/platforms/xx_deflate_neon.c
+        src/algo/deflate/platforms/xx_deflate_sse2.c
+        src/algo/deflate/xx_deflate.c
+        src/algo/deflate/xx_deflate_dec.c
+        src/algo/deflate/xx_deflate_enc.c
+        src/algo/lzma/platforms/xx_lzma_avx2.c
+        src/algo/lzma/platforms/xx_lzma_neon.c
+        src/algo/lzma/platforms/xx_lzma_sse2.c
+        src/algo/lzma/xx_lzma.c
+        src/algo/lzma/xx_lzma2_filters.c
+        src/algo/lzma/xx_lzma_dec.c
+        src/algo/lzma/xx_lzma_enc.c
+        src/algo/sha/platforms/xx_sha_arm_crypto.c
+        src/algo/sha/platforms/xx_sha_neon.c
+        src/algo/sha/xx_sha.c
+        src/algo/sha/xx_sha_simd.c
+        src/algo/ucl/xx_ucl.c
         src/formats/executable/pe/xx_pe.c
         src/formats/executable/upx_engine/xx_upx_engine.c
         src/formats/executable/upx_engine/xx_upx_engine_extractor.c
-        src/formats/executable/upx_engine/xx_upx_native.c)
+        src/formats/executable/upx_engine/xx_upx_native.c
+        src/threads/platforms/xx_threads_posix.c
+        src/threads/platforms/xx_threads_windows.c
+        src/threads/xx_threads.c)

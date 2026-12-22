@@ -40,11 +40,6 @@
     defined(XFU_SUPPORT_FORMAT_ARTIPACK) || \
     defined(XFU_SUPPORT_FORMAT_ARX) || \
     defined(XFU_SUPPORT_FORMAT_ASAR) || \
-    defined(XFU_SUPPORT_FORMAT_XDF_EBT) || \
-    defined(XFU_SUPPORT_FORMAT_NINTENDO_XCI) || \
-    defined(XFU_SUPPORT_FORMAT_SONY_PS3_PUP) || \
-    defined(XFU_SUPPORT_FORMAT_SONY_PS4_PKG) || \
-    defined(XFU_SUPPORT_FORMAT_BAT_TO_EXE) || \
     defined(XFU_SUPPORT_FORMAT_ASCEND) || \
     defined(XFU_SUPPORT_FORMAT_ASCENDBACKUP) || \
     defined(XFU_SUPPORT_FORMAT_ASD) || \
@@ -55,6 +50,7 @@
     defined(XFU_SUPPORT_FORMAT_BAGF) || \
     defined(XFU_SUPPORT_FORMAT_BASE64) || \
     defined(XFU_SUPPORT_FORMAT_BATTLEISLE) || \
+    defined(XFU_SUPPORT_FORMAT_BAT_TO_EXE) || \
     defined(XFU_SUPPORT_FORMAT_BCM) || \
     defined(XFU_SUPPORT_FORMAT_BCW) || \
     defined(XFU_SUPPORT_FORMAT_BEATTHEHOUSE) || \
@@ -172,6 +168,7 @@
     defined(XFU_SUPPORT_FORMAT_EA) || \
     defined(XFU_SUPPORT_FORMAT_EALIB) || \
     defined(XFU_SUPPORT_FORMAT_EAREFPACK) || \
+    defined(XFU_SUPPORT_FORMAT_EBT) || \
     defined(XFU_SUPPORT_FORMAT_ECM) || \
     defined(XFU_SUPPORT_FORMAT_ECMPACKED) || \
     defined(XFU_SUPPORT_FORMAT_EDC) || \
@@ -365,6 +362,7 @@
     defined(XFU_SUPPORT_FORMAT_NETWAREPACKED) || \
     defined(XFU_SUPPORT_FORMAT_NEXTSTEP_DISKIMAGE) || \
     defined(XFU_SUPPORT_FORMAT_NID) || \
+    defined(XFU_SUPPORT_FORMAT_NINTENDO_XCI) || \
     defined(XFU_SUPPORT_FORMAT_NIX_NAR) || \
     defined(XFU_SUPPORT_FORMAT_NODE_PKG) || \
     defined(XFU_SUPPORT_FORMAT_NOTETAB) || \
@@ -562,6 +560,8 @@
     defined(XFU_SUPPORT_FORMAT_SOLARISPKG_ZIP) || \
     defined(XFU_SUPPORT_FORMAT_SOLITAIRE_DELUXE) || \
     defined(XFU_SUPPORT_FORMAT_SONY_IMAGE) || \
+    defined(XFU_SUPPORT_FORMAT_SONY_PS3_PUP) || \
+    defined(XFU_SUPPORT_FORMAT_SONY_PS4_PKG) || \
     defined(XFU_SUPPORT_FORMAT_SONY_PSARC) || \
     defined(XFU_SUPPORT_FORMAT_SOS) || \
     defined(XFU_SUPPORT_FORMAT_SPIS) || \
@@ -662,6 +662,7 @@
     defined(XFU_SUPPORT_FORMAT_WPK) || \
     defined(XFU_SUPPORT_FORMAT_WRZL) || \
     defined(XFU_SUPPORT_FORMAT_XAR) || \
+    defined(XFU_SUPPORT_FORMAT_XDF_EBT) || \
     defined(XFU_SUPPORT_FORMAT_XEDITPACK) || \
     defined(XFU_SUPPORT_FORMAT_XLAS) || \
     defined(XFU_SUPPORT_FORMAT_XORARCHIVE) || \

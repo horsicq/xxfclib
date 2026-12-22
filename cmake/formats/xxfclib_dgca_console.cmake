@@ -5,6 +5,17 @@ include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(dgca
     FORMATS DGCA
     SOURCES
+        src/algo/crc/platforms/xx_crc32_arm.c
+        src/algo/crc/platforms/xx_crc32_arm_pmull.c
+        src/algo/crc/platforms/xx_crc32c_sse42.c
+        src/algo/crc/platforms/xx_crc64_avx2.c
+        src/algo/crc/platforms/xx_crc64_sse2.c
+        src/algo/crc/platforms/xx_crc64_vpclmul.c
+        src/algo/crc/xx_crc.c
+        src/algo/crc/xx_crc16.c
+        src/algo/crc/xx_crc32.c
+        src/algo/crc/xx_crc64.c
+        src/algo/crc/xx_crc8.c
         src/formats/archive/dgca/xx_dgca_adapter.c
         src/formats/archive/dgca/xx_dgca_cipher.c
         src/formats/archive/dgca/xx_dgca_decode.c

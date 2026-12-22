@@ -139,24 +139,6 @@ XX_SUPPORTED_FORMAT(ARX, arx, "ARX")
 #ifdef XFU_SUPPORT_FORMAT_ASAR
 XX_SUPPORTED_FORMAT(ASAR, asar, "ASAR")
 #endif
-#ifdef XFU_SUPPORT_FORMAT_XDF_EBT
-XX_SUPPORTED_FORMAT(XDF_EBT, xdf_ebt, "XDF EBT")
-#endif
-#ifdef XFU_SUPPORT_FORMAT_NINTENDO_XCI
-XX_SUPPORTED_FORMAT(NINTENDO_XCI, nintendo_xci, "Nintendo Switch XCI")
-#endif
-#ifdef XFU_SUPPORT_FORMAT_SONY_PS3_PUP
-XX_SUPPORTED_FORMAT(SONY_PS3_PUP, sony_pup, "PlayStation 3 PUP")
-XX_SUPPORTED_FORMAT(SONY_PSVITA_PUP, sony_pup, "PlayStation Vita PUP")
-XX_SUPPORTED_FORMAT(SONY_SLB2, sony_pup, "PlayStation 4/5 SLB2")
-#endif
-#ifdef XFU_SUPPORT_FORMAT_SONY_PS4_PKG
-XX_SUPPORTED_FORMAT(SONY_PS4_PKG, sony_ps4_pkg, "PlayStation 4 PKG")
-XX_SUPPORTED_FORMAT(SONY_PS5_PKG, sony_ps4_pkg, "PlayStation 5 PKG")
-#endif
-#ifdef XFU_SUPPORT_FORMAT_BAT_TO_EXE
-XX_SUPPORTED_FORMAT(BAT_TO_EXE, bat_to_exe, "Bat To Exe Converter")
-#endif
 #ifdef XFU_SUPPORT_FORMAT_ASCEND
 XX_SUPPORTED_FORMAT(ASCEND, ascend, "ASCEND")
 #endif
@@ -348,6 +330,9 @@ XX_SUPPORTED_FORMAT(DWC, dwc, "DWC archive")
 #endif
 #ifdef XFU_SUPPORT_FORMAT_EALIB
 XX_SUPPORTED_FORMAT(EALIB, ealib, "EALIB")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_EBT
+XX_SUPPORTED_FORMAT(EBT, ebt, "EBT e-book (zlib SWF)")
 #endif
 #ifdef XFU_SUPPORT_FORMAT_ECMPACKED
 XX_SUPPORTED_FORMAT(ECMPACKED, ecmpacked, "ECMPACKED")
@@ -979,6 +964,9 @@ XX_SUPPORTED_FORMAT(WRZL, wrzl, "WRZL")
 #ifdef XFU_SUPPORT_FORMAT_XAR
 XX_SUPPORTED_FORMAT(XAR, xar, "XAR")
 #endif
+#ifdef XFU_SUPPORT_FORMAT_XDF_EBT
+XX_SUPPORTED_FORMAT(XDF_EBT, xdf_ebt, "XDF EBT")
+#endif
 #ifdef XFU_SUPPORT_FORMAT_XEDITPACK
 XX_SUPPORTED_FORMAT(XEDITPACK, xeditpack, "XEDITPACK")
 #endif
@@ -1444,7 +1432,7 @@ XX_SUPPORTED_FORMAT(BIRDIES, birdies, "Birdies archive")
 #ifdef XFU_SUPPORT_FORMAT_BRUNS_MEDIA
 XX_SUPPORTED_FORMAT(BRUNS_MEDIA, bruns_media, "Bruns encrypted media")
 #endif
-#if defined(XFU_SUPPORT_FORMAT_BUILD_GRP) && __has_include("xxfclib/formats/game/build_grp/xx_build_grp.h")
+#ifdef XFU_SUPPORT_FORMAT_BUILD_GRP
 XX_SUPPORTED_FORMAT(BUILD_GRP, build_grp, "build grp")
 #endif
 #ifdef XFU_SUPPORT_FORMAT_CAT
@@ -1590,6 +1578,21 @@ XX_SUPPORTED_FORMAT(SMILE_GAME_PACK, smile_game_pack, "Smile Game Builder pack")
 #endif
 #ifdef XFU_SUPPORT_FORMAT_SONY_PSARC
 XX_SUPPORTED_FORMAT(SONY_PSARC, sony_psarc, "sony psarc")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_SONY_PS3_PUP
+XX_SUPPORTED_FORMAT(SONY_PS3_PUP, sony_pup, "PlayStation 3 PUP")
+XX_SUPPORTED_FORMAT(SONY_PSVITA_PUP, sony_pup, "PlayStation 3 PUP")
+XX_SUPPORTED_FORMAT(SONY_SLB2, sony_pup, "PlayStation 3 PUP")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_SONY_PS4_PKG
+XX_SUPPORTED_FORMAT(SONY_PS4_PKG, sony_ps4_pkg, "PlayStation 4 PKG")
+XX_SUPPORTED_FORMAT(SONY_PS5_PKG, sony_ps4_pkg, "PlayStation 4 PKG")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_NINTENDO_XCI
+XX_SUPPORTED_FORMAT(NINTENDO_XCI, nintendo_xci, "Nintendo Switch XCI")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_BAT_TO_EXE
+XX_SUPPORTED_FORMAT(BAT_TO_EXE, bat_to_exe, "Bat To Exe Converter")
 #endif
 #ifdef XFU_SUPPORT_FORMAT_STUNTS
 XX_SUPPORTED_FORMAT(STUNTS, stunts, "Stunts")

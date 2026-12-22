@@ -59,6 +59,7 @@ set(XXFCLIB_FAMILY_INCLUDE_DIRECTORIES
     src/algo/lzpis2
     src/algo/lzip
     src/algo/lzma_alone
+    src/algo/lzmat
     src/algo/lzo
     src/algo/lzop
     src/algo/tarx
@@ -397,6 +398,7 @@ set(XXFCLIB_FAMILY_FLAG_SOURCES
     src/formats/archive/gz/xx_gz.c
     src/formats/archive/xz/xx_xz.c
     src/formats/detection/xx_format_detect_device.c
+    src/formats/game/ue2_games/xx_ue2_games.c
     src/formats/xx_format_catalog.c
     src/formats/xx_format_detect_fast.c
     src/formats/xx_format_extractor.c
@@ -525,6 +527,8 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/algo/ain
     src/algo/aldus
     src/algo/ampk
+    src/algo/andpakk_cm
+    src/algo/aplib
     src/algo/arcfs
     src/algo/arcv2
     src/algo/arcv4
@@ -632,6 +636,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/algo/qnxbase
     src/algo/quad_codec
     src/algo/quantum
+    src/algo/quicklz
     src/algo/rar
     src/algo/reduce
     src/algo/rid
@@ -695,7 +700,6 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/artipack
     src/formats/archive/arx
     src/formats/archive/asar
-    src/formats/archive/xdf_ebt
     src/formats/archive/ascend
     src/formats/archive/ascendbackup
     src/formats/archive/asd
@@ -764,6 +768,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/dtpacked
     src/formats/archive/dwc
     src/formats/archive/ealib
+    src/formats/archive/ebt
     src/formats/archive/ecmpacked
     src/formats/archive/edc
     src/formats/archive/edilzss
@@ -994,6 +999,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/wintersoft
     src/formats/archive/wrzl
     src/formats/archive/xar
+    src/formats/archive/xdf_ebt
     src/formats/archive/xeditpack
     src/formats/archive/xlas
     src/formats/archive/xorarchive
@@ -1048,6 +1054,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/document/windows_help
     src/formats/document/zxml
     src/formats/executable/autohotkey_compiled
+    src/formats/executable/bat_to_exe
     src/formats/executable/binsh_starkit
     src/formats/executable/copyqmexe
     src/formats/executable/debugscr
@@ -1189,6 +1196,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/game/megatechvol
     src/formats/game/mpq
     src/formats/game/mxs
+    src/formats/game/nintendo_xci
     src/formats/game/ns2
     src/formats/game/nsa
     src/formats/game/pam_pak
@@ -1213,12 +1221,13 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/game/silmarilsft
     src/formats/game/sinner
     src/formats/game/smile_game_pack
+    src/formats/game/sony_ps4_pkg
     src/formats/game/sony_psarc
+    src/formats/game/sony_pup
     src/formats/game/stunts
     src/formats/game/teacy
     src/formats/game/telltale_ttarch
     src/formats/game/titan_quest
-    src/formats/game/ue2_games
     src/formats/game/unity_serialized
     src/formats/game/unityfs
     src/formats/game/unreal_pak
@@ -1230,17 +1239,110 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/game/xuiz
     src/formats/game/ycg_image
     src/formats/game/ypf
+    src/formats/image/alias_pix
+    src/formats/image/amiga_diskobject
+    src/formats/image/apple_macpaint
+    src/formats/image/apple_pict
+    src/formats/image/aseprite
+    src/formats/image/astc_texture
+    src/formats/image/atari_crackart
+    src/formats/image/atari_degas
+    src/formats/image/atari_doodle
+    src/formats/image/atari_neochrome
+    src/formats/image/atari_spectrum512
+    src/formats/image/atari_tiny
+    src/formats/image/avs_image
+    src/formats/image/blizzard_blp
+    src/formats/image/bmp
+    src/formats/image/cineon
+    src/formats/image/cipa_mpo
+    src/formats/image/dds
+    src/formats/image/dec_sixel
+    src/formats/image/dpx
+    src/formats/image/ea_fsh
     src/formats/image/evd
+    src/formats/image/farbfeld
     src/formats/image/fss
+    src/formats/image/fujifilm_raf
+    src/formats/image/gif
+    src/formats/image/gimp_gbr
+    src/formats/image/gimp_gih
+    src/formats/image/gimp_pat
+    src/formats/image/gimp_xcf
+    src/formats/image/godot_ctex
     src/formats/image/gxl
+    src/formats/image/icns
+    src/formats/image/ico
+    src/formats/image/iff_deep
+    src/formats/image/iff_ilbm
+    src/formats/image/iff_rgbn
+    src/formats/image/imagemagick_miff
+    src/formats/image/jbig2
+    src/formats/image/jpeg
+    src/formats/image/jpeg2000_jp2
+    src/formats/image/jpeg2000_pgx
+    src/formats/image/jpeg_ls
+    src/formats/image/khoros_viff
+    src/formats/image/kodak_photocd
+    src/formats/image/ktx
+    src/formats/image/ktx2
+    src/formats/image/libgd_gd
+    src/formats/image/minolta_mrw
+    src/formats/image/ms_paint
     src/formats/image/mskn1
     src/formats/image/mskn2
     src/formats/image/mskn3
+    src/formats/image/mtv_image
+    src/formats/image/netpbm_pfm
+    src/formats/image/nintendo_bntx
+    src/formats/image/nintendo_tpl
+    src/formats/image/nokia_ota_bitmap
+    src/formats/image/openexr
+    src/formats/image/paintshop_psp
+    src/formats/image/palm_bitmap
+    src/formats/image/pcpaint_pictor
+    src/formats/image/pcx
+    src/formats/image/pcx_dcx
     src/formats/image/pcxlib
+    src/formats/image/photoshop_abr
+    src/formats/image/photoshop_pat
+    src/formats/image/photoshop_psd
+    src/formats/image/pil_im
+    src/formats/image/pillow_ftex
+    src/formats/image/pixar_pxr
+    src/formats/image/pkm_texture
+    src/formats/image/png
+    src/formats/image/pnm
+    src/formats/image/pvr
     src/formats/image/px
+    src/formats/image/qoi
+    src/formats/image/quake_wal
+    src/formats/image/radiance_hdr
+    src/formats/image/risc_os_sprite
     src/formats/image/secondnature
+    src/formats/image/sega_gvr
+    src/formats/image/sega_pvr2
+    src/formats/image/sgi_rgb
+    src/formats/image/sigma_x3f
     src/formats/image/skf
+    src/formats/image/softimage_pic
+    src/formats/image/sony_tim
+    src/formats/image/sony_tim2
+    src/formats/image/sun_raster
+    src/formats/image/tga
+    src/formats/image/tiff
+    src/formats/image/utah_rle
+    src/formats/image/valve_vtf
+    src/formats/image/wbmp_image
+    src/formats/image/webp
+    src/formats/image/windows_ani
     src/formats/image/windows_thumbnail_cache
+    src/formats/image/wordperfect_wpg
+    src/formats/image/x11_xbm
+    src/formats/image/xcursor
+    src/formats/image/xpm
+    src/formats/image/xwd
+    src/formats/image
     src/formats/installer/advanced_installer_bootstrapper
     src/formats/installer/aixbff
     src/formats/installer/alchemy_mindworks
@@ -1382,9 +1484,13 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/other/lmd_container
     src/formats/other/nvp
     src/formats/other/riff
+    src/formats/science/fits
+    src/formats/science/microscopy_spider
+    src/formats/video/autodesk_flic
     src/formats/video/grasp
     src/formats/video/scummvm_dxa
     src/formats/video/swf
+    src/formats
     src/fs/platforms
     src/sort/platforms
     src/sort
@@ -1419,6 +1525,12 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_aldus
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_ampk
     src/algo/ampk/xx_ampk.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_andpakk_cm
+    src/algo/andpakk_cm/xx_andpakk_cm.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_aplib
+    src/algo/aplib/xx_aplib.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_arcfs
     src/algo/arcfs/xx_arcfs_lzw.c
@@ -1577,6 +1689,11 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_gashuff
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_genius
     src/algo/genius/xx_genius.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_grzip_codec
+    src/algo/grzip_codec/xx_grzip_codec.c
+    src/algo/grzip_codec/xx_grzip_entropy.c
+    src/algo/grzip_codec/xx_grzip_transform.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_gtu
     src/algo/gtu/xx_gtu.c
 )
@@ -1630,6 +1747,9 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lizard
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lofi
     src/algo/lofi/xx_lofi.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lpaq
+    src/algo/lpaq/xx_lpaq.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lz4
     src/algo/lz4/xx_lz4.c
 )
@@ -1674,29 +1794,6 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzma_alone
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzmat
     src/algo/lzmat/xx_lzmat.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lpaq
-    src/algo/lpaq/xx_lpaq.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_algo_grzip_codec
-    src/algo/grzip_codec/xx_grzip_codec.c
-    src/algo/grzip_codec/xx_grzip_entropy.c
-    src/algo/grzip_codec/xx_grzip_transform.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_algo_paq8l_store
-    src/algo/paq8l_store/xx_paq8l_store.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_algo_quad_codec
-    src/algo/quad_codec/xx_quad_codec.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_algo_ucl
-    src/algo/ucl/xx_ucl.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_algo_aplib
-    src/algo/aplib/xx_aplib.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_algo_andpakk_cm
-    src/algo/andpakk_cm/xx_andpakk_cm.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzo
     src/algo/lzo/xx_lzo.c
@@ -1762,6 +1859,9 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_pakleo
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_panorama
     src/algo/panorama/xx_panorama.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_paq8l_store
+    src/algo/paq8l_store/xx_paq8l_store.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_pcommos2
     src/algo/pcommos2/xx_pcommos2.c
 )
@@ -1797,8 +1897,14 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_qda
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_qnxbase
     src/algo/qnxbase/xx_qnxbase.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_quad_codec
+    src/algo/quad_codec/xx_quad_codec.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_quantum
     src/algo/quantum/xx_quantum.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_quicklz
+    src/algo/quicklz/xx_quicklz.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_rar
     src/algo/rar/xx_rarx.c
@@ -1887,6 +1993,9 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_topspeed
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_tps
     src/algo/tps/xx_tps.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_ucl
+    src/algo/ucl/xx_ucl.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_ulead
     src/algo/ulead/xx_ulead.c
@@ -2017,10 +2126,6 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_arx
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_asar
     src/formats/archive/asar/xx_asar.c
     src/formats/archive/asar/xx_asar_extractor.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_xdf_ebt
-    src/formats/archive/xdf_ebt/xx_xdf_ebt.c
-    src/formats/archive/xdf_ebt/xx_xdf_ebt_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_ascend
     src/formats/archive/ascend/xx_ascend.c
@@ -2302,6 +2407,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_dwc
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_ealib
     src/formats/archive/ealib/xx_ealib.c
     src/formats/archive/ealib/xx_ealib_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_ebt
+    src/formats/archive/ebt/xx_ebt.c
+    src/formats/archive/ebt/xx_ebt_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_ecmpacked
     src/formats/archive/ecmpacked/xx_ecmpacked.c
@@ -3223,6 +3332,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_xar
     src/formats/archive/xar/xx_xar.c
     src/formats/archive/xar/xx_xar_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_xdf_ebt
+    src/formats/archive/xdf_ebt/xx_xdf_ebt.c
+    src/formats/archive/xdf_ebt/xx_xdf_ebt_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_xeditpack
     src/formats/archive/xeditpack/xx_xeditpack.c
     src/formats/archive/xeditpack/xx_xeditpack_extractor.c
@@ -3439,6 +3552,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_autohotkey_compiled
     src/formats/executable/autohotkey_compiled/xx_autohotkey_compiled.c
     src/formats/executable/autohotkey_compiled/xx_autohotkey_compiled_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_bat_to_exe
+    src/formats/executable/bat_to_exe/xx_bat_to_exe.c
+    src/formats/executable/bat_to_exe/xx_bat_to_exe_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_binsh_starkit
     src/formats/executable/binsh_starkit/xx_binsh_starkit.c
     src/formats/executable/binsh_starkit/xx_binsh_starkit_extractor.c
@@ -3520,6 +3637,7 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_pe
     src/formats/executable/pe/xx_pe_unwind_validate.c
     src/formats/executable/pe/xx_pe_yx.c
     src/formats/executable/pe/xx_pe_yx_authenticode.c
+    src/formats/executable/pe/xx_query_pe_unwind.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_py2exe
     src/formats/executable/py2exe/xx_py2exe.c
@@ -4023,6 +4141,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_mxs
     src/formats/game/mxs/xx_mxs.c
     src/formats/game/mxs/xx_mxs_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_nintendo_xci
+    src/formats/game/nintendo_xci/xx_nintendo_xci.c
+    src/formats/game/nintendo_xci/xx_nintendo_xci_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_ns2
     src/formats/game/ns2/xx_ns2.c
     src/formats/game/ns2/xx_ns2_extractor.c
@@ -4116,9 +4238,17 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_sinner
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_smile_game_pack
     src/formats/game/smile_game_pack/xx_smile_game_pack_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_sony_ps4_pkg
+    src/formats/game/sony_ps4_pkg/xx_sony_ps4_pkg.c
+    src/formats/game/sony_ps4_pkg/xx_sony_ps4_pkg_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_sony_psarc
     src/formats/game/sony_psarc/xx_sony_psarc.c
     src/formats/game/sony_psarc/xx_sony_psarc_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_sony_pup
+    src/formats/game/sony_pup/xx_sony_pup.c
+    src/formats/game/sony_pup/xx_sony_pup_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_stunts
     src/formats/game/stunts/xx_stunts.c
@@ -4135,9 +4265,6 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_telltale_ttarch
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_titan_quest
     src/formats/game/titan_quest/xx_titan_quest.c
     src/formats/game/titan_quest/xx_titan_quest_extractor.c
-)
-set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_ue2_games
-    src/formats/game/ue2_games/xx_ue2_games.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_unity_serialized
     src/formats/game/unity_serialized/xx_unity_serialized.c
@@ -4180,49 +4307,523 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_ypf
     src/formats/game/ypf/xx_ypf.c
     src/formats/game/ypf/xx_ypf_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_alias_pix
+    src/formats/image/alias_pix/xx_alias_pix.c
+    src/formats/image/alias_pix/xx_alias_pix_codec.c
+    src/formats/image/alias_pix/xx_alias_pix_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_amiga_diskobject
+    src/formats/image/amiga_diskobject/xx_amiga_diskobject.c
+    src/formats/image/amiga_diskobject/xx_amiga_diskobject_codec.c
+    src/formats/image/amiga_diskobject/xx_amiga_diskobject_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_apple_macpaint
+    src/formats/image/apple_macpaint/xx_apple_macpaint.c
+    src/formats/image/apple_macpaint/xx_apple_macpaint_extractor.c
+    src/formats/image/apple_macpaint/xx_macpaint_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_apple_pict
+    src/formats/image/apple_pict/xx_apple_pict.c
+    src/formats/image/apple_pict/xx_apple_pict_codec.c
+    src/formats/image/apple_pict/xx_apple_pict_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_aseprite
+    src/formats/image/aseprite/xx_aseprite.c
+    src/formats/image/aseprite/xx_aseprite_codec.c
+    src/formats/image/aseprite/xx_aseprite_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_astc_texture
+    src/formats/image/astc_texture/xx_astc_codec.c
+    src/formats/image/astc_texture/xx_astc_texture.c
+    src/formats/image/astc_texture/xx_astc_texture_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_atari_crackart
+    src/formats/image/atari_crackart/xx_atari_crackart.c
+    src/formats/image/atari_crackart/xx_atari_crackart_extractor.c
+    src/formats/image/atari_crackart/xx_crackart_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_atari_degas
+    src/formats/image/atari_degas/xx_atari_degas.c
+    src/formats/image/atari_degas/xx_atari_degas_extractor.c
+    src/formats/image/atari_degas/xx_degas_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_atari_doodle
+    src/formats/image/atari_doodle/xx_atari_doodle.c
+    src/formats/image/atari_doodle/xx_atari_doodle_extractor.c
+    src/formats/image/atari_doodle/xx_doodle_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_atari_neochrome
+    src/formats/image/atari_neochrome/xx_atari_neochrome.c
+    src/formats/image/atari_neochrome/xx_atari_neochrome_extractor.c
+    src/formats/image/atari_neochrome/xx_neochrome_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_atari_spectrum512
+    src/formats/image/atari_spectrum512/xx_atari_spectrum512.c
+    src/formats/image/atari_spectrum512/xx_atari_spectrum512_extractor.c
+    src/formats/image/atari_spectrum512/xx_spectrum512_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_atari_tiny
+    src/formats/image/atari_tiny/xx_atari_tiny.c
+    src/formats/image/atari_tiny/xx_atari_tiny_extractor.c
+    src/formats/image/atari_tiny/xx_tiny_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_avs_image
+    src/formats/image/avs_image/xx_avs_image.c
+    src/formats/image/avs_image/xx_avs_image_codec.c
+    src/formats/image/avs_image/xx_avs_image_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_blizzard_blp
+    src/formats/image/blizzard_blp/xx_blizzard_blp.c
+    src/formats/image/blizzard_blp/xx_blizzard_blp_extractor.c
+    src/formats/image/blizzard_blp/xx_blp_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_bmp
+    src/formats/image/bmp/xx_bmp.c
+    src/formats/image/bmp/xx_bmp_codec.c
+    src/formats/image/bmp/xx_bmp_extractor.c
+    src/formats/image/bmp/xx_bmp_make.c
+    src/formats/image/bmp/xx_bmp_rle.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_cineon
+    src/formats/image/cineon/xx_cineon.c
+    src/formats/image/cineon/xx_cineon_codec.c
+    src/formats/image/cineon/xx_cineon_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_cipa_mpo
+    src/formats/image/cipa_mpo/xx_cipa_mpo.c
+    src/formats/image/cipa_mpo/xx_cipa_mpo_extractor.c
+    src/formats/image/cipa_mpo/xx_mpo_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_dds
+    src/formats/image/dds/xx_dds.c
+    src/formats/image/dds/xx_dds_codec.c
+    src/formats/image/dds/xx_dds_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_dec_sixel
+    src/formats/image/dec_sixel/xx_dec_sixel.c
+    src/formats/image/dec_sixel/xx_dec_sixel_codec.c
+    src/formats/image/dec_sixel/xx_dec_sixel_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_dpx
+    src/formats/image/dpx/xx_dpx.c
+    src/formats/image/dpx/xx_dpx_codec.c
+    src/formats/image/dpx/xx_dpx_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_ea_fsh
+    src/formats/image/ea_fsh/xx_ea_fsh.c
+    src/formats/image/ea_fsh/xx_ea_fsh_reader_adapters.c
+    src/formats/image/ea_fsh/xx_fsh_codec.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_evd
     src/formats/image/evd/xx_evd.c
+    src/formats/image/evd/xx_evd_codec.c
     src/formats/image/evd/xx_evd_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_farbfeld
+    src/formats/image/farbfeld/xx_farbfeld.c
+    src/formats/image/farbfeld/xx_farbfeld_codec.c
+    src/formats/image/farbfeld/xx_farbfeld_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_fss
     src/formats/image/fss/xx_fss.c
     src/formats/image/fss/xx_fss_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_fujifilm_raf
+    src/formats/image/fujifilm_raf/xx_fujifilm_raf.c
+    src/formats/image/fujifilm_raf/xx_fujifilm_raf_codec.c
+    src/formats/image/fujifilm_raf/xx_fujifilm_raf_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_gif
+    src/formats/image/gif/xx_gif.c
+    src/formats/image/gif/xx_gif_codec.c
+    src/formats/image/gif/xx_gif_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_gimp_gbr
+    src/formats/image/gimp_gbr/xx_gimp_gbr.c
+    src/formats/image/gimp_gbr/xx_gimp_gbr_codec.c
+    src/formats/image/gimp_gbr/xx_gimp_gbr_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_gimp_gih
+    src/formats/image/gimp_gih/xx_gimp_gih.c
+    src/formats/image/gimp_gih/xx_gimp_gih_codec.c
+    src/formats/image/gimp_gih/xx_gimp_gih_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_gimp_pat
+    src/formats/image/gimp_pat/xx_gimp_pat.c
+    src/formats/image/gimp_pat/xx_gimp_pat_codec.c
+    src/formats/image/gimp_pat/xx_gimp_pat_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_gimp_xcf
+    src/formats/image/gimp_xcf/xx_gimp_xcf.c
+    src/formats/image/gimp_xcf/xx_gimp_xcf_codec.c
+    src/formats/image/gimp_xcf/xx_gimp_xcf_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_godot_ctex
+    src/formats/image/godot_ctex/xx_ctex_codec.c
+    src/formats/image/godot_ctex/xx_godot_ctex.c
+    src/formats/image/godot_ctex/xx_godot_ctex_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_gxl
     src/formats/image/gxl/xx_gxl.c
     src/formats/image/gxl/xx_gxl_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_icns
+    src/formats/image/icns/xx_icns.c
+    src/formats/image/icns/xx_icns_codec.c
+    src/formats/image/icns/xx_icns_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_ico
+    src/formats/image/ico/xx_ico.c
+    src/formats/image/ico/xx_ico_codec.c
+    src/formats/image/ico/xx_ico_extractor.c
+    src/formats/image/ico/xx_ico_make.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_iff_deep
+    src/formats/image/iff_deep/xx_iff_deep.c
+    src/formats/image/iff_deep/xx_iff_deep_codec.c
+    src/formats/image/iff_deep/xx_iff_deep_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_iff_ilbm
+    src/formats/image/iff_ilbm/xx_iff_ilbm.c
+    src/formats/image/iff_ilbm/xx_iff_ilbm_codec.c
+    src/formats/image/iff_ilbm/xx_iff_ilbm_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_iff_rgbn
+    src/formats/image/iff_rgbn/xx_iff_rgbn.c
+    src/formats/image/iff_rgbn/xx_iff_rgbn_codec.c
+    src/formats/image/iff_rgbn/xx_iff_rgbn_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_imagemagick_miff
+    src/formats/image/imagemagick_miff/xx_imagemagick_miff.c
+    src/formats/image/imagemagick_miff/xx_imagemagick_miff_codec.c
+    src/formats/image/imagemagick_miff/xx_imagemagick_miff_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_jbig2
+    src/formats/image/jbig2/xx_jbig2.c
+    src/formats/image/jbig2/xx_jbig2_codec.c
+    src/formats/image/jbig2/xx_jbig2_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_jpeg
+    src/formats/image/jpeg/xx_jpeg.c
+    src/formats/image/jpeg/xx_jpeg_codec.c
+    src/formats/image/jpeg/xx_jpeg_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_jpeg2000_jp2
+    src/formats/image/jpeg2000_jp2/xx_jp2_codec.c
+    src/formats/image/jpeg2000_jp2/xx_jpeg2000_jp2.c
+    src/formats/image/jpeg2000_jp2/xx_jpeg2000_jp2_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_jpeg2000_pgx
+    src/formats/image/jpeg2000_pgx/xx_jpeg2000_pgx.c
+    src/formats/image/jpeg2000_pgx/xx_jpeg2000_pgx_extractor.c
+    src/formats/image/jpeg2000_pgx/xx_pgx_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_jpeg_ls
+    src/formats/image/jpeg_ls/xx_jpeg_ls.c
+    src/formats/image/jpeg_ls/xx_jpeg_ls_codec.c
+    src/formats/image/jpeg_ls/xx_jpeg_ls_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_khoros_viff
+    src/formats/image/khoros_viff/xx_khoros_viff.c
+    src/formats/image/khoros_viff/xx_khoros_viff_codec.c
+    src/formats/image/khoros_viff/xx_khoros_viff_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_kodak_photocd
+    src/formats/image/kodak_photocd/xx_kodak_photocd.c
+    src/formats/image/kodak_photocd/xx_kodak_photocd_extractor.c
+    src/formats/image/kodak_photocd/xx_photocd_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_ktx
+    src/formats/image/ktx/xx_ktx.c
+    src/formats/image/ktx/xx_ktx_codec.c
+    src/formats/image/ktx/xx_ktx_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_ktx2
+    src/formats/image/ktx2/xx_ktx2.c
+    src/formats/image/ktx2/xx_ktx2_codec.c
+    src/formats/image/ktx2/xx_ktx2_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_libgd_gd
+    src/formats/image/libgd_gd/xx_gd_codec.c
+    src/formats/image/libgd_gd/xx_libgd_gd.c
+    src/formats/image/libgd_gd/xx_libgd_gd_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_minolta_mrw
+    src/formats/image/minolta_mrw/xx_minolta_mrw.c
+    src/formats/image/minolta_mrw/xx_minolta_mrw_codec.c
+    src/formats/image/minolta_mrw/xx_minolta_mrw_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_ms_paint
+    src/formats/image/ms_paint/xx_ms_paint.c
+    src/formats/image/ms_paint/xx_ms_paint_extractor.c
+    src/formats/image/ms_paint/xx_msp_codec.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_mskn1
     src/formats/image/mskn1/xx_mskn1.c
+    src/formats/image/mskn1/xx_mskn1_codec.c
     src/formats/image/mskn1/xx_mskn1_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_mskn2
     src/formats/image/mskn2/xx_mskn2.c
+    src/formats/image/mskn2/xx_mskn2_codec.c
     src/formats/image/mskn2/xx_mskn2_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_mskn3
     src/formats/image/mskn3/xx_mskn3.c
+    src/formats/image/mskn3/xx_mskn3_codec.c
     src/formats/image/mskn3/xx_mskn3_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_mtv_image
+    src/formats/image/mtv_image/xx_mtv_image.c
+    src/formats/image/mtv_image/xx_mtv_image_codec.c
+    src/formats/image/mtv_image/xx_mtv_image_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_netpbm_pfm
+    src/formats/image/netpbm_pfm/xx_netpbm_pfm.c
+    src/formats/image/netpbm_pfm/xx_netpbm_pfm_codec.c
+    src/formats/image/netpbm_pfm/xx_netpbm_pfm_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_nintendo_bntx
+    src/formats/image/nintendo_bntx/xx_bntx_codec.c
+    src/formats/image/nintendo_bntx/xx_nintendo_bntx.c
+    src/formats/image/nintendo_bntx/xx_nintendo_bntx_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_nintendo_tpl
+    src/formats/image/nintendo_tpl/xx_nintendo_tpl.c
+    src/formats/image/nintendo_tpl/xx_nintendo_tpl_extractor.c
+    src/formats/image/nintendo_tpl/xx_tpl_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_nokia_ota_bitmap
+    src/formats/image/nokia_ota_bitmap/xx_nokia_ota_bitmap.c
+    src/formats/image/nokia_ota_bitmap/xx_nokia_ota_bitmap_codec.c
+    src/formats/image/nokia_ota_bitmap/xx_nokia_ota_bitmap_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_openexr
+    src/formats/image/openexr/xx_exr_codec.c
+    src/formats/image/openexr/xx_openexr.c
+    src/formats/image/openexr/xx_openexr_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_paintshop_psp
+    src/formats/image/paintshop_psp/xx_paintshop_psp.c
+    src/formats/image/paintshop_psp/xx_paintshop_psp_codec.c
+    src/formats/image/paintshop_psp/xx_paintshop_psp_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_palm_bitmap
+    src/formats/image/palm_bitmap/xx_palm_bitmap.c
+    src/formats/image/palm_bitmap/xx_palm_bitmap_codec.c
+    src/formats/image/palm_bitmap/xx_palm_bitmap_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_pcpaint_pictor
+    src/formats/image/pcpaint_pictor/xx_pcpaint_pictor.c
+    src/formats/image/pcpaint_pictor/xx_pcpaint_pictor_extractor.c
+    src/formats/image/pcpaint_pictor/xx_pictor_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_pcx
+    src/formats/image/pcx/xx_pcx.c
+    src/formats/image/pcx/xx_pcx_codec.c
+    src/formats/image/pcx/xx_pcx_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_pcx_dcx
+    src/formats/image/pcx_dcx/xx_dcx_codec.c
+    src/formats/image/pcx_dcx/xx_pcx_dcx.c
+    src/formats/image/pcx_dcx/xx_pcx_dcx_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_pcxlib
     src/formats/image/pcxlib/xx_pcxlib.c
     src/formats/image/pcxlib/xx_pcxlib_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_photoshop_abr
+    src/formats/image/photoshop_abr/xx_photoshop_abr.c
+    src/formats/image/photoshop_abr/xx_photoshop_abr_codec.c
+    src/formats/image/photoshop_abr/xx_photoshop_abr_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_photoshop_pat
+    src/formats/image/photoshop_pat/xx_photoshop_pat.c
+    src/formats/image/photoshop_pat/xx_photoshop_pat_codec.c
+    src/formats/image/photoshop_pat/xx_photoshop_pat_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_photoshop_psd
+    src/formats/image/photoshop_psd/xx_photoshop_psd.c
+    src/formats/image/photoshop_psd/xx_photoshop_psd_codec.c
+    src/formats/image/photoshop_psd/xx_photoshop_psd_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_pil_im
+    src/formats/image/pil_im/xx_pil_im.c
+    src/formats/image/pil_im/xx_pil_im_codec.c
+    src/formats/image/pil_im/xx_pil_im_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_pillow_ftex
+    src/formats/image/pillow_ftex/xx_ftex_codec.c
+    src/formats/image/pillow_ftex/xx_pillow_ftex.c
+    src/formats/image/pillow_ftex/xx_pillow_ftex_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_pixar_pxr
+    src/formats/image/pixar_pxr/xx_pixar_pxr.c
+    src/formats/image/pixar_pxr/xx_pixar_pxr_extractor.c
+    src/formats/image/pixar_pxr/xx_pxr_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_pkm_texture
+    src/formats/image/pkm_texture/xx_pkm_codec.c
+    src/formats/image/pkm_texture/xx_pkm_texture.c
+    src/formats/image/pkm_texture/xx_pkm_texture_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_png
+    src/formats/image/png/xx_png.c
+    src/formats/image/png/xx_png_codec.c
+    src/formats/image/png/xx_png_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_pnm
+    src/formats/image/pnm/xx_pnm.c
+    src/formats/image/pnm/xx_pnm_codec.c
+    src/formats/image/pnm/xx_pnm_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_pvr
+    src/formats/image/pvr/xx_pvr.c
+    src/formats/image/pvr/xx_pvr_codec.c
+    src/formats/image/pvr/xx_pvr_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_px
     src/formats/image/px/xx_px.c
     src/formats/image/px/xx_px_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_qoi
+    src/formats/image/qoi/xx_qoi.c
+    src/formats/image/qoi/xx_qoi_codec.c
+    src/formats/image/qoi/xx_qoi_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_quake_wal
+    src/formats/image/quake_wal/xx_quake_wal.c
+    src/formats/image/quake_wal/xx_quake_wal_extractor.c
+    src/formats/image/quake_wal/xx_wal_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_radiance_hdr
+    src/formats/image/radiance_hdr/xx_hdr_codec.c
+    src/formats/image/radiance_hdr/xx_radiance_hdr.c
+    src/formats/image/radiance_hdr/xx_radiance_hdr_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_risc_os_sprite
+    src/formats/image/risc_os_sprite/xx_risc_os_sprite.c
+    src/formats/image/risc_os_sprite/xx_risc_os_sprite_codec.c
+    src/formats/image/risc_os_sprite/xx_risc_os_sprite_reader_adapters.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_secondnature
     src/formats/image/secondnature/xx_secondnature.c
     src/formats/image/secondnature/xx_secondnature_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_sega_gvr
+    src/formats/image/sega_gvr/xx_gvr_codec.c
+    src/formats/image/sega_gvr/xx_sega_gvr.c
+    src/formats/image/sega_gvr/xx_sega_gvr_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_sega_pvr2
+    src/formats/image/sega_pvr2/xx_pvr2_codec.c
+    src/formats/image/sega_pvr2/xx_sega_pvr2.c
+    src/formats/image/sega_pvr2/xx_sega_pvr2_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_sgi_rgb
+    src/formats/image/sgi_rgb/xx_sgi_codec.c
+    src/formats/image/sgi_rgb/xx_sgi_rgb.c
+    src/formats/image/sgi_rgb/xx_sgi_rgb_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_sigma_x3f
+    src/formats/image/sigma_x3f/xx_sigma_x3f.c
+    src/formats/image/sigma_x3f/xx_sigma_x3f_codec.c
+    src/formats/image/sigma_x3f/xx_sigma_x3f_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_skf
     src/formats/image/skf/xx_skf.c
     src/formats/image/skf/xx_skf_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_softimage_pic
+    src/formats/image/softimage_pic/xx_softimage_pic.c
+    src/formats/image/softimage_pic/xx_softimage_pic_codec.c
+    src/formats/image/softimage_pic/xx_softimage_pic_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_sony_tim
+    src/formats/image/sony_tim/xx_sony_tim.c
+    src/formats/image/sony_tim/xx_sony_tim_codec.c
+    src/formats/image/sony_tim/xx_sony_tim_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_sony_tim2
+    src/formats/image/sony_tim2/xx_sony_tim2.c
+    src/formats/image/sony_tim2/xx_sony_tim2_codec.c
+    src/formats/image/sony_tim2/xx_sony_tim2_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_sun_raster
+    src/formats/image/sun_raster/xx_sun_raster.c
+    src/formats/image/sun_raster/xx_sun_raster_extractor.c
+    src/formats/image/sun_raster/xx_sunras_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_tga
+    src/formats/image/tga/xx_tga.c
+    src/formats/image/tga/xx_tga_codec.c
+    src/formats/image/tga/xx_tga_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_tiff
+    src/formats/image/tiff/xx_tiff.c
+    src/formats/image/tiff/xx_tiff_codec.c
+    src/formats/image/tiff/xx_tiff_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_utah_rle
+    src/formats/image/utah_rle/xx_utah_rle.c
+    src/formats/image/utah_rle/xx_utah_rle_codec.c
+    src/formats/image/utah_rle/xx_utah_rle_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_valve_vtf
+    src/formats/image/valve_vtf/xx_valve_vtf.c
+    src/formats/image/valve_vtf/xx_valve_vtf_extractor.c
+    src/formats/image/valve_vtf/xx_vtf_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_wbmp_image
+    src/formats/image/wbmp_image/xx_wbmp_codec.c
+    src/formats/image/wbmp_image/xx_wbmp_image.c
+    src/formats/image/wbmp_image/xx_wbmp_image_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_webp
+    src/formats/image/webp/xx_webp_codec.c
+    src/formats/image/webp/xx_webp_vp8.c
+    src/formats/image/webp/xx_webp_vp8l.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_windows_ani
+    src/formats/image/windows_ani/xx_windows_ani.c
+    src/formats/image/windows_ani/xx_windows_ani_codec.c
+    src/formats/image/windows_ani/xx_windows_ani_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_windows_thumbnail_cache
     src/formats/image/windows_thumbnail_cache/xx_windows_thumbnail_cache.c
+    src/formats/image/windows_thumbnail_cache/xx_windows_thumbnail_cache_codec.c
     src/formats/image/windows_thumbnail_cache/xx_windows_thumbnail_cache_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_wordperfect_wpg
+    src/formats/image/wordperfect_wpg/xx_wordperfect_wpg.c
+    src/formats/image/wordperfect_wpg/xx_wordperfect_wpg_codec.c
+    src/formats/image/wordperfect_wpg/xx_wordperfect_wpg_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_x11_xbm
+    src/formats/image/x11_xbm/xx_x11_xbm.c
+    src/formats/image/x11_xbm/xx_x11_xbm_extractor.c
+    src/formats/image/x11_xbm/xx_xbm_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_xcursor
+    src/formats/image/xcursor/xx_xcursor.c
+    src/formats/image/xcursor/xx_xcursor_codec.c
+    src/formats/image/xcursor/xx_xcursor_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_xpm
+    src/formats/image/xpm/xx_xpm.c
+    src/formats/image/xpm/xx_xpm_codec.c
+    src/formats/image/xpm/xx_xpm_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image_xwd
+    src/formats/image/xwd/xx_xwd.c
+    src/formats/image/xwd/xx_xwd_codec.c
+    src/formats/image/xwd/xx_xwd_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_image
+    src/formats/image/xx_image.c
+    src/formats/image/xx_image_blocks.c
+    src/formats/image/xx_image_codecs.c
+    src/formats/image/xx_image_props.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_advanced_installer_bootstrapper
     src/formats/installer/advanced_installer_bootstrapper/xx_advanced_installer_bootstrapper.c
@@ -4800,6 +5401,21 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_other_riff
     src/formats/other/riff/xx_riff.c
     src/formats/other/riff/xx_riff_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_science_fits
+    src/formats/science/fits/xx_fits.c
+    src/formats/science/fits/xx_fits_codec.c
+    src/formats/science/fits/xx_fits_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_science_microscopy_spider
+    src/formats/science/microscopy_spider/xx_microscopy_spider.c
+    src/formats/science/microscopy_spider/xx_microscopy_spider_extractor.c
+    src/formats/science/microscopy_spider/xx_spider_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_video_autodesk_flic
+    src/formats/video/autodesk_flic/xx_autodesk_flic.c
+    src/formats/video/autodesk_flic/xx_autodesk_flic_extractor.c
+    src/formats/video/autodesk_flic/xx_flic_codec.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_video_grasp
     src/formats/video/grasp/xx_grasp.c
     src/formats/video/grasp/xx_grasp_extractor.c
@@ -4811,6 +5427,21 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_video_scummvm_dxa
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_video_swf
     src/formats/video/swf/xx_swf.c
     src/formats/video/swf/xx_swf_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats
+    src/formats/xx_corpus_extra_extractors.c
+    src/formats/xx_data_signature.c
+    src/formats/xx_data_struct_compare.c
+    src/formats/xx_format_additional.c
+    src/formats/xx_format_gap_detect.c
+    src/formats/xx_stream_datastructs.c
+    src/formats/xx_stream_export.c
+    src/formats/xx_stream_import.c
+    src/formats/xx_stream_metadata.c
+    src/formats/xx_stream_resources.c
+    src/formats/xx_stream_symbols.c
+    src/formats/xx_visualization.c
+    src/formats/xx_xxds_readers.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_fs_platforms
     src/fs/platforms/xx_fs_posix.c

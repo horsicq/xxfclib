@@ -142,6 +142,24 @@ static bool cr_lzw(ac_blob *b, const uint8_t *in, uint32_t packed, uint8_t *out,
     *consumed = (uint32_t)((bits.bit + 7U) / 8U);
     return ac_poll(b);
 }
+/* The stored name field is "NAME.EXT", optionally followed by a "[comment]"
+ * and/or a system-dependent stamp area, up to the terminating NUL. Bit 7 on a
+ * character marks the last name character (stamp bytes follow it). Only the
+ * name part is used; blanks of padded 8.3 names are dropped. */
+static bool cr_name(char *out, size_t capacity, const uint8_t *p, uint32_t n)
+{
+    uint32_t i, o = 0;
+    for (i = 0; i < n && o + 1U < capacity; ++i) {
+        uint8_t c = (uint8_t)(p[i] & 0x7FU);
+        if (c == '[' || c < 32U || c == 127U) break;
+        if (c != ' ') out[o++] = (c == '/' || c == '\\' || c == ':') ? '_' : (char)c;
+        if (p[i] & 0x80U) break;
+    }
+    while (o && out[o - 1U] == '.') --o;
+    if (!o) return false;
+    out[o] = 0;
+    return true;
+}
 static bool crunch_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
 {
     uint32_t at = 2, start, n, used, sum = 0, i, cap;
@@ -151,10 +169,13 @@ static bool crunch_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
     unsigned type;
     if (b->n < 11U || b->p[0] != 0x76U || (b->p[1] != 0xFEU && b->p[1] != 0xFDU)) return false;
     type = b->p[1];
-    while (at < b->n && b->p[at] && at < 95U) ++at;
-    if (!ac_span(b, at, 5U) || !ac_name(name, sizeof(name), b->p + 2, at - 2U)) return false;
+    while (at < b->n && b->p[at] && at < 258U) ++at;
+    if (!ac_span(b, at, 5U) || b->p[at] || !cr_name(name, sizeof(name), b->p + 2, at - 2U)) return false;
     ++at;
-    if (b->p[at] < 0x10U || b->p[at] > 0x2FU || b->p[at + 1U] < 0x10U || b->p[at + 1U] > 0x2FU || b->p[at + 2U] > 1U || b->p[at + 3U]) return false;
+    /* Four information bytes: reference revision, significant revision,
+     * error detection type (0 = 16-bit sum) and a spare byte. The spare byte
+     * is not zero in real files (05 and 01 are common) and is not checked. */
+    if (b->p[at] < 0x10U || b->p[at] > 0x2FU || b->p[at + 1U] < 0x10U || b->p[at + 1U] > 0x2FU || b->p[at + 2U] > 1U) return false;
     old = (b->p[at + 1U] & 0xF0U) == 0x10U;
     start = at + 4U;
     cap = 8U * 1024U * 1024U;
@@ -228,7 +249,10 @@ static bool crunch_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
         }
         used += 2U;
     }
-    if (b->n - start - used > 127U) {
+    /* Files are padded to a 128-byte CP/M record with 0x1A; copies that went
+     * through 1K-block transfers carry up to a block of stale bytes. The
+     * longer tail is accepted only behind a verified checksum. */
+    if (b->n - start - used > (b->p[at + 2U] == 0U ? 1023U : 127U)) {
         ac_release(b, out, cap);
         return false;
     }

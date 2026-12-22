@@ -4,6 +4,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(cab
     FORMATS CAB
     CODECS crc deflate lzx quantum
+    SORT
     SOURCES
         src/formats/archive/cab/xx_cab.c
         src/formats/archive/cab/xx_cab_extractor.c

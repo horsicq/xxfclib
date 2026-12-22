@@ -6,4 +6,5 @@ xxfclib_add_family_console(binder
     FORMATS BINDER
     SOURCES
         src/formats/document/binder/xx_binder.c
-        src/formats/document/binder/xx_binder_extractor.c)
+        src/formats/document/binder/xx_binder_extractor.c
+        src/formats/document/cfbf/xx_cfbf.c)

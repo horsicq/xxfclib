@@ -5,6 +5,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(sfx_lha
     FORMATS SFX_LHA
     SORT
+    CODEPAGES
     SOURCES
         src/algo/crc/platforms/xx_crc32_arm.c
         src/algo/crc/platforms/xx_crc32_arm_pmull.c
@@ -23,5 +24,11 @@ xxfclib_add_family_console(sfx_lha
         src/formats/archive/sfx_lha/xx_sfx_lha.c
         src/formats/archive/sfx_lha/xx_sfx_lha_extractor.c
         src/formats/executable/ne/xx_ne.c
+        src/formats/executable/ne/xx_ne_export.c
+        src/formats/executable/ne/xx_ne_import.c
+        src/formats/executable/ne/xx_ne_resources.c
         src/formats/executable/pe/xx_pe.c
-        src/formats/executable/pe/xx_pe_stream_common.c)
+        src/formats/executable/pe/xx_pe_stream_common.c
+        src/formats/xx_stream_export.c
+        src/formats/xx_stream_import.c
+        src/formats/xx_stream_resources.c)
