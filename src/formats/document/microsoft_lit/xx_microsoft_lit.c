@@ -1,30 +1,17 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
- * SPDX-License-Identifier: MIT. Native reader with bounded RAM pipe transport. */
-/* Request POSIX before any header; a strict -std=c11 hides it otherwise. */
-#if !defined(_WIN32) && !defined(_POSIX_C_SOURCE)
-#define _POSIX_C_SOURCE 200809L
-#endif
-#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
-#define _DARWIN_C_SOURCE
-#endif
+ * SPDX-License-Identifier: MIT. Native in-process reader: container, sealing (DRM 0/1/3), LZX, OEB conversion. */
 #include "xxfclib/formats/document/microsoft_lit/xx_microsoft_lit.h"
 #include "../../ue2_indexed.h"
 #include "xxfclib/data/xx_data.h"
-typedef struct ac_blob {
-    uint8_t *p;
-    uint32_t n;
-    uint64_t used, limit;
-    xx_pd_struct *pd;
-} ac_blob;
-static bool ac_error(ac_blob *b, const char *why)
-{
-    xx_pd_set_error(b->pd, 1, why);
-    return false;
-}
-#include "../../xx_archive_codec_pipe.h"
+#include "xxfclib/algo/lzx/xx_lzx.h"
 #define LIT_TYPE XX_FILE_TYPE_MICROSOFT_LIT
 #define LIT_MAX_BLOB (64U * 1024U * 1024U)
 #define LIT_DEFAULT_MEMORY (UINT64_C(256) * 1024 * 1024)
+#include "xx_microsoft_lit_crypt.inc"
+#include "xx_microsoft_lit_tables.inc"
+#include "xx_microsoft_lit_fold.inc"
+#include "xx_microsoft_lit_book.inc"
+#include "xx_microsoft_lit_explode.inc"
 
 static bool lit_valid(Abstractformat *f, xx_pd_struct *pd)
 {
@@ -66,100 +53,6 @@ static const xx_archive_record *lit_current(Abstractformat *f, xx_archive_record
     if (r && !xx_archive_record_set_meta_bool(&state->current_record, XX_META_ID_IS_ENCRYPTED, ((xx_microsoft_lit *)f)->drm_level != 0)) return NULL;
     return r;
 }
-static char *lit_helper_path(void)
-{
-#ifdef _WIN32
-    wchar_t path[32768];
-    DWORD n = GetModuleFileNameW(NULL, path, 32768);
-    if (!n || n >= 32768) {
-        return NULL;
-    }
-    while (n && path[n - 1] != L'/' && path[n - 1] != L'\\') --n;
-    if (!n || n + 32 >= 32768) {
-        return NULL;
-    }
-    xx_rt_memcpy(path + n, L"xfu_convertlit_helper.exe", sizeof(L"xfu_convertlit_helper.exe"));
-    return xx_str_unicode_to_utf8(path);
-#else
-    char path[4096];
-    ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);
-    if (n <= 0 || n >= (ssize_t)sizeof(path) - 32) {
-        return NULL;
-    }
-    while (n && path[n - 1] != '/') --n;
-    if (!n) {
-        return NULL;
-    }
-    xx_rt_memcpy(path + n, "xfu_convertlit_helper", sizeof("xfu_convertlit_helper"));
-    return xx_str_dup(path);
-#endif
-}
-static bool lit_same_name(const char *a, const char *b)
-{
-    while (*a && *b) {
-        unsigned x = (unsigned char)*a++, y = (unsigned char)*b++;
-        if (xx_rt_ascii_tolower(x) != xx_rt_ascii_tolower(y)) return false;
-    }
-    return *a == *b;
-}
-static bool lit_index_blob(xx_microsoft_lit *a, uint8_t *data, size_t size)
-{
-    ue2_index *index = NULL;
-    uint32_t count, drm, i;
-    size_t at = 16;
-    if (size < 16 || xx_rt_memcmp(data, "LITP", 4) || xx_data_get_u32(data + 12, 4, 0, false)) return false;
-    drm = xx_data_get_u32(data + 4, 4, 0, false);
-    count = xx_data_get_u32(data + 8, 4, 0, false);
-    if ((drm != 0 && drm != 1 && drm != 3) || !count || count > 65535U) return false;
-    index = xx_mem_calloc(1, sizeof(*index));
-    if (!index) return false;
-    for (i = 0; i < count; ++i) {
-        uint32_t n;
-        uint64_t bytes;
-        char *name;
-        size_t j;
-        if (at > size || size - at < 12) {
-            goto failed;
-        }
-        n = xx_data_get_u32(data + at, 4, 0, false);
-        bytes = xx_data_get_u64(data + at + 4, 8, 0, false);
-        at += 12;
-        if (!n || n > 4096 || n > size - at || xx_rt_memchr(data + at, 0, n)) goto failed;
-        name = xx_mem_alloc((size_t)n + 1);
-        if (!name) goto failed;
-        xx_rt_memcpy(name, data + at, n);
-        name[n] = 0;
-        at += n;
-        if (!ue2_read_name(name) || bytes > size - at) {
-            xx_mem_free(name);
-            goto failed;
-        }
-        for (j = 0; j < index->count; ++j)
-            if (lit_same_name(name, index->members[j].name)) {
-                xx_mem_free(name);
-                goto failed;
-            }
-        if (!ue2_add(index, name, (int64_t)at, (int64_t)bytes, 0)) {
-            xx_mem_free(name);
-            goto failed;
-        }
-        xx_mem_free(name);
-        at += (size_t)bytes;
-    }
-    if (at != size) goto failed;
-    index->size = a->format.format_size;
-    ue2_index_free(a->index);
-    xx_mem_free(a->decoded);
-    a->index = index;
-    a->decoded = data;
-    a->decoded_size = size;
-    a->drm_level = drm;
-    a->format.number_of_archive_records = count;
-    return true;
-failed:
-    ue2_index_free(index);
-    return false;
-}
 static uint64_t lit_memory_option(const xx_list_s *options)
 {
     size_t i;
@@ -170,107 +63,78 @@ static uint64_t lit_memory_option(const xx_list_s *options)
     }
     return limit > LIT_DEFAULT_MEMORY ? LIT_DEFAULT_MEMORY : limit;
 }
+/* Name of the package member: the book's file name with .opf for .lit, as the reference converter names it. */
+static void lit_package_name(Abstractformat *f, char *out, size_t capacity)
+{
+    const char *path = f->device ? xx_io_source_path(f->device) : NULL, *base = path;
+    char norm[LIT_MAX_NAME + 1U];
+    size_t n = 0, norm_len = 0, parent = 0;
+    for (; path && *path; ++path)
+        if (*path == '/' || *path == '\\') base = path + 1;
+    if (base) n = xx_rt_strlen(base);
+    if (n >= 4U && base[n - 4U] == '.' && xx_rt_ascii_tolower((unsigned char)base[n - 3U]) == 'l' && xx_rt_ascii_tolower((unsigned char)base[n - 2U]) == 'i' &&
+        xx_rt_ascii_tolower((unsigned char)base[n - 1U]) == 't')
+        n -= 4U;
+    if (n && n + 5U <= capacity && n + 4U <= 255U) {
+        xx_rt_memcpy(out, base, n);
+        xx_rt_memcpy(out + n, ".opf", 5);
+        /* only a name that can be extracted as it is */
+        if (lit_fs_normalize(out, n + 4U, norm, &norm_len, &parent) && norm_len == n + 4U && !parent && ue2_read_name(out)) return;
+    }
+    xx_rt_memcpy(out, "book.opf", 9);
+}
 static bool lit_decode(Abstractformat *f, uint64_t limit, xx_pd_struct *pd)
 {
     xx_microsoft_lit *a = (xx_microsoft_lit *)f;
-    af_process process;
-    uint8_t h[32], chunk[65536], *output = NULL;
-    char *helper = NULL;
-    uint64_t input, total = 0, received = 0, worker;
-    bool ok = false, announced = false;
-    unsigned rejected = 1;
-    int level = -1;
-    if (a->index && a->decode_memory_limit <= limit) return !(pd && xx_pd_is_stopped(pd));
+    lit_book *book = NULL;
+    ue2_index *index = NULL;
+    uint8_t *input = NULL;
+    char package[260];
+    uint64_t size;
+    size_t i;
+    bool ok = false;
+    /* A decoded book is never thrown away: record states may point into its index. decode_memory_limit is what
+       that decode needed at its peak; a caller with a smaller limit is refused, as a new decode under that limit
+       would be. */
+    if (a->index) {
+        if (a->decode_memory_limit > limit) {
+            xx_pd_set_error(pd, 1, "LIT input or decoder exceeds archive memory limit");
+            return false;
+        }
+        return !(pd && xx_pd_is_stopped(pd));
+    }
     if (!f->base_info_handled && !xx_format_handle_base_info(f, pd)) return false;
-    input = (uint64_t)f->format_size;
-    worker = limit / 2;
-    if (input > LIT_MAX_BLOB || worker < 65536 || input > limit - worker) {
+    size = (uint64_t)f->format_size;
+    if (size > LIT_MAX_BLOB || size > limit || sizeof(*book) > limit - size) {
         xx_pd_set_error(pd, 1, "LIT input or decoder exceeds archive memory limit");
         return false;
     }
-    ue2_index_free(a->index);
-    a->index = NULL;
-    xx_mem_free(a->decoded);
-    a->decoded = NULL;
-    a->decoded_size = 0;
-    f->number_of_archive_records = 0;
-    a->decode_memory_limit = 0;
-    xx_mem_zero(&process, sizeof(process));
-    process.start = af_clock();
-    process.timeout = 60000;
-    process.pd = pd;
-    process.status = AF_FORMAT;
-#ifndef _WIN32
-    process.input = process.output = -1;
-#endif
-    helper = lit_helper_path();
-    if (!helper || !af_start(&process, helper, worker)) {
-        process.status = AF_UNAVAILABLE;
-        goto done;
+    input = (uint8_t *)xx_mem_alloc((size_t)size ? (size_t)size : 1U);
+    book = (lit_book *)xx_mem_calloc(1, sizeof(*book));
+    index = (ue2_index *)xx_mem_calloc(1, sizeof(*index));
+    if (!input || !book || !index || !ue2_read(f, f->base_address, input, (size_t)size)) goto done;
+    lit_package_name(f, package, sizeof(package));
+    if (!lit_book_convert(book, input, (size_t)size, package, limit, size + sizeof(*book), pd)) goto done;
+    for (i = 0; i < book->member_count; ++i) {
+        const lit_member *m = &book->members[i];
+        if (!ue2_read_name(m->name) || !ue2_add(index, m->name, (int64_t)m->at, (int64_t)m->size, m->failed ? 1U : 0U)) goto done;
     }
-    xx_rt_memset(h, 0, sizeof(h));
-    xx_rt_memcpy(h, "LTC1", 4);
-    xx_data_set_u64(h + 8, 8, 0, input, false);
-    xx_data_set_u64(h + 24, 8, 0, worker, false);
-    if (!af_output(&process, h, 32)) goto done;
-    level = xx_pd_enter_level(pd, input, "Decoding Microsoft Reader book");
-    for (;;) {
-        unsigned type;
-        if (!af_input(&process, h, 4)) goto done;
-        type = xx_data_get_u32(h, 4, 0, false);
-        if (type == 1) {
-            uint64_t at;
-            uint32_t n;
-            if (announced || !af_input(&process, h, 12)) goto done;
-            at = xx_data_get_u64(h, 8, 0, false);
-            n = xx_data_get_u32(h + 8, 4, 0, false);
-            if (!n || n > 65536 || at > input || n > input - at || !ue2_read(f, f->base_address + (int64_t)at, chunk, n)) goto done;
-            xx_data_set_u32(h, 4, 0, n, false);
-            if (!af_output(&process, h, 4) || !af_output(&process, chunk, n)) goto done;
-            xx_pd_set_current(pd, level, at + n);
-        } else if (type == 2) {
-            if (announced || !af_input(&process, h, 8)) goto done;
-            total = xx_data_get_u64(h, 8, 0, false);
-            if (total < 16 || total > LIT_MAX_BLOB || total > limit - worker - input) {
-                goto done;
-            }
-            output = xx_mem_alloc((size_t)total);
-            if (!output) goto done;
-            announced = true;
-        } else if (type == 3) {
-            uint32_t n;
-            if (!announced || !af_input(&process, h, 4)) goto done;
-            n = xx_data_get_u32(h, 4, 0, false);
-            if (!n || n > 65536 || n > total - received || !af_input(&process, output + (size_t)received, n)) {
-                goto done;
-            }
-            received += n;
-        } else if (type == 4) {
-            if (!af_input(&process, h, 12)) goto done;
-            rejected = xx_data_get_u32(h, 4, 0, false);
-            if (rejected || !announced || xx_data_get_u64(h + 4, 8, 0, false) != total || received != total || !af_live(&process)) goto done;
-            ok = lit_index_blob(a, output, (size_t)total);
-            if (ok) {
-                output = NULL;
-                a->decode_memory_limit = limit;
-            }
-            break;
-        } else goto done;
-    }
+    index->size = f->format_size;
+    a->index = index;
+    index = NULL;
+    a->decoded = book->out;
+    a->decoded_size = book->out_size;
+    book->out = NULL;
+    a->drm_level = book->drm_level;
+    a->decode_memory_limit = book->peak;
+    f->number_of_archive_records = book->member_count;
+    ok = true;
 done:
-    if (level >= 0) {
-        xx_pd_leave_level(pd, level);
-    }
-    af_close(&process);
-    xx_str_free(helper);
-    xx_mem_free(output);
-    if (!ok && (!pd || !xx_pd_is_stopped(pd)))
-        xx_pd_set_error(pd, 1,
-                        process.status == AF_UNAVAILABLE ? "ConvertLIT decoder helper unavailable"
-                        : process.status == AF_TIMEOUT   ? "ConvertLIT decoding timed out"
-                        : rejected == 2                  ? "LIT owner-key DRM5 requires a personal key and is unsupported"
-                        : rejected == 3                  ? "LIT decoder exceeds archive memory limit"
-                                                         : "LIT book is damaged, unsupported or exceeds archive memory limit");
+    if (!ok && (!pd || !xx_pd_is_stopped(pd))) xx_pd_set_error(pd, 1, book && book->error ? book->error : "LIT book is damaged, unsupported or exceeds archive memory limit");
+    if (book) lit_book_free(book);
+    xx_mem_free(book);
+    ue2_index_free(index);
+    xx_mem_free(input);
     return ok;
 }
 static uint64_t lit_count(Abstractformat *f, xx_pd_struct *pd)
@@ -293,6 +157,13 @@ static bool lit_unpack(Abstractformat *f, xx_archive_record_state *state, xx_pd_
     size_t i;
     int level;
     if (!r || !a->decoded || (pd && xx_pd_is_stopped(pd)) || !ue2_range((int64_t)a->decoded_size, r->data_offset, r->compressed_size)) return false;
+    {
+        const ue2_state *cursor = (const ue2_state *)state->internal_state;
+        if (cursor && cursor->cursor < cursor->index->count && cursor->index->members[cursor->cursor].tag) {
+            xx_pd_set_error(pd, 1, "LIT member is damaged");
+            return false;
+        }
+    }
     for (i = 0; i < state->options.count; ++i) {
         const xx_meta *m = (const xx_meta *)xx_list_at((const xx_list_t *)&state->options, i);
         if (m && m->meta_id == XX_META_ID_OPT_UNPACK_PATH) {

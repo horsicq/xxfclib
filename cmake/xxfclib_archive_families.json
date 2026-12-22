@@ -10808,11 +10808,14 @@
    "own_component": false,
    "sort": false,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "lzx"
+   ],
    "formats": [
     "document/microsoft_lit"
    ],
    "sources": [
+    "src/algo/lzx/xx_lzx.c",
     "src/formats/document/microsoft_lit/xx_microsoft_lit.c",
     "src/formats/document/microsoft_lit/xx_microsoft_lit_extractor.c"
    ]

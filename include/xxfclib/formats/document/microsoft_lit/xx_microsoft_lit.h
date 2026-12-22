@@ -6,8 +6,9 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/** Microsoft Reader ITOLITLS books. Converts binary HTML/OPF and extracts CSS
- * and images through a separately licensed, bounded RAM-only ConvertLIT helper.
+/** Microsoft Reader ITOLITLS books, decoded in-process by native code. The
+ * members are the OEB package the book expands to: the .opf package file, the
+ * documents (binary HTML converted to text), style sheets and images.
  * Supports unencrypted books and embedded-key DRM1/DRM3; owner-key DRM5 is
  * unsupported. Input and decoded book are limited to 64 MiB each. No temporary
  * files, key files, input execution or host filesystem access by the decoder. */
@@ -16,7 +17,7 @@ typedef struct xx_microsoft_lit {
     void *index;
     uint8_t *decoded;
     size_t decoded_size;
-    uint64_t decode_memory_limit;
+    uint64_t decode_memory_limit; /* memory the decode needed at its peak; a smaller limit is refused */
     uint32_t drm_level;
 } xx_microsoft_lit;
 XXFC_API void xx_microsoft_lit_init(xx_microsoft_lit *, xx_io_device *, int64_t);

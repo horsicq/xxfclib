@@ -837,3 +837,171 @@ done:
     if (ok && written) *written = out_pos;
     return ok;
 }
+
+/* ---- Lenient decoder for one self-contained stream (Microsoft Reader sections) ----
+   A separate, plain loop over the same state, tables and bit reader; the CAB/CHM/WIM entry points above do not
+   use anything below. */
+
+/* One symbol of a table with 16-bit entries, bounds-checked. Returns the symbol or sets s->error. */
+static unsigned lzx_lenient_symbol(lzx_state *s, const uint16_t *table, unsigned tb, unsigned sub)
+{
+    unsigned e;
+    LZX_REFILL(s->in, s->in_end, s->bits, s->bit_count);
+    e = table[(size_t)(s->bits >> (LZX_BITS - tb))];
+    if (e & LZX_SUB_FLAG) e = table[(e & 0x7fffU) + (size_t)((s->bits << tb) >> (LZX_BITS - sub))];
+    if (!(e & 31U) || (int)(e & 31U) > s->bit_count) {
+        s->error = true;
+        return 0;
+    }
+    s->bits <<= (e & 31U);
+    s->bit_count -= (int)(e & 31U);
+    return e >> 5U;
+}
+
+bool xx_lzx_decode_lenient(const uint8_t *input, size_t input_size, unsigned window_bits, uint8_t *output, size_t output_size, size_t *written)
+{
+    lzx_state *s;
+    uint16_t *main_table;
+    size_t out_pos = 0, block_remaining = 0, frame_end = LZX_FRAME_SIZE;
+    unsigned block_type = 0;
+    int32_t intel_size = 0;
+    bool raw_odd = false, ok = false;
+    if (written) *written = 0;
+    if (!input || !output || window_bits < 15U || window_bits > 21U) return false;
+    s = (lzx_state *)xx_mem_calloc(1U, sizeof(*s));
+    if (!s) return false;
+    main_table = (uint16_t *)s->main_table; /* used with 16-bit entries here */
+    s->window_size = (uint32_t)1U << window_bits;
+    s->r0 = s->r1 = s->r2 = 1;
+    lzx_init_positions(s, window_bits);
+    s->main_symbols = 256U + s->position_slots * 8U;
+    s->main_sub = s->length_sub = s->pre_sub = 1;
+    s->length_empty = true;
+    lzx_bits_init(s, input, input_size);
+    if (lzx_read(s, 1)) {
+        uint32_t high = lzx_read(s, 16), low = lzx_read(s, 16);
+        intel_size = (int32_t)((high << 16U) | low);
+    }
+    if (s->error) goto done;
+    while (out_pos < output_size) {
+        if (!block_remaining) {
+            size_t new_size;
+            unsigned i;
+            block_type = lzx_read(s, 3);
+            new_size = lzx_read(s, 24);
+            /* the size may be larger than what is left of the output: the stream simply ends inside the block */
+            if (s->error || !new_size) goto done;
+            block_remaining = new_size;
+            raw_odd = false;
+            if (block_type == LZX_BLOCK_ALIGNED) {
+                uint8_t aligned_lengths[LZX_ALIGNED_SYMBOLS];
+                unsigned unused_sub;
+                for (i = 0; i < LZX_ALIGNED_SYMBOLS; ++i) aligned_lengths[i] = (uint8_t)lzx_read(s, 3);
+                if (s->error || !lzx_build_table(s->aligned_table, NULL, LZX_ALIGNED_TB, &unused_sub, aligned_lengths, LZX_ALIGNED_SYMBOLS, NULL)) goto done;
+            }
+            if (block_type == LZX_BLOCK_VERBATIM || block_type == LZX_BLOCK_ALIGNED) {
+                if (!lzx_read_lengths(s, s->main_lengths, 0, 256) || !lzx_read_lengths(s, s->main_lengths, 256, s->main_symbols) ||
+                    !lzx_build_table(main_table, NULL, LZX_MAIN_TB, &s->main_sub, s->main_lengths, s->main_symbols, NULL) ||
+                    !lzx_read_lengths(s, s->length_lengths, 0, LZX_LENGTH_SYMBOLS) ||
+                    !lzx_build_table(s->length_table, NULL, LZX_LENGTH_TB, &s->length_sub, s->length_lengths, LZX_LENGTH_SYMBOLS, &s->length_empty))
+                    goto done;
+            } else if (block_type == LZX_BLOCK_UNCOMPRESSED) {
+                const uint8_t *p;
+                if (!lzx_align_word(s, true)) goto done;
+                p = lzx_raw_position(s);
+                s->bits = 0;
+                s->bit_count = 0;
+                if (LZX_SPAN(p, s->in_end) < 12U) goto done;
+                /* a bad repeated offset is refused when a match uses it */
+                s->r0 = (uint32_t)p[0] | ((uint32_t)p[1] << 8U) | ((uint32_t)p[2] << 16U) | ((uint32_t)p[3] << 24U);
+                s->r1 = (uint32_t)p[4] | ((uint32_t)p[5] << 8U) | ((uint32_t)p[6] << 16U) | ((uint32_t)p[7] << 24U);
+                s->r2 = (uint32_t)p[8] | ((uint32_t)p[9] << 8U) | ((uint32_t)p[10] << 16U) | ((uint32_t)p[11] << 24U);
+                s->in = p + 12;
+                raw_odd = (new_size & 1U) != 0;
+            } else goto done;
+        }
+        if (block_type == LZX_BLOCK_UNCOMPRESSED) {
+            /* the bit reader is empty here: s->in is the raw read position */
+            size_t run = output_size - out_pos;
+            if (run > block_remaining) run = block_remaining;
+            if (run > LZX_SPAN(s->in, s->in_end)) goto done;
+            xx_rt_memcpy(output + out_pos, s->in, run);
+            s->in += run;
+            out_pos += run;
+            block_remaining -= run;
+            if (!block_remaining && raw_odd && s->in < s->in_end) s->in += 1;
+            while (frame_end <= out_pos) frame_end += LZX_FRAME_SIZE;
+            continue;
+        } else {
+            unsigned sym = lzx_lenient_symbol(s, main_table, LZX_MAIN_TB, s->main_sub);
+            if (s->error) goto done;
+            if (sym < 256U) {
+                output[out_pos++] = (uint8_t)sym;
+                --block_remaining;
+            } else {
+                const unsigned slot = (sym - 256U) >> 3U, length_header = (sym - 256U) & 7U;
+                size_t match_length = length_header + 2U, room = output_size - out_pos, i;
+                uint32_t offset;
+                if (length_header == 7U) {
+                    if (s->length_empty) goto done;
+                    match_length = (size_t)lzx_lenient_symbol(s, s->length_table, LZX_LENGTH_TB, s->length_sub) + 9U;
+                    if (s->error) goto done;
+                }
+                if (slot == 0U) offset = s->r0;
+                else if (slot == 1U) {
+                    offset = s->r1;
+                    s->r1 = s->r0;
+                    s->r0 = offset;
+                } else if (slot == 2U) {
+                    offset = s->r2;
+                    s->r2 = s->r0;
+                    s->r0 = offset;
+                } else {
+                    const unsigned extra = s->main_high[0][256U + slot * 8U];
+                    if (block_type == LZX_BLOCK_ALIGNED && extra >= 3U) {
+                        offset = lzx_read(s, extra - 3U) << 3U;
+                        offset += lzx_lenient_symbol(s, s->aligned_table, LZX_ALIGNED_TB, 1U);
+                    } else offset = lzx_read(s, extra);
+                    if (s->error) goto done;
+                    offset += s->slot_base[slot];
+                    s->r2 = s->r1;
+                    s->r1 = s->r0;
+                    s->r0 = offset;
+                }
+                /* the source must lie inside the window and inside this stream's own output */
+                if (!offset || offset > s->window_size || (size_t)offset > out_pos) goto done;
+                if (match_length > room) {
+                    /* the last match may run past the end of the data: the surplus is dropped */
+                    match_length = room;
+                    block_remaining = match_length;
+                } else if (match_length > block_remaining) goto done;
+                for (i = 0; i < match_length; ++i) output[out_pos + i] = output[out_pos + i - offset];
+                out_pos += match_length;
+                block_remaining -= match_length;
+            }
+        }
+        /* A frame ends after 32768 bytes; its last match may have spilled into the next one. The bit stream is
+           re-aligned to 16 bits behind that match. */
+        if (out_pos >= frame_end) {
+            frame_end += LZX_FRAME_SIZE;
+            if (out_pos < output_size) {
+                const unsigned discard = (unsigned)s->bit_count & 15U;
+                s->bits <<= discard;
+                s->bit_count -= (int)discard;
+            }
+        }
+    }
+    if (intel_size) {
+        size_t frame;
+        for (frame = 0; frame < output_size; frame += LZX_FRAME_SIZE) {
+            size_t n = output_size - frame;
+            if (n > LZX_FRAME_SIZE) n = LZX_FRAME_SIZE;
+            lzx_undo_e8(output, frame, n, intel_size);
+        }
+    }
+    ok = true;
+done:
+    xx_mem_free(s);
+    if (ok && written) *written = out_pos;
+    return ok;
+}
