@@ -1503,10 +1503,12 @@ static bool xx_rar_relative_name_is_safe(const wchar_t *name)
              * lexically safe name can still land on a different on-disk path.
              * Checked everywhere, so an archive rejected on one platform is
              * rejected on all; the reserved-name test is false off Windows. */
-            if (length != 0U && (segment[0] == L' ' || segment[length - 1U] == L'.' || segment[length - 1U] == L' ')) {
+            /* When names are mapped (xx_io_extract_map_names), the io layer
+             * stores such a component as the Qt XFileUnpacker does. */
+            if (length != 0U && !xx_io_extract_names_mapped() && (segment[0] == L' ' || segment[length - 1U] == L'.' || segment[length - 1U] == L' ')) {
                 return false;
             }
-            if (length != 0U && xx_io_platform_wsegment_is_reserved(segment, length)) {
+            if (length != 0U && !xx_io_extract_names_mapped() && xx_io_platform_wsegment_is_reserved(segment, length)) {
                 return false;
             }
             if (at_end) {

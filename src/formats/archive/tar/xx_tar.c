@@ -1313,7 +1313,9 @@ static char *xx_tar_safe_output_name(const char *source, bool *is_root)
             return NULL;
         }
         if (size != 0U && !(size == 1U && source[start] == '.')) {
-            if (source[index - 1U] == '.' || source[index - 1U] == ' ' || xx_tar_component_is_windows_device(source + start, size)) {
+            /* When names are mapped (xx_io_extract_map_names), the io layer stores
+             * such a component as the Qt XFileUnpacker does. */
+            if (!xx_io_extract_names_mapped() && (source[index - 1U] == '.' || source[index - 1U] == ' ' || xx_tar_component_is_windows_device(source + start, size))) {
                 xx_mem_free(name);
                 return NULL;
             }

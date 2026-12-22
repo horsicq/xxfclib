@@ -164,22 +164,79 @@ static bool xx_win_is_separator(wchar_t c)
     return c == L'\\' || c == L'/';
 }
 
+/* A name that Windows takes for a device (CON, nul.txt, "com1 .log"): the
+ * part before the first dot, without trailing spaces, as the Qt
+ * XFileUnpacker (XBinary::fixFileName) judges it. */
+static bool xx_win_segment_reserved(const wchar_t *segment, size_t length)
+{
+    size_t base = 0U;
+    while (base < length && segment[base] != L'.') ++base;
+    while (base && segment[base - 1U] == L' ') --base;
+    return base && xx_io_platform_wsegment_is_reserved(segment, base);
+}
+
+/* Whether one name of a path is not stored as it reads: it holds a character
+ * no name can hold, ends in a dot or a space, or names a device. "." and ".."
+ * are left to the callers, which refuse an escape. */
+static bool xx_win_segment_mapped(const wchar_t *segment, size_t length)
+{
+    size_t i;
+    if (!length || (length == 1U && segment[0] == L'.') || (length == 2U && segment[0] == L'.' && segment[1] == L'.')) return false;
+    for (i = 0U; i < length; ++i)
+        if (xx_win_forbidden_char(segment[i])) return true;
+    return segment[length - 1U] == L'.' || segment[length - 1U] == L' ' || xx_win_segment_reserved(segment, length);
+}
+
+/* Writes the name as Windows can store it, as the Qt XFileUnpacker does: '_'
+ * for a forbidden character, trailing dots and spaces dropped ("_" if nothing
+ * is left), and '_' before a device name. Returns the characters written: at
+ * most length + 1. */
+static size_t xx_win_map_segment(const wchar_t *segment, size_t length, wchar_t *out)
+{
+    size_t n = length, i;
+    if (!xx_win_segment_mapped(segment, length)) {
+        for (i = 0U; i < length; ++i) out[i] = segment[i];
+        return length;
+    }
+    while (n && (segment[n - 1U] == L'.' || segment[n - 1U] == L' ')) --n;
+    if (!n) {
+        out[0] = L'_';
+        return 1U;
+    }
+    i = 0U;
+    if (xx_win_segment_reserved(segment, n)) out[i++] = L'_';
+    for (length = 0U; length < n; ++length) out[i++] = xx_win_forbidden_char(segment[length]) ? L'_' : segment[length];
+    return i;
+}
+
+/* Whether a name from at on needs mapping. */
+static bool xx_win_path_mapped(const wchar_t *path, size_t at)
+{
+    size_t part = at;
+    for (;; ++at) {
+        if (!path[at] || xx_win_is_separator(path[at])) {
+            if (xx_win_segment_mapped(path + part, at - part)) return true;
+            if (!path[at]) return false;
+            part = at + 1U;
+        }
+    }
+}
+
 /* The root is compared as the reader was given it: a reader appends the
- * member's name to it. A path that does not start with it is not a member's. */
+ * member's name to it. A path that does not start with it is not a member's.
+ * Below it, every name is mapped as xx_win_map_segment says. */
 bool xx_io_extract_map_path(const wchar_t *path, wchar_t **mapped)
 {
     const char *root;
     wchar_t stack[MAX_PATH];
     wchar_t *text;
-    size_t start = 0U, at, length;
+    size_t start = 0U, at, length, out, part, segments = 0U;
     unsigned int attempt;
     bool below = false;
     *mapped = NULL;
     if (!path || !path[0] || !path[1] || !xx_io_extract_names_mapped() || (root = xx_io_extract_root()) == NULL) return true;
     /* The ':' of a drive is no reason to look further. */
-    for (at = path[1] == L':' ? 2U : 0U; path[at] && !xx_win_forbidden_char(path[at]); ++at) {
-    }
-    if (!path[at]) return true;
+    if (!xx_win_path_mapped(path, path[1] == L':' ? 2U : 0U)) return true;
     /* The callers read a path as UTF-8 and then as ANSI, so the root too. */
     for (attempt = 0U; attempt < 2U && !below; ++attempt) {
         text = attempt ? xx_win_codepage_path(root, CP_ACP, 0, stack, MAX_PATH) : xx_win_utf8_path(root, stack, MAX_PATH);
@@ -192,16 +249,22 @@ bool xx_io_extract_map_path(const wchar_t *path, wchar_t **mapped)
         below = start && !text[start] && (xx_win_is_separator(text[start - 1U]) || xx_win_is_separator(path[start]));
         xx_win_free_path(text, stack);
     }
-    if (!below) return true;
-    for (at = start; path[at] && !xx_win_forbidden_char(path[at]); ++at) {
-    }
-    if (!path[at]) return true;
-    for (length = at; path[length]; ++length) {
-    }
+    if (!below || !xx_win_path_mapped(path, start)) return true;
+    for (length = start; path[length]; ++length)
+        if (xx_win_is_separator(path[length])) ++segments;
     if (length >= XX_WIN_PATH_LIMIT) return true; /* too long for any call here */
-    *mapped = (wchar_t *)HeapAlloc(GetProcessHeap(), 0, (length + 1U) * sizeof(wchar_t));
+    *mapped = (wchar_t *)HeapAlloc(GetProcessHeap(), 0, (length + segments + 2U) * sizeof(wchar_t));
     if (!*mapped) return false;
-    for (at = 0U; at <= length; ++at) (*mapped)[at] = at >= start && at < length && xx_win_forbidden_char(path[at]) ? L'_' : path[at];
+    for (out = 0U; out < start; ++out) (*mapped)[out] = path[out];
+    for (part = at = start;; ++at) {
+        if (!path[at] || xx_win_is_separator(path[at])) {
+            out += xx_win_map_segment(path + part, at - part, *mapped + out);
+            if (!path[at]) break;
+            (*mapped)[out++] = path[at];
+            part = at + 1U;
+        }
+    }
+    (*mapped)[out] = 0;
     return true;
 }
 

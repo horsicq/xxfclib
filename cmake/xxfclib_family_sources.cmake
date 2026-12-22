@@ -659,6 +659,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/algo/tlsh
     src/algo/topspeed
     src/algo/tps
+    src/algo/ucl
     src/algo/ulead
     src/algo/unixpack
     src/algo/vmarc
@@ -1689,6 +1690,9 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_paq8l_store
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_quad_codec
     src/algo/quad_codec/xx_quad_codec.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_algo_ucl
+    src/algo/ucl/xx_ucl.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_aplib
     src/algo/aplib/xx_aplib.c
@@ -3552,6 +3556,7 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_starkit
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_executable_upx_engine
     src/formats/executable/upx_engine/xx_upx_engine.c
     src/formats/executable/upx_engine/xx_upx_engine_extractor.c
+    src/formats/executable/upx_engine/xx_upx_native.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_filesystem_adf
     src/formats/filesystem/adf/xx_adf.c

@@ -8,7 +8,62 @@
  * layout and cross-checked with wimlib/include/wimlib/dentry.h and 7-Zip's
  * CPP/7zip/Archive/Wim/WimIn.cpp. No source from those projects is included.
  */
-#include "xx_wim_compressor_pipe.inc"
+/* Compressed chunks come from the native encoders in xx_wim_codec.c; no
+ * external program is involved.  Every coded chunk is decoded again with the
+ * library's own decoder before it is written, and a chunk that does not come
+ * back byte for byte is stored raw instead, so the writer cannot emit a
+ * resource its own reader rejects. */
+/* Reserve kept out of the workspace budget: the two 32 KiB chunk buffers of
+ * a resource being streamed and small bookkeeping allocations. */
+#define WIMW_TRANSPORT_RESERVE (256U * 1024U)
+typedef struct wimw_encoder {
+    xx_wim_encoder *encoder;
+    xx_wim_codec *decoder;
+    uint8_t *check;
+} wimw_encoder;
+
+static void wimw_encoder_free(wimw_encoder *e) {
+    if (!e) return;
+    xx_wim_encoder_free(e->encoder);
+    xx_wim_codec_free(e->decoder);
+    xx_mem_free(e->check);
+    xx_mem_free(e);
+}
+
+/* The encoder, the verifying decoder and the check buffer are all charged
+ * against @p worker, the share of the memory limit set aside for compression. */
+static wimw_encoder *wimw_encoder_create(unsigned method, unsigned level, uint64_t worker, xx_pd_struct *pd) {
+    wimw_encoder *e;
+    uint64_t need = (uint64_t)xx_wim_encoder_memory(method, level) + xx_wim_codec_memory(method) + 32768U + sizeof(*e);
+    if (xx_pd_is_stopped(pd)) return NULL;
+    if (need > worker) {
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "WIM compressor memory limit");
+        return NULL;
+    }
+    e = (wimw_encoder *)xx_mem_calloc(1, sizeof(*e));
+    if (e) {
+        e->encoder = xx_wim_encoder_create(method, level);
+        e->decoder = xx_wim_codec_create(method);
+        e->check = (uint8_t *)xx_mem_alloc(32768);
+    }
+    if (!e || !e->encoder || !e->decoder || !e->check) {
+        wimw_encoder_free(e);
+        xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "WIM compression runtime unavailable");
+        return NULL;
+    }
+    return e;
+}
+
+/* Sets *size to the coded size, or to 0 when the chunk has to be stored raw
+ * (it did not shrink, or the coded form failed the round-trip check). */
+static bool wimw_encoder_chunk(wimw_encoder *e, const uint8_t *raw, size_t n, uint8_t *out, size_t *size, xx_pd_struct *pd) {
+    size_t k;
+    if (!e || !n || n > 32768U || xx_pd_is_stopped(pd)) return false;
+    k = xx_wim_encoder_encode(e->encoder, raw, n, out, n - 1U);
+    if (k && (!xx_wim_codec_decode(e->decoder, out, k, e->check, n, 32768U) || xx_rt_memcmp(e->check, raw, n))) k = 0;
+    *size = k;
+    return true;
+}
 #include "xxfclib/data/xx_data.h"
 #define WIMW_MAX_ENTRIES 65536U
 #define WIMW_MAX_METADATA (64U * 1024U * 1024U)

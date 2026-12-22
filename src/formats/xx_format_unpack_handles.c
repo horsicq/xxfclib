@@ -5,6 +5,7 @@
 #include "xx_format_fast_detect_rules.h"
 #include "xx_format_handle_policy.h"
 #include "xxfclib/formats/executable/upx_engine/xx_upx_engine.h"
+#include "xxfclib/formats/executable/pe/xx_pe.h"
 #include "xxfclib/formats/executable/molebox/xx_molebox.h"
 #include "xxfclib/formats/archive/zip/xx_zip.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -363,11 +364,29 @@ static void xx_handle_order(xx_list_t *types)
     }
 }
 
+/* The only handle found is the UPX one, of a PE with bytes after its image:
+ * a packed installer or self-extractor stub whose archive was appended after
+ * packing. The UPX marker says nothing about that archive, so finding the
+ * stub must not end the search as another handle does: the structural
+ * readers are still asked, as they were while UPX had no native reader and
+ * its handle was never listed. */
+static bool xx_handle_only_packed_stub(xx_io_device *dev, const xx_list_t *types)
+{
+    xx_pe *pe;
+    bool overlay;
+    if (xx_list_count(types) != 1U || ((const xx_unpack_handle_t *)xx_list_at(types, 0))->type != XX_FILE_TYPE_UPX) return false;
+    pe = xx_pe_create(dev, 0);
+    overlay = pe && xx_pe_handle_base_info(&pe->format, NULL) && pe->format.overlay_size > 0;
+    xx_pe_free(pe);
+    return overlay;
+}
+
 xx_list_t *xx_format_get_unpack_handle_types_device(xx_io_device *dev, bool deep)
 {
     xx_list_t *types;
     int64_t saved;
     bool executable;
+    bool stub_only = false;
     size_t i;
     if (!dev || (saved = xx_io_tell(dev)) < 0) return NULL;
     types = xx_list_create(sizeof(xx_unpack_handle_t), NULL);
@@ -437,11 +456,12 @@ xx_list_t *xx_format_get_unpack_handle_types_device(xx_io_device *dev, bool deep
             }
     }
 
-    if (deep && !xx_list_count(types)) {
+    if (deep && xx_list_count(types)) stub_only = xx_handle_only_packed_stub(dev, types);
+    if (deep && (!xx_list_count(types) || stub_only)) {
         /* Specific SFX readers have already had their chance. Authenticate
          * adjacent executable boundaries before weaker structural readers. */
         if (executable && !xx_handle_probe(dev, XX_FILE_TYPE_EXECUTABLE_OVERLAY, types)) goto failed;
-        if (!xx_list_count(types))
+        if (xx_list_count(types) == (stub_only ? 1U : 0U))
             for (i = 0; i < sizeof(handle_rows) / sizeof(handle_rows[0]); ++i) {
                 const xx_unpack_handle_row *row = &handle_rows[i];
                 /* Signature rules and carving anchors are not exhaustive reader
@@ -449,6 +469,8 @@ xx_list_t *xx_format_get_unpack_handle_types_device(xx_io_device *dev, bool deep
                  * its directory after leading bytes. Once shallow recognition
                  * fails, let every eligible native reader validate structure. */
                 if (row->carrier || !xx_handle_auto_candidate(row->file_type)) continue;
+                /* Already listed: probing it again would unpack the stub once more. */
+                if (stub_only && row->file_type == XX_FILE_TYPE_UPX) continue;
                 if (xx_io_seek64(dev, saved, SEEK_SET) != 0 || !xx_handle_probe(dev, row->file_type, types)) goto failed;
             }
     }

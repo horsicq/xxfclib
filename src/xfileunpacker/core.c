@@ -56,6 +56,7 @@
 #include <xxfclib/strings/xx_string.h>
 #if XFU_FORMAT_SUPPORT_FULL
 #include <xxfclib/formats/executable/upx_engine/xx_upx_engine.h>
+#include <xxfclib/formats/executable/pe/xx_pe.h>
 #include <xxfclib/formats/executable/molebox/xx_molebox.h>
 #include <xxfclib/formats/archive/cpio/xx_cpio.h>
 #include <xxfclib/formats/archive/zie/xx_zie.h>
@@ -502,17 +503,101 @@ static bool windows_forbids(unsigned char ch)
     return ch < 32 || ch == '<' || ch == '>' || ch == ':' || ch == '"' || ch == '|' || ch == '?' || ch == '*';
 }
 
-static bool has_forbidden(const char *name)
+static unsigned char ascii_upper(unsigned char ch)
 {
-    for (; name && *name; ++name)
-        if (windows_forbids((unsigned char)*name)) return true;
-    return false;
+    return ch >= 'a' && ch <= 'z' ? (unsigned char)(ch - 32U) : ch;
 }
 
-static void map_forbidden(char *name)
+/* A name that Windows takes for a device (CON, nul.txt, "com1 .log"): the
+ * part before the first dot, without trailing spaces, as the Qt
+ * XFileUnpacker judges it, and as xx_io_extract_map_names does. */
+static bool windows_device(const char *part, size_t length)
 {
-    for (; name && *name; ++name)
-        if (windows_forbids((unsigned char)*name)) *name = '_';
+    static const char *const devices[] = {"CON", "PRN", "AUX", "NUL", "CLOCK$", "CONIN$", "CONOUT$"};
+    size_t base = 0, i, j;
+    while (base < length && part[base] != '.') ++base;
+    while (base && part[base - 1] == ' ') --base;
+    for (i = 0; i < sizeof(devices) / sizeof(devices[0]); ++i) {
+        if (strlen(devices[i]) != base) continue;
+        for (j = 0; j < base && ascii_upper((unsigned char)part[j]) == (unsigned char)devices[i][j]; ++j) {
+        }
+        if (j == base) return true;
+    }
+    if (base != 4 && base != 5) return false;
+    i = (size_t)ascii_upper((unsigned char)part[0]) << 16 | (size_t)ascii_upper((unsigned char)part[1]) << 8 | ascii_upper((unsigned char)part[2]);
+    if (i != ((size_t)'C' << 16 | (size_t)'O' << 8 | 'M') && i != ((size_t)'L' << 16 | (size_t)'P' << 8 | 'T')) return false;
+    /* A digit 1-9, or the superscript 1, 2 or 3 in UTF-8. */
+    return base == 4 ? part[3] >= '1' && part[3] <= '9'
+                     : (unsigned char)part[3] == 0xC2U && ((unsigned char)part[4] == 0xB9U || (unsigned char)part[4] == 0xB2U || (unsigned char)part[4] == 0xB3U);
+}
+
+/* Whether one name of a path is not stored as it reads on Windows: it holds a
+ * forbidden character, ends in a dot or a space, or names a device. "." and
+ * ".." are left to safe_extract_name. */
+static bool windows_part_mapped(const char *part, size_t length)
+{
+    size_t i;
+    if (!length || (length == 1 && part[0] == '.') || (length == 2 && part[0] == '.' && part[1] == '.')) return false;
+    for (i = 0; i < length; ++i)
+        if (windows_forbids((unsigned char)part[i])) return true;
+    return part[length - 1] == '.' || part[length - 1] == ' ' || windows_device(part, length);
+}
+
+/* Whether a name of the member's path is not stored as it reads. */
+static bool has_forbidden(const char *name)
+{
+    const char *part = name, *cursor;
+    if (!name) return false;
+    for (cursor = name;; ++cursor) {
+        if (!*cursor || *cursor == '/' || *cursor == '\\') {
+            if (windows_part_mapped(part, (size_t)(cursor - part))) return true;
+            if (!*cursor) return false;
+            part = cursor + 1;
+        }
+    }
+}
+
+/* The member's path as Windows stores it, name by name, as the Qt
+ * XFileUnpacker (XBinary::fixFileName) and xx_io_extract_map_names write it:
+ * '_' for a forbidden character, trailing dots and spaces dropped ("_" if
+ * nothing is left) and '_' before a device name. name is freed when another
+ * string is returned; NULL when there is no memory. */
+static char *map_forbidden(char *name)
+{
+    const char *part, *cursor;
+    char *mapped, *out;
+    size_t length, segments = 0;
+    if (!name || !has_forbidden(name)) return name;
+    for (length = 0; name[length]; ++length)
+        if (name[length] == '/' || name[length] == '\\') ++segments;
+    mapped = (char *)xx_mem_alloc(length + segments + 2);
+    if (!mapped) {
+        xx_str_free(name);
+        return NULL;
+    }
+    out = mapped;
+    for (part = cursor = name;; ++cursor) {
+        if (!*cursor || *cursor == '/' || *cursor == '\\') {
+            size_t n = (size_t)(cursor - part), i;
+            if (!windows_part_mapped(part, n)) {
+                memcpy(out, part, n);
+                out += n;
+            } else {
+                while (n && (part[n - 1] == '.' || part[n - 1] == ' ')) --n;
+                if (!n) *out++ = '_';
+                else {
+                    if (windows_device(part, n)) *out++ = '_';
+                    for (i = 0; i < n; ++i) *out++ = windows_forbids((unsigned char)part[i]) ? '_' : part[i];
+                }
+            }
+            if (!*cursor) break;
+            *out++ = *cursor;
+            part = cursor + 1;
+        }
+    }
+    *out = '\0';
+    xx_str_free(name);
+    return mapped;
 }
 
 /* A member name that extraction can write below the output folder: relative,
@@ -875,6 +960,20 @@ typedef struct handle_validation {
     bool valid;
 } handle_validation;
 
+/* A UPX-packed PE with bytes after its image: an installer or self-extractor
+ * whose stub was packed and whose archive was appended afterwards. The UPX
+ * reader unpacks such a file (stub plus the same overlay), but what the user
+ * of an unpacker wants from it is the archive. */
+static bool upx_pe_has_overlay(xx_io_device *device)
+{
+    int64_t saved = xx_io_tell(device);
+    xx_pe *pe = xx_pe_create(device, 0);
+    bool overlay = pe && xx_pe_handle_base_info(&pe->format, NULL) && pe->format.overlay_size > 0;
+    xx_pe_free(pe);
+    if (saved >= 0) (void)xx_io_seek64(device, saved, SEEK_SET);
+    return overlay;
+}
+
 static bool handle_may_replace(xx_io_device *device, xx_file_type_t detected, xx_file_type_t candidate, handle_validation *cache)
 {
     xx_file_type_t chain[XX_FILE_TYPE_CHAIN_MAX];
@@ -1236,10 +1335,9 @@ static bool name_refused_in_test(xx_file_type_t type, const char *name)
     if (!name) return true;
     while (name[0] == '/' || name[0] == '\\') ++name;
     if (xx_io_extract_names_mapped() && has_forbidden(name)) {
-        char *mapped = xx_str_dup(name);
+        char *mapped = map_forbidden(xx_str_dup(name));
         bool refused;
-        map_forbidden(mapped);
-        refused = !safe_extract_name(mapped);
+        refused = !mapped || !safe_extract_name(mapped);
         xx_str_free(mapped);
         return refused;
     }
@@ -2228,6 +2326,11 @@ static int walk_device(const xfu_request *request, const char *unpack_to, xx_pd_
 #endif
     bool extension_opened = false;
     bool engine_attempted = false;
+    /* Automatic selection on a UPX-packed PE that has an overlay: a reader of
+     * the appended archive that lists records is preferred to the UPX reader
+     * (see upx_pe_has_overlay). The UPX reader stays the answer when no such
+     * reader takes the file, and whenever UPX is selected explicitly. */
+    bool upx_yields = false, upx_stands = false;
     bool reported_encryption = false, reported_password_failure = false;
     bool testing = request->command == XFU_COMMAND_TEST;
     bool reached_end = false;
@@ -2558,6 +2661,8 @@ layers:
      * renamed DOS COM inputs must reach the bounded UPX reader without nesting
      * its helper protocol beneath the broad content detector's reader stack. */
     detected = xx_upx_has_marker_device(device, pd) ? XX_FILE_TYPE_UPX : xx_format_get_file_type_device_fast(device, hint);
+    upx_yields = detected == XX_FILE_TYPE_UPX && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && request->handle.type == XX_FILE_TYPE_UNKNOWN &&
+                 upx_pe_has_overlay(device);
     extension_hint = xx_format_get_file_type_extension(hint);
     switch (detected) {
         case XX_FILE_TYPE_PE32:
@@ -2591,6 +2696,11 @@ layers:
     {
         xx_list_t *handles = xx_format_get_unpack_handle_types_device(device, true);
         handle_validation validation = {XX_FILE_TYPE_UNKNOWN, false};
+        /* "A specific detection stands while its own reader accepts the
+         * file" does not hold for a packed stub with an appended archive:
+         * there the handles of the archive may take over, as they do when
+         * the UPX reader refuses the file. */
+        if (upx_yields) validation.type = XX_FILE_TYPE_UPX;
         bool by_handle = false; /* detected is a validated handle of this list */
         size_t i;
         /* The handle detector orders a stream before its compound archive,
@@ -2600,6 +2710,9 @@ layers:
             for (i = 0; i < handles->count; ++i) {
                 const xx_unpack_handle_t *it = (const xx_unpack_handle_t *)xx_list_at(handles, i);
                 xx_file_type_t candidate = it->type;
+                /* The stub's own handle neither confirms the detection nor
+                 * shields it from the handles of the appended archive. */
+                if (upx_yields && candidate == XX_FILE_TYPE_UPX) continue;
                 if (candidate != XX_FILE_TYPE_UNKNOWN) {
                     if (detected == XX_FILE_TYPE_LZMA && request->file_type == XX_FILE_TYPE_UNKNOWN && !handle_confirms_inferred_archive(device, candidate, hint))
                         continue;
@@ -2891,7 +3004,27 @@ reader_opened:
      * through the extension hint or a fallback has already been validated,
      * so an error left by an earlier, discarded probe is stale there too. */
     xx_pd_clear_error(pd);
-    if (!extension_opened && !xx_format_is_valid(opened.format, pd)) {
+    /* A carrier chosen for a packed stub must list records; one that opens
+     * empty, or whose directory does not parse, gives the file back to the
+     * UPX reader: the unpacked stub is a valid answer. An encrypted carrier
+     * is left alone, so that the user is asked for the password instead of
+     * silently getting the stub. */
+    if (upx_yields && opened.type != XX_FILE_TYPE_UPX && !xx_pd_is_stopped(pd) && xx_format_is_valid(opened.format, pd) &&
+        (!xx_format_handle_base_info(opened.format, pd) || opened.format->number_of_archive_records == 0U) && !opened.format->is_crypted) {
+        xxfc_opened stub = {0};
+        if (xxfc_open_type(&stub, device, 0, XX_FILE_TYPE_UPX) && xx_format_is_valid(stub.format, pd)) {
+            xxfc_close(&opened);
+            opened = stub;
+            selected = opened.type;
+            extension_opened = false;
+            type_count = xx_format_get_file_type_chain(selected, types, XX_FILE_TYPE_CHAIN_MAX);
+            report_types(request, outer, types, type_count, selected, device);
+        } else xxfc_close(&stub);
+        upx_yields = false;
+        xx_pd_clear_error(pd);
+    }
+    upx_stands = upx_yields && !extension_opened && opened.type == XX_FILE_TYPE_UPX && xx_format_is_valid(opened.format, pd);
+    if (!extension_opened && (upx_stands || !xx_format_is_valid(opened.format, pd))) {
 #if XFU_FORMAT_SUPPORT_FULL
         uint64_t limit = 0;
         uint32_t ratio = 0;
@@ -2901,6 +3034,8 @@ reader_opened:
         /* A marker identifies a packed-code candidate, not its independent
          * resources. If reconstruction fails, let authenticated embedded
          * archives supply their own reader before reporting the packed error.
+         * The same readers are asked first when reconstruction succeeds on a
+         * stub that carries an overlay (upx_stands).
          * Explicit selections retain their requested interpretation. */
         if (opened.type == XX_FILE_TYPE_UPX && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN &&
             request->handle.type == XX_FILE_TYPE_UNKNOWN && !xx_pd_is_stopped(pd)) {
@@ -2924,7 +3059,30 @@ reader_opened:
             }
         }
 #endif
-        if (!engine_attempted && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && !xxfc_reader_uses_helper(&opened) && !xx_pd_is_stopped(pd)) {
+        if (upx_stands) {
+            /* The unpacked stub is a valid answer: it is given up only for
+             * another handle of this file that lists records. */
+            xxfc_opened other = {0};
+            if (!engine_attempted && !xx_pd_is_stopped(pd)) {
+                engine_attempted = true;
+                if (xxfc_open_fallback(&other, device, 0, archive_path, request->password, selected, pd)) {
+                    if (other.type != XX_FILE_TYPE_UPX && other.format->number_of_archive_records > 0U) {
+                        xxfc_close(&opened);
+                        opened = other;
+                        extension_opened = true;
+                        goto reader_opened;
+                    }
+                    xxfc_close(&other);
+                }
+            }
+            if (!xx_pd_is_stopped(pd)) {
+                xx_pd_clear_error(pd);
+                (void)xx_io_seek64(device, 0, SEEK_SET);
+                goto upx_stub_kept;
+            }
+        }
+        if (!upx_stands && !engine_attempted && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && !xxfc_reader_uses_helper(&opened) &&
+            !xx_pd_is_stopped(pd)) {
             engine_attempted = true;
             if (xxfc_open_fallback(&opened, device, 0, archive_path, request->password, selected, pd)) {
                 extension_opened = true;
@@ -2971,6 +3129,7 @@ reader_opened:
         status = xx_pd_is_stopped(pd) ? 1 : 2;
         goto done;
     }
+upx_stub_kept:
     /* Only an error set by this call may be printed below. */
     if (!extension_opened) xx_pd_clear_error(pd);
     if (!extension_opened && !xx_format_handle_base_info(opened.format, pd)) {
@@ -3287,8 +3446,8 @@ reader_opened:
             if (unpack_to) {
                 output_name = mapped_extract_name(opened.type, entry.name, (size_t)visited);
                 if (output_name && xx_io_extract_names_mapped()) {
-                    renamed = has_forbidden(entry.name);
-                    map_forbidden(output_name);
+                    renamed = has_forbidden(output_name);
+                    output_name = map_forbidden(output_name);
                 }
             }
             /* ZIPs written with a root entry: the output folder itself. */

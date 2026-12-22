@@ -49,14 +49,17 @@ XXFC_API void xx_wim_free_archive_records_reading(Abstractformat *self, xx_archi
 #define XX_WIM_COMPRESSION_LZMS 3U
 
 /* Create a single-image WIM with streamed resources and SHA-1 verification.
- * XPRESS/LZX/LZMS use independent 32KiB chunks and the separately installed,
- * source-distributed wimlib compressor helper. The native library never links
- * wimlib or stages payloads to files. Missing runtime/over-budget compression
- * fails before the first destination write; stored writing remains portable.
- * COMPRESSION_LEVEL is 0/default or 1..100; nonzero stored levels are invalid.
- * OPT_MEMORY_LIMIT defaults to 256MiB, with a 256KiB transport reserve and
- * remaining workspace shared between native allocations and the helper.
- * Hosted helper runtime overhead is separately capped at 32MiB. MAX_MEMBER_SIZE
+ * XPRESS/LZX/LZMS use independent 32KiB chunks coded by the library's own
+ * encoders (xx_wim_codec.c); no external program is involved and payloads are
+ * never staged to files. Every coded chunk is decoded again before it is
+ * written and stored raw if it does not come back identical. Over-budget
+ * compression fails before the first destination write.
+ * COMPRESSION_LEVEL is 0/default (50) or 1..100: 1..9 greedy, 10..39 lazy,
+ * 40..100 shortest-path parsing; nonzero stored levels are invalid.
+ * OPT_MEMORY_LIMIT defaults to 256MiB, with a 256KiB reserve; half of the
+ * rest is the compression workspace (encoder, verifying decoder; 0.4..2.8MiB
+ * depending on method and level) and half is for the writer's own tables.
+ * MAX_MEMBER_SIZE
  * applies to input files. Caller-owned source devices retain their cursor.
  * Names may contain relative subdirectories; missing parents are synthesized.
  * Equal streams share a lookup resource. Encryption, links, alternate data

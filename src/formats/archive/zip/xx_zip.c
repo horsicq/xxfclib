@@ -3215,7 +3215,9 @@ static wchar_t *xx_zip_safe_relative_name(const wchar_t *name, wchar_t separator
             return NULL;
         }
         if (size != 0U && !(size == 1U && name[start] == L'.')) {
-            if (name[index - 1U] == L'.' || name[index - 1U] == L' ' || xx_io_platform_wsegment_is_reserved(name + start, size)) {
+            /* When names are mapped (xx_io_extract_map_names), the io layer stores
+             * such a component as the Qt XFileUnpacker does. */
+            if (!xx_io_extract_names_mapped() && (name[index - 1U] == L'.' || name[index - 1U] == L' ' || xx_io_platform_wsegment_is_reserved(name + start, size))) {
                 xx_mem_free(result);
                 return NULL;
             }

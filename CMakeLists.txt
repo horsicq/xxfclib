@@ -423,6 +423,7 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/algo/crc/xx_crc.h
     include/xxfclib/algo/md5/xx_md5.h
     include/xxfclib/algo/aplib/xx_aplib.h
+    include/xxfclib/algo/ucl/xx_ucl.h
     include/xxfclib/algo/quad_codec/xx_quad_codec.h
     include/xxfclib/algo/paq8l_store/xx_paq8l_store.h
     include/xxfclib/algo/grzip_codec/xx_grzip_codec.h
@@ -2450,6 +2451,7 @@ set(XXFCLIB_SOURCES
     src/algo/lzma_alone/xx_lzma_alone.c
     src/algo/lzmat/xx_lzmat.c
     src/algo/aplib/xx_aplib.c
+    src/algo/ucl/xx_ucl.c
     src/algo/quad_codec/xx_quad_codec.c
     src/algo/paq8l_store/xx_paq8l_store.c
     src/algo/grzip_codec/xx_grzip_codec.c
@@ -5344,6 +5346,7 @@ list(APPEND XXFCLIB_SOURCES src/formats/executable/enigma_virtual_box/xx_enigma_
 list(APPEND XXFCLIB_SOURCES src/formats/installer/bitrock/xx_bitrock.c)
 list(APPEND XXFCLIB_SOURCES src/formats/installer/smart_install_maker/xx_smart_install_maker.c)
 list(APPEND XXFCLIB_SOURCES src/formats/executable/upx_engine/xx_upx_engine.c)
+list(APPEND XXFCLIB_SOURCES src/formats/executable/upx_engine/xx_upx_native.c)
 list(APPEND XXFCLIB_SOURCES src/formats/executable/molebox/xx_molebox.c)
 list(APPEND XXFCLIB_SOURCES src/formats/installer/superdat/xx_superdat.c)
 list(APPEND XXFCLIB_SOURCES

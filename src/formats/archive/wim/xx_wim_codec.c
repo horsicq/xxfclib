@@ -1,7 +1,8 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * WIM chunk decoders.
+ * WIM chunk decoders.  The matching encoders are in xx_wim_encoder.inc,
+ * included at the end of this file.
  *
  * XPRESS  LZ77+Huffman as published in [MS-XCA] 2.2: a 256-byte table of 512
  *         four-bit code lengths, then 16-bit little-endian words read most
@@ -951,3 +952,5 @@ bool xx_wim_codec_decode(xx_wim_codec *codec, const uint8_t *in, size_t in_size,
         default: return false;
     }
 }
+
+#include "xx_wim_encoder.inc"

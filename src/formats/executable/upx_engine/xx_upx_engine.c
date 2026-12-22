@@ -2,26 +2,105 @@
 
 /* SPDX-License-Identifier: MIT */
 #include "xxfclib/formats/executable/upx_engine/xx_upx_engine.h"
-#include "xxfclib/formats/archive/sevenzip_engine/xx_sevenzip_engine.h"
 #include "xxfclib/formats/executable/pe/xx_pe.h"
 #include "xxfclib/rt/xx_rt.h"
+#include "../../xx_payload_members.h"
+#include "xx_upx_native.h"
 #include <stdio.h>
+
+/* The reader exposes one member: the original program, rebuilt in process by
+ * the native unpacker. The rebuilt image is kept with the format object, so
+ * validation, listing and extraction decode the packed file once. */
+typedef struct upx_format {
+    Abstractformat format;
+    uint8_t *image;
+    size_t image_size;
+    int64_t tail_offset, tail_size; /* source bytes that follow the image unchanged */
+    bool tried;
+} upx_format;
+static bool upx_member_read(Abstractformat *f, pm_member *m, uint64_t at, void *to, size_t n, xx_pd_struct *pd)
+{
+    const upx_format *u = (const upx_format *)f;
+    (void)m;
+    uint64_t total = (uint64_t)u->image_size + (uint64_t)u->tail_size;
+    size_t head = 0;
+    if ((pd && xx_pd_is_stopped(pd)) || !u->image || at > total || n > total - at) return false;
+    if (at < u->image_size) {
+        head = n < u->image_size - (size_t)at ? n : u->image_size - (size_t)at;
+        if (to && head) xx_rt_memcpy(to, u->image + at, head);
+    }
+    if (n > head) {
+        int64_t from = f->base_address + u->tail_offset + (int64_t)(at + head - u->image_size);
+        /* A NULL destination only validates: the range was checked above. */
+        if (to && !xx_io_read_at(f->device, from, (uint8_t *)to + head, n - head)) return false;
+    }
+    return true;
+}
+/* The member carries the packed file's own name (it is that program), or
+ * "unpacked.<ext>" when the source has no path. */
+static char *upx_member_name(Abstractformat *f, const xx_upx_native_info *info)
+{
+    const char *path = f->base_address == 0 ? xx_io_source_path(f->device) : NULL, *leaf = path, *p;
+    if (path) {
+        for (p = path; *p; ++p)
+            if (*p == '/' || *p == '\\' || *p == ':') leaf = p + 1;
+        if (*leaf && xx_rt_strlen(leaf) < 1024U) return xx_str_dup(leaf);
+    }
+    switch (info->kind) {
+        case XX_UPX_NATIVE_ELF: return xx_str_dup("unpacked.elf");
+        case XX_UPX_NATIVE_MACHO: return xx_str_dup("unpacked.bin");
+        case XX_UPX_NATIVE_DOS: return xx_str_dup(info->format == 1 ? "unpacked.com" : info->format == 2 ? "unpacked.sys" : "unpacked.exe");
+        default: return xx_str_dup("unpacked.exe");
+    }
+}
+static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
+{
+    upx_format *u = (upx_format *)f;
+    xx_upx_native_info info;
+    pm_member *member;
+    int64_t span = pm_available(f);
+    if (span <= 0 || (pd && xx_pd_is_stopped(pd))) return false;
+    if (!xx_upx_native_probe(f->device, f->base_address, &info, pd)) return false;
+    if (!u->tried) {
+        uint8_t *image = NULL;
+        size_t image_size = 0;
+        int64_t tail_offset = 0, tail_size = 0;
+        if (!xx_upx_native_unpack(f->device, f->base_address, &info, &image, &image_size, &tail_offset, &tail_size, pd)) {
+            /* A cancelled run says nothing about the file: try again later. */
+            if (!(pd && xx_pd_is_stopped(pd))) u->tried = true;
+            return false;
+        }
+        u->image = image;
+        u->image_size = image_size;
+        u->tail_offset = tail_offset;
+        u->tail_size = tail_size;
+        u->tried = true;
+    }
+    if (!u->image || !pm_add(f, s, "unpacked", 0, span)) return false;
+    member = &s->items[s->count - 1U];
+    member->size = (int64_t)u->image_size + u->tail_size;
+    member->compression_method = UINT16_MAX;
+    member->read_range = upx_member_read;
+    member->display_name = upx_member_name(f, &info);
+    if (!member->display_name) return false;
+    s->size = span;
+    return !(pd && xx_pd_is_stopped(pd));
+}
 Abstractformat *xx_upx_create(xx_io_device *d, int64_t base)
 {
-#ifdef XFU_UPX_LIBRARY
-    Abstractformat *format = xx_sevenzip_engine_create(d, base, "UPX");
-    if (format) {
-        format->file_type = XX_FILE_TYPE_UPX;
-        xx_format_set_extension(format, "exe");
-    }
-    return format;
-#else
-    return xx_sevenzip_engine_create_helper(d, base, "UPX", "xfu_upx_helper.exe", XX_FILE_TYPE_UPX, "exe");
-#endif
+    upx_format *u = (upx_format *)xx_mem_alloc(sizeof(*u));
+    if (!u) return NULL;
+    xx_mem_zero(u, sizeof(*u));
+    pm_init(&u->format, d, base, XX_FILE_TYPE_UPX, "exe");
+    return &u->format;
 }
 void xx_upx_free(Abstractformat *f)
 {
-    xx_sevenzip_engine_free(f);
+    upx_format *u = (upx_format *)f;
+    if (!u) return;
+    xx_format_cleanup_extra_parameters(f);
+    xx_mem_free(u->image);
+    xx_mem_free(u);
 }
 static bool upx_stopped(xx_pd_struct *pd)
 {
@@ -98,6 +177,8 @@ bool xx_upx_has_marker_device(xx_io_device *d, xx_pd_struct *pd)
      * Requiring those loader prefixes prevents archives/text containing a
      * child's pack header from being classified as a legacy executable. */
     if (size <= 0xff00 && h[0] == 0x81 && h[1] == 0xfc) legacy = 1;
+    /* The COM loader of upx 0.7x starts MOV CX,imm16 / MOV SI,imm16. */
+    else if (size <= 0xff00 && h[0] == 0xb9 && h[3] == 0xbe) legacy = 1;
     else if (size <= 0x10000 && h[0] == 0xff && h[1] == 0xff && h[2] == 0xff && h[3] == 0xff) legacy = 2;
     if (legacy) {
         found = upx_scan(d, 0, size < 128 ? size : 128, legacy, pd);
