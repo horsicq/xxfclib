@@ -46,8 +46,14 @@ static bool ns_header_layout(const uint8_t *h, uint32_t n, ns_layout *out)
         {248,236,20,52,17,24}, {120,UINT32_MAX,0,52,21,24},
         {3840,3828,48,416,21,36}
     };
+    /* Forks tried only when none of the profiles above fits: NSIS 1.x with
+     * the header at the end ("NullSoftInst", extract-file 5) and a 1.x build
+     * with zlib-wrapped blocks and extract-file 15 (244 fixed bytes). */
+    static const uint32_t forks[][6] = {
+        {160,76,20,80,5,24}, {244,160,20,164,15,24}
+    };
     ns_layout l, match;
-    unsigned stride, j, matches = 0;
+    unsigned stride, j, matches = 0, width;
     uint32_t i, sections;
     xx_mem_zero(&l, sizeof(l));
     for (stride = 8U; stride <= 12U; stride += 4U) {
@@ -62,9 +68,13 @@ static bool ns_header_layout(const uint8_t *h, uint32_t n, ns_layout *out)
         l.count = ns_u32(h + stride * 3U);
         l.strings = ns_u32(h + 4U + stride * 3U);
         l.lang = ns_u32(h + 4U + stride * 4U);
-        if (l.entries < 4U + stride * 8U || l.entries > n || l.count > (n - l.entries) / 28U ||
-            l.entries + l.count * 28U != l.strings || l.strings >= l.lang || l.lang > n || l.lang - l.strings < 2U || h[l.lang - 1U]) continue;
-        l.width = 28U;
+        /* 28-byte commands; one observed 2.x fork (an AOL installer) has a
+         * seventh parameter, 32 bytes, with the same opcodes and fields. */
+        width = 28U;
+        if (stride == 8U && l.count && l.entries <= n && l.strings > l.entries && (l.strings - l.entries) / l.count == 32U) width = 32U;
+        if (l.entries < 4U + stride * 8U || l.entries > n || l.count > (n - l.entries) / width ||
+            l.entries + l.count * width != l.strings || l.strings >= l.lang || l.lang > n || l.lang - l.strings < 2U || h[l.lang - 1U]) continue;
+        l.width = width;
         l.opcode = 20U;
         l.modern = true;
         l.unicode = xx_data_get_u16(h + l.strings, 2, 0, false) == 0U;
@@ -112,6 +122,26 @@ static bool ns_header_layout(const uint8_t *h, uint32_t n, ns_layout *out)
         if (ns_layout_commands(h, n, &l)) {
             match = l;
             ++matches;
+        }
+    }
+    if (!matches) {
+        for (j = 0; j < sizeof(forks) / sizeof(forks[0]); ++j) {
+            const uint32_t *p = forks[j];
+            if (n < p[0]) continue;
+            sections = ns_u32(h + p[1]);
+            if (sections > 256U) continue;
+            xx_mem_zero(&l, sizeof(l));
+            l.entries = p[0] + sections * p[2];
+            l.count = ns_u32(h + p[3]);
+            l.width = p[5];
+            if (!l.count || l.count > 65535U || l.entries > n || l.count > (n - l.entries) / l.width) continue;
+            l.strings = l.entries + l.count * l.width;
+            l.lang = n;
+            l.opcode = p[4];
+            if (ns_layout_commands(h, n, &l)) {
+                match = l;
+                ++matches;
+            }
         }
     }
     if (matches != 1U) return false;

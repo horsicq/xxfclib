@@ -3150,6 +3150,38 @@
     "src/formats/archive/ftcomp/xx_ftcomp_extractor.c"
    ]
   },
+  "fxc": {
+   "flag": "FXC",
+   "types": [
+    "FXC"
+   ],
+   "label": "FlexCompress archive",
+   "directory": "archive/fxc",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "aes",
+    "eid",
+    "ripemd256",
+    "sha"
+   ],
+   "formats": [
+    "archive/fxc"
+   ],
+   "sources": [
+    "src/algo/aes/platforms/xx_aes_arm_crypto.c",
+    "src/algo/aes/xx_aes.c",
+    "src/algo/eid/xx_eid_crypto.c",
+    "src/algo/ripemd256/xx_ripemd256.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
+    "src/formats/archive/fxc/xx_fxc.c",
+    "src/formats/archive/fxc/xx_fxc_extractor.c"
+   ]
+  },
   "gamos": {
    "flag": "GAMOS",
    "types": [
@@ -5093,6 +5125,52 @@
     "src/formats/archive/microfox_put/xx_microfox_put_extractor.c"
    ]
   },
+  "mikrotik_npk": {
+   "flag": "MIKROTIK_NPK",
+   "types": [
+    "MIKROTIK_NPK"
+   ],
+   "label": "MikroTik RouterOS package",
+   "directory": "archive/mikrotik_npk",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "archive/mikrotik_npk"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/formats/archive/mikrotik_npk/xx_mikrotik_npk.c",
+    "src/formats/archive/mikrotik_npk/xx_mikrotik_npk_extractor.c"
+   ]
+  },
   "miz": {
    "flag": "MIZ",
    "types": [
@@ -5216,6 +5294,38 @@
     "src/formats/archive/netwarepacked/xx_netwarepacked_extractor.c"
    ]
   },
+  "netzip_uleb": {
+   "flag": "NETZIP_ULEB",
+   "types": [
+    "NETZIP_ULEB"
+   ],
+   "label": "Netzip XZipSFX (ULEB106)",
+   "directory": "archive/netzip_uleb",
+   "own_component": false,
+   "sort": false,
+   "codepages": true,
+   "codecs": [
+    "crc"
+   ],
+   "formats": [
+    "archive/netzip_uleb"
+   ],
+   "sources": [
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/formats/archive/netzip_uleb/xx_netzip_uleb.c",
+    "src/formats/archive/netzip_uleb/xx_netzip_uleb_extractor.c"
+   ]
+  },
   "nix_nar": {
    "flag": "NIX_NAR",
    "types": [
@@ -5274,6 +5384,52 @@
    "sources": [
     "src/formats/archive/nufx/xx_nufx.c",
     "src/formats/archive/nufx/xx_nufx_extractor.c"
+   ]
+  },
+  "nyf": {
+   "flag": "NYF",
+   "types": [
+    "NYF"
+   ],
+   "label": "myBase NYF database",
+   "directory": "archive/nyf",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "archive/nyf"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/formats/archive/nyf/xx_nyf.c",
+    "src/formats/archive/nyf/xx_nyf_extractor.c"
    ]
   },
   "onestore": {
@@ -23683,6 +23839,332 @@
     "src/algo/deflate/xx_zlib_stream.c",
     "src/formats/installer/tinstall/xx_tinstall.c",
     "src/formats/installer/tinstall/xx_tinstall_extractor.c"
+   ]
+  },
+  "angelica": {
+   "flag": "ANGELICA",
+   "types": [
+    "ANGELICA"
+   ],
+   "label": "Angelica File Package (Perfect World)",
+   "directory": "game/angelica",
+   "own_component": false,
+   "sort": false,
+   "codepages": true,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "game/angelica"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/formats/game/angelica/xx_angelica.c",
+    "src/formats/game/angelica/xx_angelica_extractor.c"
+   ]
+  },
+  "installshield_java": {
+   "flag": "INSTALLSHIELD_JAVA",
+   "types": [
+    "INSTALLSHIELD_JAVA"
+   ],
+   "label": "InstallShield Java Edition launcher",
+   "directory": "installer/installshield_java",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [],
+   "formats": [
+    "installer/installshield_java"
+   ],
+   "sources": [
+    "src/formats/installer/installshield_java/xx_installshield_java.c",
+    "src/formats/installer/installshield_java/xx_installshield_java_extractor.c"
+   ]
+  },
+  "instyler_sfx": {
+   "flag": "INSTYLER_SFX",
+   "types": [
+    "INSTYLER_SFX"
+   ],
+   "label": "Instyler SFX 1.x (zlib)",
+   "directory": "installer/instyler_sfx",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "installer/instyler_sfx"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/formats/installer/instyler_sfx/xx_instyler_sfx.c",
+    "src/formats/installer/instyler_sfx/xx_instyler_sfx_extractor.c"
+   ]
+  },
+  "setup_specialist": {
+   "flag": "SETUP_SPECIALIST",
+   "types": [
+    "SETUP_SPECIALIST"
+   ],
+   "label": "TGC Setup Specialist SFX",
+   "directory": "installer/setup_specialist",
+   "own_component": false,
+   "sort": false,
+   "codepages": true,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "installer/setup_specialist"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/formats/installer/setup_specialist/xx_setup_specialist.c",
+    "src/formats/installer/setup_specialist/xx_setup_specialist_extractor.c"
+   ]
+  },
+  "mioplanet": {
+   "flag": "MIOPLANET",
+   "types": [
+    "MIOPLANET"
+   ],
+   "label": "Mioplanet installer",
+   "directory": "installer/mioplanet",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [],
+   "formats": [
+    "installer/mioplanet"
+   ],
+   "sources": [
+    "src/formats/installer/mioplanet/xx_mioplanet.c",
+    "src/formats/installer/mioplanet/xx_mioplanet_extractor.c"
+   ]
+  },
+  "sax_setup": {
+   "flag": "SAX_SETUP",
+   "types": [
+    "SAX_SETUP"
+   ],
+   "label": "Sax Setup installer",
+   "directory": "installer/sax_setup",
+   "own_component": false,
+   "sort": false,
+   "codepages": true,
+   "codecs": [],
+   "formats": [
+    "installer/sax_setup"
+   ],
+   "sources": [
+    "src/formats/installer/sax_setup/xx_sax_setup.c",
+    "src/formats/installer/sax_setup/xx_sax_setup_extractor.c"
+   ]
+  },
+  "chilkat_sfx": {
+   "flag": "CHILKAT_SFX",
+   "types": [
+    "CHILKAT_SFX"
+   ],
+   "label": "Chilkat ZIP Self-Extractor",
+   "directory": "installer/chilkat_sfx",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "installer/chilkat_sfx"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/formats/installer/chilkat_sfx/xx_chilkat_sfx.c",
+    "src/formats/installer/chilkat_sfx/xx_chilkat_sfx_extractor.c"
+   ]
+  },
+  "stardust_sfx": {
+   "flag": "STARDUST_SFX",
+   "types": [
+    "STARDUST_SFX"
+   ],
+   "label": "Stardust SFX",
+   "directory": "installer/stardust_sfx",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "installer/stardust_sfx"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/formats/installer/stardust_sfx/xx_stardust_sfx.c",
+    "src/formats/installer/stardust_sfx/xx_stardust_sfx_extractor.c"
+   ]
+  },
+  "readimg": {
+   "flag": "READIMG",
+   "types": [
+    "READIMG"
+   ],
+   "label": "ReadImg floppy image",
+   "directory": "filesystem/readimg",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [],
+   "formats": [
+    "filesystem/fat",
+    "filesystem/readimg"
+   ],
+   "sources": [
+    "src/formats/filesystem/fat/xx_fat.c",
+    "src/formats/filesystem/readimg/xx_readimg.c",
+    "src/formats/filesystem/readimg/xx_readimg_extractor.c"
+   ]
+  },
+  "rnsetup": {
+   "flag": "RNSETUP",
+   "types": [
+    "RNSETUP"
+   ],
+   "label": "RNSetup installer",
+   "directory": "installer/rnsetup",
+   "own_component": false,
+   "sort": false,
+   "codepages": true,
+   "codecs": [],
+   "formats": [
+    "installer/rnsetup"
+   ],
+   "sources": [
+    "src/formats/installer/rnsetup/xx_rnsetup.c",
+    "src/formats/installer/rnsetup/xx_rnsetup_extractor.c"
    ]
   },
   "gta_img_v1": {

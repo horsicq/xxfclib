@@ -385,6 +385,9 @@ XX_SUPPORTED_FORMAT(FREEZE, freeze, "Freeze")
 #ifdef XFU_SUPPORT_FORMAT_FTCOMP
 XX_SUPPORTED_FORMAT(FTCOMP, ftcomp, "FTCOMP")
 #endif
+#ifdef XFU_SUPPORT_FORMAT_FXC
+XX_SUPPORTED_FORMAT(FXC, fxc, "FlexCompress archive")
+#endif
 #ifdef XFU_SUPPORT_FORMAT_GAMOS
 XX_SUPPORTED_FORMAT(GAMOS, gamos, "GAMOS")
 #endif
@@ -571,6 +574,9 @@ XX_SUPPORTED_FORMAT(MI10, mi10, "MI10")
 #ifdef XFU_SUPPORT_FORMAT_MICROFOX_PUT
 XX_SUPPORTED_FORMAT(MICROFOX_PUT, microfox_put, "MicroFox PUT")
 #endif
+#ifdef XFU_SUPPORT_FORMAT_MIKROTIK_NPK
+XX_SUPPORTED_FORMAT(MIKROTIK_NPK, mikrotik_npk, "MikroTik RouterOS package")
+#endif
 #ifdef XFU_SUPPORT_FORMAT_MIZ
 XX_SUPPORTED_FORMAT(MIZ, miz, "MIZ")
 #endif
@@ -589,6 +595,9 @@ XX_SUPPORTED_FORMAT(MS_COMPRESS, mscompress, "MS COMPRESS")
 #ifdef XFU_SUPPORT_FORMAT_NETWAREPACKED
 XX_SUPPORTED_FORMAT(NETWAREPACKED, netwarepacked, "NETWAREPACKED")
 #endif
+#ifdef XFU_SUPPORT_FORMAT_NETZIP_ULEB
+XX_SUPPORTED_FORMAT(NETZIP_ULEB, netzip_uleb, "Netzip XZipSFX (ULEB106)")
+#endif
 #ifdef XFU_SUPPORT_FORMAT_NIX_NAR
 XX_SUPPORTED_FORMAT(NIX_NAR, nix_nar, "nix nar")
 #endif
@@ -597,6 +606,9 @@ XX_SUPPORTED_FORMAT(NPACK, npack, "NPACK")
 #endif
 #ifdef XFU_SUPPORT_FORMAT_NUFX
 XX_SUPPORTED_FORMAT(NUFX, nufx, "nufx")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_NYF
+XX_SUPPORTED_FORMAT(NYF, nyf, "myBase NYF database")
 #endif
 #ifdef XFU_SUPPORT_FORMAT_ONESTORE
 XX_SUPPORTED_FORMAT(ONESTORE, onestore, "Microsoft OneNote revision store")
@@ -2121,6 +2133,36 @@ XX_SUPPORTED_FORMAT(IMPRESSIONS_RES, impressions_res, "Impressions resource (.go
 #endif
 #ifdef XFU_SUPPORT_FORMAT_TINSTALL
 XX_SUPPORTED_FORMAT(TINSTALL, tinstall, "TInstall self-extractor (zlib)")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_ANGELICA
+XX_SUPPORTED_FORMAT(ANGELICA, angelica, "Angelica File Package (Perfect World)")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_INSTALLSHIELD_JAVA
+XX_SUPPORTED_FORMAT(INSTALLSHIELD_JAVA, installshield_java, "InstallShield Java Edition launcher")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_INSTYLER_SFX
+XX_SUPPORTED_FORMAT(INSTYLER_SFX, instyler_sfx, "Instyler SFX 1.x (zlib)")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_SETUP_SPECIALIST
+XX_SUPPORTED_FORMAT(SETUP_SPECIALIST, setup_specialist, "TGC Setup Specialist SFX")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_MIOPLANET
+XX_SUPPORTED_FORMAT(MIOPLANET, mioplanet, "Mioplanet installer")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_SAX_SETUP
+XX_SUPPORTED_FORMAT(SAX_SETUP, sax_setup, "Sax Setup installer")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_CHILKAT_SFX
+XX_SUPPORTED_FORMAT(CHILKAT_SFX, chilkat_sfx, "Chilkat ZIP Self-Extractor")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_STARDUST_SFX
+XX_SUPPORTED_FORMAT(STARDUST_SFX, stardust_sfx, "Stardust SFX")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_READIMG
+XX_SUPPORTED_FORMAT(READIMG, readimg, "ReadImg floppy image")
+#endif
+#ifdef XFU_SUPPORT_FORMAT_RNSETUP
+XX_SUPPORTED_FORMAT(RNSETUP, rnsetup, "RNSetup installer")
 #endif
 #ifdef XFU_SUPPORT_FORMAT_GTA_IMG_V1
 XX_SUPPORTED_FORMAT(GTA_IMG_V1, gta_img_v1, "GTA III/VC IMG v1 (.dir + .img)")

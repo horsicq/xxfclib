@@ -970,6 +970,12 @@ extern Abstractextractor *xx_mioplanet_get_abstract_extractor(void);
 extern Abstractextractor *xx_sax_setup_get_abstract_extractor(void);
 extern Abstractextractor *xx_chilkat_sfx_get_abstract_extractor(void);
 extern Abstractextractor *xx_stardust_sfx_get_abstract_extractor(void);
+extern Abstractextractor *xx_fxc_get_abstract_extractor(void);
+extern Abstractextractor *xx_mikrotik_npk_get_abstract_extractor(void);
+extern Abstractextractor *xx_readimg_get_abstract_extractor(void);
+extern Abstractextractor *xx_netzip_uleb_get_abstract_extractor(void);
+extern Abstractextractor *xx_rnsetup_get_abstract_extractor(void);
+extern Abstractextractor *xx_nyf_get_abstract_extractor(void);
 extern Abstractextractor *xx_ascend_get_abstract_extractor(void);
 extern Abstractextractor *xx_ascendbackup_get_abstract_extractor(void);
 extern Abstractextractor *xx_ash0_get_abstract_extractor(void);
@@ -2502,6 +2508,12 @@ extern Abstractdetector *xx_mioplanet_get_abstract_detector(void);
 extern Abstractdetector *xx_sax_setup_get_abstract_detector(void);
 extern Abstractdetector *xx_chilkat_sfx_get_abstract_detector(void);
 extern Abstractdetector *xx_stardust_sfx_get_abstract_detector(void);
+extern Abstractdetector *xx_fxc_get_abstract_detector(void);
+extern Abstractdetector *xx_mikrotik_npk_get_abstract_detector(void);
+extern Abstractdetector *xx_readimg_get_abstract_detector(void);
+extern Abstractdetector *xx_netzip_uleb_get_abstract_detector(void);
+extern Abstractdetector *xx_rnsetup_get_abstract_detector(void);
+extern Abstractdetector *xx_nyf_get_abstract_detector(void);
 extern Abstractdetector *xx_ascend_get_abstract_detector(void);
 extern Abstractdetector *xx_ascendbackup_get_abstract_detector(void);
 extern Abstractdetector *xx_ash0_get_abstract_detector(void);
@@ -4858,6 +4870,12 @@ static const struct {
     { &xx_sax_setup_extractor, xx_sax_setup_get_abstract_extractor, xx_sax_setup_get_abstract_detector },
     { &xx_chilkat_sfx_extractor, xx_chilkat_sfx_get_abstract_extractor, xx_chilkat_sfx_get_abstract_detector },
     { &xx_stardust_sfx_extractor, xx_stardust_sfx_get_abstract_extractor, xx_stardust_sfx_get_abstract_detector },
+    { &xx_fxc_extractor, xx_fxc_get_abstract_extractor, xx_fxc_get_abstract_detector },
+    { &xx_mikrotik_npk_extractor, xx_mikrotik_npk_get_abstract_extractor, xx_mikrotik_npk_get_abstract_detector },
+    { &xx_readimg_extractor, xx_readimg_get_abstract_extractor, xx_readimg_get_abstract_detector },
+    { &xx_netzip_uleb_extractor, xx_netzip_uleb_get_abstract_extractor, xx_netzip_uleb_get_abstract_detector },
+    { &xx_rnsetup_extractor, xx_rnsetup_get_abstract_extractor, xx_rnsetup_get_abstract_detector },
+    { &xx_nyf_extractor, xx_nyf_get_abstract_extractor, xx_nyf_get_abstract_detector },
     { &xx_ascend_extractor, xx_ascend_get_abstract_extractor, xx_ascend_get_abstract_detector },
     { &xx_ascendbackup_extractor, xx_ascendbackup_get_abstract_extractor, xx_ascendbackup_get_abstract_detector },
     { &xx_ash0_extractor, xx_ash0_get_abstract_extractor, xx_ash0_get_abstract_detector },

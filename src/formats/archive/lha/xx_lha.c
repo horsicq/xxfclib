@@ -813,7 +813,12 @@ static xx_lha_stream *xx_lha_parse(Abstractformat *self, xx_pd_struct *pd)
          * always did: xx_sfx_lha then proves the complete prefix itself and
          * reports the volume as incomplete (it reads level-0 headers only). */
         if (!xx_lha_range_within(span, offset + (int64_t)header_total, compressed_size)) {
-            if (((xx_lha *)self)->sar_tags || stream->count < (size_t)XX_LHA_MIN_CHAIN_FOR_TAIL || !xx_lha_range_within(span, offset, (int64_t)header_total))
+            /* A level-2 header proves itself: its CRC-16 over the whole header was
+             * checked above.  Such a member is a cut one even when it is the first
+             * or second of the file (a download that stopped inside member one). */
+            const bool proven = level == 2U && crc_pos >= 0;
+            if (((xx_lha *)self)->sar_tags || (!proven && stream->count < (size_t)XX_LHA_MIN_CHAIN_FOR_TAIL) ||
+                !xx_lha_range_within(span, offset, (int64_t)header_total))
                 goto reject;
             if (((xx_lha *)self)->sanitize_sfx_drive && level == 0U) goto fail;
             cut = true;

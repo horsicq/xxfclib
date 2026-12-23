@@ -786,6 +786,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/freearc
     src/formats/archive/freeze
     src/formats/archive/ftcomp
+    src/formats/archive/fxc
     src/formats/archive/gamos
     src/formats/archive/gashuff
     src/formats/archive/gemdos_lha
@@ -854,15 +855,18 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/mdcd
     src/formats/archive/mi10
     src/formats/archive/microfox_put
+    src/formats/archive/mikrotik_npk
     src/formats/archive/miz
     src/formats/archive/mlb_ft
     src/formats/archive/mrnz
     src/formats/archive/ms_dos_backup
     src/formats/archive/mscompress
     src/formats/archive/netwarepacked
+    src/formats/archive/netzip_uleb
     src/formats/archive/nix_nar
     src/formats/archive/npack
     src/formats/archive/nufx
+    src/formats/archive/nyf
     src/formats/archive/onestore
     src/formats/archive/oraclesqueeze
     src/formats/archive/osl2000
@@ -1132,6 +1136,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/filesystem/psa_disk
     src/formats/filesystem/qrst
     src/formats/filesystem/rawcd
+    src/formats/filesystem/readimg
     src/formats/filesystem/romfs
     src/formats/filesystem/sabdu
     src/formats/filesystem/savedskf
@@ -1168,6 +1173,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/firmware/uimage
     src/formats/firmware/zbeos
     src/formats/game/agis
+    src/formats/game/angelica
     src/formats/game/battleisle
     src/formats/game/beatthehouse
     src/formats/game/bethesda_ba2
@@ -1363,6 +1369,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/installer/bitrock
     src/formats/installer/bnd
     src/formats/installer/calibre_portable
+    src/formats/installer/chilkat_sfx
     src/formats/installer/chromium_mini_installer
     src/formats/installer/clickteam_install_creator
     src/formats/installer/corelltec
@@ -1399,9 +1406,11 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/installer/installshield_3
     src/formats/installer/installshield_7_setup2
     src/formats/installer/installshield_issetupstream
+    src/formats/installer/installshield_java
     src/formats/installer/installshield_multiplatform
     src/formats/installer/installshield_script_setup
     src/formats/installer/installshield_skin
+    src/formats/installer/instyler_sfx
     src/formats/installer/irwinpac
     src/formats/installer/is11
     src/formats/installer/is3
@@ -1413,6 +1422,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/installer/lyme_sfx
     src/formats/installer/makeself
     src/formats/installer/metaproducts
+    src/formats/installer/mioplanet
     src/formats/installer/msi_resource
     src/formats/installer/msmpi_bootstrapper
     src/formats/installer/mva
@@ -1436,12 +1446,15 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/installer/recognita
     src/formats/installer/red
     src/formats/installer/rid
+    src/formats/installer/rnsetup
     src/formats/installer/rpm
     src/formats/installer/rta
     src/formats/installer/rtpatch
     src/formats/installer/rtpatch_setup_data
+    src/formats/installer/sax_setup
     src/formats/installer/scf
     src/formats/installer/setup_factory
+    src/formats/installer/setup_specialist
     src/formats/installer/sfx_abbyy_fine_objects
     src/formats/installer/sfx_ad01
     src/formats/installer/sfx_analogx_emucore_ffs
@@ -1468,6 +1481,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/installer/splashtop_unpackc
     src/formats/installer/spoon_installer
     src/formats/installer/squirrel
+    src/formats/installer/stardust_sfx
     src/formats/installer/stork
     src/formats/installer/sumatra_lzsa
     src/formats/installer/sun_java_binsh
@@ -2488,6 +2502,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_ftcomp
     src/formats/archive/ftcomp/xx_ftcomp.c
     src/formats/archive/ftcomp/xx_ftcomp_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_fxc
+    src/formats/archive/fxc/xx_fxc.c
+    src/formats/archive/fxc/xx_fxc_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_gamos
     src/formats/archive/gamos/xx_gamos.c
     src/formats/archive/gamos/xx_gamos_extractor.c
@@ -2759,6 +2777,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_microfox_put
     src/formats/archive/microfox_put/xx_microfox_put.c
     src/formats/archive/microfox_put/xx_microfox_put_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_mikrotik_npk
+    src/formats/archive/mikrotik_npk/xx_mikrotik_npk.c
+    src/formats/archive/mikrotik_npk/xx_mikrotik_npk_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_miz
     src/formats/archive/miz/xx_miz.c
     src/formats/archive/miz/xx_miz_extractor.c
@@ -2783,6 +2805,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_netwarepacked
     src/formats/archive/netwarepacked/xx_netwarepacked.c
     src/formats/archive/netwarepacked/xx_netwarepacked_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_netzip_uleb
+    src/formats/archive/netzip_uleb/xx_netzip_uleb.c
+    src/formats/archive/netzip_uleb/xx_netzip_uleb_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_nix_nar
     src/formats/archive/nix_nar/xx_nix_nar.c
     src/formats/archive/nix_nar/xx_nix_nar_extractor.c
@@ -2794,6 +2820,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_npack
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_nufx
     src/formats/archive/nufx/xx_nufx.c
     src/formats/archive/nufx/xx_nufx_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_nyf
+    src/formats/archive/nyf/xx_nyf.c
+    src/formats/archive/nyf/xx_nyf_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_onestore
     src/formats/archive/onestore/xx_onestore.c
@@ -3895,6 +3925,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_filesystem_rawcd
     src/formats/filesystem/rawcd/xx_rawcd.c
     src/formats/filesystem/rawcd/xx_rawcd_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_filesystem_readimg
+    src/formats/filesystem/readimg/xx_readimg.c
+    src/formats/filesystem/readimg/xx_readimg_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_filesystem_romfs
     src/formats/filesystem/romfs/xx_romfs.c
     src/formats/filesystem/romfs/xx_romfs_extractor.c
@@ -4038,6 +4072,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_firmware_zbeos
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_agis
     src/formats/game/agis/xx_agis.c
     src/formats/game/agis/xx_agis_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_angelica
+    src/formats/game/angelica/xx_angelica.c
+    src/formats/game/angelica/xx_angelica_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_battleisle
     src/formats/game/battleisle/xx_battleisle.c
@@ -4912,6 +4950,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_calibre_portable
     src/formats/installer/calibre_portable/xx_calibre_portable.c
     src/formats/installer/calibre_portable/xx_calibre_portable_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_chilkat_sfx
+    src/formats/installer/chilkat_sfx/xx_chilkat_sfx.c
+    src/formats/installer/chilkat_sfx/xx_chilkat_sfx_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_chromium_mini_installer
     src/formats/installer/chromium_mini_installer/xx_chromium_mini_installer.c
     src/formats/installer/chromium_mini_installer/xx_chromium_mini_installer_extractor.c
@@ -5067,6 +5109,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_installshield_issetupstream
     src/formats/installer/installshield_issetupstream/xx_installshield_issetupstream.c
     src/formats/installer/installshield_issetupstream/xx_installshield_issetupstream_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_installshield_java
+    src/formats/installer/installshield_java/xx_installshield_java.c
+    src/formats/installer/installshield_java/xx_installshield_java_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_installshield_multiplatform
     src/formats/installer/installshield_multiplatform/xx_installshield_multiplatform.c
     src/formats/installer/installshield_multiplatform/xx_installshield_multiplatform_extractor.c
@@ -5078,6 +5124,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_installshield_script_setup
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_installshield_skin
     src/formats/installer/installshield_skin/xx_installshield_skin.c
     src/formats/installer/installshield_skin/xx_installshield_skin_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_instyler_sfx
+    src/formats/installer/instyler_sfx/xx_instyler_sfx.c
+    src/formats/installer/instyler_sfx/xx_instyler_sfx_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_irwinpac
     src/formats/installer/irwinpac/xx_irwinpac.c
@@ -5122,6 +5172,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_makeself
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_metaproducts
     src/formats/installer/metaproducts/xx_metaproducts.c
     src/formats/installer/metaproducts/xx_metaproducts_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_mioplanet
+    src/formats/installer/mioplanet/xx_mioplanet.c
+    src/formats/installer/mioplanet/xx_mioplanet_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_msi_resource
     src/formats/installer/msi_resource/xx_msi_resource.c
@@ -5216,6 +5270,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_rid
     src/formats/installer/rid/xx_rid.c
     src/formats/installer/rid/xx_rid_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_rnsetup
+    src/formats/installer/rnsetup/xx_rnsetup.c
+    src/formats/installer/rnsetup/xx_rnsetup_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_rpm
     src/formats/installer/rpm/xx_rpm.c
     src/formats/installer/rpm/xx_rpm_extractor.c
@@ -5232,6 +5290,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_rtpatch_setup_data
     src/formats/installer/rtpatch_setup_data/xx_rtpatch_setup_data.c
     src/formats/installer/rtpatch_setup_data/xx_rtpatch_setup_data_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_sax_setup
+    src/formats/installer/sax_setup/xx_sax_setup.c
+    src/formats/installer/sax_setup/xx_sax_setup_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_scf
     src/formats/installer/scf/xx_scf.c
     src/formats/installer/scf/xx_scf_extractor.c
@@ -5239,6 +5301,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_scf
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_setup_factory
     src/formats/installer/setup_factory/xx_setup_factory.c
     src/formats/installer/setup_factory/xx_setup_factory_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_setup_specialist
+    src/formats/installer/setup_specialist/xx_setup_specialist.c
+    src/formats/installer/setup_specialist/xx_setup_specialist_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_sfx_abbyy_fine_objects
     src/formats/installer/sfx_abbyy_fine_objects/xx_sfx_abbyy_fine_objects.c
@@ -5343,6 +5409,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_spoon_installer
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_squirrel
     src/formats/installer/squirrel/xx_squirrel.c
     src/formats/installer/squirrel/xx_squirrel_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_stardust_sfx
+    src/formats/installer/stardust_sfx/xx_stardust_sfx.c
+    src/formats/installer/stardust_sfx/xx_stardust_sfx_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_stork
     src/formats/installer/stork/xx_stork.c

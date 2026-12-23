@@ -27,6 +27,10 @@ extern "C" {
  */
 XXFC_API bool xx_eid_rijndael_encrypt(const uint8_t *input, size_t input_size, const uint8_t key32[32], uint8_t *output);
 XXFC_API bool xx_eid_rijndael_decrypt(const uint8_t *input, size_t input_size, const uint8_t key32[32], uint8_t *output);
+/** The same cipher as xx_eid_rijndael_decrypt(), except that the feedback
+ * starts as sixteen 0xff bytes as they are (EID encrypts them once first).
+ * FlexCompress (FXC) archives encrypt their member names this way. */
+XXFC_API bool xx_eid_rijndael_decrypt_raw_start(const uint8_t *input, size_t input_size, const uint8_t key32[32], uint8_t *output);
 
 /** Decrypt exactly one 64-byte key slot with the supplied 32-byte master key,
  * then hash all 64 decrypted bytes with RIPEMD-256 to produce the archive key.

@@ -38,6 +38,12 @@
 #include "xxfclib/formats/installer/sax_setup/xx_sax_setup.h"
 #include "xxfclib/formats/installer/chilkat_sfx/xx_chilkat_sfx.h"
 #include "xxfclib/formats/installer/stardust_sfx/xx_stardust_sfx.h"
+#include "xxfclib/formats/archive/fxc/xx_fxc.h"
+#include "xxfclib/formats/archive/mikrotik_npk/xx_mikrotik_npk.h"
+#include "xxfclib/formats/filesystem/readimg/xx_readimg.h"
+#include "xxfclib/formats/archive/netzip_uleb/xx_netzip_uleb.h"
+#include "xxfclib/formats/installer/rnsetup/xx_rnsetup.h"
+#include "xxfclib/formats/archive/nyf/xx_nyf.h"
 #include "xxfclib/formats/archive/createinstall_pak/xx_createinstall_pak.h"
 #include "xxfclib/formats/game/impressions_res/xx_impressions_res.h"
 #include "xxfclib/formats/archive/chasm_csid/xx_chasm_csid.h"
@@ -362,6 +368,41 @@ xx_file_type_t xx_format_detect_additional(xx_io_device *device)
                 }
             }
         }
+    }
+    /* FlexCompress (FXC): ZIP-shaped records under 'a\' 04 05 ... "AA" 05 06. */
+    if (size >= 98 && prefix_size >= 4U && xx_data_get_u32(prefix, 4, 0, false) == 0x05045C61U &&
+        matches(device, prefix, prefix_size, size, -22, (const unsigned char *)"AA\x05\x06", 4U) && xx_fxc_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_FXC;
+        goto done;
+    }
+    /* MikroTik RouterOS package: 1e f1 d0 ba, u32 part size. */
+    if (size >= 14 && prefix_size >= 8U && xx_data_get_u32(prefix, 4, 0, false) == 0xBAD0F11EU &&
+        (int64_t)xx_data_get_u32(prefix + 4, 4, 0, false) + 8 <= size && xx_mikrotik_npk_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_MIKROTIK_NPK;
+        goto done;
+    }
+    /* ReadImg floppy image: 0xff fill, "RR" at 0x1fe, FAT image at 0x400. */
+    if (size >= 0x600 && prefix_size >= 16U && prefix[0] == 0xFFU && prefix[15] == 0xFFU &&
+        matches(device, prefix, prefix_size, size, 0x1fe, (const unsigned char *)"RR", 2U) && xx_readimg_detect(device, 0) == XX_FILE_TYPE_READIMG) {
+        result = XX_FILE_TYPE_READIMG;
+        goto done;
+    }
+    /* Netzip XZipSFX with a ULEB106 solid archive: the SFX marker behind the PE
+     * sections and the CRC-32 of the 36-byte archive header. */
+    if (size >= 0x400 && prefix[0] == 'M' && prefix[1] == 'Z' && xx_netzip_uleb_is_valid_device(device, 0)) {
+        result = XX_FILE_TYPE_NETZIP_ULEB;
+        goto done;
+    }
+    /* RNSetup 6.0 (RealNetworks): a ".rzt" directory in the BINARY/ARCHIVE
+     * resource; a few bounded reads, nothing is decoded. */
+    if (size >= 0x400 && prefix[0] == 'M' && prefix[1] == 'Z' && xx_rnsetup_is_valid_device(device, 0)) {
+        result = XX_FILE_TYPE_RNSETUP;
+        goto done;
+    }
+    /* myBase NYF database: "uT1" 01 at 0 (".ssgindex" index-only copies are refused by the reader). */
+    if (size >= 0x80 && prefix_size >= 4U && xx_data_get_u32(prefix, 4, 0, false) == 0x01315475U && xx_nyf_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_NYF;
+        goto done;
     }
     if (size >= 512 && xx_installjammer_fast_detect(device, 0, false)) {
         result = XX_FILE_TYPE_INSTALLJAMMER;

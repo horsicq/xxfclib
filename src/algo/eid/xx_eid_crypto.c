@@ -38,7 +38,7 @@ static bool eid_set_key(xx_aes_context *context, const uint8_t key[32])
     return true;
 }
 
-static bool eid_crypt(const uint8_t *input, size_t size, const uint8_t key[32], uint8_t *output, bool encrypt)
+static bool eid_crypt(const uint8_t *input, size_t size, const uint8_t key[32], uint8_t *output, bool encrypt, bool raw_start)
 {
     xx_aes_context context;
     uint8_t feedback[16], block[16], transformed[16];
@@ -49,7 +49,7 @@ static bool eid_crypt(const uint8_t *input, size_t size, const uint8_t key[32], 
     if (!size) return true;
     if (!eid_set_key(&context, key)) return false;
     xx_rt_memset(feedback, 0xff, sizeof(feedback));
-    xx_aes_internal_encrypt_block(&context, feedback, feedback);
+    if (!raw_start) xx_aes_internal_encrypt_block(&context, feedback, feedback);
     while (size >= 16U) {
         xx_rt_memcpy(block, input, 16U);
         if (encrypt) {
@@ -78,12 +78,17 @@ static bool eid_crypt(const uint8_t *input, size_t size, const uint8_t key[32], 
 
 bool xx_eid_rijndael_encrypt(const uint8_t *input, size_t input_size, const uint8_t key32[32], uint8_t *output)
 {
-    return eid_crypt(input, input_size, key32, output, true);
+    return eid_crypt(input, input_size, key32, output, true, false);
 }
 
 bool xx_eid_rijndael_decrypt(const uint8_t *input, size_t input_size, const uint8_t key32[32], uint8_t *output)
 {
-    return eid_crypt(input, input_size, key32, output, false);
+    return eid_crypt(input, input_size, key32, output, false, false);
+}
+
+bool xx_eid_rijndael_decrypt_raw_start(const uint8_t *input, size_t input_size, const uint8_t key32[32], uint8_t *output)
+{
+    return eid_crypt(input, input_size, key32, output, false, true);
 }
 
 bool xx_eid_derive_key(const uint8_t master_key32[32], const uint8_t encrypted_slot64[64], uint8_t key32[32])

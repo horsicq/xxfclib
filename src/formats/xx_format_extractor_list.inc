@@ -967,6 +967,12 @@ extern xx_format_extractor xx_mioplanet_extractor;
 extern xx_format_extractor xx_sax_setup_extractor;
 extern xx_format_extractor xx_chilkat_sfx_extractor;
 extern xx_format_extractor xx_stardust_sfx_extractor;
+extern xx_format_extractor xx_fxc_extractor;
+extern xx_format_extractor xx_mikrotik_npk_extractor;
+extern xx_format_extractor xx_readimg_extractor;
+extern xx_format_extractor xx_netzip_uleb_extractor;
+extern xx_format_extractor xx_rnsetup_extractor;
+extern xx_format_extractor xx_nyf_extractor;
 extern xx_format_extractor xx_ascend_extractor;
 extern xx_format_extractor xx_ascendbackup_extractor;
 extern xx_format_extractor xx_ash0_extractor;
@@ -2460,6 +2466,12 @@ static const struct {
     { XX_FILE_TYPE_SAX_SETUP, &xx_sax_setup_extractor },
     { XX_FILE_TYPE_CHILKAT_SFX, &xx_chilkat_sfx_extractor },
     { XX_FILE_TYPE_STARDUST_SFX, &xx_stardust_sfx_extractor },
+    { XX_FILE_TYPE_FXC, &xx_fxc_extractor },
+    { XX_FILE_TYPE_MIKROTIK_NPK, &xx_mikrotik_npk_extractor },
+    { XX_FILE_TYPE_READIMG, &xx_readimg_extractor },
+    { XX_FILE_TYPE_NETZIP_ULEB, &xx_netzip_uleb_extractor },
+    { XX_FILE_TYPE_RNSETUP, &xx_rnsetup_extractor },
+    { XX_FILE_TYPE_NYF, &xx_nyf_extractor },
     { XX_FILE_TYPE_ASCEND, &xx_ascend_extractor },
     { XX_FILE_TYPE_ASCENDBACKUP, &xx_ascendbackup_extractor },
     { XX_FILE_TYPE_ASH0, &xx_ash0_extractor },

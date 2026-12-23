@@ -804,6 +804,45 @@ done:
     ac_release(b, owned, patch_size);
     return r;
 }
+/* The data after the header is a chain of [length][bytes] blocks (non-solid:
+ * [size:31|compressed:1][payload] in the file; solid: in the decoded stream).
+ * True when the chain from at ends exactly at end. At most NS_MAX_TILE_BLOCKS
+ * blocks are walked. */
+#define NS_MAX_TILE_BLOCKS (1024U * 1024U)
+static bool ns_blocks_tile(ac_blob *b, const uint8_t *data, xx_io_device *d, uint64_t at, uint64_t end, bool non_solid)
+{
+    uint32_t steps = 0;
+    while (at < end) {
+        uint8_t word[4];
+        uint32_t n;
+        if (++steps > NS_MAX_TILE_BLOCKS || (!(steps & 4095U) && !ac_poll(b)) || end - at < 4U) return false;
+        if (non_solid) {
+            n = ns_u32(data + at) & 0x7FFFFFFFU;
+        } else {
+            if (!d || !xx_io_read_at(d, (int64_t)at, word, 4U)) return false;
+            n = ns_u32(word);
+        }
+        if (n > end - at - 4U) return false;
+        at += 4U + n;
+    }
+    return at == end;
+}
+/* The 32-byte-command fork names its files through a variable set just
+ * before ($R0 = "$COMMONFILES\\AOL\\x.dll"). For display names only, the last
+ * plain StrCpy (opcode 25, no length or start) of each of the first
+ * NS_TRACKED_VARS variables is followed in script order; no code runs. */
+#define NS_TRACKED_VARS 32U
+#define NS_OP_ASSIGNVAR 25U
+/* The variable a string consists of (ANSI code 253 and two 7-bit digits), or
+ * UINT32_MAX. */
+static uint32_t ns_single_var(const uint8_t *h, const ns_layout *l, uint32_t at)
+{
+    const uint8_t *p;
+    if (l->unicode || at >= l->lang - l->strings || l->lang - l->strings - at < 4U) return UINT32_MAX;
+    p = h + l->strings + at;
+    if (p[0] != 253U || !(p[1] & 0x80U) || !(p[2] & 0x80U) || p[3]) return UINT32_MAX;
+    return (p[1] & 0x7FU) | ((uint32_t)(p[2] & 0x7FU) << 7U);
+}
 static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
 {
     uint32_t start = 0, flags, size, header_size, data_size, pos = 0, header_packed, header_n = 0, i, frame = 28U, header_at = 0;
@@ -813,7 +852,8 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
     ns_seen *seen = NULL;
     ns_uninstallers uninstallers;
     uint32_t seen_cap = 0, dir = UINT32_MAX;
-    bool non_solid, crc = false, tail, extended = false, script;
+    bool non_solid, crc = false, tail, extended = false, script, crc_mismatch = false;
+    uint32_t vars[NS_TRACKED_VARS];
     unsigned method = 0;
     const uint8_t *data;
     ns_layout layout;
@@ -875,7 +915,8 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
         if (!(header_packed & 0x80000000U) || (header_packed & 0x7FFFFFFFU) != data_size - header_at - 4U) goto fail;
         method = 5U;
         if (!ns_decode(b, data + header_at + 4U, header_packed & 0x7FFFFFFFU, header, header_size, &header_n, method) ||
-            header_n != header_size || !ns_header_layout(header, header_n, &layout) || layout.modern || layout.width != 24U || layout.opcode != 14U) goto fail;
+            header_n != header_size || !ns_header_layout(header, header_n, &layout) || layout.modern || layout.width != 24U ||
+            (layout.opcode != 14U && layout.opcode != 5U)) goto fail;
         non_solid = true;
     } else {
         /* Solid LZMA properties and either bzip2 grammar take precedence over
@@ -951,13 +992,27 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
          * the decoded header layout and the member framing and codecs below
          * still have to hold.  An installer's CRC stays authoritative. */
         if (actual != expected && !(layout.modern && (flags & 1U))) {
-            failure = "NSIS archive checksum mismatch";
-            goto fail;
+            /* A modern installer whose PE stub was edited after the build
+             * (PortableApps.com launchers get their icons replaced) keeps the
+             * old CRC. It is accepted only on structural proof, checked once
+             * the members are listed: every listed compressed block has
+             * decoded and the length-prefixed blocks after the header tile
+             * the data exactly (ns_blocks_tile), which damaged or truncated
+             * data does not do. Legacy layouts and the LZMA fork above keep
+             * the checksum authoritative, and so do non-solid installers: a
+             * changed byte in one of their blocks (stored, or LZMA, which has
+             * no check of its own) would pass unseen. */
+            if (!layout.modern || extended || non_solid) {
+                failure = "NSIS archive checksum mismatch";
+                goto fail;
+            }
+            crc_mismatch = true;
         }
     }
+    for (i = 0; i < NS_TRACKED_VARS; ++i) vars[i] = UINT32_MAX;
     /* The reference command set (28-byte commands, extract-file opcode 20)
      * adds the uninstaller and lists each data block once per name. */
-    script = layout.modern && layout.width == 28U && layout.opcode == 20U;
+    script = layout.modern && (layout.width == 28U || layout.width == 32U) && layout.opcode == 20U;
     if (script) {
         uint32_t files = 0;
         for (i = 0; i < layout.count; ++i) {
@@ -1004,8 +1059,19 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
             if (r == NS_OK) ns_seen_record(seen, k, NS_KIND_UNINSTALLER, offset, patch, name_at, key_dir);
             continue;
         }
+        if (layout.width == 32U && op == NS_OP_ASSIGNVAR && ns_u32(command + 4U) < NS_TRACKED_VARS && !ns_u32(command + 12U) && !ns_u32(command + 16U)) {
+            uint32_t from = ns_single_var(header, &layout, ns_u32(command + 8U));
+            vars[ns_u32(command + 4U)] = from == UINT32_MAX ? ns_u32(command + 8U) : from < NS_TRACKED_VARS ? vars[from] : UINT32_MAX;
+            continue;
+        }
         if (op != layout.opcode) continue;
-        if (!ns_name(name, header, layout.strings, layout.lang, ns_u32(command + 8U), layout.unicode)) goto fail;
+        {
+            uint32_t name_at = ns_u32(command + 8U), var = layout.width == 32U ? ns_single_var(header, &layout, name_at) : UINT32_MAX;
+            if (var < NS_TRACKED_VARS && vars[var] != UINT32_MAX && vars[var] < layout.lang - layout.strings && header[layout.strings + vars[var]] &&
+                ns_name(name, header, layout.strings, layout.lang, vars[var], false)) {
+                /* resolved through the tracked variable */
+            } else if (!ns_name(name, header, layout.strings, layout.lang, name_at, layout.unicode)) goto fail;
+        }
         offset = ns_u32(command + 12U);
         if (script) {
             /* An extract-file member that is not emitted fails the parse, so
@@ -1071,6 +1137,14 @@ static bool ns_parse(Abstractformat *f, pm_stream *s, ac_blob *b)
             !ns_emit_view(f, s, b, name, store, (uint64_t)pos + 4U, n, 0U, (uint16_t)method)) goto fail;
     }
     ((xx_nsis *)f)->note = "NSIS1/2/3 files and legacy reserved bitmap; validated framing/codecs; safe unresolved names; no installer execution";
+    if (crc_mismatch) {
+        /* See the checksum test. */
+        if (!ns_blocks_tile(b, data, store ? store->device : NULL, pos, non_solid ? (uint64_t)data_size : solid_total, non_solid)) {
+            failure = "NSIS archive checksum mismatch";
+            goto fail;
+        }
+        ((xx_nsis *)f)->note = "NSIS installer CRC mismatch (the stub was changed after the build); the listed blocks decoded and the data blocks tile the data exactly";
+    }
     ns_store_release(store);
     ac_release(b, (uint8_t *)seen, seen_cap * (uint32_t)sizeof(ns_seen));
     ac_release(b, header, header_size);
