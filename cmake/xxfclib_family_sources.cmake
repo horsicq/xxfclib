@@ -1188,6 +1188,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/game/gob
     src/formats/game/godot_engine_pck
     src/formats/game/gta_img
+    src/formats/game/gta_img_v1
     src/formats/game/he_tlkb
     src/formats/game/hog
     src/formats/game/hog2
@@ -1473,6 +1474,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/installer/superdat
     src/formats/installer/sw
     src/formats/installer/tarma_installer
+    src/formats/installer/tinstall
     src/formats/installer/tivoli
     src/formats/installer/topspeed
     src/formats/installer/twrx
@@ -4115,6 +4117,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_gta_img
     src/formats/game/gta_img/xx_gta_img.c
     src/formats/game/gta_img/xx_gta_img_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_gta_img_v1
+    src/formats/game/gta_img_v1/xx_gta_img_v1.c
+    src/formats/game/gta_img_v1/xx_gta_img_v1_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_game_he_tlkb
     src/formats/game/he_tlkb/xx_he_tlkb.c
     src/formats/game/he_tlkb/xx_he_tlkb_extractor.c
@@ -5361,6 +5367,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_sw
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_tarma_installer
     src/formats/installer/tarma_installer/xx_tarma_installer.c
     src/formats/installer/tarma_installer/xx_tarma_installer_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_tinstall
+    src/formats/installer/tinstall/xx_tinstall.c
+    src/formats/installer/tinstall/xx_tinstall_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_installer_tivoli
     src/formats/installer/tivoli/xx_tivoli.c

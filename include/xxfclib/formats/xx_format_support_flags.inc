@@ -226,6 +226,7 @@
     defined(XFU_SUPPORT_FORMAT_GRASP) || \
     defined(XFU_SUPPORT_FORMAT_GST) || \
     defined(XFU_SUPPORT_FORMAT_GTA_IMG) || \
+    defined(XFU_SUPPORT_FORMAT_GTA_IMG_V1) || \
     defined(XFU_SUPPORT_FORMAT_GTU) || \
     defined(XFU_SUPPORT_FORMAT_GXL) || \
     defined(XFU_SUPPORT_FORMAT_GZ) || \
@@ -614,6 +615,7 @@
     defined(XFU_SUPPORT_FORMAT_TGCF) || \
     defined(XFU_SUPPORT_FORMAT_THEBAT_MSB) || \
     defined(XFU_SUPPORT_FORMAT_TI99ARC) || \
+    defined(XFU_SUPPORT_FORMAT_TINSTALL) || \
     defined(XFU_SUPPORT_FORMAT_TITAN_QUEST) || \
     defined(XFU_SUPPORT_FORMAT_TIVOLI) || \
     defined(XFU_SUPPORT_FORMAT_TNEF) || \
