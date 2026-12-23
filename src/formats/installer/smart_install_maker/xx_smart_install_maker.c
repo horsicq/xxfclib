@@ -13,6 +13,8 @@
 #include "xxfclib/algo/deflate/xx_deflate.h"
 #include "xxfclib/algo/lzx/xx_lzx.h"
 #include "xxfclib/algo/quantum/xx_quantum.h"
+#include "xxfclib/algo/crc/xx_crc.h"
+#include "xxfclib/algo/lzma/xx_lzma.h"
 #include "xxfclib/data/xx_data.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -374,14 +376,60 @@ static bool sim_transfer(Abstractformat *f, pm_member *m, xx_io_device *dest, xx
     }
     return ok && !xx_pd_is_stopped(pd);
 }
+static bool sim_taken(const pm_stream *s, const char *name)
+{
+    size_t i;
+    for (i = 0; i < s->count; ++i)
+        if (sim_equal(s->items[i].display_name, name)) return true;
+    return false;
+}
+/* Installers list the same target twice when two components (for example a
+ * 32-bit and a 64-bit build, or two setup types) install one path. Keep every
+ * copy: the second becomes "name (2).ext", the third "name (3).ext". */
+static char *sim_unique(const pm_stream *s, char *name, sim_budget *b)
+{
+    size_t n, dot, slash, k, cap;
+    unsigned copy;
+    char *alt;
+    if (!name || !sim_taken(s, name)) return name;
+    n = xx_rt_strlen(name);
+    slash = 0;
+    for (k = 0; k < n; ++k)
+        if (name[k] == '/') slash = k + 1;
+    dot = n;
+    for (k = n; k > slash; --k)
+        if (name[k - 1] == '.') {
+            dot = k - 1;
+            break;
+        }
+    if (dot == slash) dot = n;
+    cap = n + 16;
+    if (!sim_take(b, cap) || !(alt = (char *)xx_mem_alloc(cap))) {
+        xx_mem_free(name);
+        return NULL;
+    }
+    for (copy = 2; copy < 1000; ++copy) {
+        int w;
+        xx_rt_memcpy(alt, name, dot);
+        w = xx_rt_snprintf(alt + dot, cap - dot, " (%u)%s", copy, name + dot);
+        if (w <= 0 || (size_t)w >= cap - dot) break;
+        if (!sim_taken(s, alt)) {
+            xx_mem_free(name);
+            return alt;
+        }
+    }
+    xx_mem_free(alt);
+    xx_mem_free(name);
+    return NULL;
+}
 static bool sim_add(Abstractformat *f, pm_stream *s, char *name, int64_t at, const uint8_t *memory, size_t size, uint16_t method, sim_budget *b)
 {
     pm_member *m;
-    size_t i, old = s->capacity;
+    size_t old = s->capacity;
     sim_context *ctx;
     if (!name || size > b->max || size > SIM_CAP || s->count >= 65536 || !sim_take(b, sizeof(sim_context))) goto bad;
-    for (i = 0; i < s->count; ++i)
-        if (sim_equal(s->items[i].display_name, name)) goto bad;
+    name = sim_unique(s, name, b);
+    if (!name) goto bad;
     if (s->count == s->capacity) {
         size_t cap = s->capacity ? s->capacity * 2 : 8;
         if (!sim_take(b, cap * sizeof(pm_member))) goto bad;
@@ -958,6 +1006,348 @@ done:
     if (!ok && charged) b->used -= span;
     return ok;
 }
+/* ---- Smart Install Maker 3.x / 4.x --------------------------------------
+ * These versions keep two blocks in the overlay, described by an EOF footer
+ *   <variable bytes> u64 0 | u64 setup | u64 setup_size | u64 data | u64 data_size [| u8 marker]
+ * (3.02 has no marker byte; 4.x ends with 0x59 or 0xf1). setup + setup_size
+ * is data, and data + data_size ends inside the footer area.
+ * Each block is an Inno-Setup-style compressed block: u32 CRC-32 of the next
+ * five bytes, u32 stored size, u8 compressed flag, then the stored bytes as
+ * chunks of [u32 CRC-32][up to 4096 bytes]. Compressed blocks hold the 5-byte
+ * LZMA properties and a raw LZMA stream with an end marker.
+ * The decoded setup block is u32 L, L bytes of NUL-separated strings, then
+ * {u32 n, n bytes} resources (wizard bitmaps, licence). The decoded data block
+ * is {u32 n, n bytes} per installed file, in the order of the file table in
+ * the strings: groups of K=4 (3.x, 4.0x) or K=5 (4.2x) strings
+ *   path, flag 0/1, FILETIME in decimal, flag 0/1 [, attributes in decimal]. */
+#define SIM4_MAX_STRINGS 262144U
+#define SIM4_MAX_ITEMS 65536U
+static bool sim4_footer(const uint8_t *tail, size_t available, uint64_t length, uint64_t *so, uint64_t *ro, uint64_t *end)
+{
+    static const size_t widths[2] = {41U, 40U};
+    size_t k;
+    for (k = 0; k < 2U; ++k) {
+        size_t w = widths[k];
+        const uint8_t *p;
+        uint64_t zero, setup, setup_size, data, data_size;
+        if (available < w || length < 4096U + w) continue;
+        p = tail + available - w;
+        zero = xx_data_get_u64(p, 8, 0, false);
+        setup = xx_data_get_u64(p + 8, 8, 0, false);
+        setup_size = xx_data_get_u64(p + 16, 8, 0, false);
+        data = xx_data_get_u64(p + 24, 8, 0, false);
+        data_size = xx_data_get_u64(p + 32, 8, 0, false);
+        if (zero || setup < 4096U || setup_size < 9U || data_size < 9U || setup > length || setup_size > length - setup || setup + setup_size != data ||
+            data_size > length - w - data)
+            continue;
+        *so = setup;
+        *ro = data;
+        *end = length - w;
+        return true;
+    }
+    return false;
+}
+/* Decode one compressed block at image[at..limit) into a new buffer. */
+static bool sim4_block(const uint8_t *image, size_t limit, size_t at, uint8_t **out, size_t *out_size, size_t *next, sim_budget *b)
+{
+    uint32_t stored;
+    unsigned compressed;
+    size_t p, e, n = 0, cap = 0;
+    uint8_t *raw = NULL, *dec = NULL;
+    bool ok = false;
+    *out = NULL;
+    *out_size = 0;
+    if (!sim_range(limit, at, 9) || xx_crc32_calc(0, image + at + 4, 5) != xx_data_get_u32(image + at, 4, 0, false)) return false;
+    stored = xx_data_get_u32(image + at + 4, 4, 0, false);
+    compressed = image[at + 8];
+    p = at + 9;
+    if (compressed > 1U || !sim_range(limit, p, stored) || !sim_take(b, stored)) return false;
+    e = p + stored;
+    raw = (uint8_t *)xx_mem_alloc(stored ? stored : 1U);
+    if (!raw) goto done;
+    while (p < e) {
+        size_t z;
+        if (sim_stop(b) || e - p < 5U) goto done;
+        z = e - p - 4U > 4096U ? 4096U : e - p - 4U;
+        if (xx_crc32_calc(0, image + p + 4, z) != xx_data_get_u32(image + p, 4, 0, false)) goto done;
+        xx_rt_memcpy(raw + n, image + p + 4, z);
+        n += z;
+        p += 4U + z;
+    }
+    *next = e;
+    if (!compressed) {
+        /* The result keeps n of the stored bytes charged; the caller releases them. */
+        b->used -= stored - n;
+        stored = 0;
+        *out = raw;
+        *out_size = n;
+        raw = NULL;
+        return true;
+    }
+    if (n < 6U || raw[0] >= 225U) goto done;
+    /* The stream ends with an end marker but no size is stored. Decode into a
+     * buffer that doubles on overflow; every attempt is bounded by its buffer,
+     * so the total work stays below twice the 256-MiB member cap. */
+    cap = n < (SIM_CAP >> 3) ? n * 8U : SIM_CAP;
+    if (cap < 65536U) cap = 65536U;
+    for (;;) {
+        size_t written = 0;
+        if (sim_stop(b) || !sim_take(b, cap)) goto done;
+        dec = (uint8_t *)xx_mem_alloc(cap);
+        if (!dec) {
+            b->used -= cap;
+            goto done;
+        }
+        if (xx_lzma_decompress_memory(raw + 5, n - 5U, raw, 5U, -1, dec, cap, &written) && written && written <= cap) {
+            b->used -= cap - written;
+            *out = dec;
+            *out_size = written;
+            dec = NULL;
+            ok = true;
+            break;
+        }
+        xx_mem_free(dec);
+        dec = NULL;
+        b->used -= cap;
+        if (cap >= SIM_CAP || cap > (b->limit - b->used) / 2U) break;
+        cap = cap > SIM_CAP / 2U ? SIM_CAP : cap * 2U;
+    }
+done:
+    xx_mem_free(raw);
+    xx_mem_free(dec);
+    b->used -= stored;
+    return ok;
+}
+/* {u32 n, n bytes}* items exactly covering p[0..n). */
+static bool sim4_items(const uint8_t *p, size_t n, size_t *at, uint32_t *size, size_t max, size_t *count)
+{
+    size_t k = 0, pos = 0;
+    while (pos < n) {
+        uint32_t z;
+        if (k >= max || !sim_range(n, pos, 4)) return false;
+        z = xx_data_get_u32(p + pos, 4, 0, false);
+        pos += 4;
+        if (!sim_range(n, pos, z)) return false;
+        if (at) {
+            at[k] = pos;
+            size[k] = z;
+        }
+        ++k;
+        pos += z;
+    }
+    *count = k;
+    return true;
+}
+static bool sim4_digits(sim_string t, size_t min, size_t max)
+{
+    size_t i;
+    if (t.n < min || t.n > max) return false;
+    for (i = 0; i < t.n; ++i)
+        if (t.p[i] < '0' || t.p[i] > '9') return false;
+    return true;
+}
+static bool sim4_flag(sim_string t)
+{
+    return t.n == 1 && (t.p[0] == '0' || t.p[0] == '1');
+}
+static bool sim4_pathlike(sim_string t)
+{
+    size_t i;
+    if (!t.n || sim4_digits(t, 1, 20)) return false;
+    for (i = 0; i < t.n; ++i)
+        if (t.p[i] == '\\' || (t.p[i] == '@' && i + 4 <= t.n && !xx_rt_memcmp(t.p + i, "@$&%", 4))) return true;
+    return false;
+}
+/* Group at i: path, flag, time ('0' or a FILETIME), flag [, attributes]. */
+static int sim4_group(const sim_string *t, size_t count, size_t i, size_t k)
+{
+    sim_string time;
+    if (i + k > count || !sim4_pathlike(t[i]) || !sim4_flag(t[i + 1]) || !sim4_flag(t[i + 3])) return 0;
+    if (k == 5U && !sim4_digits(t[i + 4], 1, 10)) return 0;
+    time = t[i + 2];
+    if (sim4_digits(time, 15, 20)) return 2;
+    return time.n == 1 && time.p[0] == '0' ? 1 : 0;
+}
+/* Find the unique run of exactly `files` groups; run lengths make it O(n). */
+static bool sim4_table(const sim_string *t, size_t count, size_t files, size_t *first, size_t *width, sim_budget *b)
+{
+    size_t k, i, found = 0, strict = 0, found_at = 0, found_k = 0, strict_at = 0, strict_k = 0;
+    uint32_t *run = NULL, *real = NULL;
+    bool ok = false;
+    if (!files || files > count) return false;
+    if (!sim_take(b, (uint64_t)count * 2U * sizeof(uint32_t))) return false;
+    run = (uint32_t *)xx_mem_calloc(count + 5U, sizeof(uint32_t));
+    real = (uint32_t *)xx_mem_calloc(count + 5U, sizeof(uint32_t));
+    if (!run || !real) goto done;
+    for (k = 4; k <= 5; ++k) {
+        for (i = count; i-- > 0;) {
+            int g = sim4_group(t, count, i, k);
+            run[i] = g ? 1U + (i + k < count ? run[i + k] : 0U) : 0U;
+            real[i] = g == 2 ? 1U + (i + k < count ? real[i + k] : 0U) : 0U;
+        }
+        for (i = 0; i < count; ++i) {
+            if (sim_stop(b)) goto done;
+            if (run[i] >= files) {
+                ++found;
+                found_at = i;
+                found_k = k;
+            }
+            if (real[i] >= files) {
+                ++strict;
+                strict_at = i;
+                strict_k = k;
+            }
+        }
+    }
+    if (found == 1U) {
+        *first = found_at;
+        *width = found_k;
+        ok = true;
+    } else if (strict == 1U) {
+        /* Other matches are option groups such as "uninstaller,1,0,1". */
+        *first = strict_at;
+        *width = strict_k;
+        ok = true;
+    }
+done:
+    xx_mem_free(run);
+    xx_mem_free(real);
+    b->used -= (uint64_t)count * 2U * sizeof(uint32_t);
+    return ok;
+}
+static const char *sim4_extension(const uint8_t *p, size_t n)
+{
+    if (n >= 2 && p[0] == 'B' && p[1] == 'M') return ".bmp";
+    if (n >= 5 && !xx_rt_memcmp(p, "{\\rtf", 5)) return ".rtf";
+    if (n >= 8 && !xx_rt_memcmp(p, "\x89PNG\r\n\x1a\n", 8)) return ".png";
+    return ".bin";
+}
+/* The language table follows the file table as "<language name>", "<LCID>". */
+static unsigned sim4_codepage(const sim_string *t, size_t count, size_t from)
+{
+    size_t i;
+    for (i = from + 1U; i < count; ++i) {
+        uint32_t lcid;
+        size_t j;
+        bool alpha = t[i - 1].n > 0;
+        for (j = 0; alpha && j < t[i - 1].n; ++j) {
+            unsigned c = t[i - 1].p[j];
+            alpha = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == ' ' || c == '(' || c == ')';
+        }
+        if (alpha && sim4_digits(t[i], 4, 5) && sim_number(t[i], &lcid) && lcid >= 0x401U && lcid <= 0x7fffU) return sim_codepage(lcid);
+    }
+    return 1252;
+}
+static bool sim4_parse(Abstractformat *f, pm_stream *s, const uint8_t *image, size_t length, sim_budget *b)
+{
+    uint64_t so, ro, end;
+    uint8_t *setup = NULL, *data = NULL;
+    size_t setup_size = 0, data_size = 0, next = 0, count = 0, i, files = 0, resources = 0, first = 0, width = 0, at;
+    sim_string *t = NULL;
+    size_t *pos = NULL;
+    uint32_t *len = NULL, strings_size;
+    unsigned cp;
+    bool ok = false, charged_t = false, charged_items = false;
+    if (!sim4_footer(image, length, length, &so, &ro, &end)) return false;
+    if (!sim4_block(image, (size_t)end, (size_t)so, &setup, &setup_size, &next, b) || next != ro) goto done;
+    if (!sim4_block(image, (size_t)end, (size_t)ro, &data, &data_size, &next, b)) goto done;
+    if (setup_size < 4U + 23U) goto done;
+    strings_size = xx_data_get_u32(setup, 4, 0, false);
+    if (strings_size < 23U || strings_size > setup_size - 4U || xx_rt_memcmp(setup + 4, "Smart Install Maker v. ", 23)) goto done;
+    /* Split the string table without copying it. */
+    for (i = 0; i < strings_size; ++i)
+        if (!setup[4 + i]) ++count;
+    if (setup[4 + strings_size - 1U]) ++count;
+    if (count > SIM4_MAX_STRINGS || !sim_take(b, (uint64_t)count * sizeof(*t))) goto done;
+    charged_t = true;
+    t = (sim_string *)xx_mem_calloc(count ? count : 1U, sizeof(*t));
+    if (!t) goto done;
+    {
+        size_t k = 0, from = 0;
+        for (i = 0; i <= strings_size && k < count; ++i)
+            if (i == strings_size || !setup[4 + i]) {
+                t[k].p = setup + 4 + from;
+                t[k].n = i - from;
+                ++k;
+                from = i + 1U;
+            }
+    }
+    if (!sim4_items(setup + 4 + strings_size, setup_size - 4U - strings_size, NULL, NULL, SIM4_MAX_ITEMS, &resources) ||
+        !sim4_items(data, data_size, NULL, NULL, SIM4_MAX_ITEMS, &files))
+        goto done;
+    if (!sim_take(b, (uint64_t)(resources + files + 1U) * (sizeof(*pos) + sizeof(*len)))) goto done;
+    charged_items = true;
+    pos = (size_t *)xx_mem_calloc(resources + files + 1U, sizeof(*pos));
+    len = (uint32_t *)xx_mem_calloc(resources + files + 1U, sizeof(*len));
+    if (!pos || !len) goto done;
+    if (!sim4_items(setup + 4 + strings_size, setup_size - 4U - strings_size, pos, len, SIM4_MAX_ITEMS, &resources) ||
+        !sim4_items(data, data_size, pos + resources, len + resources, SIM4_MAX_ITEMS, &files))
+        goto done;
+    if (files && !sim4_table(t, count, files, &first, &width, b)) goto done;
+    cp = files ? sim4_codepage(t, count, first + files * width) : 1252U;
+    {
+        char *name = xx_str_dup("setup/strings.bin");
+        if (!sim_take(b, 18) || !sim_add(f, s, name, -1, setup + 4, strings_size, 0, b)) goto done;
+    }
+    for (i = 0; i < resources; ++i) {
+        char *name;
+        const uint8_t *p = setup + 4 + strings_size + pos[i];
+        if (!sim_take(b, 40) || !(name = (char *)xx_mem_alloc(40))) goto done;
+        xx_rt_snprintf(name, 40, "setup/resource%u%s", (unsigned)i, sim4_extension(p, len[i]));
+        if (!sim_add(f, s, name, -1, p, len[i], 0, b)) goto done;
+    }
+    for (i = 0; i < files; ++i) {
+        char *path;
+        at = first + i * width;
+        path = sim_path(t[at], cp, "data", false, b);
+        if (!path || !sim_add(f, s, path, -1, data + pos[resources + i], len[resources + i], 14, b)) goto done;
+    }
+    ok = true;
+done:
+    if (setup) b->used -= setup_size;
+    if (data) b->used -= data_size;
+    xx_mem_free(setup);
+    xx_mem_free(data);
+    xx_mem_free(t);
+    xx_mem_free(pos);
+    xx_mem_free(len);
+    if (charged_t) b->used -= (uint64_t)count * sizeof(*t);
+    if (charged_items) b->used -= (uint64_t)(resources + files + 1U) * (sizeof(*pos) + sizeof(*len));
+    return ok;
+}
+/* ---- Smart Install Maker 2.x ---------------------------------------------
+ * Footer: u32 strings offset | u32 content cabinet offset | u8 runtime count.
+ * The strings ("Smart Install Maker v. 2.xx", ...) are followed directly by
+ * the runtime cabinet (no MSCF magic), which ends at the content cabinet; the
+ * content cabinet ends at the footer. Cabinet names are the real file names. */
+static bool sim2_footer(const uint8_t *image, size_t length, uint32_t *so, uint32_t *co)
+{
+    if (length < 4096U + 9U) return false;
+    *so = xx_data_get_u32(image + length - 9U, 4, 0, false);
+    *co = xx_data_get_u32(image + length - 5U, 4, 0, false);
+    return *so >= 4096U && *so < *co && *co < length - 9U - 32U && image[length - 1U] <= 64U;
+}
+static bool sim2_parse(Abstractformat *f, pm_stream *s, const uint8_t *image, size_t length, sim_budget *b)
+{
+    uint32_t so, co;
+    size_t at, end = length - 9U;
+    if (!sim2_footer(image, length, &so, &co) || !sim_range(co, so, 25) || xx_rt_memcmp(image + so, "Smart Install Maker v. 2.", 25)) return false;
+    /* The runtime cabinet header is the first CFHEADER image after the strings
+     * whose declared size reaches exactly the content cabinet. */
+    for (at = so + 23U; at + 36U <= co; ++at) {
+        if (sim_stop(b)) return false;
+        if (image[at + 20] == 3U && image[at + 21] == 1U && !xx_data_get_u32(image + at, 4, 0, false) && !xx_data_get_u32(image + at + 8, 4, 0, false) &&
+            !xx_data_get_u32(image + at + 16, 4, 0, false) && xx_data_get_u32(image + at + 4, 4, 0, false) == (uint64_t)(co - at) + 4U)
+            break;
+    }
+    if (at + 36U > co) return false;
+    {
+        char *name = xx_str_dup("setup/strings.bin");
+        if (!sim_take(b, 18) || !sim_add(f, s, name, f->base_address + (int64_t)so, NULL, at - so, 0, b)) return false;
+    }
+    if (!sim_cab(f, s, image + at, co - at, "runtime", NULL, 0, 1252, b)) return false;
+    return sim_cab(f, s, image + co, end - co, "content", NULL, 0, 1252, b);
+}
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
     static const unsigned widths[] = {4, 7, 3, 2, 8, 3, 2, 6, 6, 6, 2, 2, 4}, indices[] = {98, 50, 96, 31, 54, 67, 93, 40, 25, 24, 45, 20, 26};
@@ -987,7 +1377,18 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     image = (uint8_t *)xx_mem_alloc((size_t)length);
     if (!image || !sim_input(f, image, (size_t)length, pd)) goto done;
     if (!sim_footer(image + (size_t)length - 36U, 36U, (uint64_t)length,
-                    &so, &rl, &ro, &co, &footer_size, &compressed, &runtime_count, &string_count)) goto done;
+                    &so, &rl, &ro, &co, &footer_size, &compressed, &runtime_count, &string_count)) {
+        /* 3.x/4.x compressed blocks, then the 2.x cabinet layout. */
+        uint64_t v4_end;
+        if (sim4_footer(image, (size_t)length, (uint64_t)length, &so, &ro, &v4_end)) {
+            if (!sim4_parse(f, s, image, (size_t)length, &b)) goto done;
+        } else if (!sim2_parse(f, s, image, (size_t)length, &b)) goto done;
+        b.used -= (uint64_t)length;
+        for (i = 0; i < s->count; ++i) ((sim_context *)s->items[i].context)->retained = b.used;
+        s->size = length;
+        ok = true;
+        goto done;
+    }
     end = (size_t)length - footer_size;
     /* Newly supported old-footer and large cabinet packages publish the
      * bundled runtime cabinet itself. Preserve the existing presentation for
@@ -1205,10 +1606,11 @@ static bool sim_unpack(Abstractformat *f, xx_archive_record_state *state, xx_pd_
 }
 bool xx_smart_install_maker_has_candidate_device(xx_io_device *device, int64_t base)
 {
-    uint8_t footer[36];
+    uint8_t footer[41];
     int64_t cursor, size;
     size_t got = 0;
-    uint64_t so, ro, co, rl;
+    uint64_t so, ro, co, rl, end;
+    uint32_t so2, co2;
     size_t width;
     unsigned compressed, runtime_count, strings;
     bool candidate = false;
@@ -1216,16 +1618,31 @@ bool xx_smart_install_maker_has_candidate_device(xx_io_device *device, int64_t b
     size = xx_io_size(device);
     if (size < base) goto done;
     size -= base;
-    if (size < 4096 + 36 || (uint64_t)size > SIM_CAP) goto done;
-    if (xx_io_seek64(device, base + size - 36, SEEK_SET) != 0) goto done;
+    if (size < 4096 + 41 || (uint64_t)size > SIM_CAP) goto done;
+    if (xx_io_seek64(device, base + size - 41, SEEK_SET) != 0) goto done;
     while (got < sizeof(footer)) {
         ssize_t n = xx_io_read(device, footer + got, sizeof(footer) - got);
         if (n <= 0 || (size_t)n > sizeof(footer) - got) goto done;
         got += (size_t)n;
     }
     /* The full parser verifies the string signature and handles rebased stubs. */
-    candidate = sim_footer(footer, sizeof(footer), (uint64_t)size, &so, &rl, &ro, &co,
-                           &width, &compressed, &runtime_count, &strings);
+    candidate = sim_footer(footer + 5, 36U, (uint64_t)size, &so, &rl, &ro, &co, &width, &compressed, &runtime_count, &strings) ||
+                sim4_footer(footer, sizeof(footer), (uint64_t)size, &so, &ro, &end);
+    if (!candidate) {
+        /* 2.x: a 9-byte footer naming the plain version string. */
+        uint8_t sig[25];
+        so2 = xx_data_get_u32(footer + 32, 4, 0, false);
+        co2 = xx_data_get_u32(footer + 36, 4, 0, false);
+        if (so2 >= 4096U && so2 < co2 && (int64_t)co2 < size - 9 - 32 && footer[40] <= 64U && xx_io_seek64(device, base + so2, SEEK_SET) == 0) {
+            got = 0;
+            while (got < sizeof(sig)) {
+                ssize_t n = xx_io_read(device, sig + got, sizeof(sig) - got);
+                if (n <= 0 || (size_t)n > sizeof(sig) - got) break;
+                got += (size_t)n;
+            }
+            candidate = got == sizeof(sig) && !xx_rt_memcmp(sig, "Smart Install Maker v. 2.", 25);
+        }
+    }
 done:
     if (xx_io_seek64(device, cursor, SEEK_SET) != 0) return false;
     return candidate;

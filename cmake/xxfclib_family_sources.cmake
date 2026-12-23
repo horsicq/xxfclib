@@ -687,6 +687,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/aiaff
     src/formats/archive/ain
     src/formats/archive/aldus
+    src/formats/archive/alphaskin_asz
     src/formats/archive/alz
     src/formats/archive/amigalzx
     src/formats/archive/ampk
@@ -736,6 +737,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/chieflzmulti
     src/formats/archive/chromium_pak
     src/formats/archive/chz
+    src/formats/archive/cisco_sgz
     src/formats/archive/claylz
     src/formats/archive/cmp
     src/formats/archive/compactpro
@@ -861,6 +863,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/nix_nar
     src/formats/archive/npack
     src/formats/archive/nufx
+    src/formats/archive/onestore
     src/formats/archive/oraclesqueeze
     src/formats/archive/osl2000
     src/formats/archive/packit
@@ -940,6 +943,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/sfx_zipcentral
     src/formats/archive/sfx_zoo
     src/formats/archive/shar
+    src/formats/archive/simh_tap
     src/formats/archive/sls
     src/formats/archive/snappy_framed
     src/formats/archive/sod_installer
@@ -962,6 +966,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/stuffitx
     src/formats/archive/swag
     src/formats/archive/swagpacket
+    src/formats/archive/sygic_pak
     src/formats/archive/tar
     src/formats/archive/tar_bz2
     src/formats/archive/tar_common
@@ -2075,6 +2080,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_aldus
     src/formats/archive/aldus/xx_aldus.c
     src/formats/archive/aldus/xx_aldus_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_alphaskin_asz
+    src/formats/archive/alphaskin_asz/xx_alphaskin_asz.c
+    src/formats/archive/alphaskin_asz/xx_alphaskin_asz_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_alz
     src/formats/archive/alz/xx_alz.c
     src/formats/archive/alz/xx_alz_extractor.c
@@ -2271,6 +2280,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_chromium_pak
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_chz
     src/formats/archive/chz/xx_chz.c
     src/formats/archive/chz/xx_chz_reader_adapters.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_cisco_sgz
+    src/formats/archive/cisco_sgz/xx_cisco_sgz.c
+    src/formats/archive/cisco_sgz/xx_cisco_sgz_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_claylz
     src/formats/archive/claylz/xx_claylz.c
@@ -2780,6 +2793,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_nufx
     src/formats/archive/nufx/xx_nufx.c
     src/formats/archive/nufx/xx_nufx_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_onestore
+    src/formats/archive/onestore/xx_onestore.c
+    src/formats/archive/onestore/xx_onestore_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_oraclesqueeze
     src/formats/archive/oraclesqueeze/xx_oraclesqueeze.c
     src/formats/archive/oraclesqueeze/xx_oraclesqueeze_extractor.c
@@ -3096,6 +3113,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_shar
     src/formats/archive/shar/xx_shar.c
     src/formats/archive/shar/xx_shar_extractor.c
 )
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_simh_tap
+    src/formats/archive/simh_tap/xx_simh_tap.c
+    src/formats/archive/simh_tap/xx_simh_tap_extractor.c
+)
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_sls
     src/formats/archive/sls/xx_sls.c
     src/formats/archive/sls/xx_sls_extractor.c
@@ -3183,6 +3204,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_swag
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_swagpacket
     src/formats/archive/swagpacket/xx_swagpacket.c
     src/formats/archive/swagpacket/xx_swagpacket_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_sygic_pak
+    src/formats/archive/sygic_pak/xx_sygic_pak.c
+    src/formats/archive/sygic_pak/xx_sygic_pak_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_tar
     src/formats/archive/tar/xx_tar.c

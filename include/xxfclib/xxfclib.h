@@ -65,6 +65,7 @@
 #include "xxfclib/formats/archive/cisco_sgz/xx_cisco_sgz.h"
 #include "xxfclib/formats/archive/sygic_pak/xx_sygic_pak.h"
 #include "xxfclib/formats/archive/simh_tap/xx_simh_tap.h"
+#include "xxfclib/formats/installer/tinstall/xx_tinstall.h"
 #include "xxfclib/formats/game/impressions_res/xx_impressions_res.h"
 #include "xxfclib/formats/archive/cork/xx_cork.h"
 #include "xxfclib/formats/archive/cvrb/xx_cvrb.h"

@@ -961,6 +961,7 @@ extern Abstractextractor *xx_onestore_get_abstract_extractor(void);
 extern Abstractextractor *xx_cisco_sgz_get_abstract_extractor(void);
 extern Abstractextractor *xx_sygic_pak_get_abstract_extractor(void);
 extern Abstractextractor *xx_simh_tap_get_abstract_extractor(void);
+extern Abstractextractor *xx_tinstall_get_abstract_extractor(void);
 extern Abstractextractor *xx_ascend_get_abstract_extractor(void);
 extern Abstractextractor *xx_ascendbackup_get_abstract_extractor(void);
 extern Abstractextractor *xx_ash0_get_abstract_extractor(void);
@@ -2484,6 +2485,7 @@ extern Abstractdetector *xx_onestore_get_abstract_detector(void);
 extern Abstractdetector *xx_cisco_sgz_get_abstract_detector(void);
 extern Abstractdetector *xx_sygic_pak_get_abstract_detector(void);
 extern Abstractdetector *xx_simh_tap_get_abstract_detector(void);
+extern Abstractdetector *xx_tinstall_get_abstract_detector(void);
 extern Abstractdetector *xx_ascend_get_abstract_detector(void);
 extern Abstractdetector *xx_ascendbackup_get_abstract_detector(void);
 extern Abstractdetector *xx_ash0_get_abstract_detector(void);
@@ -4831,6 +4833,7 @@ static const struct {
     { &xx_cisco_sgz_extractor, xx_cisco_sgz_get_abstract_extractor, xx_cisco_sgz_get_abstract_detector },
     { &xx_sygic_pak_extractor, xx_sygic_pak_get_abstract_extractor, xx_sygic_pak_get_abstract_detector },
     { &xx_simh_tap_extractor, xx_simh_tap_get_abstract_extractor, xx_simh_tap_get_abstract_detector },
+    { &xx_tinstall_extractor, xx_tinstall_get_abstract_extractor, xx_tinstall_get_abstract_detector },
     { &xx_ascend_extractor, xx_ascend_get_abstract_extractor, xx_ascend_get_abstract_detector },
     { &xx_ascendbackup_extractor, xx_ascendbackup_get_abstract_extractor, xx_ascendbackup_get_abstract_detector },
     { &xx_ash0_extractor, xx_ash0_get_abstract_extractor, xx_ash0_get_abstract_detector },

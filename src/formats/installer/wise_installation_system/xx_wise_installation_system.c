@@ -94,9 +94,10 @@
 
 #define WISE_DOS_HEADER 64U
 #define WISE_MIN_FILE 0x400
-/* The stub images measured end at 0x3000..0x6E00; anything past this is
- * not a Wise stub. */
-#define WISE_MAX_IMAGE 0x40000
+/* The stub images measured end at 0x3000..0x6E00, or at 0x5C000 when the
+ * author put large icons into .rsrc; anything past this is not a Wise
+ * stub (the WiseMain marker is still searched over the whole image). */
+#define WISE_MAX_IMAGE 0x200000
 #define WISE_MAX_SECTIONS 96U
 #define WISE_MAX_SEGMENTS 1024U
 #define WISE_SCAN 0x4000U
@@ -123,9 +124,15 @@
 #define WISE_PK_CD_BUDGET (16 * 1024 * 1024)
 /* Directory copies compared for headers that reach over other entries. */
 #define WISE_PK_COMPARE_BUDGET (16U * WISE_MAX_MEMBERS)
+/* Members wise_pk_mend may decode to overrule a directory that disagrees. */
+#define WISE_PK_VERIFY_BUDGET 4U
+#define WISE_PK_VERIFY_MAX (16U * 1024U * 1024U)
 /* Sizes in the script and in the local headers are u32. */
 #define WISE_MEMBER_RAW_MAX UINT64_C(0xFFFFFFFF)
-#define WISE_WALK_RATIO 64U
+/* Decoded bytes the walk may spend per file byte (DEFLATE itself stops at
+ * about 1032).  An installer of zero-filled database volumes measured 205:1
+ * over the whole file (two 250 MiB members in 2.6 MB). */
+#define WISE_WALK_RATIO 256U
 #define WISE_WALK_EXTRA (UINT64_C(64) * 1024U * 1024U)
 #define WISE_MAX_MEMBERS 65536U
 #define WISE_SCRIPT_MAX (4U * 1024U * 1024U)
@@ -147,6 +154,8 @@
 #define WISE_DEDUPE_REPS 16U
 #define WISE_DEDUPE_DROPPED 0xFFU
 #define WISE_EOCD_SCAN (65535 + 22)
+/* Largest stub image in front of a carved installer whose ZIP offsets still count from the stub. */
+#define WISE_PK_MAX_SHIFT 0x40000
 #define WISE_CD_MAX (16 * 1024 * 1024)
 #define WISE_PEEK 4096U
 /* Wise header fields, relative to the image end. */
@@ -464,15 +473,21 @@ static bool wise_inflate_device(xx_io_device *device, int64_t offset, int64_t av
  * when the stream is well formed that far (or ends earlier, intact). */
 static bool wise_quick_peek(const uint8_t *data, size_t size, uint8_t *out, size_t *produced)
 {
+    /* Room for one more longest match behind the 8 bytes: a match that
+     * crosses the end of a too small buffer is not delivered at all, and a
+     * script opening with a run of zeros then looked like no stream. */
+    uint8_t buffer[8U + 258U];
     xx_bit_reader reader;
     size_t written = 0U;
     bool ok;
     *produced = 0U;
     if (!data || size == 0U || !xx_br_init(&reader, NULL, data, size, (int64_t)size)) return false;
-    ok = xx_deflate_decompress_stream(&reader, NULL, out, 8U, &written, false, NULL);
+    ok = xx_deflate_decompress_stream(&reader, NULL, buffer, sizeof(buffer), &written, false, NULL);
     xx_br_free(&reader);
-    *produced = written;
-    return ok || written == 8U;
+    if (written > sizeof(buffer)) written = sizeof(buffer);
+    xx_rt_memcpy(out, buffer, written < 8U ? written : 8U);
+    *produced = written < 8U ? written : 8U;
+    return ok || written >= 8U;
 }
 
 static bool wise_window_load(wise_window *window, int64_t position)
@@ -732,7 +747,7 @@ static wise_member *wise_table_add(wise_table *table)
 
 #include "xx_sort_wise_installation_system_wise_offset_compare.inc"
 
-static void wise_pk_check_names(wise_table *table, const uint8_t *directory, size_t size);
+static void wise_pk_check_names(wise_table *table, const uint8_t *directory, size_t size, int64_t shift);
 
 static bool wise_offset_known(const int64_t *offsets, size_t count, int64_t value)
 {
@@ -780,7 +795,7 @@ static bool wise_pk_walk(xx_io_device *device, int64_t base, int64_t total, int6
     size_t count = 0U, capacity = 0U;
     uint8_t tail[22];
     uint8_t *directory = NULL;
-    int64_t position = first, eocd, cd_offset, cd_size;
+    int64_t position = first, eocd, cd_offset, cd_size, shift;
     uint16_t entries;
     uint16_t comment;
     bool ok = false;
@@ -843,11 +858,17 @@ static bool wise_pk_walk(xx_io_device *device, int64_t base, int64_t total, int6
     cd_size = (int64_t)xx_data_get_u32(tail + 12U, 4, 0, false);
     cd_offset = (int64_t)xx_data_get_u32(tail + 16U, 4, 0, false);
     comment = xx_data_get_u16(tail + 20U, 2, 0, false);
-    /* Absolute offsets; the unindexed first member(s) are not counted. */
+    /* Absolute offsets; the unindexed first member(s) are not counted.
+     * An installer carved out of a stub's resource (the "Wise Installer Stub
+     * Application" keeps it at 0x1280 or 0x1800) still counts its offsets
+     * from the start of that stub: every offset is then larger by the same
+     * shift, which the directory itself must confirm. */
+    shift = cd_offset - position;
     if (xx_data_get_u16(tail + 4U, 2, 0, false) != 0U || xx_data_get_u16(tail + 6U, 2, 0, false) != 0U ||
-        xx_data_get_u16(tail + 8U, 2, 0, false) != entries || entries == 0U || entries > count || count - entries > 4U || cd_offset != position ||
-        cd_size != eocd - cd_offset || cd_size > WISE_CD_MAX || cd_size < (int64_t)entries * 46)
+        xx_data_get_u16(tail + 8U, 2, 0, false) != entries || entries == 0U || entries > count || count - entries > 4U || shift < 0 || shift > WISE_PK_MAX_SHIFT ||
+        cd_size != eocd - position || cd_size > WISE_CD_MAX || cd_size < (int64_t)entries * 46)
         goto done;
+    cd_offset = position;
     if (effort) {
         if (cd_size > WISE_PK_CD_BUDGET - effort->pk_cd_bytes) goto done;
         effort->pk_cd_bytes += cd_size;
@@ -863,13 +884,13 @@ static bool wise_pk_walk(xx_io_device *device, int64_t base, int64_t total, int6
             if ((size_t)cd_size - cursor < 46U || xx_data_get_u32(directory + cursor, 4, 0, false) != 0x02014B50U) goto done;
             record = 46U + (size_t)xx_data_get_u16(directory + cursor + 28U, 2, 0, false) + xx_data_get_u16(directory + cursor + 30U, 2, 0, false) +
                      xx_data_get_u16(directory + cursor + 32U, 2, 0, false);
-            if (record > (size_t)cd_size - cursor || !wise_offset_known(offsets, count, (int64_t)xx_data_get_u32(directory + cursor + 42U, 4, 0, false))) goto done;
+            if (record > (size_t)cd_size - cursor || !wise_offset_known(offsets, count, (int64_t)xx_data_get_u32(directory + cursor + 42U, 4, 0, false) - shift)) goto done;
             cursor += record;
             if (++seen > entries) goto done;
         }
         if (seen != entries) goto done;
     }
-    if (table) wise_pk_check_names(table, directory, (size_t)cd_size);
+    if (table) wise_pk_check_names(table, directory, (size_t)cd_size, shift);
     *chain_end = eocd + 22 + comment;
     ok = true;
 done:
@@ -937,7 +958,7 @@ static bool wise_same_name(const uint8_t *left, const uint8_t *right, size_t siz
  * than one and more than a quarter of the compared members differ is the
  * installer taken to be built that way.)  Damaged records are stepped over
  * as in wise_pk_mend. */
-static void wise_pk_check_names(wise_table *table, const uint8_t *directory, size_t size)
+static void wise_pk_check_names(wise_table *table, const uint8_t *directory, size_t size, int64_t shift)
 {
     size_t seen = 0U, differ = 0U, at;
     unsigned pass;
@@ -952,7 +973,7 @@ static void wise_pk_check_names(wise_table *table, const uint8_t *directory, siz
             name_size = xx_data_get_u16(directory + at + 28U, 2, 0, false);
             length = 46U + name_size + xx_data_get_u16(directory + at + 30U, 2, 0, false) + xx_data_get_u16(directory + at + 32U, 2, 0, false);
             if (46U + name_size <= size - at) {
-                const int64_t offset = (int64_t)xx_data_get_u32(directory + at + 42U, 4, 0, false);
+                const int64_t offset = (int64_t)xx_data_get_u32(directory + at + 42U, 4, 0, false) - shift;
                 size_t low = 0U, high = table->count;
                 wise_member *member;
                 while (low < high) {
@@ -1094,7 +1115,7 @@ static bool wise_pk_mend(xx_io_device *device, int64_t base, int64_t total, int6
                          xx_pd_struct *pd)
 {
     size_t *starts = NULL; /* see wise_pk_starts */
-    uint32_t compared = 0U;
+    uint32_t compared = 0U, verified = 0U;
     uint8_t record[22], header[30];
     uint8_t *directory = NULL;
     wise_pk_entry *entries = NULL;
@@ -1197,6 +1218,18 @@ static bool wise_pk_mend(xx_io_device *device, int64_t base, int64_t total, int6
                 ++compared;
                 own = xx_rt_memcmp(directory + entries[covered].at + 16U, header + 14U, 12U) == 0;
             }
+            /* A stale directory (one record of another build, pointing
+             * into this member's data) loses against a member whose own
+             * header and data agree: it is decoded, a few times per file. */
+            if (whole && !own && verified < WISE_PK_VERIFY_BUDGET && (uint64_t)xx_data_get_u32(header + 18U, 4, 0, false) <= WISE_PK_VERIFY_MAX) {
+                wise_inflated check;
+                const int64_t packed = (int64_t)xx_data_get_u32(header + 18U, 4, 0, false);
+                ++verified;
+                if (xx_data_get_u16(header + 8U, 2, 0, false) == 8U && packed > 0 &&
+                    wise_inflate_device(device, base + next - packed, packed, NULL, (uint64_t)xx_data_get_u32(header + 22U, 4, 0, false), &check, pd) &&
+                    check.raw_size == xx_data_get_u32(header + 22U, 4, 0, false) && check.crc32 == xx_data_get_u32(header + 14U, 4, 0, false) && check.consumed <= packed)
+                    own = true;
+            }
             whole = whole && own;
         }
         if (whole && !bare) whole = wise_pk_joint(device, base, entries, count, start, next);
@@ -1234,7 +1267,7 @@ static bool wise_pk_mend(xx_io_device *device, int64_t base, int64_t total, int6
     }
     if (bare && table && table->count != 0U && table->items[table->count - 1U].extractable && !wise_pk_add(table, start, start, start, NULL, NULL, 0U)) goto done;
     ok = members >= 2U && (agreed != 0U || bare);
-    if (ok && table) wise_pk_check_names(table, directory, size);
+    if (ok && table) wise_pk_check_names(table, directory, size, 0);
 done:
     if (starts) xx_mem_free(starts);
     if (entries) xx_mem_free(entries);
@@ -1448,7 +1481,75 @@ static void wise_front_damaged(wise_window *window, const uint8_t *head, size_t 
     }
 }
 
+/* The "Wise Installer Stub Application" (a 4-section PE that only extracts
+ * and runs its payload) carries the real installer as an RCDATA resource:
+ * an MZ image (PE, or NE for 16-bit setups), with the usual Wise overlay behind it, placed near the start
+ * of .rsrc and running to the end of that section (its resource entry
+ * declares a size of 32 bytes, or a placeholder entry sits in front of it).
+ * Returns the offset of that image relative to @p base, or 0. */
+#define WISE_STUB_SCAN 0x10000U
+static int64_t wise_stub_inner(xx_io_device *device, int64_t base, int64_t total)
+{
+    uint8_t dos[WISE_DOS_HEADER], header[24], *sections = NULL, *window = NULL;
+    uint16_t count, optional_size, index;
+    int64_t nt, table, found = 0;
+    if (!wise_read_at(device, base, dos, sizeof(dos)) || dos[0] != 'M' || dos[1] != 'Z') return 0;
+    nt = (int64_t)xx_data_get_u32(dos + 0x3CU, 4, 0, false);
+    if (nt < (int64_t)WISE_DOS_HEADER || nt >= 0x40000 || !wise_range(total, nt, 24) || !wise_read_at(device, base + nt, header, sizeof(header)) ||
+        xx_data_get_u32(header, 4, 0, false) != 0x00004550U)
+        return 0;
+    count = xx_data_get_u16(header + 6U, 2, 0, false);
+    optional_size = xx_data_get_u16(header + 20U, 2, 0, false);
+    table = nt + 24 + optional_size;
+    if (count == 0U || count > WISE_MAX_SECTIONS || !wise_range(total, table, (int64_t)count * 40)) return 0;
+    sections = (uint8_t *)xx_mem_alloc((size_t)count * 40U);
+    window = (uint8_t *)xx_mem_alloc(WISE_STUB_SCAN);
+    if (!sections || !window || !wise_read_at(device, base + table, sections, (size_t)count * 40U)) goto done;
+    for (index = 0U; index < count && !found; ++index) {
+        const uint8_t *section = sections + (size_t)index * 40U;
+        int64_t raw_size = (int64_t)xx_data_get_u32(section + 16U, 4, 0, false);
+        int64_t raw_offset = (int64_t)xx_data_get_u32(section + 20U, 4, 0, false);
+        size_t size, at;
+        if (xx_rt_memcmp(section, ".rsrc\0\0\0", 8) != 0 || raw_size < WISE_MIN_FILE || !wise_range(total, raw_offset, raw_size)) continue;
+        size = raw_size < (int64_t)WISE_STUB_SCAN ? (size_t)raw_size : WISE_STUB_SCAN;
+        if (!wise_read_at(device, base + raw_offset, window, size)) break;
+        for (at = 4U; at + WISE_DOS_HEADER <= size; at += 4U) {
+            uint32_t lfanew;
+            uint8_t signature[4];
+            if (window[at] != 'M' || window[at + 1U] != 'Z') continue;
+            lfanew = xx_data_get_u32(window + at + 0x3CU, 4, 0, false);
+            if (lfanew < WISE_DOS_HEADER || lfanew > 0x1000U || !wise_range(raw_size, (int64_t)at + lfanew, 4) ||
+                !wise_read_at(device, base + raw_offset + (int64_t)at + lfanew, signature, sizeof(signature)) ||
+                (xx_data_get_u32(signature, 4, 0, false) != 0x00004550U && (signature[0] != 'N' || signature[1] != 'E')))
+                continue;
+            found = raw_offset + (int64_t)at;
+            break;
+        }
+    }
+done:
+    xx_mem_free(sections);
+    xx_mem_free(window);
+    return found;
+}
+
+static bool wise_locate_image(Abstractformat *format, wise_found *found, int64_t inner, xx_pd_struct *pd);
+
 static bool wise_locate(Abstractformat *format, wise_found *found, xx_pd_struct *pd)
+{
+    int64_t total, inner;
+    if (wise_locate_image(format, found, 0, pd)) return true;
+    if (!format || !format->device || format->base_address < 0 || (pd && xx_pd_is_stopped(pd))) return false;
+    total = xx_io_total_size(format->device) - format->base_address;
+    /* Only a stub that is itself a Wise executable. */
+    inner = wise_stub_inner(format->device, format->base_address, total);
+    if (inner <= 0 || total - inner < WISE_MIN_FILE) return false;
+    return wise_locate_image(format, found, inner, pd);
+}
+
+/* Find the payload behind the image at @p inner (relative to the base).
+ * The found offsets stay relative to the base: a stub-embedded installer
+ * counts its ZIP offsets from the start of the stub as well. */
+static bool wise_locate_image(Abstractformat *format, wise_found *found, int64_t inner, xx_pd_struct *pd)
 {
     uint8_t dos[WISE_DOS_HEADER];
     uint8_t signature[4];
@@ -1457,7 +1558,7 @@ static bool wise_locate(Abstractformat *format, wise_found *found, xx_pd_struct 
     xx_io_device *device;
     int64_t base, total, nt, image_end = 0;
     wise_window window;
-    size_t candidates[10];
+    size_t candidates[11];
     size_t candidate_count = 0U, index;
     wise_effort effort;
     bool ok = false, scanned = false;
@@ -1468,21 +1569,23 @@ static bool wise_locate(Abstractformat *format, wise_found *found, xx_pd_struct 
     total = xx_io_total_size(device);
     if (total < base) return false;
     total -= base;
-    if (total < WISE_MIN_FILE || !wise_read_at(device, base, dos, sizeof(dos)) || dos[0] != 'M' || dos[1] != 'Z') return false;
+    if (inner < 0 || inner > total - WISE_MIN_FILE || total < WISE_MIN_FILE || !wise_read_at(device, base + inner, dos, sizeof(dos)) || dos[0] != 'M' || dos[1] != 'Z')
+        return false;
     nt = (int64_t)xx_data_get_u32(dos + 0x3CU, 4, 0, false);
-    if (nt < (int64_t)WISE_DOS_HEADER || nt >= WISE_MAX_IMAGE || !wise_range(total, nt, 64) || !wise_read_at(device, base + nt, signature, sizeof(signature)))
+    if (nt < (int64_t)WISE_DOS_HEADER || nt >= 0x40000 || !wise_range(total - inner, nt, 64) || !wise_read_at(device, base + inner + nt, signature, sizeof(signature)))
         return false;
     xx_mem_zero(found, sizeof(*found));
     found->total = total;
     if (signature[0] == 'P' && signature[1] == 'E' && signature[2] == 0U && signature[3] == 0U) {
-        if (!wise_pe_image_end(device, base, total, nt, &image_end)) return false;
+        if (!wise_pe_image_end(device, base + inner, total - inner, nt, &image_end)) return false;
     } else if (signature[0] == 'N' && signature[1] == 'E') {
-        if (!wise_ne_image_end(device, base, total, nt, &image_end)) return false;
+        if (!wise_ne_image_end(device, base + inner, total - inner, nt, &image_end)) return false;
         found->is_ne = true;
     } else {
         return false;
     }
-    if (image_end < (int64_t)WISE_DOS_HEADER || image_end > WISE_MAX_IMAGE || total - image_end < 16 || !wise_has_marker(device, base, image_end)) return false;
+    if (image_end < (int64_t)WISE_DOS_HEADER || image_end > WISE_MAX_IMAGE || total - inner - image_end < 16 || !wise_has_marker(device, base + inner, image_end)) return false;
+    image_end += inner;
     found->overlay = image_end;
 
     head_size = total - image_end < (int64_t)WISE_HEAD ? (size_t)(total - image_end) : WISE_HEAD;
@@ -1497,6 +1600,9 @@ static bool wise_locate(Abstractformat *format, wise_found *found, xx_pd_struct 
 
     candidates[candidate_count++] = 0x51U;
     if (head_size > 0x5BU) candidates[candidate_count++] = 0x5CU + head[0x5BU];
+    /* Wise 9 headers with one more u32 in front of the font size (8) and
+     * the length of the font-name/caption strings. */
+    if (head_size > 0x63U && head[0x62U] == 8U) candidates[candidate_count++] = 0x64U + head[0x63U];
     candidates[candidate_count++] = 0x1EU;
     candidates[candidate_count++] = 0x22U;
     candidates[candidate_count++] = 0x40U;
@@ -3016,6 +3122,28 @@ static size_t wise_damaged_script(const wise_table *table)
     return index;
 }
 
+/* Some Wise 9 builds store the colour DIB with an uncompressed size 14 bytes
+ * too large: the size of the BITMAPFILEHEADER the installer puts in front of
+ * it when it writes the bitmap out.  The CRC covers the stored DIB only.  The
+ * size is corrected when the whole stream decodes to exactly 14 bytes less
+ * with the stored CRC. */
+static void wise_pk_fix_dib_size(xx_io_device *device, int64_t base, wise_member *member, xx_pd_struct *pd)
+{
+    wise_inflated result;
+    uint8_t *packed;
+    bool exhausted = false;
+    if (member->method != 8U || member->packed_size <= 0 || member->packed_size > (int64_t)WISE_FIRST_RAW_MAX || member->raw_size < 14U + 40U ||
+        member->raw_size > WISE_FIRST_RAW_MAX * 4U)
+        return;
+    packed = (uint8_t *)xx_mem_alloc((size_t)member->packed_size);
+    if (!packed) return;
+    if (wise_read_at(device, base + member->data_offset, packed, (size_t)member->packed_size) &&
+        wise_inflate_memory(packed, (size_t)member->packed_size, NULL, member->raw_size, &result, &exhausted, pd) && result.raw_size + 14U == member->raw_size &&
+        result.crc32 == member->crc32 && result.consumed <= member->packed_size)
+        member->raw_size = result.raw_size;
+    xx_mem_free(packed);
+}
+
 static bool wise_parse(Abstractformat *format, wise_table **out, xx_pd_struct *pd)
 {
     xx_wise_installation_system *archive = (xx_wise_installation_system *)format;
@@ -3069,6 +3197,7 @@ static bool wise_parse(Abstractformat *format, wise_table **out, xx_pd_struct *p
                  * when its own header is damaged. */
                 if (index < 2U && (wise_is_dib(member) || (!member->extractable && index == 0U && found.first - found.overlay >= (int64_t)WISE_LAYOUT_HEAD))) {
                     member->name = wise_dup("WiseColors.dib");
+                    if (member->extractable && wise_is_dib(member)) wise_pk_fix_dib_size(format->device, format->base_address, member, pd);
                 } else if (index < 2U && !script_named) {
                     member->name = wise_dup("WiseScript.bin");
                     script_named = true;

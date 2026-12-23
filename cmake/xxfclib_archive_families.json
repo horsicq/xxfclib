@@ -327,6 +327,52 @@
     "src/formats/archive/aldus/xx_aldus_extractor.c"
    ]
   },
+  "alphaskin_asz": {
+   "flag": "ALPHASKIN_ASZ",
+   "types": [
+    "ALPHASKIN_ASZ"
+   ],
+   "label": "AlphaControls skin package (ASZ)",
+   "directory": "archive/alphaskin_asz",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "archive/alphaskin_asz"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/formats/archive/alphaskin_asz/xx_alphaskin_asz.c",
+    "src/formats/archive/alphaskin_asz/xx_alphaskin_asz_extractor.c"
+   ]
+  },
   "alz": {
    "flag": "ALZ",
    "types": [
@@ -1656,6 +1702,51 @@
    "sources": [
     "src/formats/archive/chromium_pak/xx_chromium_pak.c",
     "src/formats/archive/chromium_pak/xx_chromium_pak_extractor.c"
+   ]
+  },
+  "cisco_sgz": {
+   "flag": "CISCO_SGZ",
+   "types": [
+    "CISCO_SGZ"
+   ],
+   "label": "Cisco ASDM/AnyConnect SGZ package",
+   "directory": "archive/cisco_sgz",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [
+    "adler32",
+    "crc",
+    "deflate"
+   ],
+   "formats": [
+    "archive/cisco_sgz"
+   ],
+   "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/formats/archive/cisco_sgz/xx_cisco_sgz.c",
+    "src/formats/archive/cisco_sgz/xx_cisco_sgz_extractor.c"
    ]
   },
   "claylz": {
@@ -5185,6 +5276,25 @@
     "src/formats/archive/nufx/xx_nufx_extractor.c"
    ]
   },
+  "onestore": {
+   "flag": "ONESTORE",
+   "types": [
+    "ONESTORE"
+   ],
+   "label": "Microsoft OneNote revision store",
+   "directory": "archive/onestore",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [],
+   "formats": [
+    "archive/onestore"
+   ],
+   "sources": [
+    "src/formats/archive/onestore/xx_onestore.c",
+    "src/formats/archive/onestore/xx_onestore_extractor.c"
+   ]
+  },
   "oraclesqueeze": {
    "flag": "ORACLE_SQUEEZE",
    "types": [
@@ -7761,6 +7871,25 @@
     "src/formats/archive/shar/xx_shar_extractor.c"
    ]
   },
+  "simh_tap": {
+   "flag": "SIMH_TAP",
+   "types": [
+    "SIMH_TAP"
+   ],
+   "label": "SIMH tape image (ANSI labelled)",
+   "directory": "archive/simh_tap",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [],
+   "formats": [
+    "archive/simh_tap"
+   ],
+   "sources": [
+    "src/formats/archive/simh_tap/xx_simh_tap.c",
+    "src/formats/archive/simh_tap/xx_simh_tap_extractor.c"
+   ]
+  },
   "sls": {
    "flag": "SLS",
    "types": [
@@ -8339,6 +8468,25 @@
    "sources": [
     "src/formats/archive/swagpacket/xx_swagpacket.c",
     "src/formats/archive/swagpacket/xx_swagpacket_extractor.c"
+   ]
+  },
+  "sygic_pak": {
+   "flag": "SYGIC_PAK",
+   "types": [
+    "SYGIC_PAK"
+   ],
+   "label": "Sygic Drive resource pack",
+   "directory": "archive/sygic_pak",
+   "own_component": false,
+   "sort": false,
+   "codepages": false,
+   "codecs": [],
+   "formats": [
+    "archive/sygic_pak"
+   ],
+   "sources": [
+    "src/formats/archive/sygic_pak/xx_sygic_pak.c",
+    "src/formats/archive/sygic_pak/xx_sygic_pak_extractor.c"
    ]
   },
   "tar": {
@@ -14768,14 +14916,54 @@
    "label": "Bruns encrypted media",
    "directory": "game/bruns_media",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "aes",
+    "crc",
+    "deflate",
+    "sha",
+    "zstd"
+   ],
    "formats": [
-    "game/bruns_media"
+    "game/bruns_media",
+    "game/ue2_games"
    ],
    "sources": [
-    "src/formats/game/bruns_media/xx_bruns_media_extractor.c"
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/aes/platforms/xx_aes_arm_crypto.c",
+    "src/algo/aes/xx_aes.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
+    "src/formats/game/bruns_media/xx_bruns_media_extractor.c",
+    "src/formats/game/ue2_games/xx_ue2_games.c"
    ]
   },
   "build_grp": {
@@ -14925,14 +15113,54 @@
    "label": "Fallout DAT",
    "directory": "game/fallout_dat",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "aes",
+    "crc",
+    "deflate",
+    "sha",
+    "zstd"
+   ],
    "formats": [
-    "game/fallout_dat"
+    "game/fallout_dat",
+    "game/ue2_games"
    ],
    "sources": [
-    "src/formats/game/fallout_dat/xx_fallout_dat_extractor.c"
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/aes/platforms/xx_aes_arm_crypto.c",
+    "src/algo/aes/xx_aes.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
+    "src/formats/game/fallout_dat/xx_fallout_dat_extractor.c",
+    "src/formats/game/ue2_games/xx_ue2_games.c"
    ]
   },
   "fury_dat": {
@@ -15208,14 +15436,54 @@
    "label": "LiveMaker GAL layered image",
    "directory": "game/live_maker_gal",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "aes",
+    "crc",
+    "deflate",
+    "sha",
+    "zstd"
+   ],
    "formats": [
-    "game/live_maker_gal"
+    "game/live_maker_gal",
+    "game/ue2_games"
    ],
    "sources": [
-    "src/formats/game/live_maker_gal/xx_live_maker_gal_extractor.c"
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/aes/platforms/xx_aes_arm_crypto.c",
+    "src/algo/aes/xx_aes.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
+    "src/formats/game/live_maker_gal/xx_live_maker_gal_extractor.c",
+    "src/formats/game/ue2_games/xx_ue2_games.c"
    ]
   },
   "livemaker": {
@@ -15690,14 +15958,54 @@
    "label": "RPG Maker MV encrypted media",
    "directory": "game/rpg_maker_mv",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "aes",
+    "crc",
+    "deflate",
+    "sha",
+    "zstd"
+   ],
    "formats": [
-    "game/rpg_maker_mv"
+    "game/rpg_maker_mv",
+    "game/ue2_games"
    ],
    "sources": [
-    "src/formats/game/rpg_maker_mv/xx_rpg_maker_mv_extractor.c"
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/aes/platforms/xx_aes_arm_crypto.c",
+    "src/algo/aes/xx_aes.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
+    "src/formats/game/rpg_maker_mv/xx_rpg_maker_mv_extractor.c",
+    "src/formats/game/ue2_games/xx_ue2_games.c"
    ]
   },
   "rpg_maker_rgssad": {
@@ -15998,14 +16306,54 @@
    "label": "Smile Game Builder pack",
    "directory": "game/smile_game_pack",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "aes",
+    "crc",
+    "deflate",
+    "sha",
+    "zstd"
+   ],
    "formats": [
-    "game/smile_game_pack"
+    "game/smile_game_pack",
+    "game/ue2_games"
    ],
    "sources": [
-    "src/formats/game/smile_game_pack/xx_smile_game_pack_extractor.c"
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/aes/platforms/xx_aes_arm_crypto.c",
+    "src/algo/aes/xx_aes.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
+    "src/formats/game/smile_game_pack/xx_smile_game_pack_extractor.c",
+    "src/formats/game/ue2_games/xx_ue2_games.c"
    ]
   },
   "sony_psarc": {
@@ -16351,13 +16699,53 @@
    "label": "Unreal Engine PAK",
    "directory": "game/unreal_pak",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "aes",
+    "crc",
+    "deflate",
+    "sha",
+    "zstd"
+   ],
    "formats": [
+    "game/ue2_games",
     "game/unreal_pak"
    ],
    "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/aes/platforms/xx_aes_arm_crypto.c",
+    "src/algo/aes/xx_aes.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
+    "src/formats/game/ue2_games/xx_ue2_games.c",
     "src/formats/game/unreal_pak/xx_unreal_pak_extractor.c"
    ]
   },
@@ -16369,13 +16757,53 @@
    "label": "UTAGE encrypted media",
    "directory": "game/utage_media",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "aes",
+    "crc",
+    "deflate",
+    "sha",
+    "zstd"
+   ],
    "formats": [
+    "game/ue2_games",
     "game/utage_media"
    ],
    "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/aes/platforms/xx_aes_arm_crypto.c",
+    "src/algo/aes/xx_aes.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
+    "src/formats/game/ue2_games/xx_ue2_games.c",
     "src/formats/game/utage_media/xx_utage_media_extractor.c"
    ]
   },
@@ -16536,13 +16964,53 @@
    "label": "YU-RIS YCG image",
    "directory": "game/ycg_image",
    "own_component": false,
-   "sort": false,
+   "sort": true,
    "codepages": false,
-   "codecs": [],
+   "codecs": [
+    "adler32",
+    "aes",
+    "crc",
+    "deflate",
+    "sha",
+    "zstd"
+   ],
    "formats": [
+    "game/ue2_games",
     "game/ycg_image"
    ],
    "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
+    "src/algo/aes/platforms/xx_aes_arm_crypto.c",
+    "src/algo/aes/xx_aes.c",
+    "src/algo/crc/platforms/xx_crc32_arm.c",
+    "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
+    "src/algo/crc/platforms/xx_crc32c_sse42.c",
+    "src/algo/crc/platforms/xx_crc64_avx2.c",
+    "src/algo/crc/platforms/xx_crc64_sse2.c",
+    "src/algo/crc/platforms/xx_crc64_vpclmul.c",
+    "src/algo/crc/xx_crc.c",
+    "src/algo/crc/xx_crc16.c",
+    "src/algo/crc/xx_crc32.c",
+    "src/algo/crc/xx_crc64.c",
+    "src/algo/crc/xx_crc8.c",
+    "src/algo/deflate/platforms/xx_deflate_avx2.c",
+    "src/algo/deflate/platforms/xx_deflate_neon.c",
+    "src/algo/deflate/platforms/xx_deflate_sse2.c",
+    "src/algo/deflate/xx_deflate.c",
+    "src/algo/deflate/xx_deflate_dec.c",
+    "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/deflate/xx_zlib_stream.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
+    "src/algo/zstd/xx_zstd.c",
+    "src/algo/zstd/xx_zstd_dec.c",
+    "src/formats/game/ue2_games/xx_ue2_games.c",
     "src/formats/game/ycg_image/xx_ycg_image_extractor.c"
    ]
   },
@@ -22005,8 +22473,10 @@
     "adler32",
     "crc",
     "deflate",
+    "lzma",
     "lzx",
-    "quantum"
+    "quantum",
+    "sha"
    ],
    "formats": [
     "installer/smart_install_maker"
@@ -22034,10 +22504,24 @@
     "src/algo/deflate/xx_deflate.c",
     "src/algo/deflate/xx_deflate_dec.c",
     "src/algo/deflate/xx_deflate_enc.c",
+    "src/algo/lzma/platforms/xx_lzma_avx2.c",
+    "src/algo/lzma/platforms/xx_lzma_neon.c",
+    "src/algo/lzma/platforms/xx_lzma_sse2.c",
+    "src/algo/lzma/xx_lzma.c",
+    "src/algo/lzma/xx_lzma2_filters.c",
+    "src/algo/lzma/xx_lzma_dec.c",
+    "src/algo/lzma/xx_lzma_enc.c",
     "src/algo/lzx/xx_lzx.c",
     "src/algo/quantum/xx_quantum.c",
+    "src/algo/sha/platforms/xx_sha_arm_crypto.c",
+    "src/algo/sha/platforms/xx_sha_neon.c",
+    "src/algo/sha/xx_sha.c",
+    "src/algo/sha/xx_sha_simd.c",
     "src/formats/installer/smart_install_maker/xx_smart_install_maker.c",
-    "src/formats/installer/smart_install_maker/xx_smart_install_maker_extractor.c"
+    "src/formats/installer/smart_install_maker/xx_smart_install_maker_extractor.c",
+    "src/threads/platforms/xx_threads_posix.c",
+    "src/threads/platforms/xx_threads_windows.c",
+    "src/threads/xx_threads.c"
    ]
   },
   "smsipak": {

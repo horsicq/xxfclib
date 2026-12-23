@@ -196,7 +196,17 @@ static bool visualware_visualware(Abstractformat *f, pm_stream *s, xx_pd_struct 
     at = (uint64_t)overlay;
     for (i = 0; i < 3; ++i) {
         const char *sig = i == 0 ? "\\]_B" : i == 1 ? "\\]_V" : "\\]_Z";
-        if (visualware_stop(pd) || !pm_read(f, (int64_t)at, h, 28) || xx_rt_memcmp(h, "JKMNPQSTVWYZ", 12) || xx_rt_memcmp(h + 12, sig, 4)) return false;
+        if (visualware_stop(pd) || !pm_read(f, (int64_t)at, h, 28) || xx_rt_memcmp(h, "JKMNPQSTVWYZ", 12)) return false;
+        /* Newer launchers put one more block between V and Z: "\\]_J", an
+         * obfuscated helper executable that is not part of the payload. */
+        if (i == 2 && !legacy && !xx_rt_memcmp(h + 12, "\\]_J", 4)) {
+            block = visualware_u32(h + 24);
+            at += 28;
+            if (!block || !visualware_span(at, block, n)) return false;
+            at = (at + block + 15) & ~UINT64_C(15);
+            if (visualware_stop(pd) || !pm_read(f, (int64_t)at, h, 28) || xx_rt_memcmp(h, "JKMNPQSTVWYZ", 12)) return false;
+        }
+        if (xx_rt_memcmp(h + 12, sig, 4)) return false;
         if (!i) legacy = !xx_rt_memcmp(h + 20, "\xca\xfe\xba\xbe", 4);
         block = visualware_u32(h + (legacy ? 16 : 24));
         if (legacy && i == 2) {

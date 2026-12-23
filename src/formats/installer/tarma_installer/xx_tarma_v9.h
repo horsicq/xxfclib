@@ -6,7 +6,9 @@
  *   PE sections ".tsustub" (the setup runtime) and ".tsuarch" (the package).
  *   .tsuarch raw data is one container, zero padded to SizeOfRawData:
  *     +0x00  u8[16]  opaque
- *     +0x10  char[5] "tiz2z" (zlib) or "tiz3z" (LZMA), u8 0, u16 LE version (9)
+ *     +0x10  char[4] "tiz2" (zlib) or "tiz3" (LZMA), u8 build tag ('z' in the
+ *            first samples; 0x0E, 0x13, 0x1C, 0x59, 0x79 seen as well, the same
+ *            in .tsustub and .tsuarch), u8 0, u16 LE version (9)
  *     +0x20  u64 LE  container length
  *     +0x30  u8[16]  package GUID, repeated in every DiskNNNN.tiz volume
  *     +0x40  u8[8]   framing / checksum
@@ -216,10 +218,10 @@ static bool t9_inflate(t9_package *p, xx_io_device *d, int64_t at, int64_t size,
     return t9_zeros(d, stream, at + size - stream, pd);
 }
 
-/* "tiz" '2'|'3' 'z' 0, u16 LE version 9 (bytes +0x10..+0x17). */
+/* "tiz" '2'|'3', a build tag byte, 0, u16 LE version 9 (bytes +0x10..+0x17). */
 static bool t9_magic_ok(const uint8_t *m)
 {
-    return xx_rt_memcmp(m, "tiz", 3U) == 0 && (m[3] == '2' || m[3] == '3') && m[4] == 'z' && m[5] == 0U && tz_le16(m + 6U) == T9_VERSION;
+    return xx_rt_memcmp(m, "tiz", 3U) == 0 && (m[3] == '2' || m[3] == '3') && m[5] == 0U && tz_le16(m + 6U) == T9_VERSION;
 }
 
 /* One container at an absolute device offset into a fresh buffer, which is

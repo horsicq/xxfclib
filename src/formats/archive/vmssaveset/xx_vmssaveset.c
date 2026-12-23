@@ -427,9 +427,9 @@ typedef struct vmssaveset_map_s {
 
 static void vmssaveset_map_free(vmssaveset_map *map)
 {
-    xx_mem_free(map->at);
-    xx_mem_free(map->number);
-    xx_mem_free(map->segment);
+    if (map->at) xx_mem_free(map->at);
+    if (map->number) xx_mem_free(map->number);
+    if (map->segment) xx_mem_free(map->segment);
     xx_mem_zero(map, sizeof(*map));
 }
 
@@ -883,6 +883,10 @@ static bool vmssaveset_parse(Abstractformat *format, vmssaveset_stream **result)
     {
         vmssaveset_map map;
         bool ok, cut = false;
+        /* Zeroed before any branch: when the input is neither a disk save
+         * set nor a tape, no map builder runs and the fail path still frees
+         * the map (an uninitialised map freed stack garbage). */
+        xx_mem_zero(&map, sizeof(map));
         if (vmssaveset_block_header_ok(header)) {
             stream->aux0 = xx_data_get_u32(header + 0x28U, 4, 0, false);
             ok = vmssaveset_map_disk(&cursor, (int32_t)stream->aux0, &map, &cut);

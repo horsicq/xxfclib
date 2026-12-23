@@ -14,6 +14,7 @@
     defined(XFU_SUPPORT_FORMAT_AIXBFF) || \
     defined(XFU_SUPPORT_FORMAT_ALCHEMY_MINDWORKS) || \
     defined(XFU_SUPPORT_FORMAT_ALDUS) || \
+    defined(XFU_SUPPORT_FORMAT_ALPHASKIN_ASZ) || \
     defined(XFU_SUPPORT_FORMAT_ALZ) || \
     defined(XFU_SUPPORT_FORMAT_AMIGALZX) || \
     defined(XFU_SUPPORT_FORMAT_AMIGA_EXT_ADF) || \
@@ -102,6 +103,7 @@
     defined(XFU_SUPPORT_FORMAT_CHM) || \
     defined(XFU_SUPPORT_FORMAT_CHROMIUM_MINI_INSTALLER) || \
     defined(XFU_SUPPORT_FORMAT_CHROMIUM_PAK) || \
+    defined(XFU_SUPPORT_FORMAT_CISCO_SGZ) || \
     defined(XFU_SUPPORT_FORMAT_CISO) || \
     defined(XFU_SUPPORT_FORMAT_CISO2) || \
     defined(XFU_SUPPORT_FORMAT_CLAYLZ) || \
@@ -376,6 +378,7 @@
     defined(XFU_SUPPORT_FORMAT_NVP) || \
     defined(XFU_SUPPORT_FORMAT_OBERON) || \
     defined(XFU_SUPPORT_FORMAT_OMAHA_META_INSTALLER) || \
+    defined(XFU_SUPPORT_FORMAT_ONESTORE) || \
     defined(XFU_SUPPORT_FORMAT_OPC) || \
     defined(XFU_SUPPORT_FORMAT_ORACLE_SQUEEZE) || \
     defined(XFU_SUPPORT_FORMAT_OSL2000) || \
@@ -545,6 +548,7 @@
     defined(XFU_SUPPORT_FORMAT_SHAR) || \
     defined(XFU_SUPPORT_FORMAT_SHRINKWRAP) || \
     defined(XFU_SUPPORT_FORMAT_SILMARILSFT) || \
+    defined(XFU_SUPPORT_FORMAT_SIMH_TAP) || \
     defined(XFU_SUPPORT_FORMAT_SINNER) || \
     defined(XFU_SUPPORT_FORMAT_SIS) || \
     defined(XFU_SUPPORT_FORMAT_SKF) || \
@@ -596,6 +600,7 @@
     defined(XFU_SUPPORT_FORMAT_SWAG) || \
     defined(XFU_SUPPORT_FORMAT_SWAGPACKET) || \
     defined(XFU_SUPPORT_FORMAT_SWF) || \
+    defined(XFU_SUPPORT_FORMAT_SYGIC_PAK) || \
     defined(XFU_SUPPORT_FORMAT_T64) || \
     defined(XFU_SUPPORT_FORMAT_TAR) || \
     defined(XFU_SUPPORT_FORMAT_TARMA_INSTALLER) || \

@@ -29,6 +29,7 @@
 #include "xxfclib/formats/archive/onestore/xx_onestore.h"
 #include "xxfclib/formats/archive/cisco_sgz/xx_cisco_sgz.h"
 #include "xxfclib/formats/archive/sygic_pak/xx_sygic_pak.h"
+#include "xxfclib/formats/installer/tinstall/xx_tinstall.h"
 #include "xxfclib/formats/archive/createinstall_pak/xx_createinstall_pak.h"
 #include "xxfclib/formats/game/impressions_res/xx_impressions_res.h"
 #include "xxfclib/formats/archive/chasm_csid/xx_chasm_csid.h"
@@ -245,6 +246,12 @@ xx_file_type_t xx_format_detect_additional(xx_io_device *device)
             result = XX_FILE_TYPE_TARMA_INSTALLER;
             goto done;
         }
+    }
+    /* TInstall (Delphi component) self-extractor: "\x0ESELFEXTRACTING" trailer
+     * at the end of the file, two archives of zlib members before it. */
+    if (size >= 0x100 && xx_tinstall_is_valid_device(device, 0)) {
+        result = XX_FILE_TYPE_TINSTALL;
+        goto done;
     }
     if (size >= 512 && xx_installjammer_fast_detect(device, 0, false)) {
         result = XX_FILE_TYPE_INSTALLJAMMER;

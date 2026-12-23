@@ -116,6 +116,7 @@ static const xxfc_reader_alias aliases[] = {
     {"cisco_sgz", XX_FILE_TYPE_CISCO_SGZ},
     {"sygic_pak", XX_FILE_TYPE_SYGIC_PAK},
     {"simh_tap", XX_FILE_TYPE_SIMH_TAP},
+    {"tinstall", XX_FILE_TYPE_TINSTALL},
     {"impressions_res", XX_FILE_TYPE_IMPRESSIONS_RES},
     {"cork", XX_FILE_TYPE_CORK},
     {"cvrb", XX_FILE_TYPE_CVRB},
