@@ -43,6 +43,12 @@
 #include "xxfclib/strings/xx_string.h"
 #include "xxfclib/data/xx_data.h"
 
+/* A chain with no executable in front of it (lane extension; the public
+ * header defines PE 1 and NE 2). */
+#ifndef XX_SFX_SBX_EXTRACTOR_CARRIER_BARE
+#define XX_SFX_SBX_EXTRACTOR_CARRIER_BARE 3U
+#endif
+
 /* Registration placeholder: xxfc_defs.h is shared and not edited from here,
  * so the alias macro that sits next to the enumerator is tested instead. */
 #ifdef SFX_SBX_EXTRACTOR
@@ -337,6 +343,22 @@ static bool sbx_locate(Abstractformat *format, sbx_location *location, xx_pd_str
     total = xx_io_total_size(format->device);
     if (total < base) return false;
     available = total - base;
+    /* A bare chain: the game data packs written by the same packer
+     * (Default.xlb, doms.3dd) carry no stub. Accepted only when the chain
+     * starts at the first byte, has at least two records and closes on the
+     * last byte (or zero padding before it). */
+    if (available >= 2 * SBX_MIN_RECORD && sbx_read_at(format->device, base, dos, XX_SFX_SBX_EXTRACTOR_TAG_SIZE) &&
+        xx_rt_memcmp(dos, sbx_tag, sizeof(sbx_tag)) == 0) {
+        sbx_record first;
+        if (!sbx_read_record(format->device, base, available, 0, &first) || first.size >= available ||
+            !sbx_walk(format->device, base, available, available, 0, &budget, NULL, pd))
+            return false;
+        location->carrier = XX_SFX_SBX_EXTRACTOR_CARRIER_BARE;
+        location->available = available;
+        location->limit = available;
+        location->start = 0;
+        return true;
+    }
     if (available < SBX_DOS_HEADER + SBX_MIN_RECORD || !sbx_read_at(format->device, base, dos, sizeof(dos)) || dos[0] != 'M' || dos[1] != 'Z') return false;
     lfanew = xx_data_get_u32(dos + 0x3c, 4, 0, false);
     if (lfanew < SBX_DOS_HEADER || lfanew > SBX_MAX_LFANEW || (int64_t)lfanew > available - SBX_NE_HEADER - SBX_MIN_RECORD ||

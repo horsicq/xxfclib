@@ -264,14 +264,6 @@ static xx_tpwm_stream *xx_tpwm_parse(Abstractformat *self, xx_pd_struct *pd)
     if (compressed_size < XX_TPWM_MIN_PACKED_SIZE) return NULL;
     if (compressed_size > XX_TPWM_MAX_DECODED) return NULL;
 
-    uncompressed_size = (int64_t)xx_data_get_u32(header + 4, 4, 0, true);
-    /* A zero plaintext length would make extraction write an empty file and
-     * call it success, so it is a reject rather than an empty member. */
-    if (uncompressed_size < 1) return NULL;
-    if (uncompressed_size > XX_TPWM_MAX_DECODED) return NULL;
-    if (uncompressed_size > (compressed_size * XX_TPWM_MAX_RATIO) + XX_TPWM_RATIO_SLACK) {
-        return NULL;
-    }
     if (!xx_tpwm_range_within(span, (int64_t)XX_TPWM_HEADER_SIZE, compressed_size)) {
         return NULL;
     }
@@ -286,16 +278,34 @@ static xx_tpwm_stream *xx_tpwm_parse(Abstractformat *self, xx_pd_struct *pd)
         xx_mem_free(payload);
         return NULL;
     }
-    /* Measure only: the trial walk allocates nothing for the plaintext, so a
-     * header claiming the ceiling costs a walk and not 256 MiB. */
-    measured = xx_tpwm_scan(payload, (size_t)compressed_size, NULL, (size_t)uncompressed_size, &consumed, &produced);
+    /* The Amiga/Atari packer stores rawSize big-endian; the DOS port of the
+     * same packer stores it little-endian. Each candidate must pass the
+     * exact-length trial scan below, so a byte order is never guessed. */
+    measured = false;
+    {
+        int order;
+        for (order = 0; order < 2 && !measured; ++order) {
+            uncompressed_size = (int64_t)xx_data_get_u32(header + 4, 4, 0, order == 0);
+            /* A zero plaintext length would make extraction write an empty
+             * file and call it success, so it is a reject rather than an
+             * empty member. */
+            if (uncompressed_size < 1 || uncompressed_size > XX_TPWM_MAX_DECODED ||
+                uncompressed_size > (compressed_size * XX_TPWM_MAX_RATIO) + XX_TPWM_RATIO_SLACK)
+                continue;
+            /* Measure only: the trial walk allocates nothing for the
+             * plaintext, so a header claiming the ceiling costs a walk and
+             * not 256 MiB. */
+            consumed = produced = 0U;
+            measured = xx_tpwm_scan(payload, (size_t)compressed_size, NULL, (size_t)uncompressed_size, &consumed, &produced) &&
+                       (int64_t)produced == uncompressed_size;
+        }
+    }
     xx_mem_free(payload);
-    if (!measured) return NULL;
     /* VERIFIED over the reference corpus: the stream produces exactly the
      * length the header declares. With no checksum anywhere this equality is
      * the entire gate, and it is the check a later reader will be tempted to
      * loosen into "close enough". */
-    if ((int64_t)produced != uncompressed_size) return NULL;
+    if (!measured) return NULL;
     /* Most streams end exactly at end-of-file; some carry padding or unrelated
      * bytes behind the last token, so trailing slack is tolerated and reported
      * as overlay, while an overrun is impossible by construction. */

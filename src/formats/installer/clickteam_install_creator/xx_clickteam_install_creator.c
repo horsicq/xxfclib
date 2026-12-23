@@ -1394,12 +1394,16 @@ static bool cic_walk_list2(const cic_layout2 *l, const uint8_t *b, size_t n, uin
 
 /* 2.x nodes point at records by offset, so several nodes could share one
  * record and expand it once each.  In offset order, a record that starts
- * before the end of the last claimed one is refused (never extracted). */
+ * before the end of the last claimed one is refused (never extracted).
+ * The builder itself deduplicates identical files: a node naming exactly
+ * the claimed record (same offset, packed and unpacked size) is a copy of
+ * that file, not an overlap, and expands to the same bytes. */
 static bool cic_mark_overlaps(cic_list *list)
 {
     uint32_t n = list->count, i;
     uint32_t *index;
     uint64_t claimed_end = 0U;
+    const cic_entry *claimed = NULL;
     if (n < 2U) return true;
     index = (uint32_t *)xx_mem_alloc((size_t)n * sizeof(uint32_t));
     if (!index) return false;
@@ -1409,10 +1413,11 @@ static bool cic_mark_overlaps(cic_list *list)
         cic_entry *e = &list->entries[index[i]];
         if (e->packed == 0U) continue;
         if (e->offset < claimed_end) {
-            e->shared = true;
+            if (!(claimed && e->offset == claimed->offset && e->packed == claimed->packed && e->unpacked == claimed->unpacked)) e->shared = true;
             continue;
         }
         claimed_end = e->offset + e->packed;
+        claimed = e;
     }
     xx_mem_free(index);
     return true;

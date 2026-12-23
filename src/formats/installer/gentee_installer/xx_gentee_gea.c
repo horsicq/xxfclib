@@ -283,7 +283,7 @@ xx_gea_archive *xx_gea_open(const uint8_t *d, size_t size)
 {
     xx_gea_archive *a = NULL;
     size_t pe, tab, n, opt, i, s, overlay = 0, desc = 0, roff, rsize, g, p, outsize = 0;
-    size_t runtime, script;
+    size_t runtime, script, hdr;
     ge_stream st;
     uint8_t *toc = NULL;
     int ok = 0;
@@ -329,9 +329,21 @@ xx_gea_archive *xx_gea_open(const uint8_t *d, size_t size)
         return NULL;
     g = ge_u32(d + desc);
     p = ge_u32(d + desc + 4);
-    if (!ge_span(g, 39, size) || memcmp(d + g, "GEA\0", 4) || ge_u16(d + g + 4) != 31 || ge_u16(d + g + 6) != 1 || ge_u16(d + g + 17) != 1 ||
-        ge_u32(d + g + 8) != 0 || d[g + 16] != 1 || ge_u32(d + g + 27) != 0xffffffffU || ge_crc(d + p, g - p) != ge_u32(d + desc + 16))
+    /* The header is 31 bytes, or (a setup built with a volume size) 31 plus
+     * a byte and the NUL-terminated volume name pattern ("disk%i.pak");
+     * the 31-byte form has no volume size (FFFFFFFF). Only the members held
+     * in this file are read: data_size must still end at the header's end. */
+    if (!ge_span(g, 39, size) || memcmp(d + g, "GEA\0", 4) || ge_u16(d + g + 6) != 1 || ge_u16(d + g + 17) != 1 || ge_u32(d + g + 8) != 0 ||
+        d[g + 16] != 1 || ge_crc(d + p, g - p) != ge_u32(d + desc + 16))
         return NULL;
+    hdr = ge_u16(d + g + 4);
+    if (hdr == 31) {
+        if (ge_u32(d + g + 27) != 0xffffffffU) return NULL;
+    } else {
+        if (hdr < 31 + 3 || hdr > 31 + 1 + 260 || !ge_span(g, hdr + 8U, size) || d[g + hdr - 1] != 0) return NULL;
+        for (i = g + 32; i < g + hdr - 1; ++i)
+            if (d[i] < 0x20 || d[i] == 0x7F) return NULL;
+    }
     a = (xx_gea_archive *)xx_mem_alloc(sizeof(*a));
     if (!a)
         return NULL;
@@ -348,12 +360,12 @@ xx_gea_archive *xx_gea_open(const uint8_t *d, size_t size)
     a->end = g + i;
     if (!ge_trailer(d, size, a->end, pe))
         goto done;
-    if (!ge_header(&st, d + g + 31, a->end - g - 31))
+    if (a->end - g < hdr || !ge_header(&st, d + g + hdr, a->end - g - hdr))
         goto done;
     toc = (uint8_t *)xx_mem_alloc(st.limit);
     if (!toc)
         goto done;
-    p = g + 31 + st.header;
+    p = g + hdr + st.header;
     if (!ge_block(&st, d, a->end, &p, toc, &outsize))
         goto done;
     a->data_start = p;

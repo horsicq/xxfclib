@@ -959,6 +959,14 @@ extern xx_format_extractor xx_cisco_sgz_extractor;
 extern xx_format_extractor xx_sygic_pak_extractor;
 extern xx_format_extractor xx_simh_tap_extractor;
 extern xx_format_extractor xx_tinstall_extractor;
+extern xx_format_extractor xx_angelica_extractor;
+extern xx_format_extractor xx_installshield_java_extractor;
+extern xx_format_extractor xx_instyler_sfx_extractor;
+extern xx_format_extractor xx_setup_specialist_extractor;
+extern xx_format_extractor xx_mioplanet_extractor;
+extern xx_format_extractor xx_sax_setup_extractor;
+extern xx_format_extractor xx_chilkat_sfx_extractor;
+extern xx_format_extractor xx_stardust_sfx_extractor;
 extern xx_format_extractor xx_ascend_extractor;
 extern xx_format_extractor xx_ascendbackup_extractor;
 extern xx_format_extractor xx_ash0_extractor;
@@ -2444,6 +2452,14 @@ static const struct {
     { XX_FILE_TYPE_SYGIC_PAK, &xx_sygic_pak_extractor },
     { XX_FILE_TYPE_SIMH_TAP, &xx_simh_tap_extractor },
     { XX_FILE_TYPE_TINSTALL, &xx_tinstall_extractor },
+    { XX_FILE_TYPE_ANGELICA, &xx_angelica_extractor },
+    { XX_FILE_TYPE_INSTALLSHIELD_JAVA, &xx_installshield_java_extractor },
+    { XX_FILE_TYPE_INSTYLER_SFX, &xx_instyler_sfx_extractor },
+    { XX_FILE_TYPE_SETUP_SPECIALIST, &xx_setup_specialist_extractor },
+    { XX_FILE_TYPE_MIOPLANET, &xx_mioplanet_extractor },
+    { XX_FILE_TYPE_SAX_SETUP, &xx_sax_setup_extractor },
+    { XX_FILE_TYPE_CHILKAT_SFX, &xx_chilkat_sfx_extractor },
+    { XX_FILE_TYPE_STARDUST_SFX, &xx_stardust_sfx_extractor },
     { XX_FILE_TYPE_ASCEND, &xx_ascend_extractor },
     { XX_FILE_TYPE_ASCENDBACKUP, &xx_ascendbackup_extractor },
     { XX_FILE_TYPE_ASH0, &xx_ash0_extractor },

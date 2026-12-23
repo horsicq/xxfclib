@@ -33,7 +33,9 @@
 static bool pdp11ar_regular_mode(uint16_t mode)
 {
     uint16_t kind = mode & PDP11AR_MODE_IFMT;
-    return kind == 0U || kind == PDP11AR_MODE_IFREG;
+    /* UNIX V6 inodes: 0100000 = allocated, 0010000 = large file (indirect
+     * blocks); the type bits 0060000 are zero for a plain file. */
+    return kind == 0U || kind == PDP11AR_MODE_IFREG || kind == (PDP11AR_MODE_IFREG | 0x1000U);
 }
 
 typedef struct pdp11ar_member_s {

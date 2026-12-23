@@ -230,9 +230,16 @@ static xx_doom_wad_stream *xx_doom_wad_parse(Abstractformat *self, xx_pd_struct 
         for (i = 0; i < count; ++i) {
             char name[9];
             int64_t off, size;
-            if ((pd && xx_pd_is_stopped(pd)) || !xx_doom_wad_read_rel(self, span, table + (int64_t)i * 16, entry, sizeof(entry)) || (entry[8] & 0x80U) ||
-                !xx_doom_wad_fixed_name(entry + 8, 8U, name))
-                goto fail;
+            if ((pd && xx_pd_is_stopped(pd)) || !xx_doom_wad_read_rel(self, span, table + (int64_t)i * 16, entry, sizeof(entry))) goto fail;
+            /* Editors preallocate directory slots: an entry whose name and
+             * size are all zero is an unused slot, not a lump. */
+            if (!entry[8] && !xx_data_get_u32(entry + 4, 4, 0, false)) {
+                unsigned k;
+                for (k = 9U; k < 16U && !entry[k]; ++k) {
+                }
+                if (k == 16U) continue;
+            }
+            if ((entry[8] & 0x80U) || !xx_doom_wad_fixed_name(entry + 8, 8U, name)) goto fail;
             off = xx_data_get_u32(entry, 4, 0, false);
             size = xx_data_get_u32(entry + 4, 4, 0, false);
             /* Marker lumps have no data and their offset has no meaning. */
@@ -241,6 +248,8 @@ static xx_doom_wad_stream *xx_doom_wad_parse(Abstractformat *self, xx_pd_struct 
                 !xx_doom_wad_add_member(self, s, name, table + (int64_t)i * 16, 16, off, size, false))
                 goto fail;
         }
+        /* A directory of nothing but unused slots is not a WAD. */
+        if (count && !s->count) goto fail;
     }
     return s;
 fail:

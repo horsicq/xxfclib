@@ -125,6 +125,7 @@ static bool bvrp_add_member(bvrp_stream *stream, const bvrp_member *member)
 #define BVRP_SIGNATURE 0xa9d6U
 #define BVRP_METHOD_STORED 0U
 #define BVRP_METHOD_LZHUF 1U
+#define BVRP_LONG_NAME_MAX 260U
 
 static bool bvrp_parse(Abstractformat *format, bvrp_stream **result)
 {
@@ -151,7 +152,8 @@ static bool bvrp_parse(Abstractformat *format, bvrp_stream **result)
     cursor = (int64_t)first;
     for (index = 0U; index < count; ++index) {
         uint8_t entry[BVRP_ENTRY_SIZE];
-        uint8_t name_tail[BVRP_NAME_SIZE + 1U];
+        uint8_t name_tail[BVRP_LONG_NAME_MAX + 1U];
+        bool long_name = false;
         bvrp_member member;
         uint32_t next, crc_field, tail_size;
         size_t name_size = 0U;
@@ -174,13 +176,26 @@ static bool bvrp_parse(Abstractformat *format, bvrp_stream **result)
             tail_size = (uint32_t)name_size + 1U;
         }
         if (tail_size != 0U) {
-            if (tail_size != name_size + 1U || (int64_t)tail_size > next - cursor - BVRP_ENTRY_SIZE ||
-                !bvrp_read_at(format->device, format->base_address + next - tail_size, name_tail, tail_size) || xx_rt_memcmp(name_tail, entry, name_size) != 0 ||
-                name_tail[name_size] != 0U)
-                goto fail;
+            if (tail_size == name_size + 1U) {
+                if ((int64_t)tail_size > next - cursor - BVRP_ENTRY_SIZE ||
+                    !bvrp_read_at(format->device, format->base_address + next - tail_size, name_tail, tail_size) || xx_rt_memcmp(name_tail, entry, name_size) != 0 ||
+                    name_tail[name_size] != 0U)
+                    goto fail;
+            } else {
+                /* Writers that shorten the header name to 8.3 (CONNEC~1.CFG)
+                 * keep the original long name in the trailer instead; it is
+                 * printable, ends with its only NUL and becomes the name. */
+                uint32_t k;
+                if (tail_size < 2U || tail_size > BVRP_LONG_NAME_MAX || (int64_t)tail_size > next - cursor - BVRP_ENTRY_SIZE ||
+                    !bvrp_read_at(format->device, format->base_address + next - tail_size, name_tail, tail_size) || name_tail[tail_size - 1U] != 0U)
+                    goto fail;
+                for (k = 0U; k + 1U < tail_size; ++k)
+                    if (name_tail[k] < 0x20U || name_tail[k] == 0x7fU) goto fail;
+                long_name = true;
+            }
         }
         xx_mem_zero(&member, sizeof(member));
-        member.name = bvrp_normalize_name(entry, BVRP_NAME_SIZE);
+        member.name = long_name ? bvrp_normalize_name(name_tail, tail_size - 1U) : bvrp_normalize_name(entry, BVRP_NAME_SIZE);
         if (!member.name) goto fail;
         member.header_offset = format->base_address + cursor;
         member.header_size = (int64_t)BVRP_ENTRY_SIZE;

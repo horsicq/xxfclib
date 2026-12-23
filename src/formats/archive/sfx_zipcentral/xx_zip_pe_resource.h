@@ -5,6 +5,12 @@
 #define XX_ZIP_PE_RESOURCE_H
 #include "../../executable/pe/xx_pe_resources_internal.h"
 static const unsigned char sfx_zip_resource_invalid=0;
+/* Codejock Xtreme Toolkit Pro theme styles: STYLE/XTP_IDR_<theme>_STYLE. */
+static bool sfx_zip_resource_xtp_style(const char*name)
+{
+ size_t n=xx_rt_strlen(name);
+ return n>14&&!xx_rt_memcmp(name,"XTP_IDR_",8)&&!xx_rt_strcmp(name+n-6,"_STYLE");
+}
 static int sfx_zip_resource_ensure(xx_sfx_zipcentral*r,xx_pd_struct*pd)
 {
  Abstractformat*f=&r->format;xx_pe pe;xx_resource_state*resources=NULL;sfx_carrier_view*view=NULL;bool recognized=false,initialized=false,ok=false;unsigned count=0;uint8_t h[64],magic[4];int64_t total=xx_io_total_size(f->device);uint32_t pe_at;
@@ -17,7 +23,7 @@ static int sfx_zip_resource_ensure(xx_sfx_zipcentral*r,xx_pd_struct*pd)
   if(++count>4096U||carrier_stop(pd))goto done;
   if((row->type_id==10U&&((row->name&&!xx_rt_strcmp(row->name,"ZIPFILE"))||(!row->name&&row->name_id<=65535U)))||
      (row->type_name&&!xx_rt_strcmp(row->type_name,"ZIP")&&!row->name&&row->name_id<=65535U)||
-     (row->type_name&&!xx_rt_strcmp(row->type_name,"STYLE")&&row->name&&!xx_rt_strcmp(row->name,"XAML_STYLE"))){
+     (row->type_name&&!xx_rt_strcmp(row->type_name,"STYLE")&&row->name&&(!xx_rt_strcmp(row->name,"XAML_STYLE")||sfx_zip_resource_xtp_style(row->name)))){
    xx_archive_record_state*st;const xx_archive_record*member;uint64_t seen=0;bool good=true;
    if(row->size<0||row->offset<f->base_address||row->offset>total||row->size>total-row->offset)goto done;
    if(row->size<4)goto next;

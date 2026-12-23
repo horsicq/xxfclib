@@ -356,6 +356,7 @@ static void ebk_stream_free(void *opaque)
 }
 
 #include "xx_ebook_show_footer.h"
+#include "xx_ebook_edit_pro.h"
 
 /* --- the executable ---------------------------------------------------------- */
 
@@ -565,6 +566,16 @@ static bool sb_walk(xx_io_device *device, int64_t base, int64_t size, int64_t at
             if (size - chunk_at < 4 || !ebk_read_at(device, base + chunk_at, chunk, 4U)) return false;
             packed = xx_data_get_u32(chunk, 4, 0, false);
             if (packed == 0U && chunks != 0U) break;
+            /* A negative size marks a chunk the builder stored raw because
+             * deflate did not shrink it: 0 - size bytes follow. */
+            if (packed & 0x80000000U) {
+                packed = 0U - packed;
+                if (packed == 0U || packed > SB_CHUNK || (int64_t)packed > size - chunk_at - 4) return false;
+                chunk_at += 4 + (int64_t)packed;
+                ++chunks;
+                if ((chunks & 0xFFFU) == 0U && ebk_stopped(pd)) return false;
+                continue;
+            }
             if (packed < EBK_MIN_PACKED || packed > SB_MAX_PACKED_CHUNK || (int64_t)packed > size - chunk_at - 4 ||
                 !ebk_read_at(device, base + chunk_at + 4, chunk + 4, 2U) || !ebk_zlib_header_ok(chunk + 4))
                 return false;
@@ -636,6 +647,7 @@ static bool ebk_scan(Abstractformat *format, bool with_names, ebk_info *info, xx
     size = total - format->base_address;
     xx_rt_memset(info, 0, sizeof(*info));
     if (ebk_show_scan(format, info, NULL, 0U, pd)) return true;
+    if (ebk_edit_pro_scan(format, info, NULL, 0U, pd)) return true;
     if (!ebk_pe(format->device, format->base_address, size, &overlay, &headers_end)) return false;
     if (overlay >= 0) candidates[count++] = overlay;
     if (ebk_read_at(format->device, format->base_address + size - 6, tail, sizeof(tail))) {
@@ -790,6 +802,20 @@ static bool ebk_inflate(xx_io_device *device, int64_t data, uint32_t packed, ebk
     return ((sink->adler_b << 16U) | sink->adler_a) == expected;
 }
 
+/* A stored SBook chunk: @p size raw bytes at @p data into the sink. */
+static bool ebk_copy_stored(xx_io_device *device, int64_t data, uint32_t size, ebk_sink *sink, xx_pd_struct *pd)
+{
+    uint8_t buffer[4096];
+    sink->limit = sink->written + size;
+    while (size) {
+        uint32_t piece = size < sizeof(buffer) ? size : (uint32_t)sizeof(buffer);
+        if (ebk_stopped(pd) || !ebk_read_at(device, data, buffer, piece) || ebk_sink_write(&sink->device, buffer, piece) != (ssize_t)piece) return false;
+        data += piece;
+        size -= piece;
+    }
+    return !sink->failed;
+}
+
 static bool ebk_decode(Abstractformat *format, uint32_t variant, const ebk_member *member, xx_io_device *target, xx_pd_struct *pd)
 {
     ebk_sink sink;
@@ -799,6 +825,12 @@ static bool ebk_decode(Abstractformat *format, uint32_t variant, const ebk_membe
     xx_rt_memset(&sink, 0, sizeof(sink));
     sink.device.write = ebk_sink_write;
     sink.target = target;
+    if (variant == EBK_VARIANT_EDIT_PRO) {
+        /* No unpacked size is stored: deflate's own bound caps the output
+         * and the stream's Adler-32 is the check. */
+        return ebk_inflate(format->device, base + member->data_offset, member->packed_size, &sink,
+                           (uint64_t)member->packed_size * EBK_DEFLATE_RATIO + EBK_DEFLATE_SLACK, pd);
+    }
     if (variant == XX_SFX_EBOOK_VARIANT_EBOOK_CREATOR) {
         return ebk_inflate(format->device, base + member->data_offset, member->packed_size, &sink, member->raw_size, pd) && sink.written == (uint64_t)member->raw_size;
     }
@@ -811,8 +843,12 @@ static bool ebk_decode(Abstractformat *format, uint32_t variant, const ebk_membe
         uint64_t before = sink.written;
         if (ebk_stopped(pd) || total - chunk_at < 4 || !ebk_read_at(format->device, chunk_at, field, sizeof(field))) return false;
         packed = xx_data_get_u32(field, 4, 0, false);
-        if (packed < EBK_MIN_PACKED || packed > SB_MAX_PACKED_CHUNK || (int64_t)packed > total - chunk_at - 4 ||
-            !ebk_inflate(format->device, chunk_at + 4, packed, &sink, SB_CHUNK, pd))
+        if (packed & 0x80000000U) {
+            packed = 0U - packed;
+            if (packed == 0U || packed > SB_CHUNK || (int64_t)packed > total - chunk_at - 4 || !ebk_copy_stored(format->device, chunk_at + 4, packed, &sink, pd))
+                return false;
+        } else if (packed < EBK_MIN_PACKED || packed > SB_MAX_PACKED_CHUNK || (int64_t)packed > total - chunk_at - 4 ||
+                   !ebk_inflate(format->device, chunk_at + 4, packed, &sink, SB_CHUNK, pd))
             return false;
         /* Only the last chunk may be short. */
         if (chunk + 1U < member->chunks && sink.written - before != SB_CHUNK) return false;
@@ -838,6 +874,7 @@ static bool ebk_set_record(Abstractformat *format, uint32_t variant, xx_archive_
         return false;
     if (variant == XX_SFX_EBOOK_VARIANT_EBOOK_CREATOR || variant == EBK_VARIANT_SHOW_FOOTER)
         return xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, member->raw_size);
+    if (variant == EBK_VARIANT_EDIT_PRO) return true;
     /* SBook Builder keeps no unpacked size; the chunks give it only when
      * they are inflated. */
     return xx_archive_record_set_meta_u64(record, XX_META_ID_LAST_MOD_TIME, member->dos_stamp & 0xFFFFU) &&
@@ -951,6 +988,9 @@ xx_archive_record_state *xx_sfx_ebook_compiler_executables_create_archive_record
         for (index = 0U; index < info.count; ++index) {
             if (!stream->items[index].name && !(stream->items[index].name = ebk_index_name(index))) goto fail;
         }
+    } else if (info.variant == EBK_VARIANT_EDIT_PRO) {
+        ebk_info repeated;
+        if (!ebk_edit_pro_scan(format, &repeated, stream->items, info.count, pd) || repeated.count != info.count || repeated.end != info.end) goto fail;
     } else if (info.variant == EBK_VARIANT_SHOW_FOOTER) {
         ebk_info repeated;
         if (!ebk_show_scan(format, &repeated, stream->items, info.count, pd) || repeated.count != info.count || repeated.end != info.end) goto fail;

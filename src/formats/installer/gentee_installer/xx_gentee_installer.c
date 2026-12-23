@@ -120,6 +120,11 @@
 #define GI_RECORD_NAME_OFFSET 0x1FU
 #define GI_TAG_END 0x87F0U
 #define GI_TAG_FILE 0x87F4U
+/* Compression settings command: body byte 1 is 0 for one shared (solid)
+ * decoder state over all compressed members, 2 for a fresh state per member
+ * (3D Pacman Setup 1.5: its second member only decodes from a reset state). */
+#define GI_TAG_COMPRESSION 0x87F3U
+#define GI_COMPRESSION_PER_FILE 2U
 /* A setup program with this many files is not plausible; the caps only keep
  * a crafted chain from growing the member table or the walk without bound. */
 #define GI_MAX_MEMBERS 100000U
@@ -634,6 +639,7 @@ typedef struct gi_list_s {
     gi_location location;
     int64_t end; /**< Base-relative end of what was walked. */
     bool complete;
+    bool per_file; /**< Every compressed member starts from a reset state. */
     gi_replay replay;
     xx_gea_archive *gea; /**< Early GEA1 variant; borrows gea_input. */
     uint8_t *gea_input;
@@ -1033,6 +1039,7 @@ static bool gi_walk_layout(Abstractformat *format, gi_list **result, bool names,
             last_good = gi_in_tell(in);
             break;
         }
+        if (tag == GI_TAG_COMPRESSION && size >= GI_CMD_HEADER + 2U) list->per_file = buffer[GI_CMD_HEADER + 1U] == GI_COMPRESSION_PER_FILE;
         if (tag != GI_TAG_FILE) {
             other_cmd_bytes += size;
             if (other_cmd_bytes > GI_MAX_OTHER_CMD_BYTES) break;
@@ -1075,7 +1082,7 @@ static bool gi_walk_layout(Abstractformat *format, gi_list **result, bool names,
                 block_size = xx_data_get_u32(word, 4, 0, false);
                 if (block_size != member.size) {
                     member.broken = true;
-                } else if (!gi_block(data, in, 0U, NULL, NULL, pd)) {
+                } else if ((list->per_file && !gi_codec_reset(data)) || !gi_block(data, in, 0U, NULL, NULL, pd)) {
                     if (gi_stopped(pd)) break;
                     member.broken = true;
                 }
@@ -1781,7 +1788,11 @@ gea_done:
     }
     r->input->device = format->device;
     r->input->end = format->base_address + list->location.total;
-    if (r->next > target) {
+    if (list->per_file) {
+        /* No state carries over from one member to the next. */
+        if (!gi_codec_reset(r->codec)) return false;
+        r->next = target;
+    } else if (r->next > target) {
         if (!gi_codec_reset(r->codec)) return false;
         r->next = 0U;
     }

@@ -111,6 +111,7 @@
 #define AIB_TRAILER_SIZE (AIB_FOOTER_SIZE + AIB_MARKER_SIZE)
 #define AIB_PAD_MAX 15U /* the footer's trailing u16 and 8-byte alignment before the signature: 8 zero bytes on Hex Workshop 6.7 */
 #define AIB_TAIL_READ (AIB_TRAILER_SIZE + AIB_PAD_MAX)
+#define AIB_CUT_CERT_SCAN ((int64_t)256 * 1024)
 #define AIB_VERSION XX_ADVANCED_INSTALLER_BOOTSTRAPPER_VERSION
 #define AIB_RECORD_SIZE XX_ADVANCED_INSTALLER_BOOTSTRAPPER_RECORD_SIZE
 #define AIB_MAX_FILES XX_ADVANCED_INSTALLER_BOOTSTRAPPER_MAX_FILES
@@ -720,19 +721,35 @@ static bool aib_read_table(xx_io_device *device, int64_t base, const aib_footer 
     return true;
 }
 
-static bool aib_try_trailer(xx_io_device *device, int64_t base, const aib_pe *pe, int64_t marker, aib_stream *stream, xx_pd_struct *pd)
+/* A bootstrapper cut at its data offset: the input is the original overlay
+ * alone, so it starts with the first stored file (decoder.dll, itself a PE)
+ * and every absolute offset of the footer and table is `data_offset` too
+ * large.  Recognised only when metadata_end - footer == data_offset exactly
+ * and a table member then starts at the input's first byte; all other
+ * checks run unchanged on the shifted offsets. */
+static bool aib_try_trailer(xx_io_device *device, int64_t base, const aib_pe *pe, int64_t marker, aib_stream *stream, bool require_shift, xx_pd_struct *pd)
 {
     uint8_t raw[AIB_FOOTER_SIZE];
     aib_footer footer;
-    int64_t footer_offset = marker - (int64_t)AIB_FOOTER_SIZE;
+    int64_t footer_offset = marker - (int64_t)AIB_FOOTER_SIZE, shift = 0;
     xx_mem_zero(&footer, sizeof(footer));
-    if (footer_offset < pe->headers_end || !aib_read_at(device, base + footer_offset, raw, sizeof(raw)) || !aib_check_footer(raw, footer_offset, pe, &footer)) {
+    if (footer_offset < pe->headers_end || !aib_read_at(device, base + footer_offset, raw, sizeof(raw))) return false;
+    {
+        uint32_t metadata_end = xx_data_get_u32(raw + 16, 4, 0, false), data = xx_data_get_u32(raw + 24, 4, 0, false);
+        if ((int64_t)metadata_end > footer_offset && data && (int64_t)metadata_end - footer_offset == (int64_t)data) shift = (int64_t)data;
+    }
+    if ((require_shift && !shift) || !aib_check_footer(raw, footer_offset + shift, pe, &footer)) return false;
+    if (footer.mode != 0U && !aib_read_external(device, base - shift, &footer, footer_offset + shift, stream)) {
         return false;
     }
-    if (footer.mode != 0U && !aib_read_external(device, base, &footer, footer_offset, stream)) {
-        return false;
+    if (!aib_read_table(device, base - shift, &footer, stream, pd)) return false;
+    if (shift) {
+        size_t index;
+        bool first = false;
+        for (index = 0U; index < stream->count; ++index)
+            if (stream->items[index].data_offset == base && stream->items[index].size > 0) first = true;
+        if (!first) return false;
     }
-    if (!aib_read_table(device, base, &footer, stream, pd)) return false;
     stream->footer_offset = base + footer_offset;
     stream->mode = footer.mode;
     stream->info_offset = footer.info;
@@ -771,7 +788,7 @@ static aib_stream *aib_parse(Abstractformat *self, xx_pd_struct *pd)
      * starts.  Otherwise it ends the file. */
     if (pe.has_cert) {
         marker = aib_find_marker(self->device, base, pe.cert_offset);
-        if (marker >= 0 && aib_try_trailer(self->device, base, &pe, marker, stream, pd)) {
+        if (marker >= 0 && aib_try_trailer(self->device, base, &pe, marker, stream, false, pd)) {
             stream->is_signed = true;
             stream->is_pe64 = pe.pe64;
             stream->archive_end = total;
@@ -781,9 +798,37 @@ static aib_stream *aib_parse(Abstractformat *self, xx_pd_struct *pd)
         stream->is_pe64 = pe.pe64;
     }
     marker = aib_find_marker(self->device, base, avail);
-    if (marker >= 0 && aib_try_trailer(self->device, base, &pe, marker, stream, pd)) {
+    if (marker >= 0 && aib_try_trailer(self->device, base, &pe, marker, stream, false, pd)) {
         stream->archive_end = total;
         return stream;
+    }
+    /* A cut bootstrapper keeps the original certificate table after the
+     * trailer, while its leading PE (decoder.dll) has none in its own
+     * header.  Find a WIN_CERTIFICATE (length to EOF, revision 0x0200,
+     * type PKCS#7) at an 8-byte aligned offset in the last 256 KiB. */
+    {
+        uint8_t *tail;
+        int64_t have = avail < AIB_CUT_CERT_SCAN ? avail : AIB_CUT_CERT_SCAN, from = avail - have, at;
+        marker = -1;
+        aib_stream_reset(stream);
+        stream->is_pe64 = pe.pe64;
+        tail = have >= 8 ? (uint8_t *)xx_mem_alloc((size_t)have) : NULL;
+        if (tail && aib_read_at(self->device, base + from, tail, (size_t)have)) {
+            for (at = (from + 7) & ~(int64_t)7; at + 8 <= avail; at += 8) {
+                const uint8_t *c = tail + (size_t)(at - from);
+                if ((int64_t)xx_data_get_u32(c, 4, 0, false) == avail - at && xx_data_get_u16(c + 4, 2, 0, false) == 0x0200U &&
+                    xx_data_get_u16(c + 6, 2, 0, false) == 0x0002U) {
+                    marker = aib_find_marker(self->device, base, at);
+                    break;
+                }
+            }
+        }
+        if (tail) xx_mem_free(tail);
+        if (marker >= 0 && aib_try_trailer(self->device, base, &pe, marker, stream, true, pd)) {
+            stream->is_signed = true;
+            stream->archive_end = total;
+            return stream;
+        }
     }
     aib_stream_free(stream);
     return NULL;

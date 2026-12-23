@@ -392,6 +392,7 @@ done:
 #include "xx_dos_zip_bias.h"
 #include "xx_dos_zip_duplicate.h"
 #include "xx_dos_zip_crypto.h"
+#include "xx_fk_zip.h"
 
 /* The raw data of the PE section that runs past the end of a cut file (the
  * "_winzip_" section holds WinZip's archive), or -1. */
@@ -482,6 +483,8 @@ static bool sfx_carrier_ensure(xx_sfx_zipcentral *r, xx_pd_struct *pd)
     resource = sfx_dos_zip_bias_ensure(r, pd);
     if (resource) return resource > 0;
     resource = sfx_dos_zip_duplicate_ensure(r, pd);
+    if (resource) return resource > 0;
+    resource = sfx_fk_zip_ensure(r, pd);
     if (resource) return resource > 0;
     if (sfx_carrier_absolute_ensure(r, pd) || sfx_carrier_relative_ensure(r, pd)) return true;
     /* Last: an encrypted DOS self-extractor ZIP recoverable via the key-state

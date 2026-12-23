@@ -295,15 +295,18 @@ static uint8_t *xx_starkit_region(Abstractformat *self, int64_t span, uint64_t o
 /* Split a name blob into its NUL-terminated entries and hand back the one at
  * @p index.  The per-row lengths INCLUDE the terminator, and they must add up
  * to the blob exactly -- that sum is one of the checks that keeps a
- * mis-parsed descriptor from producing plausible-looking names. */
-static bool xx_starkit_names_ok(const uint8_t *sizes, size_t sizes_size, unsigned width, uint64_t rows, uint64_t data_size)
+ * mis-parsed descriptor from producing plausible-looking names.  Metakit
+ * stores an empty string as size 0 with no terminator; mk4vfs leaves such
+ * rows in "dirs" (seen in tclkit/tkkit runtimes, Windows and Mac OS X), so
+ * the directory table allows them; a file name must not be empty. */
+static bool xx_starkit_names_ok(const uint8_t *sizes, size_t sizes_size, unsigned width, uint64_t rows, uint64_t data_size, bool allow_empty)
 {
     uint64_t total = 0U;
     uint64_t index;
 
     for (index = 0U; index < rows; ++index) {
         uint64_t length = xx_starkit_int(sizes, sizes_size, width, index);
-        if (length == 0U || length > data_size - total) return false;
+        if ((length == 0U && !allow_empty) || length > data_size - total) return false;
         total += length;
     }
     return total == data_size;
@@ -475,7 +478,7 @@ static xx_starkit_stream *xx_starkit_parse(Abstractformat *self, xx_pd_struct *p
     dir_name_width = xx_starkit_width(rows, dir_name.sizes.size);
     dir_parent_width = xx_starkit_width(rows, dir_parent.size);
     if (dir_name_width == 0U || dir_parent_width == 0U) goto fail;
-    if (!xx_starkit_names_ok(dir_sizes, (size_t)dir_name.sizes.size, dir_name_width, rows, dir_name.data.size)) {
+    if (!xx_starkit_names_ok(dir_sizes, (size_t)dir_name.sizes.size, dir_name_width, rows, dir_name.data.size, true)) {
         goto fail;
     }
 
@@ -497,7 +500,10 @@ static xx_starkit_stream *xx_starkit_parse(Abstractformat *self, xx_pd_struct *p
                 at += length;
                 continue;
             }
-            if (parent >= index) goto fail;
+            /* A row with an empty name is an unused directory slot: its
+             * parent field holds stale data and it must own no files. */
+            if (length == 0U) continue;
+            if (parent >= index || !paths[parent]) goto fail;
             name = xx_starkit_make_name(dir_names + (size_t)at, (size_t)(length - 1U), false);
             if (!name) goto fail;
             paths[index] = xx_str_concat3(paths[parent], name, "/");
@@ -545,6 +551,7 @@ static xx_starkit_stream *xx_starkit_parse(Abstractformat *self, xx_pd_struct *p
         }
         /* A directory with no files writes no columns at all. */
         if (file_rows == 0U) continue;
+        if (!paths[index]) goto fail;
         if (file_rows > XX_STARKIT_MAX_ROWS || (uint64_t)stream->count + file_rows > XX_STARKIT_MAX_MEMBERS) {
             goto fail;
         }
@@ -563,7 +570,7 @@ static xx_starkit_stream *xx_starkit_parse(Abstractformat *self, xx_pd_struct *p
         size_width = xx_starkit_width(file_rows, file_size.size);
         content_width = xx_starkit_width(file_rows, contents.sizes.size);
         if (!names || !lengths || !sizes || !content_sizes || !memo_bytes || name_width == 0U || size_width == 0U ||
-            !xx_starkit_names_ok(lengths, (size_t)file_name.sizes.size, name_width, file_rows, file_name.data.size)) {
+            !xx_starkit_names_ok(lengths, (size_t)file_name.sizes.size, name_width, file_rows, file_name.data.size, false)) {
             failed = true;
         }
         if (!failed && contents.memo.size != 0U) {

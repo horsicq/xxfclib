@@ -89,7 +89,7 @@ static bool py2exe_read_zip_range(Abstractformat *format, pm_member *member, uin
 
 /* The ZIP reader already validates the directory. Rebase classic ZIP
  * offsets so that the recovered library opens as a ZIP on its own. */
-static bool py2exe_add_zip(Abstractformat *format, pm_stream *stream, const xx_zip *zip, int64_t image_end, xx_pd_struct *pd)
+static bool py2exe_add_zip(Abstractformat *format, pm_stream *stream, const xx_zip *zip, int64_t image_end, int64_t zip_end, xx_pd_struct *pd)
 {
     int64_t end = zip->eocd_offset - format->base_address;
     int64_t central = zip->cd_offset - format->base_address;
@@ -102,7 +102,7 @@ static bool py2exe_add_zip(Abstractformat *format, pm_stream *stream, const xx_z
     if (zip->zip64_eocd_offset >= 0) {
         /* Keep ZIP64's original coordinates; open this payload explicitly
          * as a ZIP. Its 64-bit extra fields are not rewritten here. */
-        return pm_add(format, stream, "payload.zip", 0, pm_available(format));
+        return pm_add(format, stream, "payload.zip", 0, zip_end);
     }
     if (central < image_end || central > end || !pm_read(format, end, header, 22) ||
         xx_rt_memcmp(header, "PK\x05\x06", 4) || count > UINT16_MAX ||
@@ -112,7 +112,7 @@ static bool py2exe_add_zip(Abstractformat *format, pm_stream *stream, const xx_z
     stored_central = xx_data_get_u32(header + 16, 4, 0, false);
     if (central - image_end > UINT32_MAX) return false;
     if (stored_central == (uint64_t)(central - image_end))
-        return pm_add(format, stream, "payload.zip", image_end, pm_available(format) - image_end);
+        return pm_add(format, stream, "payload.zip", image_end, zip_end - image_end);
 
     rebase = (py2exe_zip_rebase *)xx_mem_alloc(sizeof(*rebase) + ((size_t)count + 1) * sizeof(rebase->patches[0]));
     if (!rebase) return false;
@@ -132,7 +132,7 @@ static bool py2exe_add_zip(Abstractformat *format, pm_stream *stream, const xx_z
         py2exe_add_patch(rebase, (uint64_t)(at + 42 - image_end), (uint32_t)(local - image_end));
         at += length;
     }
-    if (at != end || !pm_add(format, stream, "payload.zip", image_end, pm_available(format) - image_end)) goto fail;
+    if (at != end || !pm_add(format, stream, "payload.zip", image_end, zip_end - image_end)) goto fail;
     py2exe_add_patch(rebase, (uint64_t)(end + 16 - image_end), (uint32_t)(central - image_end));
     pm_member *member = &stream->items[stream->count - 1];
     member->read_range = py2exe_read_zip_range;
@@ -145,27 +145,80 @@ fail:
     return false;
 }
 
+/* End of the bytes before an Authenticode signature that closes the file
+ * (the PE security directory is a file offset), or the file size. */
+static int64_t py2exe_unsigned_end(Abstractformat *format)
+{
+    uint8_t h[64], pe[26], dir[8];
+    int64_t available = pm_available(format);
+    uint32_t at, start, size;
+    uint16_t magic;
+    if (!pm_read(format, 0, h, sizeof(h))) return available;
+    at = xx_data_get_u32(h + 60, 4, 0, false);
+    if (at < 64U || (int64_t)at > available - 26 || !pm_read(format, at, pe, sizeof(pe)) || xx_rt_memcmp(pe, "PE\0\0", 4)) return available;
+    magic = xx_data_get_u16(pe + 24, 2, 0, false);
+    if (magic != 0x10bU && magic != 0x20bU) return available;
+    if (!pm_read(format, (int64_t)at + 24 + (magic == 0x10bU ? 128 : 144), dir, sizeof(dir))) return available;
+    start = xx_data_get_u32(dir, 4, 0, false);
+    size = xx_data_get_u32(dir + 4, 4, 0, false);
+    if (!start || !size || (int64_t)start >= available || (int64_t)start + size != available) return available;
+    return (int64_t)start;
+}
+
+/* A signed image keeps its Authenticode signature after the library ZIP,
+ * 8-byte aligned. Return the end of the ZIP's end record when it is followed
+ * only by up to 7 zero bytes and the signature, else -1. */
+static int64_t py2exe_signed_zip_end(Abstractformat *format, int64_t unsigned_end)
+{
+    uint8_t tail[29];
+    int64_t begin = unsigned_end - (int64_t)sizeof(tail), i, j;
+    if (unsigned_end >= pm_available(format) || begin < 0 || !pm_read(format, begin, tail, sizeof(tail))) return -1;
+    for (i = 0; i <= 7; ++i) {
+        int64_t at = (int64_t)sizeof(tail) - 22 - i;
+        if (xx_rt_memcmp(tail + at, "PK\x05\x06", 4) || xx_data_get_u16(tail + at + 20, 2, 0, false)) continue;
+        for (j = at + 22; j < (int64_t)sizeof(tail) && !tail[j]; ++j) {
+        }
+        if (j == (int64_t)sizeof(tail)) return begin + at + 22;
+    }
+    return -1;
+}
+
 static bool py2exe_append_library(Abstractformat *format, pm_stream *stream, int64_t image_end, xx_pd_struct *pd)
 {
     xx_zip zip;
     xx_archive_record_state *state = NULL;
+    xx_io_device *view = NULL, *device = format->device;
     uint8_t magic[4];
     bool valid = false;
-    int64_t available = pm_available(format);
+    int64_t available = pm_available(format), zip_end = py2exe_signed_zip_end(format, py2exe_unsigned_end(format));
 
     if (image_end >= available || !pm_read(format, image_end, magic, sizeof(magic)) || xx_rt_memcmp(magic, "PK\x03\x04", 4)) return true;
+    if (zip_end > image_end) {
+        /* Same coordinates as the file, without the trailing signature. */
+        view = xx_io_sub_open_ro(format->device, 0, format->base_address + zip_end);
+        if (!view) return false;
+        device = view;
+    } else {
+        zip_end = available;
+    }
 
-    xx_zip_init(&zip, format->device, format->base_address);
+    xx_zip_init(&zip, device, format->base_address);
     zip.allow_leading_data = true;
     zip.zc_dictionary_enabled = false;
-    if (xx_zip_check_is_valid(&zip.format, pd) && xx_zip_handle_base_info(&zip.format, pd) &&
-        !zip.directory_damaged && zip.format.format_size == available) {
+    /* handle_base_info finds the leading data itself; check_is_valid would
+     * move the base first, and a ZIP whose first local header is not at the
+     * shifted base (offsets counted from before the overlay) then fails. */
+    if (xx_zip_handle_base_info(&zip.format, pd) &&
+        !zip.directory_damaged && zip.format.format_size == zip_end) {
+        /* Keep the base it found: a second pass would start from the shifted base. */
+        zip.format.base_info_handled = true;
         state = xx_zip_create_archive_records_reading(&zip.format, NULL, pd);
         if (state && state->has_record && state->current_record.header_offset >= format->base_address + image_end) valid = true;
     }
     if (state) xx_zip_free_archive_records_reading(&zip.format, state);
-    if (valid) valid = py2exe_add_zip(format, stream, &zip, image_end, pd);
+    if (valid) valid = py2exe_add_zip(format, stream, &zip, image_end, zip_end, pd);
     xx_zip_destroy(&zip);
+    if (view) xx_io_close(view);
     return valid;
 }
 

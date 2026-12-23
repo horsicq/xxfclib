@@ -4089,6 +4089,17 @@ xx_file_type_t xx_format_get_file_type_device(xx_io_device *dev)
         (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
         if (valid) return XX_FILE_TYPE_SFX_ARDI_DISKETTE_IMAGE;
     }
+    if (magic_size >= 4 && magic[0] == 'S' && magic[1] == 'B' && magic[2] == '1' && magic[3] == 0U) {
+        /* A bare SBX record chain; the reader requires it to close on the
+         * end of the file. */
+        xx_sfx_sbx_extractor sbx;
+        bool valid_sbx;
+        xx_sfx_sbx_extractor_init(&sbx, dev, 0);
+        valid_sbx = xx_sfx_sbx_extractor_check_is_valid(&sbx.format, NULL);
+        xx_sfx_sbx_extractor_destroy(&sbx);
+        (void)xx_io_seek64(dev, orig_pos, SEEK_SET);
+        if (valid_sbx) return XX_FILE_TYPE_SFX_SBX_EXTRACTOR;
+    }
     if (is_mz) {
         xx_sfx_sbx_extractor sbx;
         bool valid_sbx;

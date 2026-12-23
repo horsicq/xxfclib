@@ -74,6 +74,11 @@ static bool mskn3_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         {
             uint64_t bytes;
             if (!bdm_word(&c, &w) || !bdm_word(&c, &n)) goto done;
+            /* Empty images (0 x 0) occur in real skins: no pixels, no member. */
+            if (!w || !n) {
+                if (!bdm_string(&c, NULL, 0) || !bdm_take(&c, 2, NULL)) goto done;
+                continue;
+            }
             bytes = (uint64_t)w * n * 4U;
             if (bytes > BDM_MEMORY_LIMIT || !bdm_room(f, s, (uint64_t)b.capacity + bytes + 54U + sizeof(pm_member) * (s->capacity ? s->capacity : 8U)) ||
                 !bdm_take(&c, (size_t)bytes, &p) || !mskn3_add_bitmap(f, s, name, p, w, n))

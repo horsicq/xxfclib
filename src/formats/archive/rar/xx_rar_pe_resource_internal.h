@@ -32,7 +32,8 @@ static int xx_rar_pe_resource_find(Abstractformat *self, xx_rar_version_t *versi
         if (!record) break;
         if (++rows>4096U || xx_pd_is_stopped(pd)) goto done;
         if ((record->type_name && (!xx_rt_strcmp(record->type_name,"THEMES") ||
-                                  !xx_rt_strcmp(record->type_name,"RARFILE"))) ||
+                                  !xx_rt_strcmp(record->type_name,"RARFILE") ||
+                                  !xx_rt_strcmp(record->type_name,"MEMFILE"))) ||
             (record->type_id==10U && record->name && !xx_rt_strcmp(record->name,"CABFILE")) ||
             (record->type_name && !xx_rt_strcmp(record->type_name,"PACK") &&
              record->name && !xx_rt_strcmp(record->name,"PACKEDFILE"))) {

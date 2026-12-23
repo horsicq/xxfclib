@@ -383,10 +383,16 @@ static bool xx_pyz_name_valid(const uint8_t *data, int64_t size)
     for (index = 0; index < size; index++) {
         character = data[index];
         if (!(((character >= 'a') && (character <= 'z')) || ((character >= 'A') && (character <= 'Z')) || ((character >= '0') && (character <= '9')) ||
-              (character == '_') || (character == '.'))) {
+              (character == '_') || (character == '.') || (character == ' '))) {
             return false;
         }
         if ((character == '.') && (index > 0) && (data[index - 1] == '.')) {
+            return false;
+        }
+        /* Packages collected from folders such as "BIOS COMMANDS" carry an
+         * inner space; a space never starts or ends a component, so no
+         * component can collapse to an empty or trimmed name. */
+        if ((character == ' ') && ((index == 0) || (index == size - 1) || (data[index - 1] == '.') || (data[index + 1] == '.') || (data[index - 1] == ' '))) {
             return false;
         }
     }

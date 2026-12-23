@@ -812,6 +812,606 @@ static bool xx_spis_key_probe_matches(xx_spis_key_probe *probe, uint32_t key)
     return (uint32_t)(sum + key) == probe->checksum;
 }
 
+/* ----------------------------------------------- fast flag-2 key recovery -- */
+
+/* A flag-2 archive masks every compressed payload with a 4-byte key the format
+ * does not store; checksum = sum(decoded bytes) + key. The bounded recoveries
+ * above try every key of the checksum domain with a full decode, which only
+ * suits tiny members. The paths below find the key of a member of any size:
+ *
+ *  - LH5: the first block header is known structure. Bits 16.. hold the
+ *    code-length table of the "T" alphabet (5-bit count, 3-bit lengths with
+ *    unary extension, a 2-bit skip after the third), and a real encoder always
+ *    writes a complete prefix code there. Key bytes are tried in the order
+ *    the bit stream needs them (2, 3, 0, 1) and a branch is dropped as soon as
+ *    the table overflows; the few keys with a complete T table are checked
+ *    against the complete C and P tables, and the survivors by a full decode
+ *    and the checksum. Keys run from stored downwards, i.e. by ascending
+ *    byte sum, over at most min(255 * raw, XX_SPIS_FAST_MAX_DOMAIN) values.
+ *  - LZH (LH1): the adaptive Huffman model starts from a fixed tree, so a
+ *    known file signature gives the first 32+ stream bits and with them the
+ *    key; it is accepted only after the full decode and checksum.
+ *  - a stored flag-2 member carries the key itself in its checksum field; it
+ *    is accepted only when it authenticates a compressed member.
+ *
+ * Nothing here weakens extraction: the recovered key only replaces the
+ * historical default, and every member still has to pass xx_spis_decode's
+ * checksum. */
+#define XX_SPIS_FAST_MIN_PACKED 16U
+#define XX_SPIS_FAST_MAX_PACKED ((int64_t)64 * 1024 * 1024)
+#define XX_SPIS_FAST_MAX_DOMAIN 0x7fffffffU
+#define XX_SPIS_FAST_SCAN_MEMBERS 4096U
+#define XX_SPIS_FAST_LZH_PROBES 8U
+#define XX_SPIS_FAST_LEAKS 4U
+#define XX_SPIS_FAST_VERIFY_MAX 4096U
+#define XX_SPIS_PT_WORDS 6U /* 48 bytes: 16 + 5 + 2 + 19 * 16 bits always fit */
+#define XX_SPIS_PT_END (XX_SPIS_PT_WORDS * 64U - 64U)
+#define XX_SPIS_LH5_NC 510U
+#define XX_SPIS_LH5_NT 19U
+#define XX_SPIS_LH5_NP 14U
+
+typedef struct xx_spis_fast_probe_s {
+    uint8_t *packed;
+    uint8_t *unmasked;
+    uint8_t *plain;
+    size_t packed_size;
+    size_t plain_size;
+    uint32_t stored;
+    uint32_t method;
+} xx_spis_fast_probe;
+
+static void xx_spis_fast_probe_free(xx_spis_fast_probe *probe)
+{
+    xx_mem_free(probe->packed);
+    xx_mem_free(probe->unmasked);
+    xx_mem_free(probe->plain);
+    xx_mem_zero(probe, sizeof(*probe));
+}
+
+static bool xx_spis_fast_member_ok(const xx_spis_member *member)
+{
+    return !member->is_folder && member->uncompressed_size > 0 && member->uncompressed_size <= XX_SPIS_MAX_DECODED && member->compressed_size > 0 &&
+           member->compressed_size <= XX_SPIS_FAST_MAX_PACKED;
+}
+
+static bool xx_spis_fast_probe_load(Abstractformat *self, const xx_spis_member *member, xx_spis_fast_probe *probe)
+{
+    uint32_t flags;
+    xx_mem_zero(probe, sizeof(*probe));
+    if (!xx_spis_fast_member_ok(member) || !xx_spis_member_guard(self, member, &flags, &probe->stored) || flags != XX_SPIS_FLAG_OBFUSCATED) return false;
+    probe->method = member->method;
+    probe->packed_size = (size_t)member->compressed_size;
+    probe->plain_size = (size_t)member->uncompressed_size;
+    probe->packed = (uint8_t *)xx_mem_alloc(probe->packed_size);
+    probe->unmasked = (uint8_t *)xx_mem_alloc(probe->packed_size);
+    probe->plain = (uint8_t *)xx_mem_alloc(probe->plain_size);
+    if (!probe->packed || !probe->unmasked || !probe->plain || !xx_spis_read_at(self, member->data_offset, probe->packed, probe->packed_size)) {
+        xx_spis_fast_probe_free(probe);
+        return false;
+    }
+    return true;
+}
+
+/* Full authentication of one candidate: decode the whole member and require
+ * the keyed checksum. The bare-sum acceptance of the ordinary path is not
+ * used to authorise a recovered key. */
+static bool xx_spis_fast_probe_matches(xx_spis_fast_probe *probe, uint32_t key)
+{
+    size_t index;
+    size_t written = 0U;
+    uint32_t sum = 0U;
+    for (index = 0U; index < probe->packed_size; ++index) {
+        probe->unmasked[index] = (uint8_t)(probe->packed[index] ^ (uint8_t)((key >> (8U * (index & 3U))) & 0xffU));
+    }
+    if (probe->method == XX_SPIS_METHOD_LH5) {
+        if (!xx_lzh5_decode_memory(probe->unmasked, probe->packed_size, probe->plain, probe->plain_size, 5, &written)) return false;
+    } else if (probe->method == XX_SPIS_METHOD_LZH) {
+        if (!xx_lzh1_decode_memory(probe->unmasked, probe->packed_size, probe->plain, probe->plain_size, &written)) return false;
+    } else if (probe->method == XX_SPIS_METHOD_RLE) {
+        if (!xx_spis_rle_decode(probe->unmasked, probe->packed_size, probe->plain, probe->plain_size, &written, false)) return false;
+    } else {
+        return false;
+    }
+    if (written != probe->plain_size) return false;
+    for (index = 0U; index < written; ++index) sum += probe->plain[index];
+    return (uint32_t)(sum + key) == probe->stored;
+}
+
+/* --- LH5 first-block structure ------------------------------------------- */
+
+typedef struct xx_spis_pt_state_s {
+    unsigned pos;
+    unsigned mode;
+    unsigned n;
+    unsigned i;
+    unsigned c;
+    uint32_t sum;
+} xx_spis_pt_state;
+
+enum { XX_SPIS_PT_COUNT = 0, XX_SPIS_PT_LEN = 1, XX_SPIS_PT_EXT = 2, XX_SPIS_PT_SKIP = 3 };
+
+/* @words holds the first 48 masked payload bytes as big-endian 64-bit words
+ * and @mask the key repeated over one word; callers keep pos + count inside
+ * XX_SPIS_PT_END, so words[index + 1] always exists. */
+static inline unsigned xx_spis_pt_bits(const uint64_t *words, uint64_t mask, unsigned pos, unsigned count)
+{
+    unsigned index = pos >> 6;
+    unsigned shift = pos & 63U;
+    uint64_t value = (words[index] ^ mask) << shift;
+    if (shift + count > 64U) value |= (words[index + 1U] ^ mask) >> (64U - shift);
+    return (unsigned)(value >> (64U - count));
+}
+
+/* Advance the T-table parse while every bit it needs lies below @limit.
+ * Returns 1 = complete table (or the single-code form), 0 = impossible,
+ * 2 = paused in front of @limit with the state saved. */
+static int xx_spis_pt_run(xx_spis_pt_state *state, const uint64_t *words, uint64_t mask, unsigned limit)
+{
+    unsigned pos = state->pos, n = state->n, i = state->i, c = state->c, mode = state->mode;
+    uint32_t sum = state->sum;
+    for (;;) {
+        if (mode == XX_SPIS_PT_COUNT) {
+            if (pos + 5U > limit) break;
+            n = xx_spis_pt_bits(words, mask, pos, 5U);
+            pos += 5U;
+            if (n > XX_SPIS_LH5_NT) return 0;
+            if (n == 0U) return 1; /* single T code: the caller checks what follows */
+            mode = XX_SPIS_PT_LEN;
+        } else if (mode == XX_SPIS_PT_LEN) {
+            if (i >= n) return sum == 65536U;
+            if (pos + 3U > limit) break;
+            c = xx_spis_pt_bits(words, mask, pos, 3U);
+            pos += 3U;
+            if (c == 7U) {
+                mode = XX_SPIS_PT_EXT;
+                continue;
+            }
+            goto commit;
+        } else if (mode == XX_SPIS_PT_EXT) {
+            if (pos + 1U > limit) break;
+            if (xx_spis_pt_bits(words, mask, pos++, 1U)) {
+                if (++c > 16U) return 0;
+                continue;
+            }
+            mode = XX_SPIS_PT_LEN;
+        commit:
+            if (c) {
+                sum += 65536U >> c;
+                if (sum > 65536U) return 0;
+            }
+            if (++i == 3U) mode = XX_SPIS_PT_SKIP;
+        } else {
+            if (pos + 2U > limit) break;
+            c = xx_spis_pt_bits(words, mask, pos, 2U);
+            pos += 2U;
+            if (i + c > XX_SPIS_LH5_NT) return 0;
+            i += c;
+            mode = XX_SPIS_PT_LEN;
+        }
+    }
+    state->pos = pos;
+    state->n = n;
+    state->i = i;
+    state->c = c;
+    state->mode = mode;
+    state->sum = sum;
+    return 2;
+}
+
+typedef struct xx_spis_lh5_bits_s {
+    const uint8_t *data;
+    size_t size;
+    size_t pos; /* in bits */
+    uint32_t key;
+} xx_spis_lh5_bits;
+
+/* Bits past the end read as zero, as the decoder's final fill does; callers
+ * reject a header that runs past the payload. */
+static unsigned xx_spis_lh5_get(xx_spis_lh5_bits *bits, unsigned count)
+{
+    unsigned value = 0U;
+    while (count--) {
+        size_t at = bits->pos >> 3;
+        unsigned byte = at < bits->size ? (unsigned)(bits->data[at] ^ (uint8_t)(bits->key >> (8U * (at & 3U)))) : 0U;
+        value = (value << 1) | ((byte >> (7U - (unsigned)(bits->pos & 7U))) & 1U);
+        ++bits->pos;
+    }
+    return value;
+}
+
+/* One T/P style length table. 0 = reject, 1 = complete code in @lengths,
+ * 2 = single-code form with the code in @single. */
+static int xx_spis_lh5_small_table(xx_spis_lh5_bits *bits, unsigned capacity, unsigned count_bits, unsigned special, uint8_t *lengths, unsigned *single)
+{
+    unsigned n = xx_spis_lh5_get(bits, count_bits), i = 0U;
+    uint32_t sum = 0U;
+    xx_mem_zero(lengths, capacity);
+    if (n == 0U) {
+        *single = xx_spis_lh5_get(bits, count_bits);
+        return 2;
+    }
+    if (n > capacity) return 0;
+    while (i < n) {
+        unsigned c = xx_spis_lh5_get(bits, 3U);
+        if (c == 7U) {
+            while (xx_spis_lh5_get(bits, 1U)) {
+                if (++c > 16U) return 0;
+            }
+        }
+        if (c) {
+            sum += 65536U >> c;
+            if (sum > 65536U) return 0;
+        }
+        lengths[i++] = (uint8_t)c;
+        if (i == special) {
+            unsigned skip = xx_spis_lh5_get(bits, 2U);
+            if (i + skip > capacity) return 0;
+            i += skip;
+        }
+    }
+    return sum == 65536U ? 1 : 0;
+}
+
+/* The whole first block header under @key: block size, T table, C table and
+ * P table must all be well formed and complete. No decode tables are built;
+ * the T code is walked canonically, bit by bit. */
+static bool xx_spis_lh5_header_ok(const uint8_t *data, size_t size, uint32_t key)
+{
+    xx_spis_lh5_bits bits;
+    uint8_t t_lengths[XX_SPIS_LH5_NT], p_lengths[XX_SPIS_LH5_NP], sorted[XX_SPIS_LH5_NT];
+    uint16_t count[17], first[17], offset[17], next[17];
+    unsigned single = 0U, nc, i = 0U, length;
+    uint32_t sum = 0U;
+    int t_kind;
+    bits.data = data;
+    bits.size = size;
+    bits.pos = 0U;
+    bits.key = key;
+    if (xx_spis_lh5_get(&bits, 16U) == 0U) return false;
+    t_kind = xx_spis_lh5_small_table(&bits, XX_SPIS_LH5_NT, 5U, 3U, t_lengths, &single);
+    if (t_kind == 0) return false;
+    nc = xx_spis_lh5_get(&bits, 9U);
+    if (nc == 0U) {
+        (void)xx_spis_lh5_get(&bits, 9U);
+    } else if (t_kind == 2) {
+        /* One T code: every C length is single-2, which is a complete code
+         * only for exactly 2^length symbols. */
+        if (single < 3U || single > 10U || nc != (1U << (single - 2U))) return false;
+    } else {
+        unsigned code = 0U, at = 0U;
+        if (nc > XX_SPIS_LH5_NC) return false;
+        xx_mem_zero(count, sizeof(count));
+        for (i = 0U; i < XX_SPIS_LH5_NT; ++i) ++count[t_lengths[i]];
+        count[0] = 0U;
+        for (length = 1U; length <= 16U; ++length) {
+            first[length] = (uint16_t)code;
+            offset[length] = next[length] = (uint16_t)at;
+            code = (code + count[length]) << 1;
+            at += count[length];
+        }
+        for (i = 0U; i < XX_SPIS_LH5_NT; ++i) {
+            if (t_lengths[i]) sorted[next[t_lengths[i]]++] = (uint8_t)i;
+        }
+        i = 0U;
+        while (i < nc) {
+            unsigned symbol = XX_SPIS_LH5_NT;
+            code = 0U;
+            for (length = 1U; length <= 16U; ++length) {
+                code = (code << 1) | xx_spis_lh5_get(&bits, 1U);
+                if (code - first[length] < count[length]) {
+                    symbol = sorted[offset[length] + code - first[length]];
+                    break;
+                }
+            }
+            if (symbol >= XX_SPIS_LH5_NT) return false;
+            if (symbol <= 2U) {
+                unsigned run = symbol == 0U ? 1U : symbol == 1U ? xx_spis_lh5_get(&bits, 4U) + 3U : xx_spis_lh5_get(&bits, 9U) + 20U;
+                if (i + run > XX_SPIS_LH5_NC) return false;
+                i += run;
+            } else {
+                sum += 65536U >> (symbol - 2U);
+                if (sum > 65536U) return false;
+                ++i;
+            }
+            if ((bits.pos >> 3) > size) return false;
+        }
+        if (sum != 65536U) return false;
+    }
+    if (xx_spis_lh5_small_table(&bits, XX_SPIS_LH5_NP, 4U, XX_SPIS_LH5_NP + 1U, p_lengths, &single) == 0) return false;
+    return (bits.pos >> 3) <= size;
+}
+
+/* 1 = key found, 0 = no key in the domain, -1 = cancelled. */
+static int xx_spis_lh5_key_search(xx_spis_fast_probe *probe, xx_pd_struct *pd, uint32_t *key)
+{
+    uint8_t head[XX_SPIS_PT_WORDS * 8U];
+    uint64_t words[XX_SPIS_PT_WORDS];
+    uint64_t domain64 = (uint64_t)probe->plain_size * 255U;
+    uint32_t domain = domain64 > XX_SPIS_FAST_MAX_DOMAIN ? XX_SPIS_FAST_MAX_DOMAIN : (uint32_t)domain64;
+    uint32_t stored = probe->stored, hi_last = stored >> 16, hi_count, step;
+    unsigned block_max = 65535U, verified = 0U;
+    size_t index;
+    if (probe->method != XX_SPIS_METHOD_LH5 || probe->packed_size < XX_SPIS_FAST_MIN_PACKED) return 0;
+    /* The first block holds at least one code and at most one per decoded
+     * byte; every code of a real (non single-code) block costs a bit. */
+    if (probe->plain_size < block_max) block_max = (unsigned)probe->plain_size;
+    if (probe->packed_size < 8192U && probe->packed_size * 8U < block_max) block_max = (unsigned)(probe->packed_size * 8U);
+    xx_mem_zero(head, sizeof(head));
+    for (index = 0U; index < sizeof(head) && index < probe->packed_size; ++index) head[index] = probe->packed[index];
+    for (index = 0U; index < XX_SPIS_PT_WORDS; ++index) {
+        unsigned k;
+        words[index] = 0U;
+        for (k = 0U; k < 8U; ++k) words[index] = (words[index] << 8) | head[index * 8U + k];
+    }
+    hi_count = ((hi_last - ((stored - domain) >> 16)) & 0xffffU) + 1U;
+    for (step = 0U; step < hi_count; ++step) {
+        uint32_t hi = (hi_last - step) & 0xffffU;
+        uint64_t mask2 = ((uint64_t)(hi & 255U) * UINT64_C(0x0000010000000100)) | ((uint64_t)(hi >> 8) * UINT64_C(0x0000000100000001));
+        xx_spis_pt_state state2;
+        unsigned m0, m1;
+        int run2;
+        if (pd && xx_pd_is_stopped(pd)) return -1;
+        xx_mem_zero(&state2, sizeof(state2));
+        state2.pos = 16U;
+        state2.mode = XX_SPIS_PT_COUNT;
+        run2 = xx_spis_pt_run(&state2, words, mask2, 32U);
+        if (run2 == 0) continue;
+        for (m0 = 0U; m0 < 256U; ++m0) {
+            xx_spis_pt_state state0 = state2;
+            uint64_t mask0 = mask2 | ((uint64_t)m0 * UINT64_C(0x0100000001000000));
+            int run0 = run2;
+            if ((((unsigned)head[0] ^ m0) << 8) > block_max) continue;
+            if (run2 == 2) {
+                run0 = xx_spis_pt_run(&state0, words, mask0, 40U);
+                if (run0 == 0) continue;
+            } else {
+                unsigned single = xx_spis_pt_bits(words, mask0, 21U, 5U), nc = xx_spis_pt_bits(words, mask0, 26U, 9U);
+                if (nc != 0U && (single < 3U || single > 10U || nc != (1U << (single - 2U)))) continue;
+            }
+            for (m1 = 0U; m1 < 256U; ++m1) {
+                uint32_t candidate = (hi << 16) | (m1 << 8) | m0;
+                unsigned block = (((unsigned)head[0] ^ m0) << 8) | ((unsigned)head[1] ^ m1);
+                if ((uint32_t)(stored - candidate) > domain || block == 0U || block > block_max) continue;
+                if (run0 == 2) {
+                    xx_spis_pt_state state1 = state0;
+                    if (xx_spis_pt_run(&state1, words, mask0 | ((uint64_t)m1 * UINT64_C(0x0001000000010000)), XX_SPIS_PT_END) != 1) continue;
+                }
+                if (!xx_spis_lh5_header_ok(probe->packed, probe->packed_size, candidate)) continue;
+                /* A complete first header under a wrong key is already rare;
+                 * the cap only bounds full decodes on crafted input. */
+                if (++verified > XX_SPIS_FAST_VERIFY_MAX) return 0;
+                if (xx_spis_fast_probe_matches(probe, candidate)) {
+                    *key = candidate;
+                    return 1;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+/* --- LH1 known first bytes ------------------------------------------------ */
+
+#define XX_SPIS_LH1_N_CHAR 314
+#define XX_SPIS_LH1_T (XX_SPIS_LH1_N_CHAR * 2 - 1)
+#define XX_SPIS_LH1_R (XX_SPIS_LH1_T - 1)
+#define XX_SPIS_LH1_KNOWN_MAX 8U
+
+typedef struct xx_spis_lh1_model_s {
+    uint16_t freq[XX_SPIS_LH1_T + 1];
+    int16_t parent[XX_SPIS_LH1_T + XX_SPIS_LH1_N_CHAR];
+    int16_t child[XX_SPIS_LH1_T];
+} xx_spis_lh1_model;
+
+static void xx_spis_lh1_model_start(xx_spis_lh1_model *model)
+{
+    int i, j;
+    for (i = 0; i < XX_SPIS_LH1_N_CHAR; ++i) {
+        model->freq[i] = 1U;
+        model->child[i] = (int16_t)(i + XX_SPIS_LH1_T);
+        model->parent[i + XX_SPIS_LH1_T] = (int16_t)i;
+    }
+    i = 0;
+    j = XX_SPIS_LH1_N_CHAR;
+    while (j <= XX_SPIS_LH1_R) {
+        model->freq[j] = (uint16_t)(model->freq[i] + model->freq[i + 1]);
+        model->child[j] = (int16_t)i;
+        model->parent[i] = model->parent[i + 1] = (int16_t)j;
+        i += 2;
+        ++j;
+    }
+    model->freq[XX_SPIS_LH1_T] = 0xffffU;
+    model->parent[XX_SPIS_LH1_R] = 0;
+}
+
+/* The classic sibling-property update. Only a handful of symbols are ever
+ * fed in, so frequencies stay far below the rebuild threshold. */
+static void xx_spis_lh1_model_update(xx_spis_lh1_model *model, int symbol)
+{
+    int c = model->parent[symbol + XX_SPIS_LH1_T];
+    do {
+        unsigned k = ++model->freq[c];
+        int l = c + 1;
+        if (k > model->freq[l]) {
+            int i, j;
+            while (k > model->freq[++l]) {
+            }
+            --l;
+            model->freq[c] = model->freq[l];
+            model->freq[l] = (uint16_t)k;
+            i = model->child[c];
+            model->parent[i] = (int16_t)l;
+            if (i < XX_SPIS_LH1_T) model->parent[i + 1] = (int16_t)l;
+            j = model->child[l];
+            model->child[l] = (int16_t)i;
+            model->parent[j] = (int16_t)c;
+            if (j < XX_SPIS_LH1_T) model->parent[j + 1] = (int16_t)c;
+            model->child[c] = (int16_t)j;
+            c = l;
+        }
+    } while ((c = model->parent[c]) != 0);
+}
+
+/* The stream bits of @size literal bytes at the very start of an LH1 stream,
+ * MSB first into @bits (16 bytes). Returns the bit count, 0 if they do not fit. */
+static unsigned xx_spis_lh1_known_bits(const uint8_t *known, size_t size, uint8_t *bits)
+{
+    xx_spis_lh1_model model;
+    unsigned total = 0U;
+    size_t index;
+    xx_mem_zero(bits, 16U);
+    xx_spis_lh1_model_start(&model);
+    for (index = 0U; index < size; ++index) {
+        unsigned code = 0U, length = 0U, bit;
+        int k = model.parent[known[index] + XX_SPIS_LH1_T];
+        do {
+            code >>= 1;
+            if (k & 1) code |= 0x80000000U;
+            if (++length > 32U) return 0U;
+        } while ((k = model.parent[k]) != XX_SPIS_LH1_R);
+        if (total + length > 128U) return 0U;
+        for (bit = 0U; bit < length; ++bit, ++total) {
+            if ((code >> (31U - bit)) & 1U) bits[total >> 3] |= (uint8_t)(0x80U >> (total & 7U));
+        }
+        xx_spis_lh1_model_update(&model, known[index]);
+    }
+    return total;
+}
+
+static bool xx_spis_lh1_key_search(xx_spis_fast_probe *probe, uint32_t *key)
+{
+    /* Signatures of at least four literal bytes: four 8/9-bit codes cover the
+     * 32 key bits. A file that starts with something else is not recovered. */
+    static const struct {
+        uint8_t size;
+        uint8_t bytes[XX_SPIS_LH1_KNOWN_MAX];
+    } known[] = {
+        {6, {'G', 'I', 'F', '8', '9', 'a'}},
+        {6, {'G', 'I', 'F', '8', '7', 'a'}},
+        {4, {0xff, 0xd8, 0xff, 0xe0}},
+        {4, {0xff, 0xd8, 0xff, 0xe1}},
+        {4, {0xff, 0xd8, 0xff, 0xdb}},
+        {4, {0xff, 0xd8, 0xff, 0xee}},
+        {8, {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}},
+        {4, {'M', 'Z', 0x90, 0x00}},
+        {4, {'M', 'Z', 0x50, 0x00}},
+        {4, {'P', 'K', 0x03, 0x04}},
+        {5, {'<', 'h', 't', 'm', 'l'}},
+        {5, {'<', 'H', 'T', 'M', 'L'}},
+        {5, {'<', '!', 'D', 'O', 'C'}},
+        {5, {'<', '!', 'd', 'o', 'c'}},
+        {4, {'<', '!', '-', '-'}},
+        {5, {'<', '?', 'x', 'm', 'l'}},
+        {6, {'<', 'h', 'e', 'a', 'd', '>'}},
+        {6, {'<', 'H', 'E', 'A', 'D', '>'}},
+        {4, {'R', 'I', 'F', 'F'}},
+        {5, {'%', 'P', 'D', 'F', '-'}},
+        {5, {'{', '\\', 'r', 't', 'f'}},
+        {8, {0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1}},
+        {4, {0x00, 0x00, 0x01, 0x00}},
+        {4, {0x00, 0x00, 0x02, 0x00}},
+        {4, {'I', 'I', '*', 0x00}},
+        {4, {'M', 'M', 0x00, '*'}},
+        {4, {'M', 'T', 'h', 'd'}},
+        {4, {'I', 'D', '3', 0x03}},
+        {4, {'T', 'P', 'F', '0'}},
+        {4, {0x3f, 0x5f, 0x03, 0x00}},
+        {4, {'I', 'T', 'S', 'F'}},
+        {5, {'S', 'P', 'I', 'S', 0x1a}},
+    };
+    size_t entry;
+    if (probe->method != XX_SPIS_METHOD_LZH || probe->packed_size < XX_SPIS_FAST_MIN_PACKED) return false;
+    for (entry = 0U; entry < sizeof(known) / sizeof(known[0]); ++entry) {
+        uint8_t bits[16];
+        unsigned total, bit;
+        uint32_t candidate;
+        bool same = true;
+        if (known[entry].size > probe->plain_size) continue;
+        total = xx_spis_lh1_known_bits(known[entry].bytes, known[entry].size, bits);
+        if (total < 32U || (size_t)((total + 7U) / 8U) > probe->packed_size) continue;
+        candidate = (uint32_t)(probe->packed[0] ^ bits[0]) | ((uint32_t)(probe->packed[1] ^ bits[1]) << 8) | ((uint32_t)(probe->packed[2] ^ bits[2]) << 16) |
+                    ((uint32_t)(probe->packed[3] ^ bits[3]) << 24);
+        for (bit = 32U; bit < total && same; ++bit) {
+            unsigned at = bit >> 3;
+            unsigned byte = (unsigned)(probe->packed[at] ^ (uint8_t)(candidate >> (8U * (at & 3U))));
+            same = (((byte ^ bits[at]) >> (7U - (bit & 7U))) & 1U) == 0U;
+        }
+        if (same && xx_spis_fast_probe_matches(probe, candidate)) {
+            *key = candidate;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Called once per archive, the first time a member is extracted and no
+ * bounded recovery above produced a key. false only on cancellation. */
+static bool xx_spis_fast_key(Abstractformat *self, xx_spis_stream *stream, xx_pd_struct *pd)
+{
+    size_t lh5 = SIZE_MAX, witness = SIZE_MAX, lzh[XX_SPIS_FAST_LZH_PROBES], lzh_count = 0U, leak_count = 0U, index, scan;
+    uint32_t leaks[XX_SPIS_FAST_LEAKS], recovered = 0U;
+    xx_spis_fast_probe probe;
+    bool found = false, masked_stored = false;
+    scan = stream->count < XX_SPIS_FAST_SCAN_MEMBERS ? stream->count : XX_SPIS_FAST_SCAN_MEMBERS;
+    for (index = 0U; index < scan; ++index) {
+        const xx_spis_member *member = &stream->items[index];
+        uint32_t flags, checksum;
+        if (pd && xx_pd_is_stopped(pd)) return false;
+        if (!xx_spis_fast_member_ok(member) || !xx_spis_member_guard(self, member, &flags, &checksum) || flags != XX_SPIS_FLAG_OBFUSCATED) continue;
+        if (member->method == XX_SPIS_METHOD_NON) {
+            size_t k;
+            masked_stored = true;
+            for (k = 0U; k < leak_count && leaks[k] != checksum; ++k) {
+            }
+            if (checksum != 0U && k == leak_count && leak_count < XX_SPIS_FAST_LEAKS) leaks[leak_count++] = checksum;
+            continue;
+        }
+        if (member->method != XX_SPIS_METHOD_LH5 && member->method != XX_SPIS_METHOD_LZH && member->method != XX_SPIS_METHOD_RLE) continue;
+        if (witness == SIZE_MAX || member->uncompressed_size < stream->items[witness].uncompressed_size) witness = index;
+        if (member->compressed_size < (int64_t)XX_SPIS_FAST_MIN_PACKED) continue;
+        if (member->method == XX_SPIS_METHOD_LH5) {
+            if (lh5 == SIZE_MAX || member->uncompressed_size < stream->items[lh5].uncompressed_size) lh5 = index;
+        } else if (member->method == XX_SPIS_METHOD_LZH && lzh_count < XX_SPIS_FAST_LZH_PROBES) {
+            lzh[lzh_count++] = index;
+        }
+    }
+    if (witness == SIZE_MAX) {
+        /* Only stored members are flagged: their bytes are not masked and the
+         * checksum field is the key itself, so one agreed value is adopted. */
+        if (masked_stored && leak_count == 1U) stream->key = leaks[0];
+        return true;
+    }
+    if (lh5 != SIZE_MAX) witness = lh5;
+    if (!xx_spis_fast_probe_load(self, &stream->items[witness], &probe)) return !(pd && xx_pd_is_stopped(pd));
+    if (xx_spis_fast_probe_matches(&probe, stream->key)) {
+        xx_spis_fast_probe_free(&probe);
+        return true;
+    }
+    for (index = 0U; index < leak_count && !found; ++index) {
+        if (xx_spis_fast_probe_matches(&probe, leaks[index])) {
+            recovered = leaks[index];
+            found = true;
+        }
+    }
+    if (!found && lh5 != SIZE_MAX) {
+        int outcome = xx_spis_lh5_key_search(&probe, pd, &recovered);
+        if (outcome < 0) {
+            xx_spis_fast_probe_free(&probe);
+            return false;
+        }
+        found = outcome > 0;
+    }
+    xx_spis_fast_probe_free(&probe);
+    for (index = 0U; index < lzh_count && !found; ++index) {
+        if (pd && xx_pd_is_stopped(pd)) return false;
+        if (!xx_spis_fast_probe_load(self, &stream->items[lzh[index]], &probe)) continue;
+        found = xx_spis_lh1_key_search(&probe, &recovered);
+        xx_spis_fast_probe_free(&probe);
+    }
+    if (found) stream->key = recovered;
+    return !(pd && xx_pd_is_stopped(pd));
+}
+
 /* TCompress uses a caller-selected key for flag-2 archives.  The checksum is
  * the decoded byte sum plus that same key, so a small member bounds the key
  * search to at most 255 times its raw size.  Two independent LZH members must
@@ -825,6 +1425,7 @@ static bool xx_spis_prepare_key(Abstractformat *self, xx_spis_stream *stream, xx
     uint32_t delta;
     uint32_t bound;
     bool result = false;
+    bool fallback = false;
     if (!self || !stream) return false;
     if (stream->key_ready) return true;
     for (index = 0U; index < stream->count; ++index) {
@@ -844,6 +1445,8 @@ static bool xx_spis_prepare_key(Abstractformat *self, xx_spis_stream *stream, xx
         }
     }
     if (selected[1] == SIZE_MAX) {
+        /* No pair of tiny LZH members: use the structural recovery. */
+        if (!xx_spis_fast_key(self, stream, pd)) return false;
         stream->key_ready = true;
         return true;
     }
@@ -865,11 +1468,16 @@ static bool xx_spis_prepare_key(Abstractformat *self, xx_spis_stream *stream, xx
         }
     }
     /* No recovered key leaves the historical default available for a later
-     * member. Its normal checksum gate still prevents bad bytes escaping. */
-    if (!result) result = true;
+     * member. Its normal checksum gate still prevents bad bytes escaping.
+     * The structural recovery gets its chance first. */
+    if (!result) {
+        result = true;
+        fallback = true;
+    }
 done:
     xx_spis_key_probe_free(&probes[0]);
     xx_spis_key_probe_free(&probes[1]);
+    if (result && fallback && !xx_spis_fast_key(self, stream, pd)) result = false;
     if (result) stream->key_ready = true;
     return result;
 }

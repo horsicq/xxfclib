@@ -147,7 +147,11 @@ static bool pw_preflight(Abstractformat *f, const xx_list_s *opts, xx_pd_struct 
     int64_t at;
     uint64_t plain = 0, budget = pw_limit(f, opts, XX_META_ID_OPT_MEMORY_LIMIT, PFTW_CAP), maximum = pw_limit(f, opts, XX_META_ID_OPT_MAX_MEMBER_SIZE, UINT64_MAX);
     if (stopped(pd) || budget < sizeof(*p) + sizeof(b) || !pw_key(p, h)) return false;
-    p->required = 8U * (uint64_t)p->size + 256U * pw16(h + 28) + 1048576U;
+    /* The native CAB reader decodes the folder into one cache and charges
+     * the folder's packed bytes plus its plain total, as accounted here
+     * (packed <= the package size); the view itself streams. A former
+     * 8 x package + 3 x plain estimate refused every package above ~25 MB. */
+    p->required = (uint64_t)p->size + 256U * pw16(h + 28) + 2097152U;
     if (p->required > budget || !xx_io_read_at(&p->view, 36, folder, 8U)) return false;
     filesat = pw32(h + 16);
     count = pw16(h + 28);
@@ -169,7 +173,7 @@ static bool pw_preflight(Abstractformat *f, const xx_list_s *opts, xx_pd_struct 
         if (!packed || !unpacked || unpacked > 32768U || packed > (uint64_t)(p->size - at) || (method == 0 && packed != unpacked)) return false;
         if (method == 1 && (!xx_io_read_at(&p->view, at, b, 2U) || b[0] != 'C' || b[1] != 'K')) return false;
         plain += unpacked;
-        if (plain > (budget - p->required) / 3U) return false;
+        if (plain > budget - p->required) return false;
         for (left = packed; left;) {
             size_t n = left > sizeof(b) ? sizeof(b) : left;
             if (stopped(pd) || !xx_io_read_at(&p->view, at, b, n)) return false;
@@ -180,7 +184,7 @@ static bool pw_preflight(Abstractformat *f, const xx_list_s *opts, xx_pd_struct 
         if (expected && sum != expected) return false;
     }
     if (at != p->size) return false;
-    p->required += 3U * plain;
+    p->required += plain;
     at = filesat;
     for (i = 0; i < count; ++i) {
         size_t length = 0;

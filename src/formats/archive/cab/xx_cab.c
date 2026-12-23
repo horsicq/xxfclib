@@ -561,6 +561,21 @@ static bool cab_parse(Abstractformat *f, cab_context **out)
         c->files[i].name = cab_name_decode(name, c->files[i].attrs, codepage);
         xx_str_free(name);
         if (!c->files[i].name) goto fail;
+        /* CAB members are never folders: Office/WordPerfect resource
+         * cabinets name their one file "//Uncompressed-Data//". Only that
+         * shape (two separators on both sides of one plain component) is
+         * reduced to its component; nothing else is renamed. */
+        {
+            char *nm = c->files[i].name;
+            size_t n = xx_str_len(nm), k;
+            bool wrapped = n > 4U && nm[0] == '/' && nm[1] == '/' && nm[n - 1U] == '/' && nm[n - 2U] == '/';
+            for (k = 2U; wrapped && k < n - 2U; ++k)
+                if (nm[k] == '/' || nm[k] == '\\') wrapped = false;
+            if (wrapped) {
+                xx_rt_memmove(nm, nm + 2, n - 4U);
+                nm[n - 4U] = 0;
+            }
+        }
     }
     /* Assuming f->device returns the same bytes for the same offsets during
      * one cab_parse call (as cab_walk already assumes), folders with an

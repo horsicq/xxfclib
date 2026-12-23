@@ -62,26 +62,26 @@ static void i4_bundle_free(i4_bundle *b)
     xx_mem_free(b);
 }
 
-/* The first ".dat" name followed by the high zero bytes of its u64 size,
+/* The first occurrence of `tag` (a ".dat" name followed by the high zero
+ * bytes of its u64 size, or the big-endian table magic),
  * searched from `from` in overlapping chunks. */
-static bool i4_find_dat(Abstractformat *f, int64_t from, int64_t limit, int64_t *where, xx_pd_struct *pd)
+static bool i4_find_tag(Abstractformat *f, int64_t from, int64_t limit, int64_t *where, const uint8_t *tag, size_t width, xx_pd_struct *pd)
 {
-    static const uint8_t tag[8] = {'.', 'd', 'a', 't', 0, 0, 0, 0};
-    uint8_t *buffer = (uint8_t *)xx_mem_alloc(I4_CHUNK + sizeof(tag));
+    uint8_t *buffer = (uint8_t *)xx_mem_alloc(I4_CHUNK + 8U);
     int64_t at = from;
     bool found = false;
     if (!buffer) return false;
-    while (!found && limit - at >= (int64_t)sizeof(tag)) {
-        size_t n = limit - at < (int64_t)(I4_CHUNK + sizeof(tag)) ? (size_t)(limit - at) : I4_CHUNK + sizeof(tag), k;
+    while (!found && limit - at >= (int64_t)width) {
+        size_t n = limit - at < (int64_t)(I4_CHUNK + 8U) ? (size_t)(limit - at) : I4_CHUNK + 8U, k;
         if (carrier_stop(pd) || !pm_read(f, at, buffer, n)) break;
-        for (k = 0; k + sizeof(tag) <= n; ++k) {
-            if (buffer[k] == '.' && xx_rt_memcmp(buffer + k, tag, sizeof(tag)) == 0) {
+        for (k = 0; k + width <= n; ++k) {
+            if (buffer[k] == tag[0] && xx_rt_memcmp(buffer + k, tag, width) == 0) {
                 *where = at + (int64_t)k;
                 found = true;
                 break;
             }
         }
-        if (n < I4_CHUNK + sizeof(tag)) break;
+        if (n < I4_CHUNK + 8U) break;
         at += (int64_t)I4_CHUNK;
     }
     xx_mem_free(buffer);
@@ -106,13 +106,19 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     if (!carrier_pe(f, &overlay, &cabinet, &cabinet_end, pd) || overlay <= 0 || available - overlay < (int64_t)(I4_HEADER + 32U) ||
         !pm_read(f, overlay, header, sizeof(header)))
         return false;
-    if (xx_data_get_u32(header, 4, 0, false) != I4_MAGIC || xx_data_get_u32(header + 4, 4, 0, false) != 1U) return false;
+    /* install4j 4 media-file launchers put the variable count (key 101, the
+     * product name, first) where later builds store version 1. */
+    if (xx_data_get_u32(header, 4, 0, false) != I4_MAGIC ||
+        (xx_data_get_u32(header + 4, 4, 0, false) != 1U &&
+         (xx_data_get_u32(header + 4, 4, 0, false) >= 0x400U || xx_data_get_u32(header + 8, 4, 0, false) != 101U)))
+        return false;
     /* The table: the first ".dat" name whose u16 length and u32 count hold up;
      * a stray hit in the runtime blobs is passed over. */
     from = overlay + (int64_t)I4_HEADER;
     limit = available - overlay > I4_SEARCH ? overlay + I4_SEARCH : available;
     for (candidate = 0; table < 0 && candidate < I4_MAX_CANDIDATES; ++candidate) {
-        if (!i4_find_dat(f, from, limit, &dat, pd)) return false;
+        static const uint8_t dat_tag[8] = {'.', 'd', 'a', 't', 0, 0, 0, 0};
+        if (!i4_find_tag(f, from, limit, &dat, dat_tag, sizeof(dat_tag), pd)) break;
         from = dat + 1;
         for (back = 2; back <= 2 + I4_MAX_NAME; ++back) {
             int64_t c = dat + 4 - (int64_t)back;
@@ -123,6 +129,20 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
             if (count && count <= I4_MAX_ENTRIES) table = c - 4;
             break;
         }
+    }
+    /* Media-file layouts (install4j 4, entries named "<media>.000" ...)
+     * precede the same table with the magic in big-endian order and a u32
+     * count; the first name must follow with a u16 length. */
+    for (candidate = 0, from = overlay + (int64_t)I4_HEADER; table < 0 && candidate < I4_MAX_CANDIDATES; ++candidate) {
+        static const uint8_t magic_tag[7] = {0xE8, 0xE4, 0x13, 0xD5, 0, 0, 0};
+        uint8_t probe[6];
+        uint16_t length;
+        if (!i4_find_tag(f, from, limit, &dat, magic_tag, sizeof(magic_tag), pd)) break;
+        from = dat + 1;
+        if (!pm_read(f, dat + 4, probe, 6)) continue;
+        count = xx_data_get_u32(probe, 4, 0, true);
+        length = xx_data_get_u16(probe + 4, 2, 0, true);
+        if (count && count <= I4_MAX_ENTRIES && length && length <= I4_MAX_NAME) table = dat + 4;
     }
     if (table < 0) return false;
     at = table + 4;

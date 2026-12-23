@@ -3251,7 +3251,14 @@ static bool inno_parse(Abstractformat *f, inno_ctx *ctx, xx_pd_struct *pd)
             cands[1].v = IV(4, 2, 4, 0);
             ncand = 2;
             break;
-        default: break;
+        default:
+            /* Some 5.x setups carry a " (U)" ID over an ANSI header (lead
+             * bytes, single-byte strings); try that layout as well. */
+            if (ctx->ver.unicode && ctx->ver.v < IV(6, 0, 0, 0)) {
+                cands[1].unicode = false;
+                ncand = 2;
+            }
+            break;
     }
     for (k = 0; k < ncand; ++k) {
         inno_hdr h;

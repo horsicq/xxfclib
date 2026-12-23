@@ -1557,6 +1557,12 @@ bool xx_cpio_unpack_current_archive_record(Abstractformat *self, xx_archive_reco
     /* Like a TAR link, a symbolic link is never followed: Test passes it and
      * extraction creates an empty placeholder. */
     is_symlink = !member->directory && (member->mode & XX_CPIO_MODE_IFMT) == XX_CPIO_MODE_IFLNK && member->compression == 0U;
+    /* Device nodes, FIFOs and sockets (RPM payloads hold /dev/null etc.) carry
+     * no data; like a link they pass Test and extract as an empty placeholder. */
+    if (!member->directory && !member->regular && !is_symlink && member->compression == 0U && member->data_size == 0U) {
+        uint32_t kind = member->mode & XX_CPIO_MODE_IFMT;
+        if (kind == 0020000U || kind == 0060000U || kind == 0010000U || kind == 0140000U) is_symlink = true;
+    }
     if (!member->regular && !member->directory && !is_symlink) return false;
     /* A file is never written as a folder, nor under another name. */
     if (!member->directory && member->name[0] && (member->name[xx_str_len(member->name) - 1U] == '/' || member->name[xx_str_len(member->name) - 1U] == '\\'))

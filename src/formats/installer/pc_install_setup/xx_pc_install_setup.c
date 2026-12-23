@@ -271,8 +271,13 @@ static bool pcis_walk(Abstractformat *format, int64_t trailer, int64_t start, ui
     uint8_t tag[PCIS_TAG_SIZE];
     uint8_t header[PCIS_RECORD_SIZE];
     size_t chunks = 0U;
+    bool stop_record = false;
+    /* The head tag is required, except on the walk the trailer itself
+     * directs: the NetPeeker PE builds and an NE install.EXE start their
+     * first record right at the overlay with no tag in front of it (zero
+     * or 0xFF bytes there). */
     if (start < PCIS_MIN_STUB + PCIS_TAG_SIZE || start > trailer - PCIS_RECORD_SIZE || !pcis_read_at(device, base + start - PCIS_TAG_SIZE, tag, sizeof(tag)) ||
-        xx_rt_memcmp(tag, pcis_tag, sizeof(tag)) != 0)
+        (xx_rt_memcmp(tag, pcis_tag, sizeof(tag)) != 0 && start != (int64_t)stored_first))
         return false;
     /* The chain can only be accepted if its last record lies where the
      * trailer's first/last distance puts it, so that record is checked
@@ -280,8 +285,14 @@ static bool pcis_walk(Abstractformat *format, int64_t trailer, int64_t start, ui
      * then turns away every start the walk would reject at its end. */
     terminal = start + ((int64_t)stored_last - (int64_t)stored_first);
     if (terminal < start || terminal > trailer - PCIS_RECORD_SIZE || !pcis_spend(stream) || !pcis_read_at(device, base + terminal, header, sizeof(header)) ||
-        xx_data_get_u32(header, 4, 0, false) != 0U || (int64_t)xx_data_get_u32(header + 0x10U, 4, 0, false) != trailer - terminal - PCIS_RECORD_SIZE ||
-        pcis_field_name_length(header + PCIS_RECORD_NAME_OFFSET, PCIS_RECORD_NAME_SIZE) == 0U)
+        xx_data_get_u32(header, 4, 0, false) != 0U || pcis_field_name_length(header + PCIS_RECORD_NAME_OFFSET, PCIS_RECORD_NAME_SIZE) == 0U)
+        return false;
+    /* The last record either ends at the trailer or is a bare stop record
+     * ("*.*", size 0xFFFFFFFF, its header ending at the trailer; the 16-bit
+     * SETUP.exe builds) that closes the chain and is not a member. */
+    if (xx_data_get_u32(header + 0x10U, 4, 0, false) == 0xFFFFFFFFU && terminal + PCIS_RECORD_SIZE == trailer && terminal > start)
+        stop_record = true;
+    else if ((int64_t)xx_data_get_u32(header + 0x10U, 4, 0, false) != trailer - terminal - PCIS_RECORD_SIZE)
         return false;
     pcis_truncate(stream, 0U);
     for (;;) {
@@ -294,6 +305,12 @@ static bool pcis_walk(Abstractformat *format, int64_t trailer, int64_t start, ui
         next = (int64_t)xx_data_get_u32(record, 4, 0, false);
         stored = (int64_t)xx_data_get_u32(record + 0x10U, 4, 0, false);
         payload = cursor + PCIS_RECORD_SIZE;
+        if (stop_record && cursor == terminal) {
+            if (next != 0 || chunks == 0U) goto fail;
+            stream->chunks = chunks;
+            stream->head_offset = start - PCIS_TAG_SIZE;
+            return true;
+        }
         if (stored > trailer - payload) goto fail;
         length = pcis_field_name_length(record + PCIS_RECORD_NAME_OFFSET, PCIS_RECORD_NAME_SIZE);
         if (length == 0U) goto fail;
@@ -583,6 +600,16 @@ static bool pcis_parse(Abstractformat *format, pcis_stream **result, xx_pd_struc
         return false;
     first = xx_data_get_u32(trailer_bytes + 8U, 4, 0, false);
     last = xx_data_get_u32(trailer_bytes + 12U, 4, 0, false);
+    /* NetPeeker builds put a file index between the last record and the
+     * trailer: n index bytes, a 16-byte product tag ("[SYMGHOST]07.00",
+     * "[MAYSAC]\0\007.00"), u32 n. The chain then ends at the index. */
+    if (trailer >= 20 + PCIS_RECORD_SIZE) {
+        uint8_t tail[20];
+        if (pcis_read_at(format->device, format->base_address + trailer - 20, tail, sizeof(tail)) && tail[0] == '[') {
+            int64_t index = (int64_t)xx_data_get_u32(tail + 16U, 4, 0, false);
+            if (index > 0 && index <= trailer - 20 - PCIS_RECORD_SIZE && (int64_t)last < trailer - 20 - index) trailer -= 20 + index;
+        }
+    }
     stream = (pcis_stream *)xx_mem_calloc(1U, sizeof(*stream));
     if (!stream) return false;
     stream->budget = PCIS_READ_BUDGET;

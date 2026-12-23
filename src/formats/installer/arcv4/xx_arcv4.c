@@ -74,6 +74,21 @@ static bool arcv4_filled(const uint8_t *data, size_t offset, size_t size, uint8_
     return true;
 }
 
+/* The 64-byte field at 0x9c holds a NUL-terminated string (the registered
+ * user) XORed with 0xaa, so its padding reads as 0xaa. The string is short
+ * in most archives but may run past 16 bytes: accept any printable prefix
+ * followed only by padding. */
+static bool arcv4_aa_field(const uint8_t *data)
+{
+    size_t index = 0U;
+    while (index < ARCV4_AA_SIZE && data[ARCV4_AA_OFFSET + index] != 0xaaU) {
+        uint8_t c = (uint8_t)(data[ARCV4_AA_OFFSET + index] ^ 0xaaU);
+        if (index >= 16U && (c < 0x20U || c == 0x7fU)) return false;
+        ++index;
+    }
+    return index < ARCV4_AA_SIZE && arcv4_filled(data, ARCV4_AA_OFFSET + index, ARCV4_AA_SIZE - index, 0xaaU);
+}
+
 static char *arcv4_name(const uint8_t *raw, size_t size)
 {
     char *result;
@@ -159,7 +174,7 @@ static bool arcv4_parse(Abstractformat *format, arcv4_stream **result, xx_pd_str
     if ((subvariant != 1U && subvariant != 5U) || !arcv4_filled(header, ARCV4_ZERO_OFFSET, ARCV4_ZERO_SIZE, 0U) ||
         /* The start of this field carries a short archive-specific token;
          * only its unused tail is the 0xaa sentinel padding. */
-        !arcv4_filled(header, ARCV4_AA_OFFSET + 16U, ARCV4_AA_SIZE - 16U, 0xaaU) || !arcv4_filled(header, ARCV4_TAIL_ZERO_OFFSET, ARCV4_TAIL_ZERO_SIZE, 0U))
+        (!arcv4_filled(header, ARCV4_AA_OFFSET + 16U, ARCV4_AA_SIZE - 16U, 0xaaU) && !arcv4_aa_field(header)) || !arcv4_filled(header, ARCV4_TAIL_ZERO_OFFSET, ARCV4_TAIL_ZERO_SIZE, 0U))
         return false;
     stream = (arcv4_stream *)xx_mem_calloc(1U, sizeof(*stream));
     if (!stream) return false;

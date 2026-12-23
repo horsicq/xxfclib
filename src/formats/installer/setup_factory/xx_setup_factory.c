@@ -161,6 +161,7 @@ typedef struct sf_locate_s {
     uint32_t engine_count;
     uint32_t layout;
     uint64_t declared_end; /**< Modern payload end, zero if unspecified. */
+    bool helper;           /**< Setup Factory 7/8: XOR-7 helper, CSetupFileData, DCL. */
     char version[8];
 } sf_locate;
 
@@ -575,6 +576,17 @@ static bool sf_locate_installer(Abstractformat *format, sf_locate *out)
     if (header[7] == sf_magic[7]) {
         located.engine_count = xx_data_get_u32(header + 8U, 4, 0, false);
         cursor = located.overlay + SF_OVERLAY_HEADER;
+        /* Setup Factory 7/8 put a size-framed XOR-7 PE helper (irsetup.exe)
+         * between the marker and the engine count. */
+        if (located.engine_count >= SF_MIN_FILE && (int64_t)located.engine_count <= located.size - cursor - 4) {
+            uint8_t signature[2], count[4];
+            if (!sf_read_at(format->device, format->base_address + cursor, signature, 2U) || signature[0] != ('M' ^ 7U) || signature[1] != ('Z' ^ 7U)) return false;
+            cursor += (int64_t)located.engine_count;
+            if (!sf_read_at(format->device, format->base_address + cursor, count, 4U)) return false;
+            located.engine_count = xx_data_get_u32(count, 4, 0, false);
+            located.helper = true;
+            cursor += 4;
+        }
     } else {
         located.engine_count = header[7];
         located.layout = XX_SETUP_FACTORY_LAYOUT_V4;
@@ -736,12 +748,14 @@ static bool sf_take_entry(sf_cursor *cursor, uint32_t layout, bool first, uint32
         return true;
     }
     if (layout == XX_SETUP_FACTORY_LAYOUT_LONG && !sf_take(cursor, 4U, NULL)) return false;
-    /* source path, file name, source folder, extension */
+    /* source path, file name, source folder, extension, source-folder
+     * variable (a CString, usually empty: "%SrcDir%\\bin\\" for installers
+     * whose files stay outside the executable) */
     if (!sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, &entry->name, &entry->name_length) || !sf_take_string(cursor, NULL, NULL) ||
-        !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 43U, &block))
+        !sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 42U, &block))
         return false;
-    entry->raw_size = xx_data_get_u32(block + 1U, 4, 0, false);
-    entry->mtime = xx_data_get_u32(block + 10U, 4, 0, false);
+    entry->raw_size = xx_data_get_u32(block, 4, 0, false);
+    entry->mtime = xx_data_get_u32(block + 9U, 4, 0, false);
     if (!sf_take_string(cursor, &entry->destination, &entry->destination_length) || !sf_take(cursor, 5U, NULL) || !sf_take_string(cursor, NULL, NULL)) return false;
     if (layout == XX_SETUP_FACTORY_LAYOUT_LONG) {
         /* Arguments, working directory and font name are variable CStrings. */
@@ -768,8 +782,11 @@ static bool sf_take_entry(sf_cursor *cursor, uint32_t layout, bool first, uint32
     return true;
 }
 
-/* CSetupFileData schema 1 (Setup Factory 9), with language/package lists. */
-static bool sf_take_modern_entry(sf_cursor *cursor, bool first, uint32_t *schema, sf_entry *entry)
+/* CSetupFileData schema 1 (Setup Factory 9), with language/package lists.
+ * Setup Factory 7/8 (`wide` false) store the same object with 32-bit sizes
+ * and shorter fixed blocks (38 bytes after the size instead of 62; the
+ * trailer 1 + u32 + u32 + u8 instead of 1 + u64 + u32 + u8). */
+static bool sf_take_modern_entry(sf_cursor *cursor, bool first, uint32_t *schema, sf_entry *entry, bool wide)
 {
     const uint8_t *block;
     uint32_t tag, length, count, index;
@@ -786,23 +803,30 @@ static bool sf_take_modern_entry(sf_cursor *cursor, bool first, uint32_t *schema
         !sf_take_string(cursor, &entry->name, &entry->name_length)) return false;
     for (index = 0U; index < 4U; ++index)
         if (!sf_take_string(cursor, NULL, NULL)) return false;
-    if (!sf_take(cursor, 2U, NULL) || !sf_take(cursor, 8U, &block)) return false;
-    entry->raw_size = sf_le64(block);
-    if (!sf_take(cursor, 62U, NULL) || !sf_take_string(cursor, &entry->destination, &entry->destination_length) || !sf_take(cursor, 12U, NULL)) return false;
-    /* Description, title, arguments, working directory, icon selector/path. */
-    if (!sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) ||
-        !sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) ||
-        !sf_take(cursor, 1U, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 60U, NULL)) return false;
+    if (!sf_take(cursor, 2U, NULL) || !sf_take(cursor, wide ? 8U : 4U, &block)) return false;
+    entry->raw_size = wide ? sf_le64(block) : xx_data_get_u32(block, 4, 0, false);
+    /* The destination, 11 flag bytes and a note CString (such as "for
+     * 'Maintenance only'", usually empty). */
+    if (!sf_take(cursor, wide ? 62U : 38U, NULL) || !sf_take_string(cursor, &entry->destination, &entry->destination_length) || !sf_take(cursor, 11U, NULL) ||
+        !sf_take_string(cursor, NULL, NULL))
+        return false;
+    /* Shortcut description, arguments, working directory, the icon selector
+     * byte with the icon path after it, one more CString, a fixed block,
+     * then the install condition (a Lua expression such as
+     * "b64Bit == false", a CString that is usually empty). */
+    if (!sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, 1U, NULL) ||
+        !sf_take_string(cursor, NULL, NULL) || !sf_take_string(cursor, NULL, NULL) || !sf_take(cursor, wide ? 59U : 38U, NULL) ||
+        !sf_take_string(cursor, NULL, NULL)) return false;
     if (!sf_take_u16(cursor, &count)) return false;
     for (index = 0U; index < count; ++index)
         if (!sf_take_string(cursor, NULL, NULL)) return false;
     if (!sf_take_string(cursor, NULL, NULL) || !sf_take_u16(cursor, &count)) return false;
     for (index = 0U; index < count; ++index)
         if (!sf_take_string(cursor, NULL, NULL)) return false;
-    if (!sf_take(cursor, 14U, &block)) return false;
-    entry->packed_size = sf_le64(block + 1U);
-    entry->crc = xx_data_get_u32(block + 9U, 4, 0, false);
-    entry->method = block[13];
+    if (!sf_take(cursor, wide ? 14U : 10U, &block)) return false;
+    entry->packed_size = wide ? sf_le64(block + 1U) : xx_data_get_u32(block + 1U, 4, 0, false);
+    entry->crc = xx_data_get_u32(block + (wide ? 9U : 5U), 4, 0, false);
+    entry->method = block[wide ? 13U : 9U];
     return entry->raw_size <= INT64_MAX && entry->packed_size <= INT64_MAX;
 }
 
@@ -1230,7 +1254,7 @@ static bool sf_parse(Abstractformat *format, sf_archive *archive, xx_pd_struct *
     /* The list starts six bytes before the class-name length: u16 count,
      * u16 0xFFFF new-class tag, u16 schema. */
     for (start = 6U; start + 11U <= manifest_size; ++start) {
-        bool modern = archive->locate.layout >= XX_SETUP_FACTORY_LAYOUT_LZMA;
+        bool modern = archive->locate.layout >= XX_SETUP_FACTORY_LAYOUT_LZMA || archive->locate.helper;
         size_t length = modern ? 14U : 9U;
         if (start + 2U + length <= manifest_size && manifest[start] == length && manifest[start + 1U] == 0U &&
             xx_rt_memcmp(manifest + start + 2U, modern ? "CSetupFileData" : "CFileInfo", length) == 0) {
@@ -1260,10 +1284,10 @@ static bool sf_parse(Abstractformat *format, sf_archive *archive, xx_pd_struct *
         sf_member *member = &archive->members[index];
         if ((index & 0xFFU) == 0U && pd && xx_pd_is_stopped(pd)) goto done;
         xx_mem_zero(&entry, sizeof(entry));
-        if (archive->locate.layout >= XX_SETUP_FACTORY_LAYOUT_LZMA) {
-            if (!sf_take_modern_entry(&cursor, index == 0U, &archive->schema, &entry)) goto done;
+        if (archive->locate.layout >= XX_SETUP_FACTORY_LAYOUT_LZMA || archive->locate.helper) {
+            if (!sf_take_modern_entry(&cursor, index == 0U, &archive->schema, &entry, archive->locate.layout >= XX_SETUP_FACTORY_LAYOUT_LZMA)) goto done;
         } else if (!sf_take_entry(&cursor, archive->locate.layout, index == 0U, &archive->schema, &entry)) goto done;
-        sf_compose_name(&entry, name, archive->locate.layout >= XX_SETUP_FACTORY_LAYOUT_LZMA);
+        sf_compose_name(&entry, name, archive->locate.layout >= XX_SETUP_FACTORY_LAYOUT_LZMA || archive->locate.helper);
         if (name->length == 0U) {
             (void)xx_rt_snprintf(name->text, sizeof(name->text), "unnamed_%u", (unsigned)index);
             name->unsafe = true;

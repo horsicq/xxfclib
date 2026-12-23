@@ -1,5 +1,8 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
  * Bounded DH0902 32-byte records with standalone PKWARE DCL payloads.
+ * A second writer of the same magic (seen in Intel/Novell driver disks, *.PM_)
+ * uses 29-byte records: magic, 13-byte 8.3 name field (NUL inside, stale bytes
+ * after it), DOS time, DOS date, raw size, packed size, then the DCL stream.
  * Framing was corroborated on an actual archive through U3 and unchanged
  * Mark Adler blast. Unknown header words are not checksum authority.
  */
@@ -25,9 +28,11 @@
 typedef struct dh_info {
     size_t input_size, count, max_raw, max_charge;
     uint64_t total_raw;
+    unsigned variant; /* 0: 32-byte record, 1: 29-byte record */
 } dh_info;
 typedef struct dh_entry {
     size_t header, payload, end, packed, raw;
+    uint32_t dos_stamp; /* variant 1: date << 16 | time, else 0 */
     char name[15];
 } dh_entry;
 typedef struct dh_cursor {
@@ -68,9 +73,34 @@ static bool dh_safe_name(char *name, const uint8_t *field)
     return true;
 }
 
-static bool dh_load_entry(Abstractformat *f, size_t input_size, size_t at, dh_entry *entry, xx_pd_struct *pd)
+static bool dh_load_entry29(Abstractformat *f, size_t input_size, size_t at, dh_entry *entry, xx_pd_struct *pd)
+{
+    uint8_t h[31], field[15];
+    size_t i;
+    if (at > input_size || input_size - at < sizeof(h) ||
+        !xx_bounded_archive_read_at(f, f->base_address + (int64_t)at, h, sizeof(h), pd) || xx_rt_memcmp(h, "DH\x09\x02", 4U))
+        return false;
+    for (i = 0U; i < 13U && h[4U + i]; ++i) field[i] = h[4U + i];
+    if (i == 0U || i == 13U) return false; /* the 13-byte field holds the NUL */
+    for (; i < sizeof(field); ++i) field[i] = 0U;
+    if (field[xx_rt_strlen((const char *)field) - 1U] == '\n' || !dh_safe_name(entry->name, field)) return false;
+    entry->dos_stamp = (uint32_t)h[17] | ((uint32_t)h[18] << 8U) | ((uint32_t)h[19] << 16U) | ((uint32_t)h[20] << 24U);
+    entry->raw = dh_u32(h + 21U);
+    entry->packed = dh_u32(h + 25U);
+    if (entry->packed < 2U || entry->packed > DH_MAX_MEMBER || !entry->raw || entry->raw > DH_MAX_MEMBER || entry->packed > input_size - at - 29U || h[29] > 1U ||
+        h[30] < 4U || h[30] > 6U)
+        return false;
+    entry->header = at;
+    entry->payload = at + 29U;
+    entry->end = entry->payload + entry->packed;
+    return true;
+}
+
+static bool dh_load_entry(Abstractformat *f, size_t input_size, size_t at, dh_entry *entry, unsigned variant, xx_pd_struct *pd)
 {
     uint8_t h[34];
+    if (variant) return dh_load_entry29(f, input_size, at, entry, pd);
+    entry->dos_stamp = 0U;
     if (at > input_size || input_size - at < sizeof(h) ||
         !xx_bounded_archive_read_at(f, f->base_address + (int64_t)at, h, sizeof(h), pd) || xx_rt_memcmp(h, "DH\x09\x02", 4U) ||
         !dh_safe_name(entry->name, h + 4U))
@@ -88,7 +118,7 @@ static bool dh_load_entry(Abstractformat *f, size_t input_size, size_t at, dh_en
 
 /* Fixed bounded catalog workspace also prevents case-folded output collisions.
  * No dictionary/output allocation or payload decompression occurs here. */
-static bool dh_parse(Abstractformat *f, dh_info *info, const xx_list_s *options, xx_pd_struct *pd)
+static bool dh_parse_variant(Abstractformat *f, dh_info *info, const xx_list_s *options, unsigned variant, xx_pd_struct *pd)
 {
     char(*names)[15] = NULL;
     int64_t total;
@@ -102,11 +132,12 @@ static bool dh_parse(Abstractformat *f, dh_info *info, const xx_list_s *options,
     names = (char(*)[15])xx_mem_alloc(DH_MAX_RECORDS * sizeof(*names));
     if (!names) return false;
     xx_rt_memset(info, 0, sizeof(*info));
+    info->variant = variant;
     info->input_size = (size_t)(total - f->base_address);
     while (at < info->input_size) {
         dh_entry entry;
         char lower[15] = {0};
-        if (info->count == DH_MAX_RECORDS || !dh_load_entry(f, info->input_size, at, &entry, pd)) goto done;
+        if (info->count == DH_MAX_RECORDS || !dh_load_entry(f, info->input_size, at, &entry, variant, pd)) goto done;
         for (size_t i = 0U;; ++i) {
             lower[i] = dh_lower(entry.name[i]);
             if (!entry.name[i]) break;
@@ -125,6 +156,14 @@ static bool dh_parse(Abstractformat *f, dh_info *info, const xx_list_s *options,
 done:
     xx_mem_free(names);
     return ok;
+}
+
+/* The record layout is one per file: the whole chain must hold in it. */
+static bool dh_parse(Abstractformat *f, dh_info *info, const xx_list_s *options, xx_pd_struct *pd)
+{
+    if (dh_parse_variant(f, info, options, 0U, pd)) return true;
+    if (pd && xx_pd_is_stopped(pd)) return false;
+    return dh_parse_variant(f, info, options, 1U, pd);
 }
 
 static bool dh_ready(Abstractformat *f, const dh_info *info, const xx_list_s *options, xx_pd_struct *pd)
@@ -166,7 +205,7 @@ static bool dh_record(Abstractformat *f, xx_archive_record_state *s, dh_cursor *
     xx_archive_record *r = &s->current_record;
     const dh_entry *e = &cursor->entry;
     r->header_offset = f->base_address + (int64_t)e->header;
-    r->header_size = 32;
+    r->header_size = (int64_t)(e->payload - e->header);
     r->data_offset = f->base_address + (int64_t)e->payload;
     r->compressed_size = (int64_t)e->packed;
     return xx_archive_record_set_original_name(r, e->name) && xx_archive_record_set_meta_u64(r, XX_META_ID_COMPRESSED_SIZE, e->packed) &&
@@ -259,7 +298,7 @@ xx_archive_record_state *xx_dh_create_archive_records_reading(Abstractformat *f,
     s->internal_state = cursor;
     s->free_internal = xx_mem_free;
     s->total_records = (int64_t)info.count;
-    if (!xx_bounded_archive_copy_options(&s->options, options) || !dh_load_entry(f, info.input_size, 0U, &cursor->entry, pd) ||
+    if (!xx_bounded_archive_copy_options(&s->options, options) || !dh_load_entry(f, info.input_size, 0U, &cursor->entry, info.variant, pd) ||
         !dh_record(f, s, cursor)) {
         xx_archive_record_state_free(s);
         return NULL;
@@ -280,7 +319,7 @@ bool xx_dh_archive_record_move_to_next(Abstractformat *f, xx_archive_record_stat
     s->has_record = false;
     xx_archive_record_cleanup(&s->current_record);
     xx_archive_record_init(&s->current_record);
-    if (next == cursor->info.input_size || s->current_index >= (int64_t)cursor->info.count || !dh_load_entry(f, cursor->info.input_size, next, &cursor->entry, pd) ||
+    if (next == cursor->info.input_size || s->current_index >= (int64_t)cursor->info.count || !dh_load_entry(f, cursor->info.input_size, next, &cursor->entry, cursor->info.variant, pd) ||
         !dh_record(f, s, cursor))
         return false;
     s->has_record = true;

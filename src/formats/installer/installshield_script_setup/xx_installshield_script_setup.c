@@ -198,8 +198,17 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         if ((pd && xx_pd_is_stopped(pd)) || available - at < (int64_t)ISS_RECORD_SIZE || !pm_read(f, at, record, ISS_RECORD_SIZE)) return false;
         if (!iss_name_ok(record, &name_length)) return false;
         flags = xx_data_get_u32(record + 260U, 4, 0, false);
+        /* -1 and -3 mark a file stored as it is (a splash bitmap, an empty
+         * EvalMarker.dat next to flag-2 members of the 2009/2010 launchers),
+         * as in the ISSetupStream selector. */
+        if (flags == 0xFFFFFFFFU || flags == 0xFFFFFFFDU) flags = 0U;
         size = xx_data_get_u32(record + 268U, 4, 0, false);
         compressed = xx_data_get_u16(record + 280U, 2, 0, false);
+        /* -1 and -3 (seen on Setup.ini-era prerequisite files such as
+         * "MicrosoftDotNetFramework.prq", "EvalMarker.dat" and the empty
+         * record a Binary.ISScriptBridge.dll stream carries) are files
+         * stored as they are. */
+        if (flags == 0xFFFFFFFFU || flags == 0xFFFFFFFDU) flags = 0U;
         if ((flags & ~0xFFU) != 0U || compressed > 1U || (int64_t)size > available - at - (int64_t)ISS_RECORD_SIZE) return false;
         if (!pm_add(f, s, (const char *)record, at + (int64_t)ISS_RECORD_SIZE, size)) return false;
         m = &s->items[s->count - 1U];

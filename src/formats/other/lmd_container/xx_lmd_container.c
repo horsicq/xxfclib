@@ -176,7 +176,13 @@ static bool carrier_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         {
             uint8_t flags, n;
             uint32_t bytes;
-            if (!pm_read(f, data++, &flags, 1) || (flags & ~15U) || !!(flags & 8) != bitmap || (!bitmap && !(flags & 2))) return false;
+            if (!pm_read(f, data++, &flags, 1)) return false;
+            /* BML items without a picture keep only their four-byte tag
+             * (flags 4, nothing else): an empty slot, not a member. */
+            if (bitmap && flags == 4U && stop - begin == 5U) continue;
+            /* Bit 0x40 is a further item flag without any payload of its own
+             * (seen on encoded BML pictures); it does not change the layout. */
+            if ((flags & ~0x4fU) || ((flags & 0x40U) && !bitmap) || !!(flags & 8) != bitmap || (!bitmap && !(flags & 2))) return false;
             if (flags & 2) {
                 if (data >= stop || !pm_read(f, data++, &n, 1) || !n || !carrier_range(stop, data, n)) return false;
                 data += n;

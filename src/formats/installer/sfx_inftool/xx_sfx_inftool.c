@@ -242,6 +242,22 @@ done:
 
 #include "xx_inftool_zip.h"
 
+/* The declared package size either is the file size or ends where the
+ * stub's PE security directory (after at most 7 alignment bytes) starts,
+ * and that directory then runs exactly to the end of the file. */
+static bool inf_signed_tail(Abstractformat *f, uint64_t total, uint32_t declared)
+{
+    uint8_t dos[64], dir[8];
+    uint32_t pe, at, size;
+    if (declared == total) return true;
+    if (declared > total || !inf_read(f, 0, dos, 64) || (pe = xx_data_get_u32(dos + 60, 4, 0, false)) > 1048576 ||
+        !inf_range(total, (uint64_t)pe + 24 + 128, 8) || !inf_read(f, (int64_t)pe + 24 + 128, dir, 8))
+        return false;
+    at = xx_data_get_u32(dir, 4, 0, false);
+    size = xx_data_get_u32(dir + 4, 4, 0, false);
+    return at >= declared && at - declared < 8 && size && (uint64_t)at + size == total;
+}
+
 static void inf_release(xx_sfx_inftool *a)
 {
     if (a->zip_ready) xx_zip_destroy(&a->legacy_zip);
@@ -259,9 +275,10 @@ static bool inf_open(xx_sfx_inftool *a, xx_pd_struct *pd)
     Abstractformat *f;
     int64_t physical;
     uint64_t total, outer, dll, header_at, payload_at, payload_size;
-    uint8_t h[24], inf[256], marker[3];
+    uint8_t h[26], inf[256], marker[3];
     uint32_t declared;
     size_t image_size, header_size, inf_size, i;
+    unsigned variant;
     bool legacy, encrypted = false;
     if (!a) return false;
     if (a->inner_ready || a->zip_ready) {
@@ -280,18 +297,42 @@ static bool inf_open(xx_sfx_inftool *a, xx_pd_struct *pd)
     legacy = xx_rt_memcmp(marker, "MRI", 3) == 0;
     if (legacy) {
         header_at = outer;
-        header_size = 22;
     } else {
         if (!inf_pe_extent(f, total, outer, true, &dll, pd)) return false;
         header_at = outer + dll;
-        header_size = 24;
     }
+    /* Header variants seen so far (u8 string lengths, two u32 blob sizes,
+     * u8 flags, u32 declared size):
+     *   22: legacy ZIP, lengths [4..7], sizes [8],[12], flags [16..17], size [18]
+     *   26: legacy ZIP, lengths [4..8], sizes [9],[13], flags [17..21], size [22]
+     *   24: CAB, lengths [4..7], sizes [8],[12], flags [16..19], size [20]
+     *   25: CAB, lengths [4..7], sizes [8],[12], flags [16..20], size [21];
+     *       the declared size ends the cabinet and may be followed by the
+     *       stub's Authenticode directory. */
     xx_mem_zero(h, sizeof(h));
-    if (!inf_range(total, header_at, header_size) || !inf_read(f, (int64_t)header_at, h, header_size) || xx_rt_memcmp(h, "MRI", 3) || h[3] != 1 || !h[4] || !h[5] ||
-        h[6] > 1 || h[16] > 1 || h[17] != 0 || (!legacy && (h[18] > 1 || h[19] > 1)) || (declared = xx_data_get_u32(h + (legacy ? 18 : 20), 4, 0, false)) != total)
+    if (!inf_range(total, header_at, 22) || !inf_read(f, (int64_t)header_at, h, inf_range(total, header_at, 26) ? 26 : 22) || xx_rt_memcmp(h, "MRI", 3) || h[3] != 1 ||
+        !h[4] || !h[5])
         return false;
-    payload_at = header_at + header_size + h[4] + h[5] + h[7] + (uint64_t)xx_data_get_u32(h + 8, 4, 0, false) + xx_data_get_u32(h + 12, 4, 0, false);
-    if (!inf_range(total, payload_at, 36) || !inf_read(f, (int64_t)(header_at + header_size + h[4]), inf, h[5])) return false;
+    variant = 0;
+    if (legacy) {
+        if (h[6] <= 1 && h[16] <= 1 && h[17] == 0 && xx_data_get_u32(h + 18, 4, 0, false) == total) variant = 22;
+        else if (inf_range(total, header_at, 26) && h[6] <= 1 && h[17] <= 1 && h[18] <= 1 && h[19] <= 1 && h[20] <= 1 && h[21] <= 1 &&
+                 xx_data_get_u32(h + 22, 4, 0, false) == total)
+            variant = 26;
+    } else {
+        if (h[6] <= 1 && h[16] <= 1 && h[17] == 0 && h[18] <= 1 && h[19] <= 1 && xx_data_get_u32(h + 20, 4, 0, false) == total) variant = 24;
+        else if (inf_range(total, header_at, 25) && h[6] <= 1 && h[16] <= 1 && h[17] <= 1 && h[18] <= 1 && h[19] <= 1 && h[20] <= 1 &&
+                 inf_signed_tail(f, total, xx_data_get_u32(h + 21, 4, 0, false)))
+            variant = 25;
+    }
+    if (!variant) return false;
+    header_size = variant;
+    declared = xx_data_get_u32(h + (variant == 22 ? 18 : variant == 24 ? 20 : variant == 25 ? 21 : 22), 4, 0, false);
+    if (variant == 26)
+        payload_at = header_at + header_size + h[4] + h[5] + h[7] + h[8] + (uint64_t)xx_data_get_u32(h + 9, 4, 0, false) + xx_data_get_u32(h + 13, 4, 0, false);
+    else
+        payload_at = header_at + header_size + h[4] + h[5] + h[7] + (uint64_t)xx_data_get_u32(h + 8, 4, 0, false) + xx_data_get_u32(h + 12, 4, 0, false);
+    if (!inf_range(declared, payload_at, 36) || !inf_read(f, (int64_t)(header_at + header_size + h[4]), inf, h[5])) return false;
     inf_size = h[5];
     /* Legacy launch-template parser 0x405f60 replaces "><" with its
      * temporary extraction directory. Resolve only that leading placeholder;
@@ -301,7 +342,7 @@ static bool inf_open(xx_sfx_inftool *a, xx_pd_struct *pd)
         for (i = 0; i < inf_size; ++i) inf[i] = inf[i + 2];
     }
     if (!inf_name(inf, inf_size)) return false;
-    payload_size = total - payload_at;
+    payload_size = (uint64_t)declared - payload_at;
     if (payload_size > INFTOOL_MAX_CABINET || inf_stop(pd)) return false;
     image_size = (size_t)payload_size;
     a->cabinet = (uint8_t *)xx_mem_alloc(image_size);
@@ -309,7 +350,9 @@ static bool inf_open(xx_sfx_inftool *a, xx_pd_struct *pd)
     if (legacy) {
         if (!inf_legacy_zip(&a->cabinet, &image_size, inf, inf_size, &encrypted, pd)) goto fail;
     } else {
-        if (h[19]) {
+        /* The 25-byte header has one more flag byte; its masked CAB is
+         * recognised by the data (an unmasked MSCF image stays as it is). */
+        if (variant == 24 ? h[19] != 0 : xx_rt_memcmp(a->cabinet, "MSCF", 4) != 0) {
             uint8_t mask = (uint8_t)(declared % 13U);
             for (i = 0; i < image_size; ++i) {
                 if ((i & 65535U) == 0 && inf_stop(pd)) goto fail;

@@ -54,6 +54,7 @@ static bool mskn1_mskn1_entries_fit(bdm_cursor c, uint32_t count, bool bitmap)
             uint64_t bytes;
             w = n;
             if (!w || !bdm_word(&c, &n) || !n) return false;
+            if (n & 0x80000000U) n = 0U - n;
             bytes = (uint64_t)w * n * 4U;
             if (bytes > BDM_MEMORY_LIMIT || !bdm_take(&c, (size_t)bytes, NULL)) return false;
         } else if (!bdm_take(&c, n, NULL)) return false;
@@ -72,8 +73,10 @@ static bool mskn1_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     bool result = false;
     uint32_t flags;
     bool raw_bitmaps;
+    /* Some writers leave a few padding bytes after the zlib trailer; the
+     * Adler-32 already proves the stream, so allow at most 16 of them. */
     if (size < 4 + 6 || !pm_read(f, 0, header, sizeof(header)) || xx_mem_compare(header, "KSLZ", sizeof(header)) || !bdm_inflate(f, 4, size - 4, true, &b, &used, pd) ||
-        used != size - 4 || !bdm_room(f, s, b.capacity))
+        used > size - 4 || size - 4 - used > 16 || !bdm_room(f, s, b.capacity))
         goto done;
     c.data = b.data;
     c.size = b.size;
@@ -98,6 +101,8 @@ static bool mskn1_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         if (raw_bitmaps) {
             uint64_t bytes;
             if (!bdm_word(&c, &w) || !bdm_word(&c, &n)) goto done;
+            /* Delphi writers store top-down images with a negative height. */
+            if (n & 0x80000000U) n = 0U - n;
             bytes = (uint64_t)w * n * 4U;
             if (bytes > BDM_MEMORY_LIMIT || !bdm_room(f, s, (uint64_t)b.capacity + bytes + 54U + sizeof(pm_member) * (s->capacity ? s->capacity : 8U)) ||
                 !bdm_take(&c, (size_t)bytes, &p) || !mskn1_add_bitmap(f, s, name, p, w, n))

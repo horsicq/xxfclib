@@ -131,7 +131,9 @@ static bool is7inx_parse(Abstractformat *format, is7inx_parsed *parsed)
         /* Every section offset the header publishes must land inside the
          * file; a table that points outside it makes the file invalid
          * rather than truncated. */
-        if (value == 0U || (int64_t)value > size) return false;
+        /* The last slot is 0 in the 1990-2002 banner builds (only three
+         * sections); the first three are always set. */
+        if ((value == 0U && index + 1U < IS7INX_OFFSET_COUNT) || (int64_t)value > size) return false;
         parsed->offsets[index] = value;
     }
     parsed->script_size = size;

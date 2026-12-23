@@ -26,7 +26,7 @@ static bool inf_legacy_zip(uint8_t **image, size_t *size, const uint8_t *inf, si
         size_t extra_size, payload, descriptor;
         uint16_t flags, method;
         if (inf_stop(pd) || count == 65535 || !inf_range(cd_at, at, 30) || xx_rt_memcmp(zip + at, "PK\3\4", 4) ||
-            (flags = xx_data_get_u16(zip + at + 6, 2, 0, false)) & ~11U || !(flags & 8) || ((method = xx_data_get_u16(zip + at + 8, 2, 0, false)) != 0 && method != 8) ||
+            (flags = xx_data_get_u16(zip + at + 6, 2, 0, false)) & ~11U || ((method = xx_data_get_u16(zip + at + 8, 2, 0, false)) != 0 && method != 8) ||
             xx_data_get_u16(zip + at + 4, 2, 0, false) < 10 || xx_data_get_u16(zip + at + 4, 2, 0, false) > 20)
             goto done;
         if (count == capacity) {
@@ -72,12 +72,16 @@ static bool inf_legacy_zip(uint8_t **image, size_t *size, const uint8_t *inf, si
             }
         }
         descriptor = payload + entry->packed;
-        if (!inf_range(cd_at, descriptor, 16) || xx_rt_memcmp(zip + descriptor, "PK\7\10", 4) || xx_data_get_u32(zip + descriptor + 4, 4, 0, false) != entry->crc ||
-            xx_data_get_u32(zip + descriptor + 8, 4, 0, false) != entry->packed || xx_data_get_u32(zip + descriptor + 12, 4, 0, false) != entry->size)
-            goto done;
+        /* Older stubs write sizes in the local header and no descriptor. */
+        if (flags & 8) {
+            if (!inf_range(cd_at, descriptor, 16) || xx_rt_memcmp(zip + descriptor, "PK\7\10", 4) || xx_data_get_u32(zip + descriptor + 4, 4, 0, false) != entry->crc ||
+                xx_data_get_u32(zip + descriptor + 8, 4, 0, false) != entry->packed || xx_data_get_u32(zip + descriptor + 12, 4, 0, false) != entry->size)
+                goto done;
+            descriptor += 16;
+        }
         if (flags & 1) *encrypted = true;
         cd_size += 46U + entry->name_size;
-        at = descriptor + 16;
+        at = descriptor;
         ++count;
     }
     if (!count || !found_inf || at != cd_at || cd_size > INFTOOL_MAX_CABINET - cd_at || cd_at + cd_size > INFTOOL_MAX_CABINET - 22U) goto done;

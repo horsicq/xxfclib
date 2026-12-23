@@ -149,16 +149,17 @@ static bool xx_sw_is_digit(uint8_t character)
     return character >= (uint8_t)'0' && character <= (uint8_t)'9';
 }
 
-/* A member name always starts at one of the eight IRIX top level directories
+/* A member name always starts at one of the nine IRIX top level directories
+ * ("opt/" is where layered products such as MIPSpro, TAS and iFOR install)
  * the reference scanner recognises. This is what makes the boundary recovery
  * safe: without it a 16 bit length that happens to fall in 5..255 would split
  * a payload at a random offset, and any file at all would "parse". */
 static bool xx_sw_known_prefix(const uint8_t *data)
 {
-    static const char *const prefixes[8] = {"usr/", "var/", "dev/", "etc/", "lib/", "tmp/", "sbin", "stan"};
+    static const char *const prefixes[9] = {"usr/", "var/", "dev/", "etc/", "lib/", "tmp/", "sbin", "stan", "opt/"};
     int index;
 
-    for (index = 0; index < 8; ++index) {
+    for (index = 0; index < 9; ++index) {
         if ((char)data[0] == prefixes[index][0] && (char)data[1] == prefixes[index][1] && (char)data[2] == prefixes[index][2] && (char)data[3] == prefixes[index][3]) {
             return true;
         }

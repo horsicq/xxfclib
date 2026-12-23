@@ -493,6 +493,10 @@ static bool is3_lone_volume(Abstractformat *format, is3_stream *stream)
      * starts at 0xFF. Its continuation mark is not maintained: 0 in one
      * observed first volume, the offset of the second file in another. */
     if (part == 1U) cursor = 0xFFU;
+    /* A later volume whose first file starts on it (nothing continued from
+     * the previous volume) may also leave the mark at 0 (SNDSCAPE.2 of the
+     * Sound Blaster SoundScape set): its own data then starts at 0xFF. */
+    if (cursor == 0U) cursor = 0xFFU;
     if (part == 0U || cursor < 0xFFU || cursor > directory) return false;
     for (index = 0U; index < stream->count; ++index) {
         const is3_member *member = &stream->items[index];

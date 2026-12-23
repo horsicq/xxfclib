@@ -124,6 +124,104 @@ static bool ms_nvidia_xz(Abstractformat *f, pm_stream *s, const char *text, size
     return true;
 }
 
+/* Find "tail +N $0" (or "$1", or "tail +$skip $0" when the skip variable is
+ * given) followed by optional blanks and the pipe text; N is one-based. */
+static bool ms_tail(const char *text, size_t length, const char *pipe, uint64_t skip, uint64_t *line)
+{
+    const char *p = text, *end = text + length;
+    size_t pipe_n = xx_rt_strlen(pipe);
+    while ((p = xx_rt_strstr(p, "tail +")) != NULL && p < end) {
+        const char *q = p + 6;
+        uint64_t value = 0;
+        size_t k = 0;
+        p += 6;
+        if (skip && end - q >= 5 && !xx_rt_memcmp(q, "$skip", 5)) {
+            value = skip;
+            q += 5;
+        } else {
+            while (q + k < end && q[k] >= '0' && q[k] <= '9') ++k;
+            if (!k || !carrier_decimal(q, k, &value)) continue;
+            q += k;
+        }
+        if (end - q < 3 || q[0] != ' ' || q[1] != '$' || (q[2] != '0' && q[2] != '1')) continue;
+        q += 3;
+        while (q < end && *q == ' ') ++q;
+        if ((size_t)(end - q) < pipe_n || xx_rt_memcmp(q, pipe, pipe_n)) continue;
+        *line = value;
+        return value >= 2U && value <= 100000U;
+    }
+    return false;
+}
+
+/* POSIX cksum: CRC-32/POSIX over the bytes, then over the byte count written
+ * least significant byte first with no leading zero bytes. */
+static bool ms_cksum(Abstractformat *f, int64_t at, int64_t bytes, uint32_t expected, xx_pd_struct *pd)
+{
+    size_t capacity = xx_get_file_buffer_size();
+    uint8_t *buf = (uint8_t *)xx_mem_alloc(capacity), count[8];
+    uint64_t n = (uint64_t)bytes;
+    size_t used = 0;
+    xx_crc_context ctx;
+    if (!buf) return false;
+    if (bytes < 0 || !xx_crc_context_init_type(&ctx, XX_CRC_TYPE_CRC32_POSIX)) {
+        xx_mem_free(buf);
+        return false;
+    }
+    while (bytes) {
+        size_t step = (uint64_t)bytes > capacity ? capacity : (size_t)bytes;
+        if (carrier_stop(pd) || !pm_read(f, at, buf, step)) {
+            xx_mem_free(buf);
+            return false;
+        }
+        xx_crc_context_update(&ctx, buf, step);
+        at += (int64_t)step;
+        bytes -= (int64_t)step;
+    }
+    xx_mem_free(buf);
+    while (n) {
+        count[used++] = (uint8_t)(n & 0xFFU);
+        n >>= 8;
+    }
+    if (used) xx_crc_context_update(&ctx, count, used);
+    return (uint32_t)xx_crc_context_final(&ctx) == expected;
+}
+
+/* Makeself 1.5.x and 2.0.x have no filesizes table: one gzip/TAR stream
+ * runs from a one-based line ("tail +$skip $0" or a literal "tail +N $0")
+ * to the end of the file. The script's CRCsum (POSIX cksum) and, when not
+ * all zero, its MD5 of "tail +K $0" authenticate that tail. */
+static bool ms_legacy_gzip(Abstractformat *f, pm_stream *s, const char *text, size_t length, xx_pd_struct *pd)
+{
+    const char *md5 = NULL;
+    size_t n = 0, i;
+    uint64_t skip = 0, first, sum_line, crc = 0;
+    int64_t offset, sum_offset, available = pm_available(f);
+    uint8_t h[4], expected[16], actual[16];
+    bool have_md5 = false, have_crc;
+    (void)carrier_number(text, length, "skip", &skip);
+    if (!ms_tail(text, length, "| gzip -cd | ", skip, &first)) return false;
+    if (!ms_tail(text, length, "| cksum", 0, &sum_line) || sum_line > first) return false;
+    have_crc = carrier_number(text, length, "CRCsum", &crc) && crc && crc <= UINT32_MAX;
+    if (carrier_assignment(text, length, "MD5", &md5, &n) && n == 32U) {
+        for (i = 0; i < 16U; ++i) {
+            int a = ms_hex((unsigned char)md5[2U * i]), b = ms_hex((unsigned char)md5[2U * i + 1U]);
+            if (a < 0 || b < 0) return false;
+            expected[i] = (uint8_t)(a * 16 + b);
+            have_md5 = have_md5 || expected[i] != 0U;
+        }
+    }
+    if ((!have_crc && !have_md5) || !carrier_lines(f, first - 1U, &offset, pd) || !carrier_lines(f, sum_line - 1U, &sum_offset, pd) ||
+        available - offset < 18 || !pm_read(f, offset, h, 4) || h[0] != 31 || h[1] != 139 || h[2] != 8 || (h[3] & 224))
+        return false;
+    if (have_crc && !ms_cksum(f, sum_offset, available - sum_offset, (uint32_t)crc, pd)) return false;
+    if (have_md5 && (!xx_md5_device(f->device, f->base_address + sum_offset, available - sum_offset, actual, sizeof(actual), pd) ||
+                     xx_rt_memcmp(actual, expected, sizeof(actual))))
+        return false;
+    if (carrier_stop(pd) || !pm_add(f, s, "payload-0.tar.gz", offset, available - offset)) return false;
+    s->size = available;
+    return true;
+}
+
 static bool carrier_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
     size_t len, n, i = 0;
@@ -140,7 +238,12 @@ static bool carrier_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     }
     if (!xx_rt_strstr(text, "This script was generated using Makeself")) goto done;
     if (!carrier_assignment(text, len, "filesizes", &sizes, &n) || !n) {
-        const char *terminator = xx_rt_strstr(text, "\nEND_OF_STUB\n");
+        const char *terminator;
+        if (ms_legacy_gzip(f, s, text, len, pd)) {
+            ok = true;
+            goto done;
+        }
+        terminator = xx_rt_strstr(text, "\nEND_OF_STUB\n");
         if (!xx_rt_strstr(text, "This script was generated using Makeself 1.") || !terminator || !xx_rt_strstr(text, "tail +$skip $0") ||
             !xx_rt_strstr(text, "| bzip2 -d | tar") || !carrier_number(text, (size_t)(terminator - text), "skip", &lines) || lines < 2 ||
             !carrier_lines(f, lines - 1U, &offset, pd) || offset != (int64_t)(terminator - text) + 13)

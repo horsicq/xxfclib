@@ -131,7 +131,18 @@ static int64_t metaproducts_overlay(Abstractformat *f)
                 bool prefix = cert != end;
                 if (prefix) {
                     uint8_t first[8], last[8];
-                    if (!pm_read(f, (int64_t)end, first, 8) || !pm_read(f, (int64_t)cert, last, 8) || xx_rt_memcmp(first, last, 8)) return (int64_t)end;
+                    if (!pm_read(f, (int64_t)end, first, 8) || !pm_read(f, (int64_t)cert, last, 8)) return (int64_t)end;
+                    if (xx_rt_memcmp(first, last, 8)) {
+                        /* An older WIN_CERTIFICATE of another length may
+                         * precede the archive: accept it only when the
+                         * archive magic follows it directly. */
+                        uint64_t old = metaproducts_u32(first), next = end + ((old + 7) & ~UINT64_C(7));
+                        uint8_t magic[4];
+                        if (old >= 8 && xx_data_get_u16(first + 4, 2, 0, false) == 0x200 && xx_data_get_u16(first + 6, 2, 0, false) == 2 &&
+                            metaproducts_span(end, next - end + 4, cert) && pm_read(f, (int64_t)next, magic, 4) && metaproducts_u32(magic) == UINT32_C(0xabba1973))
+                            return (int64_t)next;
+                        return (int64_t)end;
+                    }
                     /* A re-signed launcher retains its older certificate
                      * before the appended archive. Their signatures differ. */
                 }
@@ -210,8 +221,15 @@ static bool metaproducts_meta(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         unsigned len;
         if (metaproducts_stop(pd) || !pm_read(f, at, h, 8)) return false;
         if (metaproducts_u32(h + 4) == UINT32_C(0xabc01973)) {
+            /* The certificate table is 8-aligned: up to 7 zero bytes may
+             * separate the end marker from WIN_CERTIFICATE. */
+            uint8_t pad[8];
+            int64_t gap = n - (at + 8);
             s->size = pm_available(f);
-            return count && at + 8 == n && metaproducts_u32(h) > 0;
+            if (gap < 0 || gap > 7 || (gap && !pm_read(f, at + 8, pad, (size_t)gap))) return false;
+            while (gap > 0)
+                if (pad[--gap]) return false;
+            return count && metaproducts_u32(h) > 0;
         }
         if (++count > 65536 || !pm_read(f, at, h, 112)) return false;
         len = h[0];

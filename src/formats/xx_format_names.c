@@ -526,6 +526,14 @@ const char *xx_format_file_type_to_string(xx_file_type_t type)
         case XX_FILE_TYPE_SYGIC_PAK: return "Sygic Drive resource pack";
         case XX_FILE_TYPE_SIMH_TAP: return "SIMH tape image (ANSI labelled)";
         case XX_FILE_TYPE_TINSTALL: return "TInstall self-extractor (zlib)";
+        case XX_FILE_TYPE_ANGELICA: return "Angelica File Package (Perfect World)";
+        case XX_FILE_TYPE_INSTALLSHIELD_JAVA: return "InstallShield Java Edition launcher";
+        case XX_FILE_TYPE_INSTYLER_SFX: return "Instyler SFX 1.x (zlib)";
+        case XX_FILE_TYPE_SETUP_SPECIALIST: return "TGC Setup Specialist SFX";
+        case XX_FILE_TYPE_MIOPLANET: return "Mioplanet installer";
+        case XX_FILE_TYPE_SAX_SETUP: return "Sax Setup installer";
+        case XX_FILE_TYPE_CHILKAT_SFX: return "Chilkat ZIP Self-Extractor";
+        case XX_FILE_TYPE_STARDUST_SFX: return "Stardust SFX";
         case XX_FILE_TYPE_NINTENDO_XCI: return "Nintendo Switch XCI";
         case XX_FILE_TYPE_SONY_PS3_PUP: return "PlayStation 3 PUP";
         case XX_FILE_TYPE_SONY_PSVITA_PUP: return "PlayStation Vita PUP";

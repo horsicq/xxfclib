@@ -69,8 +69,10 @@
 #define XX_SQUASHFS_MAX_NAME 256U
 #define XX_SQUASHFS_MAX_PATH 4096U
 /* Streamed members need no allocation proportional to their logical size.
- * Keep a finite budget while allowing filesystem images of exactly 2 GiB. */
-#define XX_SQUASHFS_MAX_UNCOMPRESSED INT64_C(0x80000000)
+ * Keep a finite budget; the chunk-count cap already bounds a member, and
+ * real images hold single files above 2 GiB (a 2.6 GiB TrueCrypt container
+ * in a 72 MiB rootfs), so allow up to 16 GiB. */
+#define XX_SQUASHFS_MAX_UNCOMPRESSED INT64_C(0x400000000)
 #define XX_SQUASHFS_MAX_INPUT INT64_C(0x20000000)
 #define XX_SQUASHFS_CACHE_BUDGET (16U * 1024U * 1024U)
 #define XX_SQUASHFS_META_GUARD 0x10000U

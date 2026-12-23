@@ -30,6 +30,14 @@
 #include "xxfclib/formats/archive/cisco_sgz/xx_cisco_sgz.h"
 #include "xxfclib/formats/archive/sygic_pak/xx_sygic_pak.h"
 #include "xxfclib/formats/installer/tinstall/xx_tinstall.h"
+#include "xxfclib/formats/game/angelica/xx_angelica.h"
+#include "xxfclib/formats/installer/installshield_java/xx_installshield_java.h"
+#include "xxfclib/formats/installer/instyler_sfx/xx_instyler_sfx.h"
+#include "xxfclib/formats/installer/setup_specialist/xx_setup_specialist.h"
+#include "xxfclib/formats/installer/mioplanet/xx_mioplanet.h"
+#include "xxfclib/formats/installer/sax_setup/xx_sax_setup.h"
+#include "xxfclib/formats/installer/chilkat_sfx/xx_chilkat_sfx.h"
+#include "xxfclib/formats/installer/stardust_sfx/xx_stardust_sfx.h"
 #include "xxfclib/formats/archive/createinstall_pak/xx_createinstall_pak.h"
 #include "xxfclib/formats/game/impressions_res/xx_impressions_res.h"
 #include "xxfclib/formats/archive/chasm_csid/xx_chasm_csid.h"
@@ -225,6 +233,30 @@ static bool has_vms_dcx_ftsv_banner(xx_io_device *device, int64_t size)
     return false;
 }
 
+/* End of the furthest PE section's raw data (the overlay start), from the
+ * 64-byte prefix and one bounded read of the section table. */
+static bool pe_overlay_end(xx_io_device *device, const unsigned char *prefix, size_t prefix_size, int64_t size, int64_t *overlay)
+{
+    unsigned char head[24], table[96U * 40U];
+    uint32_t pe, count, opt, i;
+    int64_t end = 0;
+    if (prefix_size < 64U || prefix[0] != 'M' || prefix[1] != 'Z') return false;
+    pe = xx_data_get_u32(prefix + 0x3C, 4, 0, false);
+    if (pe < 0x40U || (int64_t)pe + 24 > size) return false;
+    if (xx_io_seek64(device, pe, SEEK_SET) != 0 || !probe_read_exact(device, head, sizeof(head)) || xx_rt_memcmp(head, "PE\0\0", 4U)) return false;
+    count = xx_data_get_u16(head + 6, 2, 0, false);
+    opt = xx_data_get_u16(head + 20, 2, 0, false);
+    if (!count || count > 96U || (int64_t)pe + 24 + opt + (int64_t)count * 40 > size) return false;
+    if (xx_io_seek64(device, (int64_t)pe + 24 + opt, SEEK_SET) != 0 || !probe_read_exact(device, table, (size_t)count * 40U)) return false;
+    for (i = 0; i < count; ++i) {
+        uint32_t raw = xx_data_get_u32(table + i * 40U + 16U, 4, 0, false), at = xx_data_get_u32(table + i * 40U + 20U, 4, 0, false);
+        if (raw && (int64_t)at + raw > end) end = (int64_t)at + raw;
+    }
+    if (end <= 0 || end > size) return false;
+    *overlay = end;
+    return true;
+}
+
 xx_file_type_t xx_format_detect_additional(xx_io_device *device)
 {
     int64_t saved, size;
@@ -252,6 +284,84 @@ xx_file_type_t xx_format_detect_additional(xx_io_device *device)
     if (size >= 0x100 && xx_tinstall_is_valid_device(device, 0)) {
         result = XX_FILE_TYPE_TINSTALL;
         goto done;
+    }
+    /* Angelica File Package (.pck, Perfect World engine): two magic words. */
+    if (prefix_size >= 16U && xx_data_get_u32(prefix, 4, 0, false) == 0x4DCA23EFU && xx_data_get_u32(prefix + 8, 4, 0, false) == 0x56A089B7U &&
+        xx_angelica_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_ANGELICA;
+        goto done;
+    }
+    /* Sax Setup: "SaxSetup" ends the file. */
+    if (size >= 0x400 && prefix[0] == 'M' && prefix[1] == 'Z' && matches(device, prefix, prefix_size, size, -8, (const unsigned char *)"SaxSetup", 8U) &&
+        xx_sax_setup_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_SAX_SETUP;
+        goto done;
+    }
+    /* InstallShield Java Edition launcher: the last u32 names the overlay,
+     * whose first record name starts with "isj". */
+    if (size >= 0x400 && prefix[0] == 'M' && prefix[1] == 'Z') {
+        unsigned char tail[4];
+        uint32_t first;
+        if (xx_io_seek64(device, size - 4, SEEK_SET) == 0 && probe_read_exact(device, tail, 4U) && (first = xx_data_get_u32(tail, 4, 0, false)) >= 0x40U &&
+            (int64_t)first + 16 < size && matches(device, prefix, prefix_size, size, (int64_t)first, (const unsigned char *)"isj", 3U)) {
+            xx_installshield_java *reader = xx_installshield_java_create(device, 0);
+            bool valid = reader && xx_installshield_java_check_is_valid(&reader->format, NULL);
+            xx_installshield_java_free(reader);
+            if (valid) {
+                result = XX_FILE_TYPE_INSTALLSHIELD_JAVA;
+                goto done;
+            }
+        }
+    }
+    /* TGC Setup Specialist: a "TGCF" trailer ends the file (NE and PE stubs),
+     * or a signed PE has "TGCF" at its overlay. */
+    if (size >= 0x400 && prefix[0] == 'M' && prefix[1] == 'Z') {
+        int64_t overlay = 0;
+        if (matches(device, prefix, prefix_size, size, -10, (const unsigned char *)"TGCF\0\0", 6U) ||
+            (pe_overlay_end(device, prefix, prefix_size, size, &overlay) && matches(device, prefix, prefix_size, size, overlay, (const unsigned char *)"TGCF", 4U))) {
+            xx_setup_specialist *reader = xx_setup_specialist_create(device, 0);
+            bool valid = reader && xx_setup_specialist_check_is_valid(&reader->format, NULL);
+            xx_setup_specialist_free(reader);
+            if (valid) {
+                result = XX_FILE_TYPE_SETUP_SPECIALIST;
+                goto done;
+            }
+        }
+    }
+    /* PE stubs with a magic at the overlay: Instyler SFX ("IS" 01 1A),
+     * Mioplanet ("[(*|*)]MZ"), Chilkat SFX and Stardust SFX (8 bytes). */
+    if (size >= 0x400 && prefix[0] == 'M' && prefix[1] == 'Z') {
+        static const unsigned char chilkat_magic[8] = {0x07, 0xD2, 0x6C, 0xBF, 0x21, 0x59, 0xAB, 0xAA};
+        static const unsigned char stardust_magic[8] = {0x78, 0x56, 0x34, 0x12, 0x78, 0x56, 0x34, 0x12};
+        int64_t overlay = 0;
+        unsigned char head[9];
+        if (pe_overlay_end(device, prefix, prefix_size, size, &overlay) && overlay + 16 <= size && xx_io_seek64(device, overlay, SEEK_SET) == 0 &&
+            probe_read_exact(device, head, sizeof(head))) {
+            if (!xx_rt_memcmp(head, "IS\x01\x1a", 4U)) {
+                xx_instyler_sfx *reader = xx_instyler_sfx_create(device, 0);
+                bool valid = reader && xx_instyler_sfx_check_is_valid(&reader->format, NULL);
+                xx_instyler_sfx_free(reader);
+                if (valid) {
+                    result = XX_FILE_TYPE_INSTYLER_SFX;
+                    goto done;
+                }
+            } else if (!xx_rt_memcmp(head, "[(*|*)]MZ", 9U)) {
+                if (xx_mioplanet_fast_detect(device, 0, false)) {
+                    result = XX_FILE_TYPE_MIOPLANET;
+                    goto done;
+                }
+            } else if (!xx_rt_memcmp(head, chilkat_magic, 8U)) {
+                if (xx_chilkat_sfx_fast_detect(device, 0, false)) {
+                    result = XX_FILE_TYPE_CHILKAT_SFX;
+                    goto done;
+                }
+            } else if (!xx_rt_memcmp(head, stardust_magic, 8U)) {
+                if (xx_stardust_sfx_fast_detect(device, 0, false)) {
+                    result = XX_FILE_TYPE_STARDUST_SFX;
+                    goto done;
+                }
+            }
+        }
     }
     if (size >= 512 && xx_installjammer_fast_detect(device, 0, false)) {
         result = XX_FILE_TYPE_INSTALLJAMMER;

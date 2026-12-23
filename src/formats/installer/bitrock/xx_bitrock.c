@@ -14,6 +14,10 @@
 #define BR_TYPE XX_FILE_TYPE_BITROCK
 #define BR_MAX_PAGE (64U * 1024U * 1024U)
 #define BR_MAX_INDEX BR_MAX_PAGE
+/* A page is stored in at most BR_MAX_PAGE bytes, but it may expand beyond
+ * that: TI's TMS470 code generation tools installer has 80 MB pages. The
+ * decoded size is bounded by this ceiling and by the archive memory limit. */
+#define BR_MAX_PLAIN (128U * 1024U * 1024U)
 #define BR_MAX_COUNT 65535U
 #define BR_MAX_BLOCKS 1000000U
 #define BR_MEMORY (UINT64_C(256) * 1024 * 1024)
@@ -47,7 +51,7 @@ typedef struct br_blob {
 } br_blob;
 typedef struct br_cache {
     br_blob bytes;
-    bool ready;
+    bool ready, keep;
 } br_cache;
 typedef struct br_state {
     ue2_state reading;
@@ -75,13 +79,14 @@ static void br_release_blob(br_blob *blob)
     }
     blob->data = NULL;
     blob->size = blob->capacity = 0;
+    blob->failed = false;
 }
 static ssize_t br_sink_write(xx_io_device *device, const void *data, size_t n)
 {
     br_blob *b = device->priv;
     size_t need, cap;
     uint8_t *next;
-    if (b->failed || n > BR_MAX_PAGE - b->size) {
+    if (b->failed || n > BR_MAX_PLAIN - b->size) {
         b->failed = true;
         return -1;
     }
@@ -89,8 +94,8 @@ static ssize_t br_sink_write(xx_io_device *device, const void *data, size_t n)
     if (need > b->capacity) {
         cap = b->capacity ? b->capacity : 4096;
         while (cap < need) {
-            if (cap > BR_MAX_PAGE / 2) {
-                cap = BR_MAX_PAGE;
+            if (cap > BR_MAX_PLAIN / 2) {
+                cap = BR_MAX_PLAIN;
                 break;
             }
             cap *= 2;
@@ -144,7 +149,24 @@ static bool br_decode_blob(const uint8_t *raw, size_t n, br_blob *out, xx_pd_str
         if (n >= 9) result = xx_bzip2_unpack_memory_to_device_ex(raw + 5, n - 5, &sink, &consumed, pd) && consumed == n - 5;
     } else {
         uint64_t size = xx_data_get_u64(raw + 6, 8, 0, false);
-        if (size == UINT64_MAX || size <= BR_MAX_PAGE)
+        /* A declared size is reserved exactly, so a large page does not
+         * take the next power of two of the limit. */
+        if (size != UINT64_MAX && size <= BR_MAX_PLAIN && size > out->capacity && !out->failed) {
+            uint8_t *next;
+            if (*out->used > out->limit || size - out->capacity > out->limit - *out->used) {
+                *out->used -= workspace;
+                return br_fail(pd, "BitRock page exceeds archive memory limit");
+            }
+            next = xx_mem_realloc(out->data, (size_t)size);
+            if (!next) {
+                *out->used -= workspace;
+                return false;
+            }
+            *out->used += size - out->capacity;
+            out->data = next;
+            out->capacity = (size_t)size;
+        }
+        if (size == UINT64_MAX || size <= BR_MAX_PLAIN)
             result = xx_lzma_unpack_memory_to_device(raw + 14, n - 14, raw + 1, 5, size == UINT64_MAX ? -1 : (int64_t)size, &sink, pd);
     }
     *out->used -= workspace;
@@ -243,7 +265,7 @@ static bool br_add_item(br_cursor *c, const char *name, uint64_t mtime, uint32_t
         b->page = xx_data_get_u32(p, 4, 0, true);
         b->offset = xx_data_get_u32(p + 4, 4, 0, true);
         b->size = xx_data_get_u32(p + 8, 4, 0, true);
-        if (b->page >= ix->page_count || b->offset > BR_MAX_PAGE || b->size > BR_MAX_PAGE - b->offset) goto failed;
+        if (b->page >= ix->page_count || b->offset > BR_MAX_PLAIN || b->size > BR_MAX_PLAIN - b->offset) goto failed;
         size += b->size;
         compressed += ix->pages[b->page].stored;
         if (size > INT64_MAX || compressed > INT64_MAX) goto failed;
@@ -660,6 +682,27 @@ static bool br_info(Abstractformat *f, xx_pd_struct *pd)
     f->base_info_handled = f->is_valid = true;
     return true;
 }
+/* Decoded pages stay cached for the members that share them, but the cache
+ * must not grow with the archive: before a page is decoded while the cache
+ * holds more than a quarter of the memory limit (decoding needs as much
+ * again for the output buffer and the LZMA dictionary), every cached page that the
+ * current member does not use (keep) is dropped; a later member that needs
+ * it decodes it again. */
+static void br_evict(br_state *s)
+{
+    uint32_t i;
+    for (i = 0; i < s->index->page_count; ++i)
+        if (s->cache[i].ready && !s->cache[i].keep) {
+            br_release_blob(&s->cache[i].bytes);
+            s->cache[i].ready = false;
+        }
+}
+static void br_keep(br_state *s, const br_item *item, bool keep)
+{
+    size_t j;
+    for (j = 0; j < item->count; ++j)
+        if (item->blocks[j].page < s->index->page_count) s->cache[item->blocks[j].page].keep = keep;
+}
 static bool br_page_get(Abstractformat *f, br_state *s, uint32_t n, xx_pd_struct *pd)
 {
     const br_page *page;
@@ -671,6 +714,7 @@ static bool br_page_get(Abstractformat *f, br_state *s, uint32_t n, xx_pd_struct
     }
     cache = &s->cache[n];
     if (cache->ready) return true;
+    if (s->used > s->limit / 4U) br_evict(s);
     page = &s->index->pages[n];
     if (s->used > s->limit || page->stored > s->limit - s->used) return br_fail(pd, "BitRock page exceeds archive memory limit");
     raw = xx_mem_alloc(page->stored ? page->stored : 1);
@@ -832,9 +876,16 @@ static bool br_unpack(Abstractformat *f, xx_archive_record_state *state, xx_pd_s
         if (m && m->meta_id == XX_META_ID_OPT_MAX_MEMBER_SIZE && (uint64_t)member->original_size > xx_var_get_u64(&m->var))
             return br_fail(pd, "BitRock member exceeds configured size limit");
     }
+    br_keep(s, item, true);
+    /* Pages are checked up front while they fit in half of the limit; the
+     * rest of a large member is decoded page by page while it is written. */
     for (i = 0; i < item->count; ++i) {
         const br_block *b = &item->blocks[i];
-        if (!br_page_get(f, s, b->page, pd) || b->offset > s->cache[b->page].bytes.size || b->size > s->cache[b->page].bytes.size - b->offset) return false;
+        if (b->page < s->index->page_count && !s->cache[b->page].ready && s->used > s->limit / 4U) break;
+        if (!br_page_get(f, s, b->page, pd) || b->offset > s->cache[b->page].bytes.size || b->size > s->cache[b->page].bytes.size - b->offset) {
+            br_keep(s, item, false);
+            return false;
+        }
     }
     for (i = 0; i < state->options.count; ++i) {
         const xx_meta *m = xx_list_at((const xx_list_t *)&state->options, i);
@@ -860,6 +911,7 @@ static bool br_unpack(Abstractformat *f, xx_archive_record_state *state, xx_pd_s
     for (i = 0; i < item->count; ++i) {
         const br_block *b = &item->blocks[i];
         size_t copied = 0;
+        if (!br_page_get(f, s, b->page, pd) || b->offset > s->cache[b->page].bytes.size || b->size > s->cache[b->page].bytes.size - b->offset) goto done;
         while (copied < b->size) {
             size_t take = b->size - copied > 65536 ? 65536 : b->size - copied;
             if (pd && xx_pd_is_stopped(pd)) goto done;
@@ -870,9 +922,16 @@ static bool br_unpack(Abstractformat *f, xx_archive_record_state *state, xx_pd_s
             done += take;
             xx_pd_set_current(pd, level, done);
         }
+        /* A member that spans pages drops each page after its last block. */
+        if (s->used > s->limit / 4U && item->blocks[0].page != item->blocks[item->count - 1U].page &&
+            (i + 1U >= item->count || item->blocks[i + 1U].page != b->page)) {
+            br_release_blob(&s->cache[b->page].bytes);
+            s->cache[b->page].ready = false;
+        }
     }
     result = done == (uint64_t)member->original_size && !(pd && xx_pd_is_stopped(pd));
 done:
+    br_keep(s, item, false);
     if (level >= 0) {
         xx_pd_leave_level(pd, level);
     }

@@ -1,5 +1,5 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>. SPDX-License-Identifier: MIT
- * PKLITE ZIP SFX with an unchanged directory repeated in appended data.
+ * PKLITE ZIP SFX (and WinZip SFX) with an unchanged directory repeated in appended data.
  * Both indexes must be identical and refer to the same complete original ZIP. */
 #ifndef XX_DOS_ZIP_DUPLICATE_H
 #define XX_DOS_ZIP_DUPLICATE_H
@@ -10,14 +10,19 @@ static int sfx_dos_zip_duplicate_ensure(xx_sfx_zipcentral *r, xx_pd_struct *pd)
     int64_t size = pm_available(f), low, begin;
     size_t n, i;
     uint64_t work = UINT64_C(67108864);
-    bool recognized = false;
+    bool recognized = false, winzip = false;
     int result = 0;
-    if (size < 108 || !pm_read(f, 0, h, sizeof(h)) || h[0] != 'M' || h[1] != 'Z' || xx_rt_memcmp(h + 30, "PKLITE", 6) ||
-        !executable_carrier_carrier(f, &low, false, false, pd))
-        return 0;
-    {
+    static const char banner[] = "\0\xa9 Nico Mak Computing, Inc.";
+    if (size < 108 || !pm_read(f, 0, h, sizeof(h)) || h[0] != 'M' || h[1] != 'Z' || !executable_carrier_carrier(f, &low, false, false, pd)) return 0;
+    if (!xx_rt_memcmp(h + 30, "PKLITE", 6)) {
         uint16_t pages = xx_data_get_u16(h + 4, 2, 0, false), last = xx_data_get_u16(h + 2, 2, 0, false);
         if (!pages || last > 511 || low != ((int64_t)pages - 1) * 512 + (last ? last : 512)) return 0;
+    } else {
+        /* A WinZip self-extractor: its banner and command line come first in
+         * the overlay, then the ZIP with offsets from the start of the file. */
+        uint8_t head[sizeof(banner) - 1];
+        if (size - low < (int64_t)sizeof(head) || !pm_read(f, low, head, sizeof(head)) || xx_rt_memcmp(head, banner, sizeof(head))) return 0;
+        winzip = true;
     }
     begin = size > 65557 ? size - 65557 : 0;
     n = (size_t)(size - begin);
@@ -54,7 +59,7 @@ static int sfx_dos_zip_duplicate_ensure(xx_sfx_zipcentral *r, xx_pd_struct *pd)
         work -= bytes;
         if (!carrier_equal(f, stored, copied, bytes, pd)) continue;
         recognized = true;
-        if (!sfx_carrier_absolute_directory(f, low, stored, end, count, &first, &legacy, name, pd) || first != low || legacy >= 0) continue;
+        if (!sfx_carrier_absolute_directory(f, low, stored, end, count, &first, &legacy, name, pd) || (winzip ? first - low > 4096 : first != low) || legacy >= 0) continue;
         view = (sfx_carrier_view *)xx_mem_alloc(sizeof(*view));
         if (!view) break;
         sfx_carrier_view_init(view, f->device, f->base_address, end + 22);

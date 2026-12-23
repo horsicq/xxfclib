@@ -7,7 +7,8 @@
  * Written from PyInstaller's documented cookie and TOC layout.  The
  * acceptance rules (the TOC ends exactly at the cookie, the cookie is 88 or
  * 24 bytes, every member lies inside the data area in front of the TOC,
- * stored members have equal lengths, the compression flag is 0 or 1) follow
+ * stored members have equal lengths, the compression flag is 0 or 1, or 2
+ * for a stored script under the 24-byte cookie) follow
  * XArchive's archives/xpyinstallercarchive.cpp (MIT).  No code is taken
  * from it.
  *
@@ -374,6 +375,11 @@ static bool pyi_walk(Abstractformat *format, const pyi_layout *layout, const uin
         flag = entry[16];
         type = (char)entry[17];
         if (entry_size < PYI_ENTRY_FIXED + 1U || (int64_t)entry_size > layout->toc_size - position) return false;
+        /* The pre-2.1 (24-byte cookie) McMillan-era CArchive also uses flag 2
+         * for an embedded script kept as plain source text: stored bytes,
+         * len == ulen.  Newer archives give flag 2 another meaning, so it is
+         * taken only with the old cookie. */
+        if (flag == 2U && layout->cookie_size == PYI_COOKIE_V20) flag = 0U;
         if (flag > 1U || !((type >= 'a' && type <= 'z') || (type >= 'A' && type <= 'Z'))) return false;
         if ((int64_t)data_offset > layout->data_size || (int64_t)packed > layout->data_size - (int64_t)data_offset) return false;
         if (flag == 0U ? packed != size : packed < PYI_MIN_ZLIB) return false;

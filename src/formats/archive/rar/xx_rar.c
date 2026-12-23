@@ -280,6 +280,17 @@ static bool xx_rar_verify_header_crc(xx_io_device *device, const xx_rar_block *b
             uint8_t fixed[14];
             return xx_rar_read_exact_at(device, block->offset, fixed, sizeof(fixed)) && fixed[7] == 15U && fixed[8] >= 0x30U && fixed[8] <= 0x35U && fixed[9] == 0;
         }
+        /* RAR 1.5/2.0 AV_HEAD written by registered copies: zero flags, a
+         * 14-byte fixed prefix (unpack version 15/20, method, AV version 0,
+         * AV info CRC) and an opaque body of any length. Its header CRC
+         * covers the fixed prefix only. Skipped as metadata, not verified. */
+        if (block->type == 0x76U && block->flags == 0 && block->header_size > 14) {
+            uint8_t fixed[14];
+            if (!xx_rar_read_exact_at(device, block->offset, fixed, sizeof(fixed)) || (fixed[7] != 15U && fixed[7] != 20U) || fixed[8] < 0x30U ||
+                fixed[8] > 0x35U || fixed[9] != 0)
+                return false;
+            return expected == (uint16_t)xx_crc32_calc(0, fixed + 2, 12);
+        }
         /* Observed old AV_HEAD has a 14-byte fixed prefix and 80/96-byte body.
          * Its payload is authenticity metadata, not an archive member. */
         if (block->type == 0x76U && block->flags == 0x4000U && (block->header_size == 94 || block->header_size == 110)) {

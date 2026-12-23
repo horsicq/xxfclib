@@ -47,6 +47,9 @@
 #define ISS_TAG_SIZE 14U
 #define ISS_HEADER_SIZE 46
 #define ISS_RECORD_SIZE 24
+/* Version 4 records (InstallShield 2012 and later) add three FILETIMEs
+ * (created, accessed, written) behind the 24 bytes of the older form. */
+#define ISS_RECORD_SIZE_V4 48
 #define ISS_MAX_NAME_BYTES 0x10000U
 /* UTF-16 -> UTF-8 needs at most three bytes per code unit (a surrogate pair
  * is four bytes for two units). */
@@ -76,6 +79,7 @@ typedef struct iss_layout_s {
     uint32_t complete; /**< Records wholly inside the device. */
     bool cut;          /**< Plus one whose data runs past the device end. */
     uint32_t version;
+    uint32_t record_size; /**< 24, or 48 for version 4. */
     bool in_pe;
     bool truncated;
 } iss_layout;
@@ -267,8 +271,9 @@ static bool iss_read_layout(Abstractformat *format, iss_layout *layout)
     layout->declared = iss_le16(header + 14U);
     layout->version = header[16];
     /* The .rdata copy of the tag has count 0 and whatever data happens to
-     * follow; the container has a version of 2 or 3 and 29 zero bytes. */
-    if (layout->declared == 0U || (layout->version != 2U && layout->version != 3U)) return false;
+     * follow; the container has a version of 2, 3 or 4 and 29 zero bytes. */
+    if (layout->declared == 0U || (layout->version != 2U && layout->version != 3U && layout->version != 4U)) return false;
+    layout->record_size = layout->version == 4U ? ISS_RECORD_SIZE_V4 : ISS_RECORD_SIZE;
     for (index = 17U; index < (size_t)ISS_HEADER_SIZE; ++index)
         if (header[index] != 0U) return false;
     return true;
@@ -289,10 +294,11 @@ static bool iss_record_fields(const uint8_t *record, uint32_t *name_bytes, uint3
     return true;
 }
 
-static void iss_fill_member(iss_member *member, int64_t position, uint32_t name_bytes, uint32_t selector, uint32_t stream_size, uint16_t storage, bool cut)
+static void iss_fill_member(iss_member *member, int64_t position, uint32_t record_size, uint32_t name_bytes, uint32_t selector, uint32_t stream_size, uint16_t storage,
+                            bool cut)
 {
     member->header_offset = position;
-    member->data_offset = position + (int64_t)ISS_RECORD_SIZE + (int64_t)name_bytes;
+    member->data_offset = position + (int64_t)record_size + (int64_t)name_bytes;
     member->size = (int64_t)stream_size;
     member->name_bytes = name_bytes;
     member->raw_selector = selector;
@@ -319,29 +325,30 @@ static bool iss_walk(xx_io_device *device, iss_layout *layout, iss_member *items
     layout->cut = false;
     layout->truncated = false;
     for (index = 0U; index < layout->declared; ++index) {
-        uint8_t record[ISS_RECORD_SIZE];
+        uint8_t record[ISS_RECORD_SIZE_V4];
+        const int64_t record_size = (int64_t)layout->record_size;
         uint32_t name_bytes, selector, stream_size;
         uint16_t storage;
         int64_t need;
         if ((index & ISS_POLL_MASK) == 0U && pd && xx_pd_is_stopped(pd)) return false;
-        if (layout->total - position < (int64_t)ISS_RECORD_SIZE || !iss_read_at(device, position, record, sizeof(record)) ||
+        if (layout->total - position < record_size || !iss_read_at(device, position, record, (size_t)record_size) ||
             !iss_record_fields(record, &name_bytes, &selector, &stream_size, &storage)) {
             if (index == 0U) return false;
             layout->truncated = true;
             break;
         }
-        need = (int64_t)ISS_RECORD_SIZE + (int64_t)name_bytes + (int64_t)stream_size;
+        need = record_size + (int64_t)name_bytes + (int64_t)stream_size;
         if (need > layout->total - position) {
             if (index == 0U) return false;
             layout->truncated = true;
-            if ((int64_t)ISS_RECORD_SIZE + (int64_t)name_bytes <= layout->total - position) {
-                if (items) iss_fill_member(&items[index], position, name_bytes, selector, stream_size, storage, true);
+            if (record_size + (int64_t)name_bytes <= layout->total - position) {
+                if (items) iss_fill_member(&items[index], position, layout->record_size, name_bytes, selector, stream_size, storage, true);
                 layout->cut = true;
                 position = layout->total;
             }
             break;
         }
-        if (items) iss_fill_member(&items[index], position, name_bytes, selector, stream_size, storage, false);
+        if (items) iss_fill_member(&items[index], position, layout->record_size, name_bytes, selector, stream_size, storage, false);
         position += need;
         ++layout->complete;
     }
@@ -559,7 +566,7 @@ static bool iss_load_name(xx_io_device *device, iss_stream *stream, size_t index
     const iss_member *member = &stream->items[index];
     size_t key_length, shown, at;
     if (member->name_bytes == 0U || member->name_bytes > ISS_MAX_NAME_BYTES ||
-        !iss_read_at(device, member->header_offset + ISS_RECORD_SIZE, stream->raw, member->name_bytes))
+        !iss_read_at(device, member->data_offset - (int64_t)member->name_bytes, stream->raw, member->name_bytes))
         return false;
     key_length = iss_utf16_to_utf8(stream->raw, member->name_bytes / 2U, stream->key);
     stream->key_length = key_length;
@@ -994,7 +1001,7 @@ static bool iss_set_record(Abstractformat *format, xx_archive_record *record, is
     xx_archive_record_init(record);
     if (!iss_load_name(format->device, stream, index, true, NULL)) return false;
     record->header_offset = member->header_offset;
-    record->header_size = (int64_t)ISS_RECORD_SIZE + (int64_t)member->name_bytes;
+    record->header_size = member->data_offset - member->header_offset;
     record->data_offset = member->data_offset;
     record->compressed_size = member->size;
     if (!xx_archive_record_set_original_name(record, stream->name) || !xx_archive_record_set_meta_u64(record, XX_META_ID_COMPRESSED_SIZE, (uint64_t)member->size) ||
@@ -1071,7 +1078,7 @@ bool xx_installshield_issetupstream_handle_base_info(Abstractformat *format, xx_
     archive->payload_end = layout.end;
     archive->in_pe = layout.in_pe;
     archive->truncated = layout.truncated;
-    xx_format_set_version(format, layout.version == 2U ? "2" : "3");
+    xx_format_set_version(format, layout.version == 2U ? "2" : (layout.version == 3U ? "3" : "4"));
     format->number_of_archive_records = archive->number_of_records;
     format->format_size = carrier_end - format->base_address;
     if (carrier_end < layout.total) {

@@ -87,6 +87,8 @@
  * the member table, a header line or one decoded file without bound. */
 #define QS_MAX_MEMBERS 65536U
 #define QS_MAX_HEADER_LINE 4096U
+/* One stored Deflate block plus the longest line. */
+#define QS_WIDE_LINE (65535U + QS_MAX_HEADER_LINE + 1U)
 #define QS_MAX_BODY 0x20000000U
 #define QS_MAX_NAME 255U
 #define QS_MAX_SECONDS_DIGITS 10U
@@ -168,8 +170,10 @@ static bool qs_locate(Abstractformat *format, qs_location *out)
     if (!qs_read_at(format->device, base + overlay, head, sizeof(head))) return false;
     length1 = xx_data_get_u32(head, 4, 0, false);
     if (length1 != 1U && length1 != 2U) return false;
+    /* "|" or "||" in most builds; OutlookContactsExporter, UnrestrictPDF,
+     * StreetChallenge and LogChekker carry the single byte 0x02 here. */
     for (index = 0U; index < length1; ++index)
-        if (head[4U + index] != '|') return false;
+        if (head[4U + index] != '|' && head[4U + index] != 0x02U) return false;
     length2 = xx_data_get_u32(head + 4U + length1, 4, 0, false);
     /* The product list must leave room for one record behind it. */
     if (length2 < QS_MIN_STRING2 || (int64_t)length2 > container_size - (int64_t)(8U + length1) - (int64_t)(4U + QS_MIN_RECORD) ||
@@ -290,6 +294,7 @@ static bool qs_inflate(xx_io_device *device, int64_t offset, int64_t size, size_
 static bool qs_read_line(xx_io_device *device, int64_t offset, int64_t size, uint8_t *line, size_t *length, xx_pd_struct *pd)
 {
     size_t written = 0U, index;
+    uint8_t *wide;
     if (size < (int64_t)QS_MIN_RECORD) return false;
     (void)xx_deflate_unpack_device_to_memory(device, offset + 2, size - 2, line, QS_MAX_HEADER_LINE + 1U, &written, false, pd);
     if (written > QS_MAX_HEADER_LINE + 1U) written = QS_MAX_HEADER_LINE + 1U;
@@ -299,6 +304,24 @@ static bool qs_read_line(xx_io_device *device, int64_t offset, int64_t size, uin
             return true;
         }
     }
+    /* A record whose body does not compress (the GameNet SWF files) opens
+     * with a stored block of up to 64 KiB, which the decoder hands out whole
+     * or not at all: nothing reaches the short buffer. Decode one stored
+     * block's worth more and take the line from the front. */
+    if (written != 0U) return false;
+    wide = (uint8_t *)xx_mem_alloc(QS_WIDE_LINE);
+    if (!wide) return false;
+    (void)xx_deflate_unpack_device_to_memory(device, offset + 2, size - 2, wide, QS_WIDE_LINE, &written, false, pd);
+    if (written > QS_WIDE_LINE) written = QS_WIDE_LINE;
+    for (index = 0U; index < written && index <= QS_MAX_HEADER_LINE; ++index) {
+        if (wide[index] == 0U) {
+            xx_rt_memcpy(line, wide, index + 1U);
+            *length = index;
+            xx_mem_free(wide);
+            return true;
+        }
+    }
+    xx_mem_free(wide);
     return false;
 }
 

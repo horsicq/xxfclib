@@ -119,19 +119,30 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     uint64_t lp, dp, stringbase, dend;
     uint32_t flags, runtime, slots, cap, used, files = 0, names, movies = 0, i, j;
     dp_entry *entries = NULL;
-    bool be, ok = false;
+    bool be, ok = false, appended = false;
     int64_t available = pm_available(f);
     if (dp_stop(pd) || available < 320) return false;
     n = (uint64_t)available;
     end = n - 4U;
-    if (!dp_pe(f, 0, n, &overlay, pd) || !dp_read(f, end, h, 4, n) || dp_u32(h, false) != overlay ||
-        !dp_read(f, overlay, h, 24, end) || xx_rt_memcmp(h, "10JP", 4))
-        return false;
+    if (!dp_pe(f, 0, n, &overlay, pd) || !dp_read(f, end, h, 4, n)) return false;
+    /* The projector ends with a u32 holding the overlay offset.  When the
+     * last four bytes are not it, other data was appended behind the
+     * projector (seen: an encoded splash bitmap/JPEG and two DLLs); the
+     * projector's own end is then fixed by its mmap chain below and must
+     * hold that u32, and the bytes behind it become one raw member. */
+    if (dp_u32(h, false) != overlay) {
+        appended = true;
+        end = n;
+    }
+    if (!dp_read(f, overlay, h, 24, end) || xx_rt_memcmp(h, "10JP", 4)) return false;
     appl = dp_u32(h + 4, false);
     flags = dp_u32(h + 12, false);
     runtime = dp_u32(h + 16, false);
     slots = dp_u32(h + 20, false);
-    if ((flags != 0x40U && flags != 0x41U && flags != 0x80U && flags != 0x81U && flags != 0xc0U && flags != 0xc1U) ||
+    /* Bit 0x02 is set by some builds (seen with 0x42 and a big-endian RIFX
+     * movie); it does not change the layout read here. */
+    if (((flags & ~0x02U) != 0x40U && (flags & ~0x02U) != 0x41U && (flags & ~0x02U) != 0x80U && (flags & ~0x02U) != 0x81U &&
+         (flags & ~0x02U) != 0xc0U && (flags & ~0x02U) != 0xc1U) ||
         runtime > slots || slots > 4U || (runtime != 0) != ((flags & 0xc0U) != 0xc0U))
         return false;
     cursor = appl;
@@ -203,6 +214,10 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         }
         if (i + 1U < used) cursor += !xx_rt_memcmp(entries[i + 1U].tag, "File", 4) ? cursor & 1U : e->size & 1U;
     }
+    if (appended) {
+        if (cursor > n - 4U || !dp_read(f, cursor, h, 4, n) || dp_u32(h, false) != overlay) goto done;
+        end = cursor;
+    }
     if (cursor != end || (uint64_t)dp_u32(ih + 4, be) + 8U != logical) goto done;
     lp = (uint64_t)entries[3].offset + 8U;
     dp = (uint64_t)entries[4].offset + 8U;
@@ -261,11 +276,15 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
                  !dp_tag(h + 8, "FGDM", movie_be) && !dp_tag(h + 8, "FGDC", movie_be))) goto done;
             total = (uint64_t)dp_u32(h + 4, movie_be) + 8U;
             limit = i + 1U < used ? entries[i + 1U].offset : end;
+            /* An odd-sized last movie: its RIFX length counts the pad byte,
+             * which is not stored in front of the trailer. */
+            if (i + 1U == used && total == z + 1U && (z & 1U) && p + z == limit) total = z;
             if ((total != z && (!(z & 1U) || total != z + 1U)) || !dp_range(p, total, limit) ||
                 !dp_add(f, s, name, p, total, table_bytes)) goto done;
             ++movies;
         }
     }
+    if (appended && movies != 0 && n - end > 4U && !dp_add(f, s, "appended.bin", end + 4U, n - end - 4U, table_bytes)) goto done;
     ok = movies != 0 && !dp_stop(pd);
     s->size = available;
 done:

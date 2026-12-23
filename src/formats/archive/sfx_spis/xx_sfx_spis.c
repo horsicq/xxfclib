@@ -416,7 +416,7 @@ static bool sp_pe_payload_end(Abstractformat *f, int64_t overlay, int64_t *end, 
     *certificate = true;
     return at == limit;
 }
-static bool carrier_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
+static bool carrier_parse_layouts(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
     static const char prologue[] =
         "\x00\x07"
@@ -434,6 +434,17 @@ static bool carrier_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         if (carrier_range(limit, (uint64_t)at, sizeof(h)) && pm_read(f, at, h, sizeof(h)) && !xx_rt_memcmp(h, prologue, sizeof(h))) {
             installus_pe = true;
             goto installus;
+        }
+        /* Some GP-Install stubs declare an unaligned SizeOfRawData for .rsrc;
+         * the loader rounds it up to the 512-byte file alignment and the
+         * first framed volume starts there, after zero padding. */
+        if ((at & 511) && pm_read(f, at, h, 4) && (xx_data_get_u32(h, 4, 0, false) < 21 || !carrier_range(limit, at + 4, xx_data_get_u32(h, 4, 0, false)))) {
+            int64_t aligned = (at + 511) & ~(int64_t)511;
+            uint8_t gap[512 + 9];
+            size_t skip = (size_t)(aligned - at);
+            if (carrier_range(limit, (uint64_t)at, (uint64_t)skip + 9U) && pm_read(f, at, gap, skip + 9U) && carrier_zero(gap, skip) &&
+                !xx_rt_memcmp(gap + skip + 4, "SPIS\x1a", 5))
+                at = aligned;
         }
         while (at < limit) {
             uint32_t bytes;
@@ -538,6 +549,445 @@ installus: {
 }
     s->size = physical;
     return true;
+}
+/* ------------------------------------------------- additional carriers --- */
+
+/* Members a failed layout attempt left behind are dropped before the next
+ * layout is tried. */
+static void sp_reset(pm_stream *s)
+{
+    size_t i;
+    for (i = 0U; i < s->count; ++i) {
+        if (s->items[i].memory) xx_mem_free(s->items[i].memory);
+        if (s->items[i].free_context) s->items[i].free_context(s->items[i].context);
+        xx_mem_free(s->items[i].display_name);
+        pm_free_password(s->items[i].password);
+    }
+    s->count = 0U;
+    s->index = 0U;
+    s->size = 0;
+}
+
+/* Every leaf below the PE resource type "TCOMPRESS" is one complete SPIS
+ * stream (TCompress's own resource carrier). The names are the resource
+ * names; the streams are handed to the SPIS reader unchanged, which also
+ * recovers the mask of flag-2 payloads. TCOMPRESS/SIDE keeps its older
+ * dedicated path above. */
+#define SP_TCOMPRESS_MAX_ENTRIES 64U
+
+static bool sp_tcompress_resources(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
+{
+    uint8_t header[64], entry[40], raw_name[66];
+    uint32_t pe, resource_rva, resource_size, section_rva = 0U, section_size = 0U, type, count, i;
+    uint16_t sections, optional_size, optional_magic;
+    int64_t section_file = -1, limit = pm_available(f);
+    sp_resource_root root;
+
+    if (carrier_stop(pd) || limit < 512 || !pm_read(f, 0, header, 64) || xx_rt_memcmp(header, "MZ", 2)) return false;
+    pe = xx_data_get_u32(header + 60, 4, 0, false);
+    if (pe < 64U || pe > 1048576U || !carrier_range(limit, pe, 24U) || !pm_read(f, pe, header, 24) || xx_rt_memcmp(header, "PE\0\0", 4)) return false;
+    sections = xx_data_get_u16(header + 6, 2, 0, false);
+    optional_size = xx_data_get_u16(header + 20, 2, 0, false);
+    if (!sections || sections > 96U || optional_size < 128U || optional_size > 4096U || !carrier_range(limit, (uint64_t)pe + 24U, optional_size) ||
+        !pm_read(f, (int64_t)pe + 24, header, 64))
+        return false;
+    optional_magic = xx_data_get_u16(header, 2, 0, false);
+    if (optional_magic != 0x10bU && optional_magic != 0x20bU) return false;
+    if (optional_size < (optional_magic == 0x10bU ? 120U : 136U)) return false;
+    if (!pm_read(f, (int64_t)pe + 24 + (optional_magic == 0x10bU ? 96 : 112) + 16, header, 8)) return false;
+    resource_rva = xx_data_get_u32(header, 4, 0, false);
+    resource_size = xx_data_get_u32(header + 4, 4, 0, false);
+    if (resource_size < 16U || resource_size > SP_RESOURCE_MAX_SIZE || !carrier_range(limit, (uint64_t)pe + 24U + optional_size, (uint64_t)sections * 40U)) return false;
+    for (i = 0U; i < sections; ++i) {
+        uint32_t rva, raw, bytes;
+        if (carrier_stop(pd) || !pm_read(f, (int64_t)pe + 24 + optional_size + (int64_t)i * 40, entry, 40)) return false;
+        rva = xx_data_get_u32(entry + 12, 4, 0, false);
+        bytes = xx_data_get_u32(entry + 16, 4, 0, false);
+        raw = xx_data_get_u32(entry + 20, 4, 0, false);
+        if (resource_rva < rva || resource_rva - rva > bytes || resource_size > bytes - (resource_rva - rva)) continue;
+        if (section_file >= 0 || !carrier_range(limit, raw, bytes)) return false;
+        section_file = raw;
+        section_rva = rva;
+        section_size = bytes;
+    }
+    if (section_file < 0) return false;
+    root.file_offset = section_file + (resource_rva - section_rva);
+    root.byte_count = resource_size;
+    if (!sp_resource_child(f, &root, 0U, "TCOMPRESS", true, &type)) return false;
+    if (!sp_resource_span(&root, type, 16U) || !pm_read(f, root.file_offset + type, header, 16)) return false;
+    count = (uint32_t)xx_data_get_u16(header + 12, 2, 0, false) + xx_data_get_u16(header + 14, 2, 0, false);
+    if (count == 0U || count > SP_TCOMPRESS_MAX_ENTRIES || !sp_resource_span(&root, type + 16U, count * 8U)) return false;
+    for (i = 0U; i < count; ++i) {
+        uint32_t name, value, leaf_size, length, k;
+        int64_t leaf_at;
+        char label[48];
+        if (carrier_stop(pd) || !pm_read(f, root.file_offset + type + 16U + i * 8U, entry, 8)) return false;
+        name = xx_data_get_u32(entry, 4, 0, false);
+        value = xx_data_get_u32(entry + 4, 4, 0, false);
+        if (!(name & UINT32_C(0x80000000)) || !(value & UINT32_C(0x80000000))) return false;
+        name &= UINT32_C(0x7fffffff);
+        if (!sp_resource_span(&root, name, 2U) || !pm_read(f, root.file_offset + name, raw_name, 2)) return false;
+        length = xx_data_get_u16(raw_name, 2, 0, false);
+        if (length == 0U || length > 32U || !sp_resource_span(&root, name + 2U, length * 2U) || !pm_read(f, root.file_offset + name + 2U, raw_name, length * 2U)) return false;
+        for (k = 0U; k < length; ++k) {
+            uint8_t c = raw_name[k * 2U];
+            if (raw_name[k * 2U + 1U] != 0U || !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+            label[k] = (char)c;
+        }
+        xx_rt_memcpy(label + length, ".spis", 6U);
+        if (!sp_resource_leaf(f, &root, value & UINT32_C(0x7fffffff), section_rva, section_file, section_size, &leaf_at, &leaf_size) ||
+            !sp_blob(f, leaf_at, leaf_at + (int64_t)leaf_size, pd) || !pm_add(f, s, label, leaf_at, (int64_t)leaf_size))
+            return false;
+    }
+    s->size = limit;
+    return true;
+}
+
+/* A PE whose overlay is exactly one SPIS archive, with no length prefix
+ * (seen on a NeoBook CD-creator setup). */
+static bool sp_overlay_archive(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
+{
+    int64_t overlay, cab, cabend, physical = pm_available(f), limit = physical;
+    bool certificate = false;
+    uint8_t magic[13];
+    if (!carrier_pe(f, &overlay, &cab, &cabend, pd) || !sp_pe_payload_end(f, overlay, &limit, &certificate, pd)) return false;
+    /* Only the directory type: its record chain has to end exactly at the
+     * overlay end, which a single-payload stream cannot prove. */
+    if (overlay < 64 || limit - overlay < 21 + 25 || !pm_read(f, overlay, magic, 13) || xx_rt_memcmp(magic, "SPIS\x1a", 5) || magic[12] != 1U ||
+        !sp_blob(f, overlay, limit, pd))
+        return false;
+    if (!pm_add(f, s, "payload-0.spis", overlay, limit - overlay)) return false;
+    s->size = physical;
+    return true;
+}
+
+/* NeoBook publication (16- and 32-bit runtimes). The file ends with
+ *
+ *   u32 directory offset, magic EF 51 2A 01
+ *
+ * and the directory is: u32 count, then one record per file. Files lie
+ * back to back from the first record's offset up to the directory, each
+ * either raw or one type-0 SPIS stream.
+ *
+ *   32-bit: u32 len, name, u32 offset, u32 size, u32 ?, u32 len, title,
+ *           u32 len, text, T bytes of flags (T = 2 or 3 by version)
+ *   16-bit: u16 len, name, u32 offset, u32 size, G bytes (16), u16 len,
+ *           string, u16 len, string
+ *
+ * Names (32-bit: all three strings) are XORed with a running key
+ * 0x7F + (n mod 129), n counting the obfuscated bytes so far. T and G are
+ * not stored; the one value for which all records chain exactly from the
+ * first offset to the directory offset is used. */
+#define SP_NB_MAX_DIRECTORY (8U * 1024U * 1024U)
+#define SP_NB_MAX_FILES 4096U
+#define SP_NB_MAX_NAME 512U
+#define SP_NB_MAX_PACKED (64U * 1024U * 1024U)
+
+typedef struct sp_nb_entry {
+    uint32_t name_at, name_size, key_at, offset, size;
+} sp_nb_entry;
+
+/* Walks @count records of one layout; fills @entries when not NULL. */
+static bool sp_nb_walk(const uint8_t *d, size_t n, uint32_t count, bool wide, unsigned extra, uint32_t directory, sp_nb_entry *entries, xx_pd_struct *pd)
+{
+    size_t p = 4U;
+    uint64_t expected = 0U;
+    uint32_t key_at = 0U, r;
+    unsigned k;
+    for (r = 0U; r < count; ++r) {
+        uint32_t length, offset, size;
+        if (carrier_stop(pd)) return false;
+        if (wide) {
+            if (n - p < 4U) return false;
+            length = xx_data_get_u32(d + p, 4, 0, false);
+            p += 4U;
+        } else {
+            if (n - p < 2U) return false;
+            length = xx_data_get_u16(d + p, 2, 0, false);
+            p += 2U;
+        }
+        if (length == 0U || length > SP_NB_MAX_NAME || n - p < (size_t)length + 8U) return false;
+        offset = xx_data_get_u32(d + p + length, 4, 0, false);
+        size = xx_data_get_u32(d + p + length + 4U, 4, 0, false);
+        if (offset < 64U || offset > directory || size > directory - offset || (r && offset != expected)) return false;
+        expected = (uint64_t)offset + size;
+        if (entries) {
+            entries[r].name_at = (uint32_t)p;
+            entries[r].name_size = length;
+            entries[r].key_at = key_at;
+            entries[r].offset = offset;
+            entries[r].size = size;
+        }
+        key_at += length;
+        p += (size_t)length + 8U;
+        if (wide) {
+            if (n - p < 4U) return false;
+            p += 4U;
+            for (k = 0U; k < 2U; ++k) {
+                if (n - p < 4U) return false;
+                length = xx_data_get_u32(d + p, 4, 0, false);
+                p += 4U;
+                if (length > 65536U || n - p < length) return false;
+                key_at += length;
+                p += length;
+            }
+            if (n - p < extra) return false;
+            p += extra;
+        } else {
+            if (n - p < extra) return false;
+            p += extra;
+            for (k = 0U; k < 2U; ++k) {
+                if (n - p < 2U) return false;
+                length = xx_data_get_u16(d + p, 2, 0, false);
+                p += 2U;
+                if (n - p < length) return false;
+                p += length;
+            }
+        }
+    }
+    return expected == directory;
+}
+
+static bool sp_rle_decode(const uint8_t *in, size_t n, uint8_t *out, size_t cap, size_t *written)
+{
+    size_t at = 0U, o = 0U;
+    uint8_t last = 0U;
+    while (at < n) {
+        uint8_t value = in[at++];
+        if (value == 0x94U) {
+            if (at >= n) return false;
+            value = in[at++];
+            if (value >= 2U) {
+                size_t repeat = (size_t)value - 1U;
+                if (repeat > cap - o) return false;
+                while (repeat--) out[o++] = last;
+            } else if (value == 0U) {
+                if (o == cap) return false;
+                out[o++] = 0x94U;
+            }
+            last = 0x94U;
+        } else {
+            if (o == cap) return false;
+            out[o++] = last = value;
+        }
+    }
+    *written = o;
+    return true;
+}
+
+/* 1..4 = NON, RLE, LZH, LH5; 0 = not a type-0 unmasked stream this path decodes. */
+static unsigned sp_nb_stream_method(const uint8_t *h, uint32_t size, uint32_t *raw_size)
+{
+    unsigned method;
+    if (size < 21U || xx_rt_memcmp(h, "SPIS\x1a", 5) || h[12] != 0U || xx_data_get_u32(h + 17, 4, 0, false) != 0U) return 0U;
+    if (!xx_rt_memcmp(h + 5, "NON", 3)) method = 1U;
+    else if (!xx_rt_memcmp(h + 5, "RLE", 3)) method = 2U;
+    else if (!xx_rt_memcmp(h + 5, "LZH", 3)) method = 3U;
+    else if (!xx_rt_memcmp(h + 5, "LH5", 3)) method = 4U;
+    else return 0U;
+    *raw_size = xx_data_get_u32(h + 8, 4, 0, false);
+    if (*raw_size > SP_RESOURCE_MAX_PLAIN || size > SP_NB_MAX_PACKED || (method == 1U && *raw_size != size - 21U) || (!*raw_size && size != 21U)) return 0U;
+    return method;
+}
+
+static bool sp_nb_read_all(Abstractformat *f, pm_member *m, xx_io_device *out, xx_pd_struct *pd)
+{
+    uint8_t *packed = NULL, *plain = NULL;
+    const uint8_t *data;
+    const xx_var *limit;
+    size_t n, got = 0U, at = 0U, i;
+    uint32_t raw_size = 0U, stored, sum = 0U;
+    unsigned method;
+    bool ok = false;
+    if (carrier_stop(pd) || m->size < 0 || m->packed_size < 21 || (uint64_t)m->size > SP_RESOURCE_MAX_PLAIN || (uint64_t)m->packed_size > SP_NB_MAX_PACKED) return false;
+    limit = xx_format_resolve_extra_parameter(f, NULL, XX_META_ID_OPT_MEMORY_LIMIT);
+    if (limit && (uint64_t)m->size + (uint64_t)m->packed_size > xx_var_get_u64(limit)) return false;
+    packed = (uint8_t *)xx_mem_alloc((size_t)m->packed_size);
+    plain = (uint8_t *)xx_mem_alloc(m->size ? (size_t)m->size : 1U);
+    if (!packed || !plain || !pm_read(f, m->offset - f->base_address, packed, (size_t)m->packed_size)) goto done;
+    method = sp_nb_stream_method(packed, (uint32_t)m->packed_size, &raw_size);
+    if (!method || (int64_t)raw_size != m->size) goto done;
+    data = packed + 21;
+    n = (size_t)m->packed_size - 21U;
+    stored = xx_data_get_u32(packed + 13, 4, 0, false);
+    if (raw_size) {
+        if (method == 1U) {
+            xx_rt_memcpy(plain, data, n);
+            got = n;
+        } else if (method == 2U) {
+            if (!sp_rle_decode(data, n, plain, raw_size, &got)) goto done;
+        } else if (method == 3U) {
+            if (!xx_lzh1_decode_memory(data, n, plain, raw_size, &got)) goto done;
+        } else if (!xx_lzh5_decode_memory(data, n, plain, raw_size, 5, &got)) {
+            goto done;
+        }
+    }
+    if (got != raw_size || carrier_stop(pd)) goto done;
+    for (i = 0U; i < got; ++i) sum += plain[i];
+    /* Stored streams may leave the additive checksum zero; every other
+     * stream must match it. */
+    if (!(method == 1U && stored == 0U) && sum != stored) goto done;
+    ok = true;
+    while (out && at < got) {
+        size_t take = got - at;
+        ssize_t amount;
+        if (take > 65536U) take = 65536U;
+        if (carrier_stop(pd)) {
+            ok = false;
+            break;
+        }
+        amount = xx_io_write(out, plain + at, take);
+        if (amount <= 0 || (size_t)amount > take) {
+            ok = false;
+            break;
+        }
+        at += (size_t)amount;
+    }
+done:
+    xx_mem_free(packed);
+    xx_mem_free(plain);
+    return ok;
+}
+
+static bool sp_nb_same_name(const char *a, const char *b)
+{
+    for (; *a && *b; ++a, ++b) {
+        unsigned char x = (unsigned char)*a, y = (unsigned char)*b;
+        if (x >= 'A' && x <= 'Z') x = (unsigned char)(x + 32);
+        if (y >= 'A' && y <= 'Z') y = (unsigned char)(y + 32);
+        if (x != y) return false;
+    }
+    return !*a && !*b;
+}
+
+/* "c:\dir\file.ext" -> "dir/file.ext". false = not a publishable path. */
+static bool sp_nb_path(const uint8_t *raw, size_t n, uint32_t key_at, char *out, size_t cap)
+{
+    size_t i, at = 0U, component = 0U;
+    if (n + 1U > cap) return false;
+    for (i = 0U; i < n; ++i) {
+        uint8_t c = (uint8_t)(raw[i] ^ (uint8_t)(0x7fU + (key_at + i) % 129U));
+        if (c == '\\') c = '/';
+        if (c < 0x20U || c > 0x7eU || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') return false;
+        out[at++] = (char)c;
+    }
+    out[at] = 0;
+    /* Drop the drive and any leading separators. */
+    i = 0U;
+    if (at >= 2U && out[1] == ':') i = 2U;
+    while (out[i] == '/') ++i;
+    if (!out[i]) return false;
+    xx_rt_memmove(out, out + i, at - i + 1U);
+    at -= i;
+    for (i = 0U; i <= at; ++i) {
+        if (out[i] == '/' || !out[i]) {
+            if (component == 0U || out[i - 1U] == '.' || out[i - 1U] == ' ') return false;
+            component = 0U;
+        } else {
+            if (out[i] == ':') return false;
+            ++component;
+        }
+    }
+    return true;
+}
+
+static bool sp_neobook(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
+{
+    int64_t limit = pm_available(f);
+    uint8_t tail[8], header[21];
+    uint8_t *directory = NULL;
+    sp_nb_entry *entries = NULL;
+    uint32_t at, count, r;
+    size_t n;
+    unsigned extra = 0U;
+    bool wide = false, found = false, ok = false;
+    if (carrier_stop(pd) || limit < 128 || limit > (int64_t)UINT32_MAX || !pm_read(f, 0, header, 2) || xx_rt_memcmp(header, "MZ", 2) || !pm_read(f, limit - 8, tail, 8) ||
+        xx_rt_memcmp(tail + 4, "\xef\x51\x2a\x01", 4))
+        return false;
+    at = xx_data_get_u32(tail, 4, 0, false);
+    if (at < 64U || (int64_t)at > limit - 12 || (uint64_t)(limit - 8 - (int64_t)at) > SP_NB_MAX_DIRECTORY) return false;
+    n = (size_t)(limit - 8 - (int64_t)at);
+    directory = (uint8_t *)xx_mem_alloc(n);
+    if (!directory || !pm_read(f, at, directory, n)) goto done;
+    count = xx_data_get_u32(directory, 4, 0, false);
+    if (count == 0U || count > SP_NB_MAX_FILES) goto done;
+    for (extra = 0U; extra <= 8U && !found; ++extra) {
+        if (sp_nb_walk(directory, n, count, true, extra, at, NULL, pd)) {
+            wide = true;
+            found = true;
+            break;
+        }
+    }
+    for (extra = found ? extra : 0U; extra <= 32U && !found; ++extra) {
+        if (sp_nb_walk(directory, n, count, false, extra, at, NULL, pd)) {
+            found = true;
+            break;
+        }
+    }
+    if (!found || carrier_stop(pd)) goto done;
+    entries = (sp_nb_entry *)xx_mem_alloc((size_t)count * sizeof(*entries));
+    if (!entries || !sp_nb_walk(directory, n, count, wide, extra, at, entries, pd)) goto done;
+    for (r = 0U; r < count; ++r) {
+        const sp_nb_entry *e = &entries[r];
+        char path[SP_NB_MAX_NAME + 16U], fallback[32];
+        const char *leaf;
+        pm_member *m;
+        uint32_t raw_size = 0U;
+        unsigned method = 0U;
+        bool named, masked = false;
+        size_t i, length;
+        if (carrier_stop(pd)) goto done;
+        named = sp_nb_path(directory + e->name_at, e->name_size, e->key_at, path, SP_NB_MAX_NAME + 1U);
+        for (i = 0U; named && i < s->count; ++i) {
+            if (s->items[i].display_name && sp_nb_same_name(s->items[i].display_name, path)) named = false;
+        }
+        if (!named) {
+            xx_rt_snprintf(fallback, sizeof(fallback), "member-%04u.bin", (unsigned)r);
+            xx_rt_memcpy(path, fallback, xx_rt_strlen(fallback) + 1U);
+        }
+        if (e->size >= 21U) {
+            if (!pm_read(f, e->offset, header, 21)) goto done;
+            method = sp_nb_stream_method(header, e->size, &raw_size);
+            masked = !method && !xx_rt_memcmp(header, "SPIS\x1a", 5);
+        }
+        /* A stream this path does not decode (masked, directory type) is
+         * published as it is, named so the SPIS reader can take it. */
+        length = xx_rt_strlen(path);
+        if (masked) xx_rt_memcpy(path + length, ".spis", 6U);
+        leaf = path;
+        for (i = 0U; path[i]; ++i) {
+            if (path[i] == '/') leaf = path + i + 1U;
+        }
+        if (!pm_add(f, s, leaf, e->offset, e->size)) goto done;
+        m = &s->items[s->count - 1U];
+        m->display_name = xx_str_dup(path);
+        if (!m->display_name) goto done;
+        if (method) {
+            m->size = raw_size;
+            m->compression_method = (uint16_t)(method - 1U);
+            m->read_all = sp_nb_read_all;
+        }
+    }
+    s->size = limit;
+    ok = true;
+done:
+    xx_mem_free(entries);
+    xx_mem_free(directory);
+    return ok;
+}
+
+static bool carrier_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
+{
+    if (carrier_parse_layouts(f, s, pd)) return true;
+    if (carrier_stop(pd)) return false;
+    sp_reset(s);
+    if (sp_tcompress_resources(f, s, pd)) return true;
+    if (carrier_stop(pd)) return false;
+    sp_reset(s);
+    if (sp_neobook(f, s, pd)) return true;
+    if (carrier_stop(pd)) return false;
+    sp_reset(s);
+    return sp_overlay_archive(f, s, pd);
 }
 static bool sp_member_extents(pm_stream *s, xx_pd_struct *pd)
 {

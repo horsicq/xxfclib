@@ -732,6 +732,61 @@ static bool is3_first_record_ok(xx_io_device *device, int64_t base, int64_t avai
     return is3_range_within(available, position + 4 + (int64_t)length + 8, (int64_t)xx_data_get_u32(buffer + length + 4U, 4, 0, false));
 }
 
+/* The "_cabinet" build of the Launcher SE stub (Microsoft ILS 2.0 and
+ * InetLoad 2.0 retail packages): the MYRESOURCE resource is the unfilled
+ * template ("1234567890..."), and the payload is the raw data of a section
+ * named "_cabinet":
+ *
+ *   +0   u32  0x7FBE in both samples
+ *   +4   u32  (a checksum of what follows, algorithm not identified)
+ *   +8   u32  descriptor size + record bytes
+ *   +12  the 0x194-byte descriptor
+ *   +0x1A0  the records
+ *
+ * The descriptor's data offset is the section's raw offset and its total
+ * size is that offset plus the record bytes, as if the records started at
+ * the section; the reader moves both by 0x1A0. */
+static bool is3_locate_cabinet_section(xx_io_device *device, int64_t base, int64_t available, const uint8_t *sections, uint32_t section_count,
+                                       is3_layout *layout, xx_pd_struct *pd)
+{
+    uint32_t index;
+    for (index = 0U; index < section_count; ++index) {
+        const uint8_t *entry = sections + (size_t)index * 40U;
+        uint8_t descriptor[12U + IS3_DESC_SIZE];
+        uint8_t decoded[128];
+        is3_layout candidate;
+        unsigned field;
+        int64_t raw_size = (int64_t)xx_data_get_u32(entry + 16U, 4, 0, false);
+        int64_t raw_offset = (int64_t)xx_data_get_u32(entry + 20U, 4, 0, false);
+        int64_t shift = 12 + (int64_t)IS3_DESC_SIZE, records;
+        if (xx_rt_memcmp(entry, "_cabinet", 8) != 0 || raw_size < shift + IS3_MIN_RECORD || !is3_range_within(available, raw_offset, raw_size) ||
+            !is3_read_at(device, base + raw_offset, descriptor, sizeof(descriptor)) || xx_rt_memcmp(descriptor + 12U, g_is3_magic, sizeof(g_is3_magic)) != 0)
+            continue;
+        xx_mem_zero(&candidate, sizeof(candidate));
+        candidate.descriptor_offset = raw_offset + 12;
+        candidate.count = xx_data_get_u32(descriptor + 12U + 0x0CU, 4, 0, false);
+        if ((int64_t)xx_data_get_u32(descriptor + 12U + 0x08U, 4, 0, false) != raw_offset) continue;
+        records = (int64_t)xx_data_get_u32(descriptor + 12U + 0x10U, 4, 0, false) - raw_offset;
+        if (records < IS3_MIN_RECORD || records > raw_size - shift || (int64_t)xx_data_get_u32(descriptor + 8U, 4, 0, false) != records + (int64_t)IS3_DESC_SIZE ||
+            candidate.count == 0U || candidate.count > IS3_MAX_RECORDS || (uint64_t)records / IS3_MIN_RECORD < candidate.count)
+            continue;
+        candidate.data_offset = raw_offset + shift;
+        candidate.archive_size = candidate.data_offset + records;
+        for (field = 0U; field < 4U; ++field) {
+            size_t length = 0U;
+            if (!is3_field_ok(descriptor + 12U, field, decoded, &length)) break;
+            if (field == IS3_FIELD_SOURCE_DIR) {
+                xx_rt_memcpy(candidate.source_dir, decoded, length);
+                candidate.source_dir_length = length;
+            }
+        }
+        if (field != 4U || !is3_walk(device, base, &candidate, NULL, pd)) continue;
+        *layout = candidate;
+        return true;
+    }
+    return false;
+}
+
 static bool is3_locate_pe(xx_io_device *device, int64_t base, int64_t available, int64_t header, is3_layout *layout, xx_pd_struct *pd)
 {
     const size_t io_capacity = xx_get_file_buffer_size();
@@ -765,7 +820,8 @@ static bool is3_locate_pe(xx_io_device *device, int64_t base, int64_t available,
         if (raw_offset + raw_size > image_end) image_end = raw_offset + raw_size;
     }
     /* The records start exactly where the image ends. */
-    if (image_end < (int64_t)IS3_DESC_SIZE || !is3_first_record_ok(device, base, available, image_end)) return false;
+    if (image_end < (int64_t)IS3_DESC_SIZE || !is3_first_record_ok(device, base, available, image_end))
+        return is3_locate_cabinet_section(device, base, available, sections, section_count, layout, pd);
 
     scan_end = image_end < IS3_SCAN_LIMIT ? image_end : IS3_SCAN_LIMIT;
     chunk = (uint8_t *)xx_mem_alloc(io_capacity);

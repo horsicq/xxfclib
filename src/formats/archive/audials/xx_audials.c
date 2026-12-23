@@ -124,7 +124,7 @@ static bool audials_audials(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
     if (!audials_line(f, &at, line, sizeof(line), pd) || xx_rt_strncmp(line, "FilesNumber=", 12) || !audials_decimal(line + 12, &count) || !count || count > 65536)
         return false;
     for (i = 0; i < count; ++i) {
-        char *tab, *second;
+        char *tab, *second, *member;
         uint64_t offset, size;
         size_t len;
         if (!audials_line(f, &at, line, sizeof(line), pd) || !(tab = xx_rt_strchr(line, '\t'))) return false;
@@ -134,7 +134,17 @@ static bool audials_audials(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
         *second++ = 0;
         len = xx_rt_strlen(line);
         while (len && line[len - 1] == ' ') line[--len] = 0;
-        if (!audials_decimal(tab, &offset) || !audials_decimal(second, &size) || !audials_span(offset, size, n) || !audials_name(f, s, line, 0, 0)) return false;
+        if (!audials_decimal(tab, &offset) || !audials_decimal(second, &size) || !audials_span(offset, size, n)) return false;
+        /* The packer stores names relative to its own folder (a name starts with "..", then "a1", "common", ...):
+         * leading "." and ".." components are dropped, any later one is still refused. */
+        member = line;
+        for (;;) {
+            if (member[0] == '.' && (member[1] == '\\' || member[1] == '/')) member += 2;
+            else if (member[0] == '.' && member[1] == '.' && (member[2] == '\\' || member[2] == '/')) member += 3;
+            else break;
+            while (*member == '\\' || *member == '/') ++member;
+        }
+        if (!audials_name(f, s, member, 0, 0)) return false;
         s->items[s->count - 1].offset = (int64_t)offset;
         s->items[s->count - 1].size = s->items[s->count - 1].packed_size = (int64_t)size;
     }

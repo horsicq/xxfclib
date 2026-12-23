@@ -66,10 +66,36 @@ static bool mr_inverted_candidate(Abstractformat *f, pm_stream *s, int64_t at, u
     return true;
 }
 
+/* A third shape (O&O Software setups): the .msi appended as the PE overlay
+ * itself, starting exactly at the physical end of the image and running to
+ * the Authenticode certificate table (or to the end of the file). */
+static bool mr_overlay(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
+{
+    uint8_t h[8], o[2], dir[8];
+    int64_t low, end = pm_available(f);
+    uint32_t pe, at, size;
+    if (carrier_stop(pd) || !executable_carrier_carrier(f, &low, false, false, pd) || low <= 0 || low >= end || !pm_read(f, low, h, sizeof(h)) ||
+        xx_rt_memcmp(h, mr_plain_signature, sizeof(mr_plain_signature)) || !pm_read(f, 60, h, 4))
+        return false;
+    pe = xx_data_get_u32(h, 4, 0, false);
+    if (pe < 64 || pe > 1048576U || !pm_read(f, pe + 24, o, 2)) return false;
+    if (xx_data_get_u16(o, 2, 0, false) != 0x10bU && xx_data_get_u16(o, 2, 0, false) != 0x20bU) return false;
+    if (!pm_read(f, pe + 24 + (xx_data_get_u16(o, 2, 0, false) == 0x20bU ? 112U : 96U) + 4U * 8U, dir, sizeof(dir))) return false;
+    at = xx_data_get_u32(dir, 4, 0, false);
+    size = xx_data_get_u32(dir + 4, 4, 0, false);
+    if (at && size) {
+        if ((int64_t)at <= low || (int64_t)at > end || (int64_t)size > end - (int64_t)at) return false;
+        end = (int64_t)at;
+    }
+    if (end - low > (int64_t)UINT32_MAX || !mr_header_ok(f, low, (uint32_t)(end - low), false)) return false;
+    return executable_carrier_component(f, s, low, end - low, "overlay.msi");
+}
+
 static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
 {
     bool plain = xx_sfx_pe_resource_archives(f, s, mr_plain_signature, sizeof(mr_plain_signature), mr_plain_candidate, pd);
     bool inverted = !carrier_stop(pd) && xx_sfx_pe_resource_archives(f, s, mr_inverted_signature, sizeof(mr_inverted_signature), mr_inverted_candidate, pd);
+    if (!s->count && !carrier_stop(pd) && mr_overlay(f, s, pd)) plain = true;
     return (plain || inverted) && s->count > 0 && carrier_members(s, pd);
 }
 

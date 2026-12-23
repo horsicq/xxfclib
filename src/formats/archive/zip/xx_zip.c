@@ -1184,27 +1184,38 @@ uint64_t xx_zip_get_number_of_archive_records(Abstractformat *self, xx_pd_struct
  * name. Accept only that precise spelling, authenticated against a bounded
  * local header with identical codec, sizes and checksum. Keep the local case.
  * Interior NULs and UTF-8/encrypted variants retain their previous rejection. */
+/* Some SFX writers (Netzip XZIP-SFX) keep a lower-cased, NUL-terminated
+ * spelling in the central directory, with '\\' separators, while the local
+ * header holds the real name. Accept it only when the local header repeats
+ * every checked field; a folder's local name ends in '/' where the central
+ * spelling has its terminator. The local spelling is used. */
 static bool xx_zip_c_terminated_name(xx_io_device *device, int64_t local, int64_t directory, char *name, size_t length,
                                      uint16_t flags, uint16_t method, uint32_t crc, uint64_t packed, uint64_t raw)
 {
     uint8_t h[30], spelling[4096];
     size_t i;
     uint16_t n, extra;
-    if (flags || method != 8 || length < 2 || length > sizeof(spelling) || name[length - 1] || xx_rt_memchr(name, 0, length - 1) ||
-        local < 0 || directory < 30 || local > directory - 30 || !xx_zip_read_exact_at(device, local, h, 30) ||
+    bool folder;
+    if (flags || (method != 8 && method != 0) || (method == 0 && packed != raw) || length < 2 || length > sizeof(spelling) || name[length - 1] ||
+        xx_rt_memchr(name, 0, length - 1) || local < 0 || directory < 30 || local > directory - 30 || !xx_zip_read_exact_at(device, local, h, 30) ||
         xx_rt_memcmp(h, "PK\3\4", 4) || (xx_data_get_u16(h + 6, 2, 0, false) & ~2U) || xx_data_get_u16(h + 8, 2, 0, false) != method ||
         xx_data_get_u32(h + 14, 4, 0, false) != crc || xx_data_get_u32(h + 18, 4, 0, false) != packed || xx_data_get_u32(h + 22, 4, 0, false) != raw)
         return false;
     n = xx_data_get_u16(h + 26, 2, 0, false); extra = xx_data_get_u16(h + 28, 2, 0, false);
-    if ((size_t)n + 1 != length || (uint64_t)30 + n + extra + packed > (uint64_t)(directory - local) ||
+    folder = (size_t)n == length && method == 0 && !packed;
+    if (((size_t)n + 1 != length && !folder) || (uint64_t)30 + n + extra + packed > (uint64_t)(directory - local) ||
         !xx_zip_read_exact_at(device, local + 30, spelling, n)) return false;
-    for (i = 0; i < n; ++i) {
+    if (folder && spelling[n - 1] != '/' && spelling[n - 1] != '\\') return false;
+    for (i = 0; i < (folder ? (size_t)n - 1 : (size_t)n); ++i) {
         unsigned a = (unsigned char)name[i], b = spelling[i];
         if (b < 32 || b >= 127 || a < 32 || a >= 127) return false;
         if (a >= 'A' && a <= 'Z') a += 32;
         if (b >= 'A' && b <= 'Z') b += 32;
+        if (a == '\\') a = '/';
+        if (b == '\\') b = '/';
         if (a != b) return false;
     }
+    if (folder) --n;
     xx_rt_memcpy(name, spelling, n);
     return true;
 }
