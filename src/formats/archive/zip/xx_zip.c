@@ -914,7 +914,12 @@ static bool xx_zip_parse_local_entry(xx_zip *zip, xx_zip_window *window, int64_t
         name[length] = 0;
         ok = xx_archive_record_set_original_name(rec, name) &&
              xx_archive_record_set_meta_bool(rec, XX_META_ID_IS_FOLDER, name[length - 1] == '/' || name[length - 1] == '\\');
-        wide = ok ? ((flags & 0x0800U) ? xx_str_utf8_to_unicode(name) : xx_zip_cp437_to_unicode(name, length)) : NULL;
+        /* A local header does not name the system that made it, as a central
+         * directory entry does. Info-ZIP on Unix and macOS leaves the flag
+         * off UTF-8 names, and a code page 437 name is practically never
+         * valid UTF-8, so the bytes decide. */
+        wide = ok ? ((flags & 0x0800U) || bounded_utf8((const uint8_t *)name, length, NULL) ? xx_str_utf8_to_unicode(name) : xx_zip_cp437_to_unicode(name, length))
+                  : NULL;
         if (wide) {
             (void)xx_archive_record_set_original_name_w(rec, wide);
             xx_str_wfree(wide);

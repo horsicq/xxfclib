@@ -512,7 +512,12 @@ bool xx_lzma2_decompress_stream(lzma_range_dec *rd, uint8_t props2_byte, xx_io_d
             dict_flush_pos = dec.decoder.dicPos;
         }
 
-        if (res != SZ_OK) goto cleanup;
+        if (res != SZ_OK) {
+            /* What was decoded before the damage still reaches the output: a
+             * reader of a cut stream recovers its data from it. */
+            if (dec.decoder.dicPos > dict_flush_pos) (void)flush_direct(&out, dec.decoder.dic + dict_flush_pos, dec.decoder.dicPos - dict_flush_pos);
+            goto cleanup;
+        }
 
         if (status == LZMA_STATUS_FINISHED_WITH_MARK) {
             ok = true;
