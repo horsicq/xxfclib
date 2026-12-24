@@ -566,6 +566,7 @@
     defined(XFU_SUPPORT_FORMAT_SINNER) || \
     defined(XFU_SUPPORT_FORMAT_SIS) || \
     defined(XFU_SUPPORT_FORMAT_SKF) || \
+    defined(XFU_SUPPORT_FORMAT_SKY_DNR) || \
     defined(XFU_SUPPORT_FORMAT_SLS) || \
     defined(XFU_SUPPORT_FORMAT_SMART_INSTALL_MAKER) || \
     defined(XFU_SUPPORT_FORMAT_SMILE_GAME_PACK) || \

@@ -17,8 +17,10 @@
  * flag bit 7 set and "RNC" 01 at +22 is an RNC ProPack method 1 stream; the
  * member is the header + the unpacked data (only the unpacked data with size
  * bit 22), as the game's loader (ScummVM Disk::loadFile) returns it. The
- * header also records the unpacked size, ((flag & 0xFF00) << 8) | u16 at +12;
- * it must agree with the RNC header. Every other entry is given as stored.
+ * header also records the loader's output size, ((flag & 0xFF00) << 8) | u16
+ * at +12 (the 22 header bytes included unless size bit 22 drops them); it
+ * must agree with the RNC header (all 4,764 RNC entries of the CD release do).
+ * Every other entry is given as stored.
  *
  * The reader opens from either file: on sky.dsk it reads <base>.dnr from the
  * same folder, on sky.dnr it opens <base>.dsk. The pair is accepted only if
@@ -257,7 +259,7 @@ static bool pm_parse(Abstractformat *f, pm_stream *s, xx_pd_struct *pd)
                 uint64_t unpacked = xx_data_get_u32(h + 26, 4, 0, true);
                 it->rnc = true;
                 it->output = (it->nohdr ? 0U : SKY_HEADER) + unpacked;
-                it->size_ok = want == unpacked || want == unpacked + SKY_HEADER;
+                it->size_ok = want == it->output; /* the loader's size: header included unless dropped */
             }
         }
         xx_rt_snprintf(name, sizeof(name), "%u/%u.bin", (unsigned)(nr >> 11), (unsigned)nr);

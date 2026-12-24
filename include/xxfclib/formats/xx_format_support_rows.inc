@@ -850,6 +850,9 @@ XX_SUPPORTED_FORMAT(SHAR, shar, "SHAR")
 #ifdef XFU_SUPPORT_FORMAT_SIMH_TAP
 XX_SUPPORTED_FORMAT(SIMH_TAP, simh_tap, "SIMH tape image (ANSI labelled)")
 #endif
+#ifdef XFU_SUPPORT_FORMAT_SKY_DNR
+XX_SUPPORTED_FORMAT(SKY_DNR, sky_dnr, "Beneath a Steel Sky DNR/DSK")
+#endif
 #ifdef XFU_SUPPORT_FORMAT_SLS
 XX_SUPPORTED_FORMAT(SLS, sls, "SLS")
 #endif

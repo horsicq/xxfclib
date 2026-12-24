@@ -948,6 +948,7 @@ set(XXFCLIB_FAMILY_DIRECTORIES
     src/formats/archive/sfx_zoo
     src/formats/archive/shar
     src/formats/archive/simh_tap
+    src/formats/archive/sky_dnr
     src/formats/archive/sls
     src/formats/archive/snappy_framed
     src/formats/archive/sod_installer
@@ -3148,6 +3149,10 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_shar
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_simh_tap
     src/formats/archive/simh_tap/xx_simh_tap.c
     src/formats/archive/simh_tap/xx_simh_tap_extractor.c
+)
+set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_sky_dnr
+    src/formats/archive/sky_dnr/xx_sky_dnr.c
+    src/formats/archive/sky_dnr/xx_sky_dnr_extractor.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_formats_archive_sls
     src/formats/archive/sls/xx_sls.c
