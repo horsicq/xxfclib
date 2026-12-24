@@ -3233,9 +3233,10 @@ upx_stub_kept:
         xx_pd_clear_error(pd);
     }
     /* Some executable and ROM readers expose extractable sections while
-     * retaining their non-archive identity for format and emulation clients. */
+     * retaining their non-archive identity for format and emulation clients.
+     * Text is no such file: its one member would be the file itself. */
     if (!opened.format->is_archive &&
-        !(opened.format->create_archive_records_reading && opened.format->unpack_current_archive_record)) {
+        !(opened.type != XX_FILE_TYPE_TEXT && opened.format->create_archive_records_reading && opened.format->unpack_current_archive_record)) {
         if (!engine_attempted && !request->reader_name && request->file_type == XX_FILE_TYPE_UNKNOWN && !xxfc_reader_uses_helper(&opened) && !xx_pd_is_stopped(pd)) {
             engine_attempted = true;
             if (xxfc_open_fallback(&opened, device, 0, archive_path, request->password, selected, pd)) {

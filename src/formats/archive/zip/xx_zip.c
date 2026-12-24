@@ -1338,7 +1338,10 @@ bool xx_zip_parse_cd_entry(xx_zip *zip, xx_io_device *device, int64_t dev_size, 
         }
 
         wchar_t *wfn = NULL;
-        if ((flags & 0x0800) != 0) {
+        /* Info-ZIP on Unix and macOS writes UTF-8 names without the flag.
+         * A code page 437 name is practically never valid UTF-8. */
+        uint16_t made_by = (uint16_t)(version_made_by >> 8);
+        if ((flags & 0x0800) != 0 || ((made_by == 3U || made_by == 19U) && bounded_utf8((const uint8_t *)fn_buf, display_length, NULL))) {
             wfn = xx_str_utf8_to_unicode(fn_buf);
         } else {
             wfn = xx_zip_cp437_to_unicode(fn_buf, display_length);

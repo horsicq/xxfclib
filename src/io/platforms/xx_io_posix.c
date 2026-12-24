@@ -33,6 +33,11 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
+/* Strict POSIX hides O_NOFOLLOW on macOS, and without it
+ * xx_io_platform_file_open_regular_ro refuses every file. */
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE 1
+#endif
 
 #include "xx_io_platform.h"
 #include "../xx_io_policy.h"

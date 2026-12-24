@@ -1825,7 +1825,11 @@ static bool native_find_target(const xfu_request *request, native_target *target
         return false;
     }
     if (stat(target->path, &info) == 0) {
-        if (S_ISREG(info.st_mode)) {
+        if (S_ISREG(info.st_mode) && !strncmp(target->path, "/dev/fd/", 8)) {
+            /* An open descriptor (macOS: /dev/stdout sent to a file). No
+             * stage can be made beside it. */
+            target->direct = true;
+        } else if (S_ISREG(info.st_mode)) {
             if (access(target->path, W_OK) != 0) {
                 native_refuse_destination(request, strerror(errno));
                 goto refused;
