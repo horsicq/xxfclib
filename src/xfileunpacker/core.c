@@ -1772,6 +1772,38 @@ static xx_file_type_t damaged_name(xx_file_type_t type, const char *hint)
     return type;
 }
 
+/* Whether the archive is a bzip2 file that ends inside its first block. A
+ * block is decoded whole or not at all, so nothing of such a file can be
+ * recovered. Neither the mark of a second block nor that of the stream's end
+ * (48 bits each, at any bit) follows the first block's then. */
+static bool bzip2_ends_in_first_block(const char *path)
+{
+    static const uint8_t block_mark[6] = {0x31, 0x41, 0x59, 0x26, 0x53, 0x59};
+    const uint64_t mask = (UINT64_C(1) << 48) - 1U, block = UINT64_C(0x314159265359), end = UINT64_C(0x177245385090);
+    xx_io_device *file = xx_io_file_open(path, "rb");
+    int64_t size = file ? xx_io_total_size(file) : -1;
+    uint8_t *data = NULL;
+    uint64_t bits = 0U;
+    bool inside = false;
+    int64_t i;
+    /* A block holds at most 900 kB, and grows little when it does not compress. */
+    if (size > 10 && size < 1200000 && (data = (uint8_t *)malloc((size_t)size)) != NULL && xx_io_seek64(file, 0, SEEK_SET) == 0 &&
+        xx_io_read(file, data, (size_t)size) == (ssize_t)size && !memcmp(data, "BZh", 3) && data[3] >= '1' && data[3] <= '9' &&
+        !memcmp(data + 4, block_mark, sizeof(block_mark))) {
+        inside = true;
+        for (i = 10; inside && i < size; ++i) {
+            int bit;
+            for (bit = 7; bit >= 0; --bit) {
+                bits = ((bits << 1) | ((data[i] >> bit) & 1U)) & mask;
+                if (bits == block || bits == end) inside = false;
+            }
+        }
+    }
+    free(data);
+    if (file) xx_io_close(file);
+    return inside;
+}
+
 /* A compressed stream of type, or a compressed TAR, that could not be read:
  * one wording, with the type's display name (damaged_name). */
 static void damaged_stream(const xfu_request *request, xx_file_type_t type, const char *hint)
@@ -1781,6 +1813,8 @@ static void damaged_stream(const xfu_request *request, xx_file_type_t type, cons
          is_compressed_tar_type(named) ? "%s: %s could not be read; the compressed stream or the TAR inside is damaged"
                                        : "%s: %s could not be read; the compressed stream is damaged",
          request->archive_path, xx_format_file_type_to_string(named));
+    if ((named == XX_FILE_TYPE_BZ2 || (is_compressed_tar_type(named) && stream_of(named) == XX_FILE_TYPE_BZ2)) && bzip2_ends_in_first_block(request->archive_path))
+        emit(request, true, "%s: the file is cut inside its first bzip2 block; bzip2 needs whole blocks, so nothing can be recovered", request->archive_path);
 }
 
 /* Binary, or a recognised format without members: not an archive. */
@@ -3582,7 +3616,8 @@ upx_stub_kept:
              * encrypted member: those have a reason above); without it the
              * line names the flag. */
             if (!success && !cut && unpack_to && !entry.failure) {
-                if (!request->force)
+                if (opened.type == XX_FILE_TYPE_MTREE) entry.failure = "an mtree only lists files; it holds none of their data";
+                else if (!request->force)
                     entry.failure = reader_said ? reader_failure_text(reader_failure, sizeof(reader_failure), pd->error_string, true, false)
                                                 : "stream damaged; try --force to recover what is readable";
                 else if (!(salvaged = xx_io_extract_salvage(&salvage_written, &salvage_declared)))
