@@ -80,6 +80,7 @@
 #include "xxfclib/formats/archive/netzip_uleb/xx_netzip_uleb.h"
 #include "xxfclib/formats/installer/rnsetup/xx_rnsetup.h"
 #include "xxfclib/formats/archive/nyf/xx_nyf.h"
+#include "xxfclib/formats/archive/sky_dnr/xx_sky_dnr.h"
 #include "xxfclib/formats/game/impressions_res/xx_impressions_res.h"
 #include "xxfclib/formats/archive/cork/xx_cork.h"
 #include "xxfclib/formats/archive/cvrb/xx_cvrb.h"

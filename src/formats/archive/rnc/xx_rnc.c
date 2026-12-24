@@ -540,6 +540,43 @@ cleanup:
     return result;
 }
 
+/* One stream held in memory (an RNC packed member of another container):
+ * the same header bounds and decoders as the file reader, both CRC16s must
+ * match.  Bytes after 18 + packed size are left to the caller. */
+bool xx_rnc_unpack_memory(const uint8_t *stream, size_t stream_size, uint8_t **out, uint64_t *out_size, uint64_t *consumed, xx_pd_struct *pd)
+{
+    uint64_t unpacked_size, packed_size;
+    uint8_t *plain;
+    xx_rnc_output output;
+    bool result;
+    if (out) *out = NULL;
+    if (out_size) *out_size = 0U;
+    if (consumed) *consumed = 0U;
+    if (!stream || !out || stream_size < XX_RNC_HEADER_SIZE || xx_rt_memcmp(stream, "RNC", 3U) != 0 || (stream[3] != 1U && stream[3] != 2U) ||
+        (pd && xx_pd_is_stopped(pd))) {
+        return false;
+    }
+    unpacked_size = xx_data_get_u32(stream + 4U, 4, 0, true);
+    packed_size = xx_data_get_u32(stream + 8U, 4, 0, true);
+    if (packed_size == 0U || unpacked_size == 0U || packed_size > (uint64_t)stream_size - XX_RNC_HEADER_SIZE || unpacked_size > XX_RNC_MAX_OUTPUT ||
+        unpacked_size > packed_size * XX_RNC_MAX_RATIO || xx_rnc_crc16(stream + XX_RNC_HEADER_SIZE, (size_t)packed_size) != xx_data_get_u16(stream + 14U, 2, 0, true)) {
+        return false;
+    }
+    plain = (uint8_t *)xx_mem_alloc((size_t)unpacked_size);
+    if (!plain) return false;
+    xx_rnc_output_init(&output, plain, unpacked_size);
+    if (stream[3] == 1U) result = xx_rnc_unpack_method1(stream + XX_RNC_HEADER_SIZE, (size_t)packed_size, &output, pd);
+    else result = xx_rnc_unpack_method2(stream + XX_RNC_HEADER_SIZE, (size_t)packed_size, &output, pd);
+    if (!result || output.failed || output.position < unpacked_size || xx_rnc_crc16(plain, (size_t)unpacked_size) != xx_data_get_u16(stream + 12U, 2, 0, true)) {
+        xx_mem_free(plain);
+        return false;
+    }
+    *out = plain;
+    if (out_size) *out_size = unpacked_size;
+    if (consumed) *consumed = XX_RNC_HEADER_SIZE + packed_size;
+    return true;
+}
+
 static bool xx_rnc_populate_record(Abstractformat *self, xx_archive_record *record)
 {
     const xx_rnc *archive;

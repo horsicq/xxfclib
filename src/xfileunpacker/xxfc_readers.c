@@ -131,6 +131,7 @@ static const xxfc_reader_alias aliases[] = {
     {"netzip_uleb", XX_FILE_TYPE_NETZIP_ULEB},
     {"rnsetup", XX_FILE_TYPE_RNSETUP},
     {"nyf", XX_FILE_TYPE_NYF},
+    {"sky_dnr", XX_FILE_TYPE_SKY_DNR},
     {"impressions_res", XX_FILE_TYPE_IMPRESSIONS_RES},
     {"cork", XX_FILE_TYPE_CORK},
     {"cvrb", XX_FILE_TYPE_CVRB},

@@ -976,6 +976,7 @@ extern Abstractextractor *xx_readimg_get_abstract_extractor(void);
 extern Abstractextractor *xx_netzip_uleb_get_abstract_extractor(void);
 extern Abstractextractor *xx_rnsetup_get_abstract_extractor(void);
 extern Abstractextractor *xx_nyf_get_abstract_extractor(void);
+extern Abstractextractor *xx_sky_dnr_get_abstract_extractor(void);
 extern Abstractextractor *xx_ascend_get_abstract_extractor(void);
 extern Abstractextractor *xx_ascendbackup_get_abstract_extractor(void);
 extern Abstractextractor *xx_ash0_get_abstract_extractor(void);
@@ -2514,6 +2515,7 @@ extern Abstractdetector *xx_readimg_get_abstract_detector(void);
 extern Abstractdetector *xx_netzip_uleb_get_abstract_detector(void);
 extern Abstractdetector *xx_rnsetup_get_abstract_detector(void);
 extern Abstractdetector *xx_nyf_get_abstract_detector(void);
+extern Abstractdetector *xx_sky_dnr_get_abstract_detector(void);
 extern Abstractdetector *xx_ascend_get_abstract_detector(void);
 extern Abstractdetector *xx_ascendbackup_get_abstract_detector(void);
 extern Abstractdetector *xx_ash0_get_abstract_detector(void);
@@ -4876,6 +4878,7 @@ static const struct {
     { &xx_netzip_uleb_extractor, xx_netzip_uleb_get_abstract_extractor, xx_netzip_uleb_get_abstract_detector },
     { &xx_rnsetup_extractor, xx_rnsetup_get_abstract_extractor, xx_rnsetup_get_abstract_detector },
     { &xx_nyf_extractor, xx_nyf_get_abstract_extractor, xx_nyf_get_abstract_detector },
+    { &xx_sky_dnr_extractor, xx_sky_dnr_get_abstract_extractor, xx_sky_dnr_get_abstract_detector },
     { &xx_ascend_extractor, xx_ascend_get_abstract_extractor, xx_ascend_get_abstract_detector },
     { &xx_ascendbackup_extractor, xx_ascendbackup_get_abstract_extractor, xx_ascendbackup_get_abstract_detector },
     { &xx_ash0_extractor, xx_ash0_get_abstract_extractor, xx_ash0_get_abstract_detector },

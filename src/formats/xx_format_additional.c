@@ -44,6 +44,7 @@
 #include "xxfclib/formats/archive/netzip_uleb/xx_netzip_uleb.h"
 #include "xxfclib/formats/installer/rnsetup/xx_rnsetup.h"
 #include "xxfclib/formats/archive/nyf/xx_nyf.h"
+#include "xxfclib/formats/archive/sky_dnr/xx_sky_dnr.h"
 #include "xxfclib/formats/archive/createinstall_pak/xx_createinstall_pak.h"
 #include "xxfclib/formats/game/impressions_res/xx_impressions_res.h"
 #include "xxfclib/formats/archive/chasm_csid/xx_chasm_csid.h"
@@ -402,6 +403,13 @@ xx_file_type_t xx_format_detect_additional(xx_io_device *device)
     /* myBase NYF database: "uT1" 01 at 0 (".ssgindex" index-only copies are refused by the reader). */
     if (size >= 0x80 && prefix_size >= 4U && xx_data_get_u32(prefix, 4, 0, false) == 0x01315475U && xx_nyf_fast_detect(device, 0, false)) {
         result = XX_FILE_TYPE_NYF;
+        goto done;
+    }
+    /* Beneath a Steel Sky sky.dnr / sky.dsk pair: only a file named *.dnr
+     * (size 4 + 8 * count) or *.dsk with the companion beside it; the reader
+     * checks every directory entry against the .dsk. */
+    if (size >= 12 && xx_sky_dnr_candidate(device, prefix, prefix_size, size) && xx_sky_dnr_fast_detect(device, 0, false)) {
+        result = XX_FILE_TYPE_SKY_DNR;
         goto done;
     }
     if (size >= 512 && xx_installjammer_fast_detect(device, 0, false)) {

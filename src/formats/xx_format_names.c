@@ -540,6 +540,7 @@ const char *xx_format_file_type_to_string(xx_file_type_t type)
         case XX_FILE_TYPE_NETZIP_ULEB: return "Netzip XZipSFX (ULEB106)";
         case XX_FILE_TYPE_RNSETUP: return "RNSetup installer";
         case XX_FILE_TYPE_NYF: return "myBase NYF database";
+        case XX_FILE_TYPE_SKY_DNR: return "Beneath a Steel Sky DNR/DSK";
         case XX_FILE_TYPE_NINTENDO_XCI: return "Nintendo Switch XCI";
         case XX_FILE_TYPE_SONY_PS3_PUP: return "PlayStation 3 PUP";
         case XX_FILE_TYPE_SONY_PSVITA_PUP: return "PlayStation Vita PUP";

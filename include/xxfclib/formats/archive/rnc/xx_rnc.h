@@ -51,6 +51,12 @@ XXFC_API uint64_t xx_rnc_get_unpacked_size(const xx_rnc *archive);
 XXFC_API int64_t xx_rnc_get_stream_end(const xx_rnc *archive);
 XXFC_API uint8_t xx_rnc_get_method(const xx_rnc *archive);
 
+/* Decode one RNC stream (18-byte header, method 1 or 2) held in memory, as
+ * packed members of other containers carry it.  Both CRC16s must match.  On
+ * success *out is an xx_mem_alloc buffer of *out_size bytes (the caller frees
+ * it with xx_mem_free) and *consumed = 18 + packed size. */
+XXFC_API bool xx_rnc_unpack_memory(const uint8_t *stream, size_t stream_size, uint8_t **out, uint64_t *out_size, uint64_t *consumed, xx_pd_struct *pd);
+
 #ifdef __cplusplus
 }
 #endif

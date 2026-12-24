@@ -973,6 +973,7 @@ extern xx_format_extractor xx_readimg_extractor;
 extern xx_format_extractor xx_netzip_uleb_extractor;
 extern xx_format_extractor xx_rnsetup_extractor;
 extern xx_format_extractor xx_nyf_extractor;
+extern xx_format_extractor xx_sky_dnr_extractor;
 extern xx_format_extractor xx_ascend_extractor;
 extern xx_format_extractor xx_ascendbackup_extractor;
 extern xx_format_extractor xx_ash0_extractor;
@@ -2472,6 +2473,7 @@ static const struct {
     { XX_FILE_TYPE_NETZIP_ULEB, &xx_netzip_uleb_extractor },
     { XX_FILE_TYPE_RNSETUP, &xx_rnsetup_extractor },
     { XX_FILE_TYPE_NYF, &xx_nyf_extractor },
+    { XX_FILE_TYPE_SKY_DNR, &xx_sky_dnr_extractor },
     { XX_FILE_TYPE_ASCEND, &xx_ascend_extractor },
     { XX_FILE_TYPE_ASCENDBACKUP, &xx_ascendbackup_extractor },
     { XX_FILE_TYPE_ASH0, &xx_ash0_extractor },
