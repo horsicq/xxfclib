@@ -295,7 +295,7 @@ static bool sp_safe_parents(const char *path)
 #ifdef __APPLE__
             /* /tmp, /var and /etc are links of the system itself. Only root
              * can put one directly in "/"; any other link stays refused. */
-            if (status == 0 && S_ISLNK(info.st_mode) && info.st_uid == 0 && !strchr(copy + 1, '/')) status = stat(copy, &info);
+            if (status == 0 && S_ISLNK(info.st_mode) && info.st_uid == 0 && copy[0] == '/' && !strchr(copy + 1, '/')) status = stat(copy, &info);
 #endif
             if ((status == 0 && !S_ISDIR(info.st_mode)) || (status != 0 && errno != ENOENT)) safe = false;
             copy[i] = '/';
