@@ -196,6 +196,8 @@ static bool bz2_bw_write_byte(bz2_bit_writer *bw, uint8_t b)
 
 bool bz2_bw_write_bits(bz2_bit_writer *bw, uint32_t val, int n)
 {
+    /* After a failed write nothing drains the bits: take no more of them. */
+    if (bw->error) return false;
     uint32_t mask = (n == 32) ? 0xFFFFFFFFu : (uint32_t)((1u << n) - 1u);
     bw->bits = (bw->bits << n) | (uint64_t)(val & mask);
     bw->n_bits += n;
