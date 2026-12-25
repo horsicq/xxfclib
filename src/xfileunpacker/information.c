@@ -8,6 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The text in the caller's language: a literal, or a printf format whose
+ * translation has the same conversions. The catalog tools collect these. */
+#define XFU_TEXT(text) (translate ? translate(text) : (text))
+
 typedef struct information_buffer {
     char *text;
     size_t used, capacity;
@@ -80,7 +84,7 @@ static int compare_passwords(const void *left, const void *right)
     return a->member < b->member ? -1 : a->member > b->member ? 1 : 0;
 }
 
-static bool password_groups(information_buffer *buffer, const xfu_entry *entries, size_t count)
+static bool password_groups(information_buffer *buffer, const xfu_entry *entries, size_t count, xfu_translate translate)
 {
     password_member *passwords;
     size_t i, j, found = 0, used = 0, groups = 0;
@@ -92,7 +96,7 @@ static bool password_groups(information_buffer *buffer, const xfu_entry *entries
                 ++found;
             }
     }
-    if (!found) return append(buffer, "\n\nAvailable passwords: none");
+    if (!found) return append(buffer, XFU_TEXT("\n\nAvailable passwords: none"));
     if (found > SIZE_MAX / sizeof(*passwords)) return false;
     passwords = (password_member *)malloc(found * sizeof(*passwords));
     if (!passwords) return false;
@@ -105,12 +109,12 @@ static bool password_groups(information_buffer *buffer, const xfu_entry *entries
     qsort(passwords, found, sizeof(*passwords), compare_passwords);
     for (i = 0; i < found; ++i)
         if (!i || strcmp(passwords[i].value, passwords[i - 1].value)) ++groups;
-    if (!append(buffer, "\n\nAvailable passwords: %zu", groups)) goto failed;
+    if (!append(buffer, XFU_TEXT("\n\nAvailable passwords: %zu"), groups)) goto failed;
     for (i = 0; i < found; i = j) {
         size_t members = 1;
         for (j = i + 1; j < found && !strcmp(passwords[i].value, passwords[j].value); ++j)
             if (passwords[j].member != passwords[j - 1].member) ++members;
-        if (!append(buffer, "\nPassword: %s\nMembers with this password: %zu", passwords[i].value, members)) goto failed;
+        if (!append(buffer, XFU_TEXT("\nPassword: %s\nMembers with this password: %zu"), passwords[i].value, members)) goto failed;
     }
     free(passwords);
     return true;
@@ -121,19 +125,26 @@ failed:
 
 char *xfu_information_text(const char *archive, const xfu_entry *entries, size_t count, const xfu_entry *selected, bool advanced)
 {
+    return xfu_information_text_translated(archive, entries, count, selected, advanced, NULL);
+}
+
+char *xfu_information_text_translated(const char *archive, const xfu_entry *entries, size_t count, const xfu_entry *selected, bool advanced, xfu_translate translate)
+{
     information_buffer buffer = {0};
-    char size[40] = "unknown", packed[40] = "unknown";
+    char size[96], packed[96];
     size_t i;
     if (!archive || (count && !entries) || (selected && selected->property_count && !selected->properties)) return NULL;
-    if (!append(&buffer, "Archive: %s\nMembers: %zu", archive, count)) goto failed;
+    if (!append(&buffer, XFU_TEXT("Archive: %s\nMembers: %zu"), archive, count)) goto failed;
     if (!selected) {
-        if (!append(&buffer, "\n\nSelected: none") || !password_groups(&buffer, entries, count)) goto failed;
+        if (!append(&buffer, XFU_TEXT("\n\nSelected: none")) || !password_groups(&buffer, entries, count, translate)) goto failed;
         return buffer.text;
     }
+    snprintf(size, sizeof(size), "%s", XFU_TEXT("unknown"));
+    snprintf(packed, sizeof(packed), "%s", XFU_TEXT("unknown"));
     if (selected->unpacked_size >= 0) snprintf(size, sizeof(size), "%" PRId64, selected->unpacked_size);
     if (selected->packed_size >= 0) snprintf(packed, sizeof(packed), "%" PRId64, selected->packed_size);
-    if (!append(&buffer, "\n\nSelected: %s\nType: %s\nSize: %s bytes\nPacked size: %s bytes\nModified: %s\nAttributes: %s", selected->name ? selected->name : "",
-                selected->is_directory ? "Folder" : "File", size, packed, selected->modified, selected->attributes))
+    if (!append(&buffer, XFU_TEXT("\n\nSelected: %s\nType: %s\nSize: %s bytes\nPacked size: %s bytes\nModified: %s\nAttributes: %s"), selected->name ? selected->name : "",
+                selected->is_directory ? XFU_TEXT("Folder") : XFU_TEXT("File"), size, packed, selected->modified, selected->attributes))
         goto failed;
     for (i = 0; i < selected->property_count; ++i) {
         const xfu_property *property = &selected->properties[i];

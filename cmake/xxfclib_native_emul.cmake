@@ -48,6 +48,10 @@ endif()
 if("win16" IN_LIST XXFC_EMUL_READERS)
     list(APPEND XXFC_EMUL_FORMAT_SOURCES src/algo/mscompress/xx_mscompress.c)
 endif()
+# xxemul recognizes S19 images on every platform; the reader stores its data.
+list(APPEND XXFC_EMUL_FORMAT_SOURCES
+    src/formats/firmware/srec/xx_srec.c
+    src/algo/store/xx_store.c)
 include("${CMAKE_CURRENT_LIST_DIR}/xxfclib_emul_common.cmake")
 
 if(XXFC_EMUL_DIE)

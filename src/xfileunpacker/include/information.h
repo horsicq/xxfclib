@@ -12,4 +12,9 @@
  * their whitespace and punctuation are preserved. Free the returned string.
  * NULL indicates invalid input or an allocation/size failure. */
 char *xfu_information_text(const char *archive, const xfu_entry *entries, size_t count, const xfu_entry *selected, bool advanced);
+/* The same in another language. translate (NULL: English) returns the text for
+ * a literal; a printf format must come back with the same conversions. */
+typedef const char *(*xfu_translate)(const char *text);
+char *xfu_information_text_translated(const char *archive, const xfu_entry *entries, size_t count, const xfu_entry *selected, bool advanced,
+                                      xfu_translate translate);
 #endif
