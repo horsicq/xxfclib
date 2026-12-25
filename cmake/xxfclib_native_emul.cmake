@@ -48,7 +48,7 @@ endif()
 if("win16" IN_LIST XXFC_EMUL_READERS)
     list(APPEND XXFC_EMUL_FORMAT_SOURCES src/algo/mscompress/xx_mscompress.c)
 endif()
-# xxemul recognizes S19 images on every platform; the reader stores its data.
+# xxemul loads S19 images with its M680x core, whatever the guest platforms are.
 list(APPEND XXFC_EMUL_FORMAT_SOURCES
     src/formats/firmware/srec/xx_srec.c
     src/algo/store/xx_store.c)
