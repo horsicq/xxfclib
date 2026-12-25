@@ -96,3 +96,44 @@ xxfc_status_t xx_shortcuts_load(const char *path, const xx_shortcut *defaults, s
     else *out = result;
     return status;
 }
+
+xxfc_status_t xx_shortcuts_save(const char *path, const xx_shortcut *entries, size_t count, const xx_shortcut *defaults, size_t default_count)
+{
+    xx_settings *settings;
+    xxfc_status_t status;
+    if ((!entries && count) || (!defaults && default_count) || (path && !path[0])) return XXFC_ERR_INVALID_ARG;
+    for (size_t i = 0; i < count; ++i) {
+        if (!entries[i].action || !entries[i].action[0] || !entries[i].sequence || xx_rt_strchr(entries[i].action, '/')) return XXFC_ERR_INVALID_ARG;
+        for (size_t j = 0; j < i; ++j)
+            if (!xx_rt_strcmp(entries[i].action, entries[j].action)) return XXFC_ERR_INVALID_ARG;
+    }
+    settings = xx_settings_create_ini(path ? path : "shortcuts.ini");
+    if (!settings) return XXFC_ERR_OUT_OF_MEMORY;
+    status = xx_settings_load(settings);
+    for (size_t i = 0; status == XXFC_OK && i < count; ++i) {
+        const char *standard = NULL;
+        size_t length = xx_rt_strlen(entries[i].action);
+        char *key = (char *)xx_rt_malloc(length + 11);
+        if (!key) {
+            status = XXFC_ERR_OUT_OF_MEMORY;
+            break;
+        }
+        xx_rt_memcpy(key, "shortcuts/", 10);
+        xx_rt_memcpy(key + 10, entries[i].action, length + 1);
+        for (size_t j = 0; j < default_count; ++j)
+            if (defaults[j].action && !xx_rt_strcmp(defaults[j].action, entries[i].action)) standard = defaults[j].sequence;
+        if (standard && !xx_rt_strcmp(standard, entries[i].sequence)) {
+            if (xx_settings_get(settings, key)) status = xx_settings_remove(settings, key);
+        } else {
+            xx_settings_value value = {0};
+            value.type = XX_SETTINGS_VALUE_STRING;
+            value.data.buffer.data = entries[i].sequence;
+            value.data.buffer.size = xx_rt_strlen(entries[i].sequence);
+            status = xx_settings_set(settings, key, &value);
+        }
+        xx_rt_free(key);
+    }
+    if (status == XXFC_OK) status = xx_settings_save(settings);
+    xx_settings_destroy(settings);
+    return status;
+}

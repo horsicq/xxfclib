@@ -1,6 +1,8 @@
 # Hosted runtime and image readers needed by a selected native emulator.
 option(XXFC_EMUL_WIDGETS "Include process I/O and thread services for hosted emulator widgets" OFF)
 option(XXFC_EMUL_DEBUGSCRIPT "Include the interpreter and file helpers for emulator debugger scripts" OFF)
+option(XXFC_EMUL_IMAGES "Include the common image codecs (BMP, PNM, PNG, QOI, TGA, JPEG)" OFF)
+option(XXFC_EMUL_SETTINGS "Include the settings store and the shortcut lists" OFF)
 option(XXFC_EMUL_DIE "Include the Detect It Easy signature scanner" OFF)
 if(XXFC_EMUL_WIDGETS)
     list(APPEND XXFC_EMUL_WIDGET_SOURCES src/io/xx_io_process.c)
@@ -11,6 +13,38 @@ if(XXFC_EMUL_WIDGETS OR XXFC_EMUL_DEBUGSCRIPT)
         list(APPEND XXFC_EMUL_WIDGET_SOURCES src/threads/platforms/xx_threads_windows.c)
     else()
         list(APPEND XXFC_EMUL_WIDGET_SOURCES src/threads/platforms/xx_threads_posix.c)
+    endif()
+endif()
+
+if(XXFC_EMUL_IMAGES)
+    list(APPEND XXFC_EMUL_WIDGET_SOURCES
+        src/algo/deflate/xx_deflate.c src/algo/deflate/xx_zlib_stream.c
+        src/algo/deflate/xx_deflate_dec.c src/algo/deflate/xx_deflate_enc.c
+        src/algo/deflate/platforms/xx_deflate_sse2.c
+        src/algo/deflate/platforms/xx_deflate_avx2.c
+        src/algo/deflate/platforms/xx_deflate_neon.c
+        src/formats/image/xx_image.c src/formats/image/xx_image_codecs.c
+        src/formats/image/bmp/xx_bmp_codec.c src/formats/image/bmp/xx_bmp_rle.c
+        src/formats/image/pnm/xx_pnm_codec.c src/formats/image/png/xx_png_codec.c
+        src/formats/image/qoi/xx_qoi_codec.c src/formats/image/tga/xx_tga_codec.c
+        src/formats/image/jpeg/xx_jpeg_codec.c)
+    list(APPEND XXFC_EMUL_DEFINITIONS XXFC_IMAGE_BASIC_CODECS=1)
+endif()
+if(XXFC_EMUL_SETTINGS)
+    list(APPEND XXFC_EMUL_WIDGET_SOURCES
+        src/settings/xx_settings.c src/settings/xx_settings_ini.c
+        src/settings/xx_settings_value.c src/settings/xx_shortcuts.c
+        src/global/xx_settings_global.c)
+    if(WIN32)
+        list(APPEND XXFC_EMUL_WIDGET_SOURCES
+            src/settings/platforms/xx_settings_file_windows.c src/settings/platforms/xx_settings_windows.c)
+    else()
+        list(APPEND XXFC_EMUL_WIDGET_SOURCES src/settings/platforms/xx_settings_file_posix.c)
+        if(APPLE)
+            list(APPEND XXFC_EMUL_WIDGET_SOURCES src/settings/platforms/xx_settings_macos.c)
+        else()
+            list(APPEND XXFC_EMUL_WIDGET_SOURCES src/settings/platforms/xx_settings_posix.c)
+        endif()
     endif()
 endif()
 
@@ -53,6 +87,10 @@ list(APPEND XXFC_EMUL_FORMAT_SOURCES
     src/formats/firmware/srec/xx_srec.c
     src/algo/store/xx_store.c)
 include("${CMAKE_CURRENT_LIST_DIR}/xxfclib_emul_common.cmake")
+
+if(XXFC_EMUL_SETTINGS AND APPLE)
+    target_link_libraries(xxfclib PUBLIC "-framework CoreFoundation")
+endif()
 
 if(XXFC_EMUL_DIE)
     target_include_directories(xxfclib PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/algo/bzip2")

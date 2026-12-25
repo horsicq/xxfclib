@@ -17,13 +17,25 @@
 
 /* The codec table: one XX_IMAGE_CODEC(name) line per codec, defined as
  * `const xx_image_codec xx_image_codec_<name>` in src/codecs. */
+#ifdef XXFC_IMAGE_BASIC_CODECS
+/* Reduced profiles: the common formats that need no other xxfclib reader. */
+#define XX_IMAGE_CODEC_LIST XX_IMAGE_CODEC(bmp) XX_IMAGE_CODEC(pnm) XX_IMAGE_CODEC(png) XX_IMAGE_CODEC(qoi) XX_IMAGE_CODEC(tga) XX_IMAGE_CODEC(jpeg)
+#endif
 #define XX_IMAGE_CODEC(n) extern const xx_image_codec xx_image_codec_##n;
+#ifdef XX_IMAGE_CODEC_LIST
+XX_IMAGE_CODEC_LIST
+#else
 #include "xx_image_codecs.inc"
+#endif
 #undef XX_IMAGE_CODEC
 
 static const xx_image_codec *const g_codecs[] = {
 #define XX_IMAGE_CODEC(n) &xx_image_codec_##n,
+#ifdef XX_IMAGE_CODEC_LIST
+XX_IMAGE_CODEC_LIST
+#else
 #include "xx_image_codecs.inc"
+#endif
 #undef XX_IMAGE_CODEC
 };
 
@@ -114,6 +126,7 @@ bool xx_image_codec_can_save(const xx_image_codec *c) { return c && (c->flags & 
 
 /* ---- xxfclib bridge ----------------------------------------------------- */
 
+#ifndef XXFC_IMAGE_BASIC_CODECS
 static void xv_apply_props(xx_image *img, const xx_image_props *p, bool only_empty, bool add_props)
 {
     xx_image_info *in = &img->info;
@@ -202,6 +215,14 @@ static bool xv_xxfclib_props(const void *data, size_t size, int file_type, xx_im
     xv_apply_props(img, &p, only_empty, add_props);
     return true;
 }
+#else
+/* The format readers behind the header properties are not in this build. */
+static bool xv_xxfclib_props(const void *data, size_t size, int file_type, xx_image *img, bool only_empty, bool add_props)
+{
+    (void)data; (void)size; (void)file_type; (void)img; (void)only_empty; (void)add_props;
+    return false;
+}
+#endif
 
 /* ---- load / inspect ----------------------------------------------------- */
 
