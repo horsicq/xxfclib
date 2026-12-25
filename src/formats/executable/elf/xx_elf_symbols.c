@@ -230,15 +230,17 @@ static bool elf_symbol_target(elf_symbol_cursor *cursor, xx_symbol_record *recor
     {
         const xx_elf_section_header *section = &cursor->elf->section_headers[section_index];
         uint64_t target;
+        /* EM_ARM: bit 0 of a function's value says Thumb and is no part of its extent. */
+        const uint64_t thumb = cursor->elf->machine == 40U && record->native_type == 2U ? record->value & 1U : 0U;
         if (cursor->elf->type == XX_ELF_TYPE_REL) {
-            if (record->value > section->size || record->size > section->size - record->value || section->offset > UINT64_MAX - record->value) return true;
+            if (record->value > section->size || record->size > section->size - (record->value - thumb) || section->offset > UINT64_MAX - record->value) return true;
             relative = section->offset + record->value;
             if (relative < XX_INVALID_ADDRESS - module) record->address = module + relative;
         } else {
             uint64_t delta;
             if (record->value < section->address) return true;
             delta = record->value - section->address;
-            if (delta > section->size || record->size > section->size - delta || section->offset > UINT64_MAX - delta) return true;
+            if (delta > section->size || delta < thumb || record->size > section->size - (delta - thumb) || section->offset > UINT64_MAX - delta) return true;
             relative = section->offset + delta;
             target = record->value;
             if (format->module_address != XX_INVALID_ADDRESS && record->value >= cursor->preferred_address) {
