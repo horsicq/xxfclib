@@ -891,6 +891,7 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
         pEngine->nBits = pEngine->pe.bIs64 ? 64 : 32;
     } else {
         int script_map = 0;
+        const int had_error = pd && pd->last_error;
         xx_memory_map_init(&binaryMap);
         if (pEngine->fileType == XFT_NE) script_map = script_ne_memory_map(pEngine->device, &binaryMap, pd);
         else if (pEngine->fileType == XFT_MSDOS) script_map = script_msdos_memory_map(pEngine->device, &binaryMap, pd);
@@ -928,7 +929,10 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
         if ((pEngine->bHasElf && pEngine->elf.bIs64) || (pEngine->bHasMach && pEngine->mach.bIs64)) pEngine->nBits = 64;
         if (!script_map) {
             /* Forced-format callbacks still run on nonmatching input. Keep
-             * their previous flat-map fallback when no matching header exists. */
+             * their previous flat-map fallback when no matching header exists.
+             * The format parser reports such a header as an error; it is not
+             * one of this scan, which would drop its result. */
+            if (!had_error && !xx_pd_is_stopped(pd)) xx_pd_clear_error(pd);
             binaryMap.binary_size = xx_io_total_size(pEngine->device);
             binaryMap.endian = XX_ENDIAN_LITTLE;
             binaryMap.mode = XX_MEMORY_MAP_MODE_DATA;

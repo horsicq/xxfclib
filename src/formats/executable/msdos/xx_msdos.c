@@ -494,6 +494,49 @@ int64_t xx_msdos_get_pe_offset(const xx_msdos *msdos)
     return msdos ? msdos->pe_offset : -1;
 }
 
+bool xx_msdos_get_load_module(const xx_msdos *msdos, int64_t *offset, int64_t *size)
+{
+    int64_t image_size;
+    int64_t header_size;
+
+    if (offset) *offset = -1;
+    if (size) *size = 0;
+    if (!msdos || !msdos->format.base_info_handled || !xx_msdos_get_layout(&msdos->format, msdos, NULL, &image_size, &header_size)) {
+        return false;
+    }
+    if (header_size < XX_MSDOS_HEADER_MIN_SIZE || header_size >= image_size) {
+        return false;
+    }
+    if (offset) *offset = header_size;
+    if (size) *size = image_size - header_size;
+    return true;
+}
+
+bool xx_msdos_get_relocation_entry(const xx_msdos *msdos, uint32_t index, uint16_t *offset, uint16_t *segment)
+{
+    uint8_t bytes[4];
+    int64_t total_size;
+    uint64_t at;
+
+    if (offset) *offset = 0;
+    if (segment) *segment = 0;
+    if (!msdos || !msdos->format.device || msdos->format.base_address < 0 || !msdos->format.base_info_handled || index >= msdos->relocations) {
+        return false;
+    }
+    total_size = xx_io_total_size(msdos->format.device);
+    if (total_size < msdos->format.base_address) {
+        return false;
+    }
+    at = (uint64_t)msdos->reloc_offset + (uint64_t)index * 4U;
+    if (at + 4U > (uint64_t)(total_size - msdos->format.base_address) ||
+        !xx_io_read_at(msdos->format.device, msdos->format.base_address + (int64_t)at, bytes, sizeof(bytes))) {
+        return false;
+    }
+    if (offset) *offset = (uint16_t)(bytes[0] | (bytes[1] << 8));
+    if (segment) *segment = (uint16_t)(bytes[2] | (bytes[3] << 8));
+    return true;
+}
+
 bool xx_msdos_has_pe_header(const xx_msdos *msdos)
 {
     return msdos ? msdos->has_pe_header : false;

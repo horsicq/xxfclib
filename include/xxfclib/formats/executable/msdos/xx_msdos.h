@@ -95,6 +95,21 @@ XXFC_API uint16_t xx_msdos_get_overlay_number(const xx_msdos *msdos);
 XXFC_API int64_t xx_msdos_get_pe_offset(const xx_msdos *msdos);
 XXFC_API bool xx_msdos_has_pe_header(const xx_msdos *msdos);
 
+/* --- Load module and relocation table --- */
+
+/** Extent of the load module (the bytes DOS loads behind the header) after
+ * xx_msdos_handle_base_info: *offset is relative to the reader base, *size
+ * is bounded by the input. The end is the one the page fields state; where
+ * they state none that can be trusted (see xx_msdos_get_format_size) it is
+ * the end of the input. False when the header is not inside the input or
+ * leaves no byte behind it. */
+XXFC_API bool xx_msdos_get_load_module(const xx_msdos *msdos, int64_t *offset, int64_t *size);
+/** Relocation table entry `index` (0-based, below xx_msdos_get_relocations):
+ * the far address, relative to the load module, of a word DOS adds the load
+ * segment to. False when index is past the declared count or the 4-byte
+ * entry is not completely inside the input. */
+XXFC_API bool xx_msdos_get_relocation_entry(const xx_msdos *msdos, uint32_t index, uint16_t *offset, uint16_t *segment);
+
 /* --- MS-DOS Setters --- */
 XXFC_API void xx_msdos_set_signature(xx_msdos *msdos, uint16_t val);
 XXFC_API void xx_msdos_set_bytes_on_last_page(xx_msdos *msdos, uint16_t val);
