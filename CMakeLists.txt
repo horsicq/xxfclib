@@ -878,6 +878,7 @@ set(XXFCLIB_PUBLIC_HEADERS
     include/xxfclib/formats/executable/atarist/xx_atarist.h
     include/xxfclib/formats/executable/amigahunk/xx_amigahunk.h
     include/xxfclib/formats/executable/pe/xx_pe_inspect.h
+    include/xxfclib/formats/executable/pe/xx_pe_records.h
     include/xxfclib/formats/executable/pe/xx_pe_unwind_validate.h
     include/xxfclib/formats/executable/dotnet/xx_dotnet.h
     include/xxfclib/formats/executable/dotnet/xx_dotnet_inspect.h
@@ -2143,6 +2144,7 @@ set(XXFCLIB_SOURCES
     # display. The two are not interchangeable; see docs.
     src/die_engine/xx_die_engine_xdisasm.c
     src/formats/executable/pe/xx_pe_inspect.c
+    src/formats/executable/pe/xx_pe_records.c
     src/formats/executable/pe/xx_pe_unwind_validate.c
     src/formats/executable/pe/xx_pe_yx.c
     src/formats/executable/pe/xx_pe_yx_authenticode.c

@@ -24,6 +24,7 @@ set(XXFC_EMUL_FORMAT_SOURCES
     src/formats/executable/elf/xx_elf_yx.c
     src/formats/executable/pe/xx_pe.c
     src/formats/executable/pe/xx_pe_inspect.c
+    src/formats/executable/pe/xx_pe_records.c
     src/formats/executable/pe/xx_pe_unwind_validate.c
     src/formats/executable/pe/xx_pe_stream_common.c src/formats/executable/pe/xx_pe_export.c
     src/formats/executable/pe/xx_pe_metadata.c src/formats/executable/pe/xx_pe_import.c
