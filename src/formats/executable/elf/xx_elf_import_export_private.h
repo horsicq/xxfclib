@@ -457,7 +457,14 @@ static bool elf_ie_hash_count(elf_ie_cursor *c, const elf_ie_dynamic *d, uint64_
                 if (elf_ie_u32(c, b) & 1U) break;
             }
             *count = symbol;
-        } else *count = first;
+        } else {
+            *count = first;
+            /* GNU ld writes an empty table, whose first symbol is always 1, when
+             * a file exports nothing. It then says nothing about the imports,
+             * but GNU ld puts the string table right behind the symbols. */
+            if (first == 1U && d->syment && d->strtab > d->symtab && !((d->strtab - d->symtab) % d->syment) &&
+                (d->strtab - d->symtab) / d->syment <= ELF_IE_LIMIT) *count = (d->strtab - d->symtab) / d->syment;
+        }
         return true;
     }
     return elf_ie_error(pd, "ELF dynamic symbol count requires a hash table");

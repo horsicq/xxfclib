@@ -32,6 +32,7 @@ extern "C" {
 #define XX_ELF_PROGRAM_MIPS_REGINFO UINT32_C(0x70000000)
 #define XX_ELF_PROGRAM_MIPS_OPTIONS UINT32_C(0x70000002)
 #define XX_ELF_PROGRAM_MIPS_ABIFLAGS UINT32_C(0x70000003)
+#define XX_ELF_PROGRAM_ARM_EXIDX UINT32_C(0x70000001)
 
 #define XX_ELF_SECTION_NULL UINT32_C(0)
 #define XX_ELF_SECTION_PROGBITS UINT32_C(1)
@@ -59,6 +60,7 @@ extern "C" {
 #define XX_ELF_SECTION_SUNW_CAP UINT32_C(0x6ffffff5)
 #define XX_ELF_SECTION_SUNW_MOVE UINT32_C(0x6ffffffa)
 #define XX_ELF_SECTION_SUNW_SYMINFO UINT32_C(0x6ffffffc)
+#define XX_ELF_SECTION_ARM_EXIDX UINT32_C(0x70000001)
 #define XX_ELF_SECTION_MIPS_LIBLIST UINT32_C(0x70000000)
 #define XX_ELF_SECTION_MIPS_CONFLICT UINT32_C(0x70000002)
 #define XX_ELF_SECTION_MIPS_GPTAB UINT32_C(0x70000003)
@@ -229,6 +231,11 @@ XXFC_API void xx_elf_free(xx_elf *elf);
 
 XXFC_API bool xx_elf_check_is_valid(Abstractformat *format, xx_pd_struct *pd);
 XXFC_API bool xx_elf_handle_base_info(Abstractformat *format, xx_pd_struct *pd);
+/** Like xx_elf_handle_base_info, but reads the ELF header and the program
+ * headers only: for an image whose section headers are stripped, cut off or
+ * damaged. The reader then has no sections, so the table cursors answer from
+ * PT_DYNAMIC. False for a damaged header or program header table. */
+XXFC_API bool xx_elf_handle_program_info(Abstractformat *format, xx_pd_struct *pd);
 XXFC_API int64_t xx_elf_get_format_size(Abstractformat *format, xx_pd_struct *pd);
 XXFC_API bool xx_elf_get_memory_map(Abstractformat *format, xx_memory_map_mode_t mode, xx_memory_map *output, xx_pd_struct *pd);
 

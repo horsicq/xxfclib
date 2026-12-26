@@ -1187,6 +1187,130 @@ bool xx_macho_fast_detect(xx_io_device *device, int64_t base_address, bool is_ma
     return xx_macho_file_type(device, base_address, is_mapped) != XX_FILE_TYPE_UNKNOWN;
 }
 
+typedef struct xx_macho_core_symbol_s {
+    uint64_t symbols, strings;
+    uint32_t count, string_size, next_index;
+    bool is_64, big_endian;
+    char *name;
+} xx_macho_core_symbol;
+
+static void xx_macho_core_symbol_free(void *pointer)
+{
+    xx_macho_core_symbol *internal = (xx_macho_core_symbol *)pointer;
+    if (!internal) return;
+    xx_mem_free(internal->name);
+    xx_mem_free(internal);
+}
+
+/* False only when reading or memory fails: a bad offset leaves no name. */
+static bool xx_macho_core_symbol_name(Abstractformat *self, xx_macho_core_symbol *internal, xx_macho_symbol_entry *record, xx_pd_struct *pd)
+{
+    uint32_t used = 0, limit;
+    if (record->name_offset >= internal->string_size) return true;
+    limit = internal->string_size - record->name_offset;
+    if (limit > UINT32_C(65536)) limit = UINT32_C(65536);
+    while (used < limit) {
+        char bytes[128];
+        uint32_t amount = limit - used < sizeof(bytes) ? limit - used : (uint32_t)sizeof(bytes), length;
+        char *grown;
+        if (!xx_macho_core_read(self, internal->strings + record->name_offset + used, bytes, amount, pd)) return false;
+        for (length = 0; length < amount && bytes[length]; ++length) {}
+        grown = (char *)xx_mem_realloc(internal->name, (size_t)used + length + 1U);
+        if (!grown) return xx_macho_core_fail(pd, "Cannot allocate Mach-O symbol name");
+        internal->name = grown;
+        xx_rt_memcpy(internal->name + used, bytes, length);
+        used += length;
+        internal->name[used] = '\0';
+        if (length < amount) {
+            record->name = internal->name;
+            record->has_name = true;
+            return true;
+        }
+    }
+    return true; /* Unterminated. */
+}
+
+bool xx_macho_symbol_entry_move_to_next(Abstractformat *self, xx_macho_symbol_entry_state *state, xx_pd_struct *pd)
+{
+    xx_macho_core_symbol *internal;
+    xx_macho_symbol_entry record;
+    uint8_t bytes[16];
+    uint32_t stride;
+    if (!state || state->format != self || state->failed || !state->internal_state) return false;
+    internal = (xx_macho_core_symbol *)state->internal_state;
+    state->has_record = false;
+    if (internal->next_index >= internal->count) {
+        state->total_records = internal->next_index;
+        return false;
+    }
+    stride = internal->is_64 ? 16U : 12U;
+    xx_mem_zero(&record, sizeof(record));
+    record.index = internal->next_index;
+    record.file_offset = internal->symbols + (uint64_t)record.index * stride;
+    record.name = "";
+    if (!xx_macho_core_read(self, record.file_offset, bytes, stride, pd)) goto failed;
+    record.name_offset = xx_macho_core_u32(bytes, 0, internal->big_endian);
+    record.type = bytes[4];
+    record.section = bytes[5];
+    record.description = internal->big_endian ? (uint16_t)(bytes[6] << 8 | bytes[7]) : (uint16_t)(bytes[7] << 8 | bytes[6]);
+    record.value = internal->is_64 ? xx_macho_core_u64(bytes, 8, internal->big_endian) : xx_macho_core_u32(bytes, 8, internal->big_endian);
+    if (!xx_macho_core_symbol_name(self, internal, &record, pd)) goto failed;
+    ++internal->next_index;
+    state->current_record = record; state->current_index = record.index; state->has_record = true;
+    return true;
+failed:
+    state->failed = true; state->total_records = internal->next_index;
+    return false;
+}
+
+xx_macho_symbol_entry_state *xx_macho_create_symbol_entries_reading(Abstractformat *self, xx_pd_struct *pd)
+{
+    xx_macho_symbol_entry_state *state = (xx_macho_symbol_entry_state *)xx_mem_calloc(1U, sizeof(*state));
+    xx_macho_core_symbol *internal;
+    xx_macho_load_command_state *commands;
+    const xx_macho_load_command *command;
+    xx_macho_header header;
+    if (!state) return NULL;
+    state->format = self; state->current_index = -1; state->total_records = -1;
+    internal = (xx_macho_core_symbol *)xx_mem_calloc(1U, sizeof(*internal));
+    if (!internal) { state->failed = true; return state; }
+    state->internal_state = internal; state->free_internal = xx_macho_core_symbol_free;
+    if (!xx_macho_get_header(self, &header, pd)) { state->failed = true; return state; }
+    internal->is_64 = header.is_64; internal->big_endian = header.big_endian;
+    commands = xx_macho_create_load_commands_reading(self, pd);
+    while ((command = xx_macho_get_current_load_command(self, commands)) != NULL) {
+        if (command->cmd == XX_MACHO_LOAD_SYMTAB) {
+            int64_t available = xx_io_total_size(self->device) - self->base_address;
+            internal->symbols = command->data.symtab.symoff; internal->count = command->data.symtab.nsyms;
+            internal->strings = command->data.symtab.stroff; internal->string_size = command->data.symtab.strsize;
+            if (!xx_macho_range_is_valid(available, internal->symbols, (uint64_t)internal->count * (header.is_64 ? 16U : 12U)) ||
+                !xx_macho_range_is_valid(available, internal->strings, internal->string_size)) {
+                state->failed = true;
+                xx_macho_core_fail(pd, "Mach-O symbol table outside the input");
+            }
+            break;
+        }
+        if (!xx_macho_load_command_move_to_next(self, commands, pd)) break;
+    }
+    if (!commands || commands->failed) state->failed = true;
+    xx_macho_free_load_commands_reading(self, commands);
+    if (!state->failed) (void)xx_macho_symbol_entry_move_to_next(self, state, pd);
+    return state;
+}
+
+const xx_macho_symbol_entry *xx_macho_get_current_symbol_entry(Abstractformat *self, xx_macho_symbol_entry_state *state)
+{
+    return state && state->format == self && state->has_record && !state->failed ? &state->current_record : NULL;
+}
+
+void xx_macho_free_symbol_entries_reading(Abstractformat *self, xx_macho_symbol_entry_state *state)
+{
+    (void)self;
+    if (!state) return;
+    if (state->free_internal) state->free_internal(state->internal_state);
+    xx_mem_free(state);
+}
+
 /* END MACHO CORE IMPLEMENTATION */
 
 
@@ -2121,10 +2245,12 @@ static void macho_record_walk_chain(macho_record_input *input, xx_macho_record_s
 {
     uint64_t in_page = chain_start;
     uint32_t steps = 0;
-    uint32_t stride = start->pointer_format == 2U || start->pointer_format == 6U || start->pointer_format == 7U || start->pointer_format == 10U ? 4U : 8U;
+    uint32_t stride = start->pointer_format == 2U || start->pointer_format == 6U || start->pointer_format == 7U || start->pointer_format == 10U || start->pointer_format == 3U ? 4U : 8U;
     const macho_stream_segment *segment;
     bool ptr64 = start->pointer_format == 2U || start->pointer_format == 6U;
-    if (!ptr64 && start->pointer_format != 1U && start->pointer_format != 7U && start->pointer_format != 9U &&
+    bool ptr32 = start->pointer_format == 3U;
+    uint32_t width = ptr32 ? 4U : 8U;
+    if (!ptr64 && !ptr32 && start->pointer_format != 1U && start->pointer_format != 7U && start->pointer_format != 9U &&
         start->pointer_format != 10U && start->pointer_format != 12U) { state->unsupported = true; return; }
     if (start->segment_index >= input->io.segment_count) { state->malformed = true; return; }
     segment = &input->io.segments[start->segment_index];
@@ -2135,12 +2261,12 @@ static void macho_record_walk_chain(macho_record_input *input, xx_macho_record_s
         xx_macho_chained_fixup_record *r = &record.chained_fixup;
         int64_t pointer_addend = 0;
         if (!macho_record_work(state)) return;
-        if (in_page >= start->page_size || in_page % stride || 8U > start->page_size - in_page ||
+        if (in_page >= start->page_size || in_page % stride || width > start->page_size - in_page ||
             (seen[in_page / 8U] & (uint8_t)(1U << (in_page % 8U)))) { state->malformed = true; return; }
         seen[in_page / 8U] |= (uint8_t)(1U << (in_page % 8U));
         segment_at = (uint64_t)start->page_index * start->page_size + in_page;
-        if (segment_at > segment->file_size || 8U > segment->file_size - segment_at ||
-            segment_at > segment->virtual_size || 8U > segment->virtual_size - segment_at) { state->malformed = true; return; }
+        if (segment_at > segment->file_size || width > segment->file_size - segment_at ||
+            segment_at > segment->virtual_size || width > segment->virtual_size - segment_at) { state->malformed = true; return; }
         xx_mem_zero(&record, sizeof(record));
         r->name = ""; r->target = UINT64_MAX;
         r->segment_index = start->segment_index; r->page_index = start->page_index;
@@ -2148,10 +2274,24 @@ static void macho_record_walk_chain(macho_record_input *input, xx_macho_record_s
         if (!macho_record_add(segment->file_offset, segment_at, &r->file_offset) ||
             !macho_record_add(start->segment_offset, segment_at, &address_offset) ||
             !macho_record_add(input->io.image_base, address_offset, &r->address) ||
-            !macho_record_read(input, state, r->file_offset, bytes, 8U, pd)) { state->malformed = true; return; }
-        raw = macho_stream_get_u64(bytes, input->io.big_endian);
+            !macho_record_read(input, state, r->file_offset, bytes, width, pd)) { state->malformed = true; return; }
+        raw = ptr32 ? macho_stream_get_u32(bytes, input->io.big_endian) : macho_stream_get_u64(bytes, input->io.big_endian);
         r->raw = raw;
-        if (ptr64) {
+        if (ptr32) {
+            r->bind = (raw >> 31) != 0;
+            r->next = (uint32_t)((raw >> 26) & 0x1fU);
+            if (r->bind) {
+                r->import_index = (uint32_t)(raw & 0xfffffU);
+                pointer_addend = (int64_t)((raw >> 20) & 0x3fU);
+            } else {
+                r->target = raw & 0x3ffffffU;
+                if (r->target > start->max_valid_pointer) {
+                    /* dyld's rule for a word the linker only threaded into the chain. */
+                    r->plain = true;
+                    r->target = (r->target - (UINT64_C(0x04000000) + start->max_valid_pointer) / 2U) & UINT32_MAX;
+                }
+            }
+        } else if (ptr64) {
             r->bind = (raw >> 63) != 0;
             r->next = (uint32_t)((raw >> 51) & 0xfffU);
             if (r->bind) {

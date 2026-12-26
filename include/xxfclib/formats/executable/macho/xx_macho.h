@@ -342,6 +342,34 @@ typedef struct xx_macho_section_state_s {
     void (*free_internal)(void *);
 } xx_macho_section_state;
 
+/** One raw nlist entry of LC_SYMTAB, stabs, undefined and common ones included.
+ * type, section and description keep n_type, n_sect and n_desc as stored; value
+ * is n_value. name keeps the leading underscore, belongs to the cursor until its
+ * next advance or release, and is empty with has_name false when name_offset
+ * lies outside the string table or the text does not end in it. file_offset is
+ * relative to the reader base. */
+typedef struct xx_macho_symbol_entry_s {
+    uint32_t index, name_offset;
+    uint64_t file_offset, value;
+    uint8_t type, section;
+    uint16_t description;
+    bool has_name;
+    const char *name;
+} xx_macho_symbol_entry;
+
+/** Symbol table cursor in file order, whose index is the one the indirect
+ * symbol table and external relocations use. Initial/current/end semantics
+ * match xx_macho_load_command_state; no symbol table is an empty cursor, one
+ * outside the input a failed one. */
+typedef struct xx_macho_symbol_entry_state_s {
+    Abstractformat *format;
+    xx_macho_symbol_entry current_record;
+    bool has_record, failed;
+    int64_t current_index, total_records;
+    void *internal_state;
+    void (*free_internal)(void *);
+} xx_macho_symbol_entry_state;
+
 /** Read the complete fixed header, with bounded count/size consistency checks.
  * This does not require the declared command table or file tail to be intact. */
 XXFC_API bool xx_macho_get_header(Abstractformat *self, xx_macho_header *header, xx_pd_struct *pd);
@@ -367,6 +395,14 @@ XXFC_API const xx_macho_section *xx_macho_get_current_section(Abstractformat *se
 XXFC_API bool xx_macho_section_move_to_next(Abstractformat *self, xx_macho_section_state *state, xx_pd_struct *pd);
 /** Release a section cursor; NULL is accepted. */
 XXFC_API void xx_macho_free_sections_reading(Abstractformat *self, xx_macho_section_state *state);
+/** Create and prime a cursor over the first LC_SYMTAB's entries. */
+XXFC_API xx_macho_symbol_entry_state *xx_macho_create_symbol_entries_reading(Abstractformat *self, xx_pd_struct *pd);
+/** Borrow the current entry, or NULL after end/error. */
+XXFC_API const xx_macho_symbol_entry *xx_macho_get_current_symbol_entry(Abstractformat *self, xx_macho_symbol_entry_state *state);
+/** Advance to the next entry; false means end or state->failed. */
+XXFC_API bool xx_macho_symbol_entry_move_to_next(Abstractformat *self, xx_macho_symbol_entry_state *state, xx_pd_struct *pd);
+/** Release a symbol table cursor; NULL is accepted. */
+XXFC_API void xx_macho_free_symbol_entries_reading(Abstractformat *self, xx_macho_symbol_entry_state *state);
 
 
 /* END MACHO CORE API */

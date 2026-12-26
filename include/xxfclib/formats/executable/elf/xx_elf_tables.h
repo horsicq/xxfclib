@@ -108,6 +108,21 @@ XXFC_API void xx_elf_free_relocations_reading(xx_elf *elf, xx_elf_relocation_sta
  * "Unknown" for unassigned types/machines. */
 XXFC_API const char *xx_elf_relocation_type_name(uint16_t machine, uint32_t type);
 
+/** One entry of the ARM EHABI unwind index (PT_ARM_EXIDX, or SHT_ARM_EXIDX of a
+ * linked image without it). function is where the code it covers begins: until
+ * the next entry's; the index does not say whether that is Thumb code. table is
+ * the address of its .ARM.extab record, 0 for inline data (is_inline) and for
+ * EXIDX_CANTUNWIND (cannot_unwind). */
+typedef struct xx_elf_arm_exidx_record {
+    uint64_t index, record_offset;
+    uint32_t address, function, table, raw_function, raw_content;
+    bool cannot_unwind, is_inline;
+} xx_elf_arm_exidx_record;
+/** Entries of the index; 0 without one, for other machines and object files. */
+XXFC_API uint64_t xx_elf_get_number_of_arm_exidx(xx_elf *elf, xx_pd_struct *pd);
+/** Read one entry. False with pd set outside the table or for a bad offset. */
+XXFC_API bool xx_elf_read_arm_exidx(xx_elf *elf, uint64_t index, xx_elf_arm_exidx_record *output, xx_pd_struct *pd);
+
 /** Copy the NUL-terminated PT_INTERP string, truncating only the output buffer.
  * length receives the complete byte length excluding NUL when non-NULL.
  * Pass NULL/zero capacity to query length. Missing, unterminated or oversized

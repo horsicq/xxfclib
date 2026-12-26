@@ -223,7 +223,8 @@ static bool xx_elf_parse_section_headers(Abstractformat *format, xx_elf_parsed *
     return true;
 }
 
-static bool xx_elf_parse(Abstractformat *format, xx_elf_parsed *parsed, xx_pd_struct *pd, bool *out_of_memory)
+/* programs_only: whatever the section fields say is left out. */
+static bool xx_elf_parse_tables(Abstractformat *format, xx_elf_parsed *parsed, xx_pd_struct *pd, bool *out_of_memory, bool programs_only)
 {
     int64_t total;
     int64_t available;
@@ -294,7 +295,13 @@ static bool xx_elf_parse(Abstractformat *format, xx_elf_parsed *parsed, xx_pd_st
     parsed->program_header_count = raw_program_header_count;
     parsed->section_header_count = raw_section_header_count;
     parsed->section_name_index = raw_section_name_index;
-    if (parsed->section_header_offset == 0U) {
+    if (programs_only) {
+        /* An extended program header count stands in section zero. */
+        if (raw_program_header_count == XX_ELF_PROGRAM_COUNT_EXTENDED) return false;
+        parsed->section_header_offset = 0U;
+        parsed->section_header_count = 0U;
+        parsed->section_name_index = XX_ELF_SECTION_NAME_NONE;
+    } else if (parsed->section_header_offset == 0U) {
         if (raw_section_header_count != 0U || raw_section_name_index != XX_ELF_SECTION_NAME_NONE || raw_program_header_count == XX_ELF_PROGRAM_COUNT_EXTENDED) {
             return false;
         }
@@ -347,6 +354,11 @@ static bool xx_elf_parse(Abstractformat *format, xx_elf_parsed *parsed, xx_pd_st
     }
     parsed->format_size = (int64_t)extent;
     return true;
+}
+
+static bool xx_elf_parse(Abstractformat *format, xx_elf_parsed *parsed, xx_pd_struct *pd, bool *out_of_memory)
+{
+    return xx_elf_parse_tables(format, parsed, pd, out_of_memory, false);
 }
 
 static xx_arch_t xx_elf_machine_to_arch(uint16_t machine, bool is_64)
@@ -457,14 +469,14 @@ bool xx_elf_handle_base_info(Abstractformat *format, xx_pd_struct *pd)
     return xx_elf_handle_base_info_status(format, pd, NULL);
 }
 
-bool xx_elf_handle_base_info_status(Abstractformat *format, xx_pd_struct *pd, bool *out_of_memory)
+static bool xx_elf_handle_info(Abstractformat *format, xx_pd_struct *pd, bool *out_of_memory, bool programs_only)
 {
     xx_elf_parsed parsed;
     xx_elf *elf;
     int64_t total;
     xx_format_type_t format_type;
     if (out_of_memory) *out_of_memory = false;
-    if (!format || !xx_elf_parse(format, &parsed, pd, out_of_memory)) {
+    if (!format || !xx_elf_parse_tables(format, &parsed, pd, out_of_memory, programs_only)) {
         if (format) {
             format->is_valid = false;
             format->base_info_handled = false;
@@ -525,6 +537,16 @@ bool xx_elf_handle_base_info_status(Abstractformat *format, xx_pd_struct *pd, bo
     format->base_info_handled = true;
     xx_elf_parsed_cleanup(&parsed);
     return true;
+}
+
+bool xx_elf_handle_base_info_status(Abstractformat *format, xx_pd_struct *pd, bool *out_of_memory)
+{
+    return xx_elf_handle_info(format, pd, out_of_memory, false);
+}
+
+bool xx_elf_handle_program_info(Abstractformat *format, xx_pd_struct *pd)
+{
+    return xx_elf_handle_info(format, pd, NULL, true);
 }
 
 int64_t xx_elf_get_format_size(Abstractformat *format, xx_pd_struct *pd)
@@ -1524,6 +1546,65 @@ void xx_elf_free_relocations_reading(xx_elf *elf, xx_elf_relocation_state *s)
     (void)elf;
     if (!s) return;
     xx_mem_free(s->current.symbol_name); elf_ie_clear_table(&s->symbols); xx_mem_free(s);
+}
+
+/* The unwind index as the program header table states it, or its section. */
+static bool elf_exidx_range(xx_elf *elf, elf_ie_range *range, uint64_t *address)
+{
+    uint64_t i;
+    if (elf->machine != 40U || elf->elf_class != XX_ELF_CLASS_32) return false;
+    for (i = 0U; i < elf->program_header_count; ++i) {
+        const xx_elf_program_header *p = &elf->program_headers[i];
+        if (p->type != XX_ELF_PROGRAM_ARM_EXIDX) continue;
+        range->offset = p->offset; range->size = p->file_size; *address = p->virtual_address;
+        return true;
+    }
+    if (elf->type == XX_ELF_TYPE_REL) return false; /* Its words wait for relocations. */
+    for (i = 0U; i < elf->section_header_count; ++i) {
+        const xx_elf_section_header *h = &elf->section_headers[i];
+        if (h->type != XX_ELF_SECTION_ARM_EXIDX) continue;
+        *range = elf_ie_section(h); *address = h->address;
+        return true;
+    }
+    return false;
+}
+
+uint64_t xx_elf_get_number_of_arm_exidx(xx_elf *elf, xx_pd_struct *pd)
+{
+    elf_ie_cursor io;
+    elf_ie_range range;
+    uint64_t address;
+    if (!elf_tables_init(&io, elf, pd) || !elf_exidx_range(elf, &range, &address) || !elf_ie_range_valid(&io, range)) return 0U;
+    return range.size / 8U;
+}
+
+bool xx_elf_read_arm_exidx(xx_elf *elf, uint64_t index, xx_elf_arm_exidx_record *output, xx_pd_struct *pd)
+{
+    elf_ie_cursor io;
+    elf_ie_range range;
+    uint64_t address;
+    uint8_t b[8];
+    uint32_t place;
+    if (!output) return elf_ie_error(pd, "Invalid ARM unwind index request");
+    xx_mem_zero(output, sizeof(*output));
+    if (!elf_tables_init(&io, elf, pd)) return false;
+    if (!elf_exidx_range(elf, &range, &address) || !elf_ie_range_valid(&io, range) || index >= range.size / 8U)
+        return elf_ie_error(pd, "ARM unwind index record outside table");
+    if (!elf_ie_read(&io, range, index * 8U, b, 8U, pd)) return false;
+    place = (uint32_t)(address + index * 8U);
+    output->index = index;
+    output->record_offset = range.offset + index * 8U;
+    output->address = place;
+    output->raw_function = elf_ie_u32(&io, b);
+    output->raw_content = elf_ie_u32(&io, b + 4U);
+    if (output->raw_function & UINT32_C(0x80000000)) return elf_ie_error(pd, "Invalid ARM unwind index function offset");
+    /* prel31: bit 30 is the sign of a place-relative offset. */
+    output->function = place + (output->raw_function | ((output->raw_function & UINT32_C(0x40000000)) << 1U));
+    output->cannot_unwind = output->raw_content == 1U;
+    output->is_inline = (output->raw_content & UINT32_C(0x80000000)) != 0U;
+    if (!output->cannot_unwind && !output->is_inline)
+        output->table = place + 4U + (output->raw_content | ((output->raw_content & UINT32_C(0x40000000)) << 1U));
+    return true;
 }
 
 /* Names generated from the installed ELF ABI definitions. Numeric values

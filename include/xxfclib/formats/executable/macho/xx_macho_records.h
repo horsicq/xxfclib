@@ -131,6 +131,7 @@ typedef struct xx_macho_chained_fixup_record_s {
     bool bind, authenticated, address_diversity, weak;
     int64_t library_ordinal, addend;
     const char *name;
+    bool plain; /* 32-bit chains only: no pointer, target is the word's value. */
 } xx_macho_chained_fixup_record;
 
 /** One of the six LC_DYSYMTAB tables, selected by the cursor kind.
