@@ -200,13 +200,7 @@ static JSVal regexp_display_source(JSCtx *pCtx, const JSRegExp *pRegExp)
     xx_buf_t buf;
     JSVal result;
     if (nSize == 0) return js_str(pCtx, "(?:)");
-    for (i = 0; i < nSize; i++) {
-        char ch = pSource[i];
-        if ((ch == '/' && !bEscaped) || ch == '\n' || ch == '\r') break;
-        bEscaped = ch == '\\' ? !bEscaped : 0;
-    }
-    if (i == nSize) return js_strn(pCtx, pSource, nSize);
-    bEscaped = 0;
+    if (xx_regex_plain_source(pRegExp)) return js_strn(pCtx, pSource, nSize);
     xx_buf_init(&buf);
     for (i = 0; i < nSize; i++) {
         char ch = pSource[i];
@@ -268,14 +262,16 @@ JSRegExp *js_get_regexp(JSVal value)
 JSVal js_new_regexp_shared_val(JSCtx *pCtx, JSRegExp *pRegExp)
 {
     JSObj *pObj = jsobj_new(pCtx, JCLASS_REGEXP, pCtx->pRegExpProto);
+    JSVal values[6];
     pObj->pRegExp = xx_regex_ref(pRegExp);
 
-    jsobj_put_hidden_static(pCtx, pObj, "source", regexp_display_source(pCtx, pRegExp));
-    jsobj_put_hidden_static(pCtx, pObj, "flags", regexp_display_flags(pCtx, pRegExp));
-    jsobj_put_hidden_static(pCtx, pObj, "global", js_bool(xx_regex_global(pObj->pRegExp)));
-    jsobj_put_hidden_static(pCtx, pObj, "ignoreCase", js_bool(xx_regex_ignorecase(pObj->pRegExp)));
-    jsobj_put_hidden_static(pCtx, pObj, "multiline", js_bool(xx_regex_multiline(pObj->pRegExp)));
-    jsobj_put_hidden_static(pCtx, pObj, "lastIndex", js_num(0));
+    values[0] = regexp_display_source(pCtx, pRegExp);
+    values[1] = regexp_display_flags(pCtx, pRegExp);
+    values[2] = js_bool(xx_regex_global(pRegExp));
+    values[3] = js_bool(xx_regex_ignorecase(pRegExp));
+    values[4] = js_bool(xx_regex_multiline(pRegExp));
+    values[5] = js_num(0);
+    jsobj_put_shape(pCtx, pObj, JS_SHAPE_REGEXP, values);
 
     return jsval_obj(pObj);
 }
@@ -283,8 +279,12 @@ JSVal js_new_regexp_shared_val(JSCtx *pCtx, JSRegExp *pRegExp)
 JSVal js_new_regexp_n_val(JSCtx *pCtx, const char *pPattern, size_t nPatternSize, const char *pFlags, size_t nFlagsSize)
 {
     char *pError = NULL;
-    JSRegExp *pRegExp = js_compile_regexp_n(pPattern, nPatternSize, pFlags, nFlagsSize, &pError);
+    JSRegExp *pRegExp = js_regexp_cache_get(pCtx, pPattern, nPatternSize, pFlags, nFlagsSize);
     JSVal result;
+    if (!pRegExp) {
+        pRegExp = js_compile_regexp_n(pPattern, nPatternSize, pFlags, nFlagsSize, &pError);
+        if (pRegExp) js_regexp_cache_put(pCtx, pRegExp);
+    }
     if (!pRegExp) {
         result = js_throw(pCtx, "SyntaxError: Invalid regular expression: %s", pError ? pError : "");
         xx_js_free(pError);

@@ -21,4 +21,8 @@ xx_regex *xx_regex_compile_with_allocator(const char *pattern, const char *flags
 xx_regex *xx_regex_compile_n_with_allocator(const char *pattern, size_t pattern_size, const char *flags, size_t flags_size, char **error,
                                             const xx_regex_allocator *allocator);
 
+/* The pattern is not empty and has no line terminator and no slash that needs
+ * an escape, so it can be shown between slashes as it is. */
+bool xx_regex_plain_source(const xx_regex *regex);
+
 #endif /* XX_REGEX_INTERNAL_H */

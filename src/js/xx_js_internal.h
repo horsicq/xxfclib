@@ -213,6 +213,23 @@ typedef struct {
     size_t nCapacity;
 } JSNodePool;
 
+/* Objects the engine makes over and over with the same hidden properties in
+ * the same order. The first one of a context works out the hash table, the
+ * others copy it. */
+enum {
+    JS_SHAPE_REGEXP = 0, /* source, flags, global, ignoreCase, multiline, lastIndex */
+    JS_SHAPE_FUNCTION,   /* prototype, length, name */
+    JS_SHAPE_NATIVE,     /* length, name */
+    JS_SHAPE_PROTOTYPE,  /* constructor */
+    JS_SHAPE_COUNT
+};
+#define JS_SHAPE_MAX 6u
+typedef struct {
+    uint32_t nCount; /* 0: not made yet */
+    JSProp entries[JS_SHAPE_MAX];
+    int32_t index[JS_PROPS_INITIAL_INDEX];
+} JSShape;
+
 struct JSCtx {
     JSObj *pGlobal;
     JSScope *pGlobalScope;
@@ -275,6 +292,7 @@ struct JSCtx {
      * JSGlobalCacheEntry). */
     uint32_t nGlobalEpoch;
     JSGlobalCacheEntry globalCache[JS_GLOBAL_CACHE_SIZE];
+    JSShape shapes[JS_SHAPE_COUNT];
 };
 
 void jspool_release(JSCtx *pCtx);
@@ -283,6 +301,13 @@ void jspool_release(JSCtx *pCtx);
 
 JSObj *jsobj_new(JSCtx *pCtx, JSClass cls, JSObj *pProto);
 JSObj *jsobj_ref(JSObj *pObj);
+/* Gives an object without properties those of a shape, not enumerable; takes
+ * over one reference per value. */
+void jsobj_put_shape(JSCtx *pCtx, JSObj *pObj, int nShape, const JSVal *pValues);
+/* A compiled expression shared by the contexts of a program cache, or NULL.
+ * The caller owns the reference; put keeps one of its own. */
+JSRegExp *js_regexp_cache_get(JSCtx *pCtx, const char *pPattern, size_t nPatternSize, const char *pFlags, size_t nFlagsSize);
+void js_regexp_cache_put(JSCtx *pCtx, JSRegExp *pRegExp);
 void jsobj_unref(JSCtx *pCtx, JSObj *pObj);
 
 JSScope *jsscope_new(JSCtx *pCtx, JSScope *pParent);

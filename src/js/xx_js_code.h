@@ -163,11 +163,17 @@ typedef union {
     JSVal value;
 } JSCodeBlock;
 
-/* The nodes of a file in the order they are stored. */
+/* The nodes of a file in the order they are stored: the root, then pNodes. */
 typedef struct {
-    JSNode **ppNodes;
-    size_t nCount, nCapacity;
+    JSNode *pRoot;
+    JSNode *pNodes;
+    uint32_t nCount, nCapacity;
 } JSCodeNodes;
+
+static inline JSNode *js_code_node(const JSCodeNodes *pList, uint32_t n)
+{
+    return n ? &pList->pNodes[n - 1] : pList->pRoot;
+}
 
 /* Numbers of a file: seven bits a byte, the lowest first, since nearly all are
  * small; signed ones and differences with the sign in the lowest bit. */

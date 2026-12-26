@@ -98,6 +98,8 @@ typedef struct {
     DBSignatureMetadata *pMetadata;
     int nMetadataCount;
     int nMetadataCapacity;
+    /** Set by the loaders. The texts of the records then have to stay as they
+     * are until db_free(): the cache knows a parsed script by its address. */
     void *pJsProgramCache;
 } DBase;
 

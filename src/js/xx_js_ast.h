@@ -171,42 +171,72 @@ struct JSNode {
     double nNum;
     /* Length and hash of pStr, filled before a program is published:
      * variable access would otherwise rehash the same name endlessly.     */
-    size_t nStrSize;
+    uint32_t nStrSize;
     uint32_t nStrHash;
+    /* N_FUNCTION: the layout it owns. N_IDENT / N_VARDECL: the layout of the
+     * enclosing function (borrowed). */
+    JSScopeLayout *pLayout;
     /* N_IDENT / N_VARDECL inside a function with a scope layout: the entry
      * index of the name in that function's fresh scope record, or -1 when
      * the function does not bind the name. Meaningless while pLayout is NULL. */
     int32_t nSlot;
-    /* N_FUNCTION: the layout it owns. N_IDENT / N_VARDECL: the layout of the
-     * enclosing function (borrowed). */
-    JSScopeLayout *pLayout;
+    uint32_t nList;
     JSNode *c;
     JSNode *d;
     JSNode **ppList;
-    size_t nList;
     int nLine;
     int nColumn;
-    JSHoistPlan *pHoistPlan;
-    char *pStr2;
+    /* What only a few node types have shares its space, which keeps a node at
+     * two cache lines. Look at the type before using any of these. */
+    union {
+        JSHoistPlan *pHoistPlan; /* N_FUNCTION, N_PROGRAM */
+        char *pStr2;             /* N_REGEXP: the flags */
+    } u1;
+    union {
+        /* N_FUNCTION and the N_PROGRAM root: published once by js_code_get. */
+        JSCode *pCode;
+        /* N_REGEXP. Compiled literals are immutable; evaluation makes a fresh
+         * wrapper. */
+        JSRegExp *pRegExpLiteral;
+    } u2;
     /* All nodes borrow the source root, whose name is owned by N_PROGRAM. */
     JSNode *pSourceRoot;
     char *pSourceName;
-    /* Compiled literals are immutable; evaluation makes a fresh wrapper. */
-    JSRegExp *pRegExpLiteral;
-    /* Function bodies cache their declared variable names for hoisting. */
-    char **ppVarNames;
-    size_t nVarNames;
-    /* N_FUNCTION and the N_PROGRAM root: published once by js_code_get. */
-    JSCode *pCode;
 };
+
+static inline int js_node_has_code(const JSNode *pNode)
+{
+    return pNode->type == N_FUNCTION || pNode->type == N_PROGRAM;
+}
 
 void js_node_set_source(JSNode *pRoot, const char *pName);
 size_t js_source_program_size(const JSNode *pRoot);
 /* A root whose nodes and strings come from js_program_alloc (zeroed) and are
  * all released by js_free_node(root). */
 JSNode *js_program_new(size_t nNodes);
+/* The same with nBytes of storage at hand from the start. */
+JSNode *js_program_new_sized(size_t nBytes);
 void *js_program_alloc(JSNode *pRoot, size_t nBytes);
 
 JSNode *js_node_new(JSNodeType type, int nLine);
+
+/* What a reader works out for a node once its children exist, so that a tree
+ * needs no further walk. The identifiers of the function being read wait in
+ * ppNames until its layout is known. */
+typedef struct {
+    JSNode **ppNames;
+    size_t nNames;
+} JSNodePrepare;
+/* Reading or declaring names in a way the enclosing function has to provide for. */
+#define JS_PREPARE_ARGUMENTS 1U
+#define JS_PREPARE_HOIST 2U
+/* From this nesting on a function gets everything without analysis. */
+#define JS_PREPARE_MAX_DEPTH 128U
+void js_prepare_node(JSNode *pNode);
+/* nInfo: what the children other than the parameters reported. nMark: ppNames
+ * when the body began; its names are resolved and dropped. */
+void js_prepare_function(JSNodePrepare *pPrepare, JSNode *pNode, unsigned nInfo, size_t nMark);
+unsigned js_prepare_info(const JSNode *pNode);
+void js_prepare_root(JSNode *pNode);
 
 #endif /* JS_AST_H */

@@ -89,7 +89,6 @@ int js_is_bytecode(const void *pData, size_t nSize)
 #define BC_HAS_LIST 0x40u
 #define BC_HAS_MORE 0x80u
 #define BC_MORE_NUM 0x03u /* JS_CODE_NUM_... */
-#define BC_MORE_VARNAMES 0x04u
 #define BC_MORE_SOURCE 0x08u
 
 typedef struct {
@@ -166,14 +165,13 @@ static void write_node(BcWriter *w, const JSNode *pNode, int nDepth)
     if (pNode->op) nHead |= BC_HEAD_OP;
     if (nLine != w->nLine) nHead |= BC_HEAD_LINE;
     if (pNode->pStr) nHas |= BC_HAS_STR;
-    if (pNode->pStr2) nHas |= BC_HAS_STR2;
+    if (pNode->type == N_REGEXP && pNode->u1.pStr2) nHas |= BC_HAS_STR2;
     if (pNode->a) nHas |= BC_HAS_A;
     if (pNode->b) nHas |= BC_HAS_B;
     if (pNode->c) nHas |= BC_HAS_C;
     if (pNode->d) nHas |= BC_HAS_D;
     if (pNode->nList > 0 && pNode->ppList) nHas |= BC_HAS_LIST;
     if (!bSized && (pNode->type == N_NUM || pNode->nNum != 0.0)) nMore |= js_code_num_kind(pNode->nNum);
-    if (pNode->nVarNames > 0 && pNode->ppVarNames) nMore |= BC_MORE_VARNAMES;
     if (pNode->type == N_PROGRAM && pNode->pSourceName) nMore |= BC_MORE_SOURCE;
     if (nMore) nHas |= BC_HAS_MORE;
 
@@ -192,7 +190,7 @@ static void write_node(BcWriter *w, const JSNode *pNode, int nDepth)
     if (nMore & BC_MORE_NUM) js_code_put_num(pBuf, nMore & BC_MORE_NUM, pNode->nNum);
     if (nMore & BC_MORE_SOURCE) write_string(w, pNode->pSourceName, xx_rt_strlen(pNode->pSourceName));
     if (pNode->pStr) write_string(w, pNode->pStr, bSized && pNode->nNum > 0.0 ? (size_t)pNode->nNum : xx_rt_strlen(pNode->pStr));
-    if (pNode->pStr2) write_string(w, pNode->pStr2, xx_rt_strlen(pNode->pStr2));
+    if (nHas & BC_HAS_STR2) write_string(w, pNode->u1.pStr2, xx_rt_strlen(pNode->u1.pStr2));
     if (pNode->a) write_node(w, pNode->a, nDepth + 1);
     if (pNode->b) write_node(w, pNode->b, nDepth + 1);
     if (pNode->c) write_node(w, pNode->c, nDepth + 1);
@@ -203,10 +201,6 @@ static void write_node(BcWriter *w, const JSNode *pNode, int nDepth)
             if (pNode->ppList[i]) write_node(w, pNode->ppList[i], nDepth + 1);
             else xx_buf_append_char(pBuf, (char)BC_HEAD_NONE);
         }
-    }
-    if (nMore & BC_MORE_VARNAMES) {
-        js_code_put_u32(pBuf, (uint32_t)pNode->nVarNames);
-        for (i = 0; i < pNode->nVarNames && !pBuf->failed; i++) write_string(w, pNode->ppVarNames[i], xx_rt_strlen(pNode->ppVarNames[i]));
     }
 }
 
@@ -383,7 +377,11 @@ static JSNode *deserialize_node(BcReader *r, JSNode *pRoot)
     } else if (pNode->type == N_STR || pNode->type == N_PROP) {
         pNode->nNum = 0;
     }
-    if (flags & BC_FLAG_STR2) pNode->pStr2 = bc_read_str(r, NULL);
+    if (flags & BC_FLAG_STR2) {
+        char *pText = bc_read_str(r, NULL);
+        if (pNode->type == N_REGEXP) pNode->u1.pStr2 = pText;
+        else xx_js_free(pText);
+    }
     if (flags & BC_FLAG_NODE_A) pNode->a = deserialize_node(r, pRoot);
     if (flags & BC_FLAG_NODE_B) pNode->b = deserialize_node(r, pRoot);
     if (flags & BC_FLAG_NODE_C) pNode->c = deserialize_node(r, pRoot);
@@ -428,11 +426,8 @@ static JSNode *deserialize_node(BcReader *r, JSNode *pRoot)
                 js_free_node(pNode);
                 return NULL;
             }
-            pNode->ppVarNames = (char **)xx_js_calloc(count, sizeof(char *));
-            pNode->nVarNames = count;
-            for (i = 0; i < count; i++) {
-                pNode->ppVarNames[i] = bc_read_str(r, NULL);
-            }
+            /* Declared names, which the hoist plan has replaced. */
+            for (i = 0; i < count; i++) xx_js_free(bc_read_str(r, NULL));
         }
     }
 
@@ -449,53 +444,51 @@ static JSNode *deserialize_node(BcReader *r, JSNode *pRoot)
  * the parser guarantees them, so a decoded tree is held to the same shape
  * before it is published. The depth bound also keeps this walk, the
  * prepare/hoist walkers and js_free_node off a hostile stack depth. */
-static int bc_valid_tree(const JSNode *pNode, int nDepth)
+static int bc_valid_node(const JSNode *pNode)
 {
     size_t i;
-    JSNodeType listType = N_PROGRAM; /* N_PROGRAM: any entry, NULL allowed */
-
-    if (!pNode) return 1;
-    if (nDepth > JS_BC_MAX_DEPTH) return 0;
+    JSNodeType listType;
 
     switch (pNode->type) {
         case N_IDENT:
         case N_VARDECL:
         case N_MEMBER:
         case N_PROP:
-        case N_LABELED:
-            if (!pNode->pStr) return 0;
-            break;
+        case N_LABELED: return pNode->pStr != NULL;
         case N_FUNCTION:
             if (!pNode->a || pNode->a->type != N_BLOCK || !pNode->b) return 0;
             for (i = 0; i < pNode->a->nList; i++) {
                 const JSNode *pParam = pNode->a->ppList[i];
                 if (!pParam || pParam->type != N_IDENT || !pParam->pStr) return 0;
             }
-            break;
+            return 1;
         case N_CALL:
         case N_UNARY:
         case N_UPDATE:
-        case N_BINARY:
-            if (!pNode->a) return 0;
-            break;
-        case N_ASSIGN:
-            if (!pNode->a || !pNode->b) return 0;
-            break;
+        case N_BINARY: return pNode->a != NULL;
+        case N_ASSIGN: return pNode->a && pNode->b;
         case N_VAR:
             if (!pNode->nList) return 0;
             listType = N_VARDECL;
             break;
         case N_OBJECT: listType = N_PROP; break;
         case N_SWITCH: listType = N_CASE; break;
-        case N_FORIN:
-            if (!pNode->a || (pNode->a->type != N_VAR && (pNode->a->type != N_EXPRSTMT || !pNode->a->a))) return 0;
-            break;
-        default: break;
+        case N_FORIN: return pNode->a && (pNode->a->type == N_VAR || (pNode->a->type == N_EXPRSTMT && pNode->a->a));
+        default: return 1; /* any list entry, NULL allowed */
     }
     for (i = 0; i < pNode->nList; i++) {
-        const JSNode *pChild = pNode->ppList[i];
-        if (listType != N_PROGRAM && (!pChild || pChild->type != listType)) return 0;
-        if (!bc_valid_tree(pChild, nDepth + 1)) return 0;
+        if (!pNode->ppList[i] || pNode->ppList[i]->type != listType) return 0;
+    }
+    return 1;
+}
+
+static int bc_valid_tree(const JSNode *pNode, int nDepth)
+{
+    size_t i;
+    if (!pNode) return 1;
+    if (nDepth > JS_BC_MAX_DEPTH || !bc_valid_node(pNode)) return 0;
+    for (i = 0; i < pNode->nList; i++) {
+        if (!bc_valid_tree(pNode->ppList[i], nDepth + 1)) return 0;
     }
     return bc_valid_tree(pNode->a, nDepth + 1) && bc_valid_tree(pNode->b, nDepth + 1) && bc_valid_tree(pNode->c, nDepth + 1) && bc_valid_tree(pNode->d, nDepth + 1);
 }
@@ -530,8 +523,10 @@ typedef struct {
     JSNode *pRoot; /* owns every node, list and string */
     TreeString *pStrings;
     uint32_t nStrings;
-    JSCodeNodes nodes;
+    JSCodeNodes nodes; /* the root, then pNodes in the order of the file */
+    JSNodePrepare prepare;
     uint32_t nLine, nColumn;
+    int bRun; /* prepare the program to be run */
 } TreeReader;
 
 static const TreeString *read_string(TreeReader *r)
@@ -545,25 +540,29 @@ static const TreeString *read_string(TreeReader *r)
     return &r->pStrings[n];
 }
 
-/* NULL for a missing list entry, and on an error. */
-static JSNode *read_node(TreeReader *r, int nDepth)
+/* NULL for a missing list entry, and on an error. A node is checked and
+ * prepared as soon as its children are there, so the tree is walked once.
+ * nPrepare is the nesting js_prepare_program counts, which a chain of left
+ * operands does not add to; what the function around has to provide for is
+ * added to *pnInfo. */
+static JSNode *read_node(TreeReader *r, int nDepth, unsigned nPrepare, unsigned *pnInfo)
 {
     JSCodeReader *in = &r->in;
     uint32_t nHead = js_code_get_byte(in), nType = nHead & BC_HEAD_TYPE, nHas, nMore = 0, nOp = 0, i;
+    unsigned nInfo = 0;
+    size_t nMark = r->prepare.nNames, nBody;
     JSNode *pNode;
 
     if (in->bBad || nHead == BC_HEAD_NONE) return NULL;
     nHas = js_code_get_byte(in);
     if (nHas & BC_HAS_MORE) nMore = js_code_get_byte(in);
     if (nHead & BC_HEAD_OP) nOp = js_code_get_byte(in);
-    if (in->bBad || nDepth >= JS_BC_MAX_DEPTH || nType > N_DEBUGGER || nOp > OP_ASSIGN || nMore > (BC_MORE_NUM | BC_MORE_VARNAMES | BC_MORE_SOURCE) ||
-        (nMore & BC_MORE_NUM) == BC_MORE_NUM || r->nodes.nCount == r->nodes.nCapacity) {
+    if (in->bBad || nDepth >= JS_BC_MAX_DEPTH || nType > N_DEBUGGER || nOp > OP_ASSIGN || nMore > (BC_MORE_NUM | BC_MORE_SOURCE) || (nMore & BC_MORE_NUM) == BC_MORE_NUM ||
+        r->nodes.nCount == r->nodes.nCapacity) {
         in->bBad = 1;
         return NULL;
     }
-    /* The first node is the root, which exists already. */
-    pNode = r->nodes.nCount ? (JSNode *)js_program_alloc(r->pRoot, sizeof(JSNode)) : r->pRoot;
-    r->nodes.ppNodes[r->nodes.nCount++] = pNode;
+    pNode = js_code_node(&r->nodes, r->nodes.nCount++);
     pNode->bInArena = 1;
     pNode->pSourceRoot = r->pRoot;
     pNode->type = (uint8_t)nType;
@@ -583,18 +582,27 @@ static JSNode *read_node(TreeReader *r, int nDepth)
         const TreeString *pString = read_string(r);
         pNode->pStr = pString->pText;
         if (nType == N_STR || nType == N_PROP) pNode->nNum = (double)pString->nSize;
-        else if (nType == N_IDENT || nType == N_VARDECL || nType == N_FUNCTION || nType == N_MEMBER) {
-            /* What js_prepare_program would work out for each use. */
+        if (nType == N_IDENT || nType == N_VARDECL || nType == N_FUNCTION || nType == N_MEMBER || (nType == N_PROP && pString->nSize == pString->nKeySize)) {
+            /* What js_prepare_node would work out for each use. */
             pNode->nStrSize = pString->nKeySize;
             pNode->nStrHash = pString->nKeyHash;
             pNode->bStrKey = 1;
         }
     } else if (nType == N_STR || nType == N_PROP) pNode->nNum = 0;
-    if (nHas & BC_HAS_STR2) pNode->pStr2 = read_string(r)->pText;
-    if (nHas & BC_HAS_A) pNode->a = read_node(r, nDepth + 1);
-    if (nHas & BC_HAS_B) pNode->b = read_node(r, nDepth + 1);
-    if (nHas & BC_HAS_C) pNode->c = read_node(r, nDepth + 1);
-    if (nHas & BC_HAS_D) pNode->d = read_node(r, nDepth + 1);
+    if (nHas & BC_HAS_STR2) {
+        const TreeString *pString = read_string(r);
+        if (nType == N_REGEXP) pNode->u1.pStr2 = pString->pText;
+    }
+    if (nType == N_FUNCTION) {
+        /* Names of parameters declare bindings and read none. */
+        unsigned nIgnored = 0;
+        if (nHas & BC_HAS_A) pNode->a = read_node(r, nDepth + 1, nPrepare + 1, &nIgnored);
+        r->prepare.nNames = nMark;
+    } else if (nHas & BC_HAS_A) pNode->a = read_node(r, nDepth + 1, nPrepare, &nInfo);
+    if (nHas & BC_HAS_B) pNode->b = read_node(r, nDepth + 1, nPrepare + 1, &nInfo);
+    nBody = r->prepare.nNames;
+    if (nHas & BC_HAS_C) pNode->c = read_node(r, nDepth + 1, nPrepare + 1, &nInfo);
+    if (nHas & BC_HAS_D) pNode->d = read_node(r, nDepth + 1, nPrepare + 1, &nInfo);
     if (nHas & BC_HAS_LIST) {
         uint32_t nCount = js_code_get_u32(in);
         /* An entry takes a byte at least. */
@@ -604,26 +612,36 @@ static JSNode *read_node(TreeReader *r, int nDepth)
         }
         pNode->ppList = (JSNode **)js_program_alloc(r->pRoot, nCount * sizeof(JSNode *));
         pNode->nList = nCount;
-        for (i = 0; i < nCount && !in->bBad; i++) pNode->ppList[i] = read_node(r, nDepth + 1);
+        for (i = 0; i < nCount && !in->bBad; i++) pNode->ppList[i] = read_node(r, nDepth + 1, nPrepare + 1, &nInfo);
     }
-    if (nMore & BC_MORE_VARNAMES) {
-        uint32_t nCount = js_code_get_u32(in);
-        if (in->bBad || nCount > in->nLeft) {
-            in->bBad = 1;
-            return NULL;
-        }
-        pNode->ppVarNames = (char **)js_program_alloc(r->pRoot, nCount * sizeof(char *));
-        pNode->nVarNames = nCount;
-        for (i = 0; i < nCount; i++) pNode->ppVarNames[i] = read_string(r)->pText;
+    if (in->bBad || !bc_valid_node(pNode)) {
+        in->bBad = 1;
+        return NULL;
     }
-    return in->bBad ? NULL : pNode;
+    if (!r->bRun) return pNode;
+    switch (nType) {
+        case N_IDENT:
+        case N_VARDECL: r->prepare.ppNames[r->prepare.nNames++] = pNode; break;
+        case N_PROP:
+        case N_ASSIGN:
+        case N_REGEXP: js_prepare_node(pNode); break;
+        case N_FUNCTION:
+            r->prepare.nNames = nBody;
+            js_prepare_function(&r->prepare, pNode, nInfo, nMark);
+            break;
+        default: break;
+    }
+    if (nPrepare >= JS_PREPARE_MAX_DEPTH) nInfo |= JS_PREPARE_ARGUMENTS | JS_PREPARE_HOIST;
+    *pnInfo |= nInfo | js_prepare_info(pNode);
+    return pNode;
 }
 
-/* The string table. Nothing is allocated before the input is known to hold it. */
+/* The string table, and the storage of the program. Nothing is allocated
+ * before the input is known to hold it. */
 static void read_strings(TreeReader *r)
 {
     JSCodeReader *in = &r->in;
-    size_t nTotal = 0;
+    size_t nTotal = 0, nNodeBytes;
     uint32_t i;
     char *pText;
     r->nStrings = js_code_get_u32(in);
@@ -646,6 +664,12 @@ static void read_strings(TreeReader *r)
         in->bBad = 1;
         return;
     }
+    /* One block for the nodes, the text and about as much as the lists and
+     * the layouts take. */
+    nNodeBytes = (r->nodes.nCapacity - 1) * sizeof(JSNode);
+    r->pRoot = js_program_new_sized(nNodeBytes + nTotal + r->nStrings + 1 + r->nodes.nCapacity * 2 * sizeof(JSNode *) + 64);
+    r->nodes.pRoot = r->pRoot;
+    r->nodes.pNodes = (JSNode *)js_program_alloc(r->pRoot, nNodeBytes);
     pText = (char *)js_program_alloc(r->pRoot, nTotal + r->nStrings + 1);
     for (i = 0; i < r->nStrings; i++) {
         TreeString *pString = &r->pStrings[i];
@@ -660,21 +684,24 @@ static void read_strings(TreeReader *r)
     }
 }
 
-/* Leaves the reader behind the tree; the caller frees pStrings and nodes. */
+/* Leaves the reader behind the tree; the caller frees pStrings and the names. */
 static JSNode *read_tree(TreeReader *r)
 {
     uint32_t nNodes = js_code_get_u32(&r->in);
-    JSNode *pRoot;
+    unsigned nInfo = 0;
     /* A node takes three bytes at least. */
     if (r->in.bBad || !nNodes || nNodes > r->in.nLeft / 3) return NULL;
-    pRoot = r->pRoot = js_program_new(nNodes);
-    r->nodes.ppNodes = (JSNode **)xx_js_malloc(nNodes * sizeof(JSNode *));
     r->nodes.nCapacity = nNodes;
     read_strings(r);
-    if (!r->in.bBad && read_node(r, 0) && r->nodes.nCount == nNodes) return pRoot;
-    /* Whatever type was read, this is the root of the storage. */
-    pRoot->pSourceRoot = pRoot;
-    js_free_node(pRoot);
+    if (!r->in.bBad) {
+        if (r->bRun) r->prepare.ppNames = (JSNode **)xx_js_malloc(nNodes * sizeof(JSNode *));
+        if (read_node(r, 0, 0, &nInfo) && r->nodes.nCount == nNodes) return r->pRoot;
+    }
+    if (r->pRoot) {
+        /* Whatever type was read, this is the root of the storage. */
+        r->pRoot->pSourceRoot = r->pRoot;
+        js_free_node(r->pRoot);
+    }
     return NULL;
 }
 
@@ -686,23 +713,24 @@ static JSNode *read_program(const void *pBytecode, size_t nSize, int bRun)
     TreeReader r = {0};
     JSNode *pProgram;
     uint16_t nVersion;
-    int bOk = 0;
+    int bOk;
     if (!js_is_bytecode(pBytecode, nSize)) return NULL;
     xx_rt_memcpy(&nVersion, pData + 4, sizeof(nVersion));
     if (nVersion < 1 || nVersion > JS_BC_VERSION) return NULL;
     r.in.p = pData + 8;
     r.in.nLeft = nSize - 8;
+    r.bRun = bRun;
     pProgram = nVersion >= 4 ? read_tree(&r) : read_old_tree(pData, nSize, nVersion);
-    if (pProgram && pProgram->type == N_PROGRAM && bc_valid_tree(pProgram, 0)) {
-        bOk = 1;
-        if (bRun) {
-            js_node_set_source(pProgram, NULL);
-            js_prepare_program(pProgram);
-            if (nVersion >= 4) bOk = js_code_read_program(pProgram, &r.nodes, &r.in);
-        }
+    bOk = pProgram && pProgram->type == N_PROGRAM && (nVersion >= 4 || bc_valid_tree(pProgram, 0));
+    if (bOk && bRun) {
+        js_node_set_source(pProgram, NULL);
+        if (nVersion >= 4) {
+            js_prepare_root(pProgram);
+            bOk = js_code_read_program(pProgram, &r.nodes, &r.in);
+        } else js_prepare_program(pProgram);
     }
     xx_js_free(r.pStrings);
-    xx_js_free(r.nodes.ppNodes);
+    xx_js_free(r.prepare.ppNames);
     if (bOk) return pProgram;
     js_free_node(pProgram);
     return NULL;
@@ -853,7 +881,7 @@ static void bc_decompile_node(xx_buf_t *buf, const JSNode *node)
                     xx_buf_append_str(buf, "/");
                     xx_buf_append_str(buf, node->pStr);
                     xx_buf_append_str(buf, "/");
-                    if (node->pStr2) xx_buf_append_str(buf, node->pStr2);
+                    if (node->u1.pStr2) xx_buf_append_str(buf, node->u1.pStr2);
                 }
             }
             break;

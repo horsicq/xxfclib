@@ -340,7 +340,7 @@ static void run_script(DieEngine *pEngine, DBSignature *pRecord, int bCallDetect
 
     /* Setting CDIE_TRACE traces the script order, which is the quickest way
      * to find the culprit when a rule misbehaves on an unusual input.      */
-    if (x_getenv("CDIE_TRACE")) {
+    if (pEngine->bTrace) {
         x_fprintf(x_stderr(), "[cdie] %s\n", pRecord->pName);
         x_fflush(x_stderr());
     }
@@ -358,7 +358,9 @@ static void run_script(DieEngine *pEngine, DBSignature *pRecord, int bCallDetect
 
     js_clear_error(pCtx);
 
-    if (js_is_bytecode(pRecord->pText, pRecord->nSize)) {
+    if (pEngine->pDb->pJsProgramCache && !(pEngine->pDebug && pRecord->pText == pEngine->pDebug->signature_source)) {
+        bEvalResult = js_eval_nested_static(pCtx, pRecord->pText, pRecord->nSize, source_name);
+    } else if (js_is_bytecode(pRecord->pText, pRecord->nSize)) {
         bEvalResult = js_eval_nested_bytecode(pCtx, pRecord->pText, pRecord->nSize, source_name);
     } else {
         bEvalResult = js_eval_nested(pCtx, pRecord->pText, source_name);
@@ -843,6 +845,7 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
     pEngine->pResult = pResult;
     pEngine->pd = pd;
     pEngine->pDebug = debug;
+    pEngine->bTrace = x_getenv("CDIE_TRACE") != NULL;
 
     if ((pEngine->fileType == XFT_PE32) || (pEngine->fileType == XFT_PE64)) {
         pEngine->bHasPE = xx_pe_inspect_analyze_from_device(&pEngine->pe, pEngine->device, 0, NULL);

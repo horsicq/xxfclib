@@ -103,6 +103,10 @@ XXFC_API int js_eval(JSCtx *pCtx, const char *pSource, const char *pName, JSVal 
 /* Same as js_eval but keeps a pending exception intact; used for nested
  * evaluation such as the DIE includeScript() helper.                       */
 XXFC_API int js_eval_nested(JSCtx *pCtx, const char *pSource, const char *pName);
+/* The same for zero-terminated source or bytecode of nSize bytes that neither
+ * changes nor moves as long as the program cache of the context exists. The
+ * cache then knows a program by its address and keeps no copy of the text. */
+XXFC_API int js_eval_nested_static(JSCtx *pCtx, const void *pData, size_t nSize, const char *pName);
 
 /* ------------------------------------------------------------ bytecode  */
 

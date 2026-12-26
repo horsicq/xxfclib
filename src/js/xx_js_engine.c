@@ -38,15 +38,23 @@ typedef struct JSProgram {
     size_t nDataSize, nStorage;
     uint32_t nHash;
     int bBytecode;
+    int bBorrowed; /* pData is the caller's and identifies the program */
 } JSProgram;
 
-#define JS_PROGRAM_CACHE_BUCKETS 257U
+#define JS_PROGRAM_CACHE_BUCKETS 1021U
+/* Expressions scripts put together at run time are mostly the same for every
+ * file. A newer one takes the place of the one with the same slot. */
+#define JS_REGEXP_CACHE_SLOTS 1024U
+#define JS_REGEXP_CACHE_PATTERN 4096U
+#define JS_REGEXP_CACHE_BYTES (4U * 1024U * 1024U)
 struct JSProgramCache {
     volatile long nRefs;
     xx_mutex_t *pMutex;
     size_t nLimit, nRetained;
     JSProgram *pHead, *pTail;
     JSProgram *pBuckets[JS_PROGRAM_CACHE_BUCKETS];
+    JSRegExp *pRegExps[JS_REGEXP_CACHE_SLOTS];
+    size_t nRegExpBytes;
 };
 
 static size_t program_add_size(size_t a, size_t b)
@@ -66,18 +74,14 @@ static size_t program_node_size(const JSNode *pNode)
         nSize = program_add_size(nSize, sizeof(JSNode));
         if (pNode->pStr) nSize = program_add_size(nSize, program_add_size(nTextSize, 1));
         if (pNode->pSourceName) nSize = program_add_size(nSize, program_add_size(xx_rt_strlen(pNode->pSourceName), 1));
-        if (pNode->pStr2) nSize = program_add_size(nSize, program_add_size(xx_rt_strlen(pNode->pStr2), 1));
-        if (pNode->nList > SIZE_MAX / sizeof(JSNode *)) return SIZE_MAX;
-        nSize = program_add_size(nSize, pNode->nList * sizeof(JSNode *));
-        if (pNode->nVarNames > SIZE_MAX / sizeof(char *)) return SIZE_MAX;
-        nSize = program_add_size(nSize, pNode->nVarNames * sizeof(char *));
-        for (i = 0; i < pNode->nVarNames; i++) nSize = program_add_size(nSize, program_add_size(xx_rt_strlen(pNode->ppVarNames[i]), 1));
-        if (pNode->pHoistPlan) {
-            if (pNode->pHoistPlan->nSteps > (SIZE_MAX - sizeof(JSHoistPlan)) / sizeof(JSHoistStep)) return SIZE_MAX;
-            nSize = program_add_size(nSize, sizeof(JSHoistPlan) + pNode->pHoistPlan->nSteps * sizeof(JSHoistStep));
+        if (pNode->type == N_REGEXP && pNode->u1.pStr2) nSize = program_add_size(nSize, program_add_size(xx_rt_strlen(pNode->u1.pStr2), 1));
+        nSize = program_add_size(nSize, (size_t)pNode->nList * sizeof(JSNode *));
+        if (js_node_has_code(pNode) && pNode->u1.pHoistPlan) {
+            if (pNode->u1.pHoistPlan->nSteps > (SIZE_MAX - sizeof(JSHoistPlan)) / sizeof(JSHoistStep)) return SIZE_MAX;
+            nSize = program_add_size(nSize, sizeof(JSHoistPlan) + pNode->u1.pHoistPlan->nSteps * sizeof(JSHoistStep));
         }
         if (pNode->type == N_FUNCTION && pNode->pLayout) nSize = program_add_size(nSize, pNode->pLayout->nBytes);
-        if (pNode->pRegExpLiteral) nSize = program_add_size(nSize, xx_regex_memory_size(pNode->pRegExpLiteral));
+        if (pNode->type == N_REGEXP && pNode->u2.pRegExpLiteral) nSize = program_add_size(nSize, xx_regex_memory_size(pNode->u2.pRegExpLiteral));
         if (pNode->b) nSize = program_add_size(nSize, program_node_size(pNode->b));
         if (pNode->c) nSize = program_add_size(nSize, program_node_size(pNode->c));
         if (pNode->d) nSize = program_add_size(nSize, program_node_size(pNode->d));
@@ -97,7 +101,7 @@ static void program_unref(JSProgram *pProgram)
 {
     if (!pProgram || xx_atomic_add(&pProgram->nRefs, -1) != 1) return;
     js_free_node(pProgram->pRoot);
-    xx_js_free(pProgram->pData);
+    if (!pProgram->bBorrowed) xx_js_free(pProgram->pData);
     xx_js_free(pProgram->pName);
     xx_js_free(pProgram);
 }
@@ -117,6 +121,7 @@ JSProgramCache *js_program_cache_new(size_t nLimit)
 void js_program_cache_free(JSProgramCache *pCache)
 {
     JSProgram *pProgram;
+    size_t i;
     if (!pCache || xx_atomic_add(&pCache->nRefs, -1) != 1) return;
     pProgram = pCache->pHead;
     while (pProgram) {
@@ -124,8 +129,48 @@ void js_program_cache_free(JSProgramCache *pCache)
         program_unref(pProgram);
         pProgram = pNext;
     }
+    for (i = 0; i < JS_REGEXP_CACHE_SLOTS; i++) xx_regex_free(pCache->pRegExps[i]);
     xx_mutex_destroy(pCache->pMutex);
     xx_js_free(pCache);
+}
+
+static JSRegExp **regexp_cache_slot(JSProgramCache *pCache, const char *pPattern, size_t nPatternSize)
+{
+    uint32_t nHash = xx_js_hash_str(pPattern, nPatternSize);
+    return &pCache->pRegExps[(nHash ^ (nHash >> 16)) % JS_REGEXP_CACHE_SLOTS];
+}
+
+JSRegExp *js_regexp_cache_get(JSCtx *pCtx, const char *pPattern, size_t nPatternSize, const char *pFlags, size_t nFlagsSize)
+{
+    JSProgramCache *pCache = pCtx->pProgramCache;
+    JSRegExp **ppSlot, *pResult = NULL;
+    if (!pCache || !pPattern || (!pFlags && nFlagsSize) || !nPatternSize || nPatternSize > JS_REGEXP_CACHE_PATTERN) return NULL;
+    ppSlot = regexp_cache_slot(pCache, pPattern, nPatternSize);
+    xx_mutex_lock(pCache->pMutex);
+    if (*ppSlot && xx_regex_source_size(*ppSlot) == nPatternSize && xx_regex_flags_size(*ppSlot) == nFlagsSize &&
+        !xx_rt_memcmp(xx_regex_source(*ppSlot), pPattern, nPatternSize) && (!nFlagsSize || !xx_rt_memcmp(xx_regex_flags(*ppSlot), pFlags, nFlagsSize)))
+        pResult = xx_regex_ref(*ppSlot);
+    xx_mutex_unlock(pCache->pMutex);
+    return pResult;
+}
+
+void js_regexp_cache_put(JSCtx *pCtx, JSRegExp *pRegExp)
+{
+    JSProgramCache *pCache = pCtx->pProgramCache;
+    JSRegExp **ppSlot, *pOld;
+    size_t nPatternSize = xx_regex_source_size(pRegExp), nBytes, nOld;
+    if (!pCache || !nPatternSize || nPatternSize > JS_REGEXP_CACHE_PATTERN) return;
+    nBytes = xx_regex_memory_size(pRegExp);
+    ppSlot = regexp_cache_slot(pCache, xx_regex_source(pRegExp), nPatternSize);
+    xx_mutex_lock(pCache->pMutex);
+    pOld = *ppSlot;
+    nOld = pOld ? xx_regex_memory_size(pOld) : 0;
+    if (nBytes <= JS_REGEXP_CACHE_BYTES && pCache->nRegExpBytes - nOld <= JS_REGEXP_CACHE_BYTES - nBytes) {
+        *ppSlot = xx_regex_ref(pRegExp);
+        pCache->nRegExpBytes += nBytes - nOld;
+    } else pOld = NULL;
+    xx_mutex_unlock(pCache->pMutex);
+    xx_regex_free(pOld);
 }
 
 void js_set_program_cache(JSCtx *pCtx, JSProgramCache *pCache)
@@ -151,12 +196,12 @@ static void program_cache_touch(JSProgramCache *pCache, JSProgram *pProgram)
     pCache->pHead = pProgram;
 }
 
-static JSProgram *program_cache_find(JSProgramCache *pCache, const void *pData, size_t nSize, const char *pName, int bBytecode, uint32_t nHash)
+static JSProgram *program_cache_find(JSProgramCache *pCache, const void *pData, size_t nSize, const char *pName, int bBytecode, int bBorrowed, uint32_t nHash)
 {
     JSProgram *pProgram = pCache->pBuckets[nHash % JS_PROGRAM_CACHE_BUCKETS];
     while (pProgram) {
-        if (pProgram->nHash == nHash && pProgram->nDataSize == nSize && pProgram->bBytecode == bBytecode && !xx_rt_strcmp(pProgram->pName, pName) &&
-            (!nSize || !xx_rt_memcmp(pProgram->pData, pData, nSize))) {
+        if (pProgram->nHash == nHash && pProgram->nDataSize == nSize && pProgram->bBytecode == bBytecode && pProgram->bBorrowed == bBorrowed &&
+            !xx_rt_strcmp(pProgram->pName, pName) && (pProgram->pData == pData || (!bBorrowed && (!nSize || !xx_rt_memcmp(pProgram->pData, pData, nSize))))) {
             program_cache_touch(pCache, pProgram);
             return program_ref(pProgram);
         }
@@ -179,7 +224,7 @@ static void program_cache_evict(JSProgramCache *pCache)
     program_unref(pProgram);
 }
 
-static JSProgram *program_load(JSCtx *pCtx, const void *pData, size_t nSize, const char *pName, int bBytecode, char **ppError)
+static JSProgram *program_load(JSCtx *pCtx, const void *pData, size_t nSize, const char *pName, int bBytecode, int bBorrowed, char **ppError)
 {
     JSProgramCache *pCache = pCtx->pProgramCache;
     JSProgram *pProgram = NULL;
@@ -190,9 +235,11 @@ static JSProgram *program_load(JSCtx *pCtx, const void *pData, size_t nSize, con
     if (pCache && nSize <= pCache->nLimit) {
         /* Hardware CRC32C accelerates large immutable-content cache keys.
          * Exact source/bytecode bytes, name, and kind still decide equality. */
-        nHash = xx_crc32c_calc(UINT32_MAX, pData, nSize) ^ xx_js_hash_str(pName, xx_rt_strlen(pName)) ^ (uint32_t)bBytecode;
+        uintptr_t nAddress = (uintptr_t)pData;
+        nHash = bBorrowed ? (uint32_t)(nAddress >> 4) ^ (uint32_t)(nAddress >> 20)
+                          : xx_crc32c_calc(UINT32_MAX, pData, nSize) ^ xx_js_hash_str(pName, xx_rt_strlen(pName)) ^ (uint32_t)bBytecode;
         xx_mutex_lock(pCache->pMutex);
-        pProgram = program_cache_find(pCache, pData, nSize, pName, bBytecode, nHash);
+        pProgram = program_cache_find(pCache, pData, nSize, pName, bBytecode, bBorrowed, nHash);
         xx_mutex_unlock(pCache->pMutex);
         if (pProgram) return pProgram;
     }
@@ -208,11 +255,15 @@ static JSProgram *program_load(JSCtx *pCtx, const void *pData, size_t nSize, con
      * length metadata. All encoded string payloads together fit in nSize;
      * reserve this conservative extra bound instead of undercounting them. */
     if (bBytecode) nStorage = program_add_size(nStorage, nSize);
-    nStorage = program_add_size(nStorage, nSize ? nSize : 1);
+    if (!bBorrowed) nStorage = program_add_size(nStorage, nSize ? nSize : 1);
     nStorage = program_add_size(nStorage, program_add_size(xx_rt_strlen(pName), 1));
     if (nStorage == SIZE_MAX || nStorage > pCache->nLimit) return pProgram;
-    pProgram->pData = (unsigned char *)xx_js_malloc(nSize ? nSize : 1);
-    if (nSize) xx_rt_memcpy(pProgram->pData, pData, nSize);
+    if (bBorrowed) pProgram->pData = (unsigned char *)pData;
+    else {
+        pProgram->pData = (unsigned char *)xx_js_malloc(nSize ? nSize : 1);
+        if (nSize) xx_rt_memcpy(pProgram->pData, pData, nSize);
+    }
+    pProgram->bBorrowed = bBorrowed;
     pProgram->pName = xx_js_strdup(pName);
     pProgram->nDataSize = nSize;
     pProgram->nHash = nHash;
@@ -220,7 +271,7 @@ static JSProgram *program_load(JSCtx *pCtx, const void *pData, size_t nSize, con
     pProgram->nStorage = nStorage;
     xx_mutex_lock(pCache->pMutex);
     {
-        JSProgram *pExisting = program_cache_find(pCache, pData, nSize, pName, bBytecode, nHash);
+        JSProgram *pExisting = program_cache_find(pCache, pData, nSize, pName, bBytecode, bBorrowed, nHash);
         if (pExisting) {
             xx_mutex_unlock(pCache->pMutex);
             program_unref(pProgram);
@@ -390,7 +441,7 @@ static void program_pin(JSCtx *pCtx, JSProgram *pProgram)
 }
 
 /* Evaluates a nested program without clearing a pending outer exception. */
-static int eval_nested_data(JSCtx *pCtx, const void *pData, size_t nSize, const char *pName, int bBytecode)
+static int eval_nested_data(JSCtx *pCtx, const void *pData, size_t nSize, const char *pName, int bBytecode, int bBorrowed)
 {
     char *pError = NULL;
     JSProgram *pProgram;
@@ -400,7 +451,7 @@ static int eval_nested_data(JSCtx *pCtx, const void *pData, size_t nSize, const 
         js_throw(pCtx, "Invalid bytecode format");
         return 0;
     }
-    pProgram = program_load(pCtx, pData, nSize, pName, bBytecode, &pError);
+    pProgram = program_load(pCtx, pData, nSize, pName, bBytecode, bBorrowed, &pError);
     if (!pProgram) {
         js_throw(pCtx, "%s", pError ? pError : (bBytecode ? "Corrupt bytecode stream" : "SyntaxError"));
         xx_js_free(pError);
@@ -414,12 +465,17 @@ static int eval_nested_data(JSCtx *pCtx, const void *pData, size_t nSize, const 
 
 int js_eval_nested(JSCtx *pCtx, const char *pSource, const char *pName)
 {
-    return eval_nested_data(pCtx, pSource, pSource ? xx_rt_strlen(pSource) : 0, pName, 0);
+    return eval_nested_data(pCtx, pSource, pSource ? xx_rt_strlen(pSource) : 0, pName, 0, 0);
+}
+
+int js_eval_nested_static(JSCtx *pCtx, const void *pData, size_t nSize, const char *pName)
+{
+    return eval_nested_data(pCtx, pData, nSize, pName, pData && js_is_bytecode(pData, nSize), 1);
 }
 
 int js_eval_nested_bytecode(JSCtx *pCtx, const void *pBytecode, size_t nSize, const char *pName)
 {
-    return eval_nested_data(pCtx, pBytecode, nSize, pName, 1);
+    return eval_nested_data(pCtx, pBytecode, nSize, pName, 1, 0);
 }
 
 int js_check_program(JSCtx *pCtx, const void *pData, size_t nSize, const char *pName)
@@ -460,7 +516,7 @@ int js_eval(JSCtx *pCtx, const char *pSource, const char *pName, JSVal *pResult)
     if (pCtx->bDebugInHook || (pCtx->bDebugAborted && pCtx->pDebugFrame)) return 0;
     if (!pCtx->pDebugFrame) pCtx->bDebugAborted = 0;
     js_clear_error(pCtx);
-    pProgram = program_load(pCtx, pSource, xx_rt_strlen(pSource), pName, 0, &pError);
+    pProgram = program_load(pCtx, pSource, xx_rt_strlen(pSource), pName, 0, 0, &pError);
     if (!pProgram) {
         xx_js_free(pCtx->pErrorText);
         pCtx->pErrorText = pError ? pError : xx_js_strdup("SyntaxError");

@@ -2013,6 +2013,47 @@ void jsobj_put_hidden_static(JSCtx *pCtx, JSObj *pObj, const char *pKey, JSVal v
     pProp->bDontEnum = 1;
 }
 
+void jsobj_put_shape(JSCtx *pCtx, JSObj *pObj, int nShape, const JSVal *pValues)
+{
+    static const char *const names[JS_SHAPE_COUNT][JS_SHAPE_MAX] = {
+        {"source", "flags", "global", "ignoreCase", "multiline", "lastIndex"}, {"prototype", "length", "name"}, {"length", "name"}, {"constructor"}};
+    JSShape *pShape = &pCtx->shapes[nShape];
+    JSProp *pEntries;
+    int32_t *pIndex;
+    uint32_t i;
+    if (!pShape->nCount) {
+        /* The same tables as inserting the names one by one. */
+        for (i = 0; i < JS_PROPS_INITIAL_INDEX; i++) pShape->index[i] = -1;
+        for (i = 0; i < JS_SHAPE_MAX && names[nShape][i]; i++) {
+            JSProp *pProp = &pShape->entries[i];
+            size_t nSlot;
+            pProp->pKey = (char *)names[nShape][i];
+            pProp->nKeySize = xx_rt_strlen(pProp->pKey);
+            pProp->nHash = xx_js_hash_str(pProp->pKey, pProp->nKeySize);
+            pProp->value = js_undefined();
+            pProp->bDontEnum = 1;
+            pProp->bBorrowedKey = 1;
+            nSlot = pProp->nHash & (JS_PROPS_INITIAL_INDEX - 1);
+            while (pShape->index[nSlot] != -1) nSlot = (nSlot + 1) & (JS_PROPS_INITIAL_INDEX - 1);
+            pShape->index[nSlot] = (int32_t)i;
+        }
+        pShape->nCount = i;
+    }
+    pEntries = jsprops_entries_alloc(pCtx, JS_PROPS_INITIAL);
+    pIndex = jsprops_index_alloc(pCtx, JS_PROPS_INITIAL_INDEX);
+    for (i = 0; i < pShape->nCount; i++) {
+        pEntries[i] = pShape->entries[i];
+        pEntries[i].value = pValues[i];
+        if (pValues[i].tag == JT_OBJ) pValues[i].u.o->nMapRefs++;
+    }
+    for (i = 0; i < JS_PROPS_INITIAL_INDEX; i++) pIndex[i] = pShape->index[i];
+    pObj->props.pEntries = pEntries;
+    pObj->props.pIndex = pIndex;
+    pObj->props.nSize = pObj->props.nLive = pShape->nCount;
+    pObj->props.nCapacity = JS_PROPS_INITIAL;
+    pObj->props.nIndexSize = JS_PROPS_INITIAL_INDEX;
+}
+
 int jsobj_del(JSCtx *pCtx, JSObj *pObj, const char *pKey)
 {
     int64_t nIndex;
@@ -2104,6 +2145,7 @@ JSVal js_new_uint32_array(JSCtx *pCtx, const uint32_t *data, size_t count)
 
 JSVal js_new_native(JSCtx *pCtx, const char *pName, JSNativeFn fn, int nArgc, void *pUser)
 {
+    JSVal values[2];
     JSObj *pObj = jsobj_new(pCtx, JCLASS_NATIVE, pCtx->pFunctionProto);
 
     pObj->nativeFn = fn;
@@ -2111,8 +2153,9 @@ JSVal js_new_native(JSCtx *pCtx, const char *pName, JSNativeFn fn, int nArgc, vo
     pObj->nNativeArgc = nArgc;
     pObj->pFnName = xx_js_strdup(pName ? pName : "");
 
-    jsobj_put_hidden_static(pCtx, pObj, "length", js_num(nArgc));
-    jsobj_put_hidden_static(pCtx, pObj, "name", js_str(pCtx, pName ? pName : ""));
+    values[0] = js_num(nArgc);
+    values[1] = js_str(pCtx, pName ? pName : "");
+    jsobj_put_shape(pCtx, pObj, JS_SHAPE_NATIVE, values);
 
     return jsval_obj(pObj);
 }

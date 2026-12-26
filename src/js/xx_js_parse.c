@@ -76,11 +76,10 @@ typedef struct {
 
 /* Put the first block after the root. Short scripts need considerably
  * less than a full block, especially when retained by a small cache. */
-static JSNode *source_program_new(size_t nTokens)
+JSNode *js_program_new_sized(size_t nBytes)
 {
     JSSourceProgram *pProgram;
-    size_t nBytes = JS_ARENA_BYTES;
-    if (nTokens < (nBytes - sizeof(*pProgram)) / sizeof(JSNode)) nBytes = sizeof(*pProgram) + (nTokens + 1) * sizeof(JSNode);
+    nBytes += sizeof(*pProgram);
     pProgram = (JSSourceProgram *)xx_js_calloc(1, nBytes);
     pProgram->pNext = (char *)pProgram + sizeof(*pProgram);
     pProgram->nRemaining = (nBytes - sizeof(*pProgram)) / sizeof(JSArenaBlock);
@@ -115,10 +114,11 @@ static void *source_alloc(JSNode *pRoot, size_t nBytes)
     return pResult;
 }
 
-/* The same storage for the reader of bytecode files. */
 JSNode *js_program_new(size_t nNodes)
 {
-    return source_program_new(nNodes);
+    size_t nBytes = JS_ARENA_BYTES - sizeof(JSSourceProgram);
+    if (nNodes < nBytes / sizeof(JSNode)) nBytes = (nNodes + 1) * sizeof(JSNode);
+    return js_program_new_sized(nBytes);
 }
 
 void *js_program_alloc(JSNode *pRoot, size_t nBytes)
@@ -244,30 +244,22 @@ void js_free_node(JSNode *pNode)
             js_free_node(pNode->ppList[i]);
         }
 
-        for (i = 0; i < pNode->nVarNames; i++) {
-            xx_js_free(pNode->ppVarNames[i]);
+        if (pNode->type == N_REGEXP) {
+            if (pNode->u2.pRegExpLiteral) xx_regex_free(pNode->u2.pRegExpLiteral);
+            xx_js_free(pNode->u1.pStr2);
+        } else if (js_node_has_code(pNode)) {
+            if (pNode->u2.pCode) js_code_free(pNode->u2.pCode);
+            xx_js_free(pNode->u1.pHoistPlan);
         }
-
-        if (pNode->pRegExpLiteral) xx_regex_free(pNode->pRegExpLiteral);
         if (pNode->type == N_FUNCTION) xx_js_free(pNode->pLayout);
-        if (pNode->pCode) js_code_free(pNode->pCode);
-        if (pNode->pHoistPlan) xx_js_free(pNode->pHoistPlan);
-        if (pNode->ppVarNames) xx_js_free(pNode->ppVarNames);
         if (pNode->ppList) xx_js_free(pNode->ppList);
         if (pNode->pStr) xx_js_free(pNode->pStr);
-        if (pNode->pStr2) xx_js_free(pNode->pStr2);
         if (pNode->pSourceName) xx_js_free(pNode->pSourceName);
         xx_js_free(pNode);
 
         pNode = pLeft;
     }
 }
-
-/* Preparation also returns conservative function-call metadata to the
- * enclosing function. One traversal replaces a separate scan of every
- * function body (including repeated scans of nested bodies). */
-#define PREPARE_ARGUMENTS 1U
-#define PREPARE_HOIST 2U
 
 typedef struct {
     JSHoistPlan *pPlan;
@@ -458,7 +450,7 @@ static JSScopeLayout *prepare_scope_layout(JSNode *pFn)
     const size_t nHeader = offsetof(LayoutBlock, firstEntry);
     static const char sArguments[] = "arguments";
     JSNode *pParams = pFn->a;
-    JSHoistPlan *pPlan = pFn->bNeedsHoist ? pFn->pHoistPlan : NULL;
+    JSHoistPlan *pPlan = pFn->bNeedsHoist ? pFn->u1.pHoistPlan : NULL;
     JSScopeLayout *pLayout;
     size_t nParams, nSteps, nMax, nIndexSize = 16, nBytes, i;
     char *pBlock;
@@ -529,6 +521,12 @@ static JSScopeLayout *prepare_scope_layout(JSNode *pFn)
     return pLayout;
 }
 
+static inline void layout_assign_slot(JSNode *pNode, JSScopeLayout *pLayout)
+{
+    pNode->nSlot = layout_find(pLayout, pNode->pStr, pNode->nStrSize, pNode->nStrHash);
+    pNode->pLayout = pLayout;
+}
+
 /* Tells every identifier evaluated in the function's own activation (nested
  * functions have their own layout) where the layout binds its name. The ->a
  * spine is walked iteratively, as everywhere else. */
@@ -537,10 +535,7 @@ static void layout_assign_slots(JSNode *pNode, JSScopeLayout *pLayout)
     while (pNode) {
         size_t i;
         if (pNode->type == N_FUNCTION) return;
-        if ((pNode->type == N_IDENT || pNode->type == N_VARDECL) && pNode->pStr && pNode->bStrKey) {
-            pNode->nSlot = layout_find(pLayout, pNode->pStr, pNode->nStrSize, pNode->nStrHash);
-            pNode->pLayout = pLayout;
-        }
+        if ((pNode->type == N_IDENT || pNode->type == N_VARDECL) && pNode->pStr && pNode->bStrKey) layout_assign_slot(pNode, pLayout);
         if (pNode->b) layout_assign_slots(pNode->b, pLayout);
         if (pNode->c) layout_assign_slots(pNode->c, pLayout);
         if (pNode->d) layout_assign_slots(pNode->d, pLayout);
@@ -549,6 +544,91 @@ static void layout_assign_slots(JSNode *pNode, JSScopeLayout *pLayout)
     }
 }
 
+/* What a node needs besides its children: hashes, the form of an assignment,
+ * a compiled literal. */
+void js_prepare_node(JSNode *pNode)
+{
+    /* Source identifiers already carry the hash of their token span.
+     * Bytecode names still use their first NUL as the end. */
+    if (pNode->pStr && !pNode->bStrKey && (pNode->type == N_IDENT || pNode->type == N_VARDECL || pNode->type == N_FUNCTION || pNode->type == N_MEMBER)) {
+        pNode->nStrSize = xx_rt_strlen(pNode->pStr);
+        pNode->nStrHash = xx_js_hash_str(pNode->pStr, pNode->nStrSize);
+        pNode->bStrKey = 1;
+    }
+    /* An object-literal key carries its byte count in nNum (it may hold
+     * NUL bytes); the literal's entries borrow the spelling. */
+    if (pNode->type == N_PROP && pNode->pStr && pNode->nNum >= 0 && pNode->nNum <= 2147483647.0) {
+        pNode->nStrSize = (size_t)pNode->nNum;
+        pNode->nStrHash = xx_js_hash_str(pNode->pStr, pNode->nStrSize);
+        pNode->bStrKey = 1;
+    }
+    /* The two self-append forms eval_assign looks for; see there. */
+    if (pNode->type == N_ASSIGN && pNode->op == OP_ASSIGN && pNode->a && pNode->b) {
+        JSNode *pTarget = pNode->a, *pValue = pNode->b;
+        uint8_t nKind = JS_ASSIGN_PLAIN;
+        if (pTarget->type == N_IDENT && pValue->type == N_BINARY && pValue->op == OP_ADD) {
+            if (!pValue->a || (pValue->a->type == N_IDENT && (!pTarget->pStr || !pValue->a->pStr))) nKind = 0;
+            else if (pValue->a->type == N_IDENT && !xx_rt_strcmp(pTarget->pStr, pValue->a->pStr)) nKind = JS_ASSIGN_ADD;
+        } else if (pTarget->type == N_IDENT && pValue->type == N_CALL && pValue->nList == 1) {
+            JSNode *pCallee = pValue->a;
+            if (!pCallee || (pCallee->type == N_MEMBER && (!pCallee->pStr || !pCallee->a || !pTarget->pStr || (pCallee->a->type == N_IDENT && !pCallee->a->pStr)))) nKind = 0;
+            else if (pCallee->type == N_MEMBER && !xx_rt_strcmp(pCallee->pStr, "concat") && pCallee->a->type == N_IDENT && !xx_rt_strcmp(pTarget->pStr, pCallee->a->pStr))
+                nKind = JS_ASSIGN_CONCAT;
+        }
+        pNode->nAssignKind = nKind;
+    }
+    if (pNode->type == N_REGEXP && !pNode->u2.pRegExpLiteral) {
+        char *pError = NULL;
+        pNode->u2.pRegExpLiteral = js_compile_regexp(pNode->pStr ? pNode->pStr : "", pNode->u1.pStr2 ? pNode->u1.pStr2 : "", &pError);
+        if (pNode->bInArena && pNode->u2.pRegExpLiteral) {
+            JSSourceProgram *pProgram = (JSSourceProgram *)pNode->pSourceRoot;
+            JSLiteralRef *pRef = (JSLiteralRef *)source_alloc(pNode->pSourceRoot, sizeof(*pRef));
+            pRef->pRegExp = pNode->u2.pRegExpLiteral;
+            pRef->pNext = pProgram->pLiterals;
+            pProgram->pLiterals = pRef;
+        }
+        /* Preserve evaluation-time errors for invalid, unreachable literals. */
+        xx_js_free(pError);
+    }
+}
+
+/* Only a variable reference can observe the arguments binding or obtain eval.
+ * Literal strings, object keys and member spellings do not read a variable.
+ * Identifier references propagate from nested functions because closures can
+ * observe enclosing scopes. */
+unsigned js_prepare_info(const JSNode *pNode)
+{
+    if (pNode->type == N_IDENT) {
+        if (pNode->pStr &&
+            ((pNode->nStrSize == 9 && !xx_rt_memcmp(pNode->pStr, "arguments", 9)) || (pNode->nStrSize == 4 && !xx_rt_memcmp(pNode->pStr, "eval", 4))))
+            return JS_PREPARE_ARGUMENTS;
+        return 0;
+    }
+    if (pNode->type == N_VAR || (pNode->type == N_FUNCTION && pNode->nNum == 0 && pNode->pStr)) return JS_PREPARE_HOIST;
+    return 0;
+}
+
+static void prepare_function(JSNode *pNode, unsigned nInfo)
+{
+    pNode->bNeedsArguments = (nInfo & JS_PREPARE_ARGUMENTS) != 0;
+    pNode->bNeedsHoist = (nInfo & JS_PREPARE_HOIST) != 0;
+    if (pNode->bNeedsHoist && !pNode->u1.pHoistPlan) pNode->u1.pHoistPlan = prepare_hoist_plan(pNode->b);
+    if (!pNode->pLayout) pNode->pLayout = prepare_scope_layout(pNode);
+}
+
+void js_prepare_function(JSNodePrepare *pPrepare, JSNode *pNode, unsigned nInfo, size_t nMark)
+{
+    size_t i;
+    prepare_function(pNode, nInfo);
+    if (pNode->pLayout) {
+        for (i = nMark; i < pPrepare->nNames; i++) layout_assign_slot(pPrepare->ppNames[i], pNode->pLayout);
+    }
+    pPrepare->nNames = nMark;
+}
+
+/* Returns conservative function-call metadata to the enclosing function. One
+ * traversal replaces a separate scan of every function body (including
+ * repeated scans of nested bodies). */
 static unsigned prepare_program_node(JSNode *pNode, unsigned nDepth)
 {
     unsigned nInfo = 0;
@@ -556,88 +636,40 @@ static unsigned prepare_program_node(JSNode *pNode, unsigned nDepth)
      * prepare hashes/literals so that even deeply nested ASTs stay immutable.
      * The parser's own recursion limit bounds this traversal; left-associated
      * expression chains are walked iteratively below. */
-    if (pNode && nDepth >= 128) nInfo = PREPARE_ARGUMENTS | PREPARE_HOIST;
+    if (pNode && nDepth >= JS_PREPARE_MAX_DEPTH) nInfo = JS_PREPARE_ARGUMENTS | JS_PREPARE_HOIST;
     while (pNode) {
         size_t i;
         unsigned nChildren = 0;
         JSNode *pLeft = pNode->a;
-        /* Source identifiers already carry the hash of their token span.
-         * Bytecode names still use their first NUL as the end. */
-        if (pNode->pStr && !pNode->bStrKey && (pNode->type == N_IDENT || pNode->type == N_VARDECL || pNode->type == N_FUNCTION || pNode->type == N_MEMBER)) {
-            pNode->nStrSize = xx_rt_strlen(pNode->pStr);
-            pNode->nStrHash = xx_js_hash_str(pNode->pStr, pNode->nStrSize);
-            pNode->bStrKey = 1;
-        }
-        /* An object-literal key carries its byte count in nNum (it may hold
-         * NUL bytes); the literal's entries borrow the spelling. */
-        if (pNode->type == N_PROP && pNode->pStr && pNode->nNum >= 0 && pNode->nNum <= 2147483647.0) {
-            pNode->nStrSize = (size_t)pNode->nNum;
-            pNode->nStrHash = xx_js_hash_str(pNode->pStr, pNode->nStrSize);
-            pNode->bStrKey = 1;
-        }
-        /* The two self-append forms eval_assign looks for; see there. */
-        if (pNode->type == N_ASSIGN && pNode->op == OP_ASSIGN && pNode->a && pNode->b) {
-            JSNode *pTarget = pNode->a, *pValue = pNode->b;
-            uint8_t nKind = JS_ASSIGN_PLAIN;
-            if (pTarget->type == N_IDENT && pValue->type == N_BINARY && pValue->op == OP_ADD) {
-                if (!pValue->a || (pValue->a->type == N_IDENT && (!pTarget->pStr || !pValue->a->pStr))) nKind = 0;
-                else if (pValue->a->type == N_IDENT && !xx_rt_strcmp(pTarget->pStr, pValue->a->pStr)) nKind = JS_ASSIGN_ADD;
-            } else if (pTarget->type == N_IDENT && pValue->type == N_CALL && pValue->nList == 1) {
-                JSNode *pCallee = pValue->a;
-                if (!pCallee || (pCallee->type == N_MEMBER && (!pCallee->pStr || !pCallee->a || !pTarget->pStr || (pCallee->a->type == N_IDENT && !pCallee->a->pStr)))) nKind = 0;
-                else if (pCallee->type == N_MEMBER && !xx_rt_strcmp(pCallee->pStr, "concat") && pCallee->a->type == N_IDENT && !xx_rt_strcmp(pTarget->pStr, pCallee->a->pStr))
-                    nKind = JS_ASSIGN_CONCAT;
-            }
-            pNode->nAssignKind = nKind;
-        }
-        if (pNode->type == N_REGEXP && !pNode->pRegExpLiteral) {
-            char *pError = NULL;
-            pNode->pRegExpLiteral = js_compile_regexp(pNode->pStr ? pNode->pStr : "", pNode->pStr2 ? pNode->pStr2 : "", &pError);
-            if (pNode->bInArena && pNode->pRegExpLiteral) {
-                JSSourceProgram *pProgram = (JSSourceProgram *)pNode->pSourceRoot;
-                JSLiteralRef *pRef = (JSLiteralRef *)source_alloc(pNode->pSourceRoot, sizeof(*pRef));
-                pRef->pRegExp = pNode->pRegExpLiteral;
-                pRef->pNext = pProgram->pLiterals;
-                pProgram->pLiterals = pRef;
-            }
-            /* Preserve evaluation-time errors for invalid, unreachable literals. */
-            xx_js_free(pError);
-        }
+        js_prepare_node(pNode);
         if (pNode->b) nChildren |= prepare_program_node(pNode->b, nDepth + 1);
         if (pNode->c) nChildren |= prepare_program_node(pNode->c, nDepth + 1);
         if (pNode->d) nChildren |= prepare_program_node(pNode->d, nDepth + 1);
         for (i = 0; i < pNode->nList; i++) nChildren |= prepare_program_node(pNode->ppList[i], nDepth + 1);
         if (pNode->type == N_FUNCTION) {
+            int bFirst = !pNode->pLayout;
             /* Parameters use N_IDENT nodes too, but their spellings declare
              * bindings rather than reading arguments or obtaining eval. */
             (void)prepare_program_node(pLeft, nDepth + 1);
-            pNode->bNeedsArguments = (nChildren & PREPARE_ARGUMENTS) != 0;
-            pNode->bNeedsHoist = (nChildren & PREPARE_HOIST) != 0;
-            if (pNode->bNeedsHoist && !pNode->pHoistPlan) pNode->pHoistPlan = prepare_hoist_plan(pNode->b);
-            if (!pNode->pLayout) {
-                pNode->pLayout = prepare_scope_layout(pNode);
-                if (pNode->pLayout) layout_assign_slots(pNode->b, pNode->pLayout);
-            }
+            prepare_function(pNode, nChildren);
+            if (bFirst && pNode->pLayout) layout_assign_slots(pNode->b, pNode->pLayout);
             pLeft = NULL; /* parameter list was prepared above */
         }
-        nInfo |= nChildren;
-        /* Only a variable reference can observe the arguments binding or
-         * obtain eval. Literal strings, object keys and member spellings do
-         * not read a variable. Keep propagating identifier references from
-         * nested functions because closures can observe enclosing scopes. */
-        if (pNode->type == N_IDENT && pNode->pStr &&
-            ((pNode->nStrSize == 9 && !xx_rt_memcmp(pNode->pStr, "arguments", 9)) || (pNode->nStrSize == 4 && !xx_rt_memcmp(pNode->pStr, "eval", 4))))
-            nInfo |= PREPARE_ARGUMENTS;
-        if (pNode->type == N_VAR || (pNode->type == N_FUNCTION && pNode->nNum == 0 && pNode->pStr)) nInfo |= PREPARE_HOIST;
+        nInfo |= nChildren | js_prepare_info(pNode);
         pNode = pLeft;
     }
     return nInfo;
 }
 
+void js_prepare_root(JSNode *pNode)
+{
+    if (pNode && pNode->type == N_PROGRAM && !pNode->u1.pHoistPlan) pNode->u1.pHoistPlan = prepare_hoist_plan(pNode);
+}
+
 void js_prepare_program(JSNode *pNode)
 {
     (void)prepare_program_node(pNode, 0);
-    if (pNode && pNode->type == N_PROGRAM && !pNode->pHoistPlan) pNode->pHoistPlan = prepare_hoist_plan(pNode);
+    js_prepare_root(pNode);
 }
 
 /* After an error the stream reports end of input, so every loop and every
@@ -865,7 +897,7 @@ static JSNode *parse_primary(JSParser *pParser)
         case T_REGEXP:
             pNode = node_new(N_REGEXP, pTok->nLine);
             pNode->pStr = parser_text(pParser, pTok->pText, xx_rt_strlen(pTok->pText));
-            pNode->pStr2 = parser_text(pParser, pTok->value.pFlags, xx_rt_strlen(pTok->value.pFlags));
+            pNode->u1.pStr2 = parser_text(pParser, pTok->value.pFlags, xx_rt_strlen(pTok->value.pFlags));
             pParser->nPos++;
             return pNode;
 
@@ -1621,7 +1653,7 @@ JSNode *js_parse_program(JSCtx *pCtx, const char *pSource, const char *pName, ch
         return NULL;
     }
 
-    pProgram = source_program_new(parser.lexer.nCount);
+    pProgram = js_program_new(parser.lexer.nCount);
     js_node_set_source(pProgram, pName);
     parser.pRoot = pProgram;
 

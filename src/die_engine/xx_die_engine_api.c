@@ -557,7 +557,9 @@ static JSVal fn_include_script(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pAr
 
         if ((pRecord->fileType == XFT_UNKNOWN) && (cd_stricmp_ascii(pRecord->pName, pScript) == 0)) {
             const char *source_name = pEngine->pDebug && pRecord->pFilePath && pRecord->pFilePath[0] ? pRecord->pFilePath : pRecord->pName;
-            if (js_is_bytecode(pRecord->pText, pRecord->nSize)) {
+            if (pEngine->pDb->pJsProgramCache) {
+                js_eval_nested_static(pCtx, pRecord->pText, pRecord->nSize, source_name);
+            } else if (js_is_bytecode(pRecord->pText, pRecord->nSize)) {
                 js_eval_nested_bytecode(pCtx, pRecord->pText, pRecord->nSize, source_name);
             } else {
                 js_eval_nested(pCtx, pRecord->pText, source_name);

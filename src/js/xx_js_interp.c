@@ -701,6 +701,7 @@ static JS_NOINLINE JSVal make_function(JSCtx *pCtx, JSNode *pNode, JSFrame *pFra
 {
     JSObj *pFn = jsobj_new(pCtx, JCLASS_FUNCTION, pCtx->pFunctionProto);
     JSVal prototype = js_new_object(pCtx);
+    JSVal values[3];
 
     pFn->pFnNode = pNode;
     pFn->pScope = pFrame->pScope ? jsscope_ref(pFrame->pScope) : NULL;
@@ -709,10 +710,12 @@ static JS_NOINLINE JSVal make_function(JSCtx *pCtx, JSNode *pNode, JSFrame *pFra
     pFn->pFnName = pNode->pStr ? pNode->pStr : "";
     pFn->bBorrowedFnName = 1;
 
-    jsobj_put_hidden_static(pCtx, prototype.u.o, "constructor", jsval_obj(jsobj_ref(pFn)));
-    jsobj_put_hidden_static(pCtx, pFn, "prototype", prototype);
-    jsobj_put_hidden_static(pCtx, pFn, "length", js_num((double)(pNode->a ? pNode->a->nList : 0)));
-    jsobj_put_hidden_static(pCtx, pFn, "name", js_str(pCtx, pFn->pFnName));
+    values[0] = jsval_obj(jsobj_ref(pFn));
+    jsobj_put_shape(pCtx, prototype.u.o, JS_SHAPE_PROTOTYPE, values);
+    values[0] = prototype;
+    values[1] = js_num((double)(pNode->a ? pNode->a->nList : 0));
+    values[2] = js_str(pCtx, pFn->pFnName);
+    jsobj_put_shape(pCtx, pFn, JS_SHAPE_FUNCTION, values);
 
     return jsval_obj(pFn);
 }
@@ -859,7 +862,7 @@ JSVal js_call_function(JSCtx *pCtx, JSObj *pFn, JSVal thisVal, int nArgc, JSVal 
             }
 
             if (pFnNode->bNeedsHoist) {
-                JSHoistPlan *pPlan = pFnNode->pHoistPlan;
+                JSHoistPlan *pPlan = pFnNode->u1.pHoistPlan;
 
                 for (i = 0; i < pPlan->nSteps; i++) {
                     if (pLayout->pStepSlots[i] >= 0) {
@@ -897,7 +900,7 @@ JSVal js_call_function(JSCtx *pCtx, JSObj *pFn, JSVal thisVal, int nArgc, JSVal 
             }
 
             if (pFn->pFnNode->bNeedsHoist) {
-                hoist_prepared(pCtx, pFn->pFnNode->pHoistPlan, pFn->pFnNode->b, &frame);
+                hoist_prepared(pCtx, pFn->pFnNode->u1.pHoistPlan, pFn->pFnNode->b, &frame);
             }
         }
 
@@ -1989,7 +1992,7 @@ JS_FORCEINLINE JSVal eval_expr_node(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
         case N_THIS: return js_dup(pFrame->thisVal);
         case N_EMPTY: return js_undefined();
 
-        case N_REGEXP: return pNode->pRegExpLiteral ? js_new_regexp_shared_val(pCtx, pNode->pRegExpLiteral) : js_new_regexp_val(pCtx, pNode->pStr, pNode->pStr2);
+        case N_REGEXP: return pNode->u2.pRegExpLiteral ? js_new_regexp_shared_val(pCtx, pNode->u2.pRegExpLiteral) : js_new_regexp_val(pCtx, pNode->pStr, pNode->u1.pStr2);
 
         case N_IDENT: {
             int bFound = 0;
@@ -3815,7 +3818,7 @@ JSVal js_run_program(JSCtx *pCtx, JSNode *pProgram, JSScope *pScope, JSVal thisV
     frame.pDebug = &debug;
     debug_push(pCtx, &debug, pScope, NULL, thisVal, pProgram);
 
-    hoist_prepared(pCtx, pProgram->pHoistPlan, pProgram, &frame);
+    hoist_prepared(pCtx, pProgram->u1.pHoistPlan, pProgram, &frame);
 
     if (pCtx->bException || pCtx->bDebugAborted) {
         pCtx->pDebugFrame = debug.pPrevious;

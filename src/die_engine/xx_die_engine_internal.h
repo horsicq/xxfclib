@@ -118,6 +118,7 @@ struct DieEngine {
 
     JSCtx *pJs;
     const die_engine_debug_config *pDebug; /* Borrowed for the synchronous debug pass. */
+    int bTrace; /* CDIE_TRACE is set */
     cd_i64 nLastLogTime;
 
     BLRecord *pBlackList;

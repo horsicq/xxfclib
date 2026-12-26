@@ -113,6 +113,7 @@ struct xx_regex {
     int nAltCount;
     int bAllAnchored;
     int nSingleFirstByte;
+    bool bPlainSource; /* the pattern reads the same as a literal's body */
     /* Start filter: every match begins at a position p with p + nStartSpan
      * <= size and each pStartSets[j] holding the byte at p + its offset.
      * Immutable after compilation; nStartSets == 0 disables it. */
@@ -1502,6 +1503,15 @@ static xx_regex *regex_compile_options(const char *pPattern, size_t nPatternSize
         xx_regex_free(pRegExp);
         return NULL;
     }
+    {
+        int bEscaped = 0;
+        for (i = 0; i < nPatternSize; i++) {
+            char ch = pPattern[i];
+            if ((ch == '/' && !bEscaped) || ch == '\n' || ch == '\r') break;
+            bEscaped = ch == '\\' ? !bEscaped : 0;
+        }
+        pRegExp->bPlainSource = nPatternSize && i == nPatternSize;
+    }
     pRegExp->bGlobal = (flags & 1u) != 0;
     pRegExp->bIgnoreCase = (flags & 2u) != 0;
     pRegExp->bMultiline = (flags & 4u) != 0;
@@ -1629,6 +1639,11 @@ int xx_regex_ignorecase(const xx_regex *pRegExp)
 int xx_regex_multiline(const xx_regex *pRegExp)
 {
     return pRegExp ? pRegExp->bMultiline : 0;
+}
+
+bool xx_regex_plain_source(const xx_regex *pRegExp)
+{
+    return pRegExp->bPlainSource;
 }
 
 const char *xx_regex_source(const xx_regex *pRegExp)
