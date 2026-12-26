@@ -1840,6 +1840,7 @@ set(XXFCLIB_FAMILY_DIRECTORY_src_algo_lzx
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_maskscan_platforms
     src/algo/maskscan/platforms/xx_maskscan_avx2.c
+    src/algo/maskscan/platforms/xx_maskscan_neon.c
     src/algo/maskscan/platforms/xx_maskscan_sse2.c
 )
 set(XXFCLIB_FAMILY_DIRECTORY_src_algo_maskscan

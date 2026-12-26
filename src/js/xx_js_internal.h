@@ -125,6 +125,7 @@ struct JSObj {
     int32_t nGCRef;
 
     /* array */
+    uint32_t nArrayMapEnd; /* upper bound on mapped indices while !bArraySparse */
     int64_t nArrayLen;
     uint32_t *pUint32Data;
     JSVal *pArrayData;
@@ -195,12 +196,14 @@ enum {
     JS_POOL_STRHDR, /* header of a string with a separate buffer */
     JS_POOL_ENTRIES, /* JS_PROPS_INITIAL JSProp */
     JS_POOL_INDEX,   /* JS_PROPS_INITIAL_INDEX int32_t */
+    JS_POOL_ARRAY,   /* JS_ARRAY_INITIAL JSVal */
     JS_POOL_COUNT
 };
 #define JS_POOL_LIMIT 256u
 #define JS_STR_INLINE0 15u
 #define JS_STR_INLINE1 47u
 #define JS_STR_INLINE2 111u
+#define JS_ARRAY_INITIAL 8u
 #define JS_PROPS_INITIAL 8u
 #define JS_PROPS_INITIAL_INDEX 16u
 
@@ -317,6 +320,8 @@ int jsobj_has(JSCtx *pCtx, JSObj *pObj, const char *pKey, size_t nKeySize);
 JSVal js_number_to_string(JSCtx *pCtx, double nValue, int nRadix);
 /* Exact decimal safe integers; pBuf needs 32 bytes. 0 = not applicable. */
 int js_int_to_buf(char *pBuf, double nValue);
+/* A fresh array, a leading N_NUM and enough depth for literal leaves. */
+size_t js_array_init_numbers(JSCtx *pCtx, JSObj *pArray, JSNode *pLiteral);
 /* Complete, descriptor-free dense ranges can shift without copying slots.
  * shift transfers one reference to pResult; unshift duplicates its arguments. */
 int js_array_shift_dense(JSCtx *pCtx, JSObj *pObj, JSVal *pResult);
@@ -340,6 +345,8 @@ JSVal js_construct(JSCtx *pCtx, JSVal fn, int nArgc, JSVal *pArgv);
 /* Builtin installation (js_builtins.c). */
 void js_install_builtins(JSCtx *pCtx);
 int js_is_string_concat(JSObj *pObj);
+/* Returns -1 if the captured function or argument needs a full call. */
+int js_builtin_predicate(JSVal fn, JSVal arg);
 void js_install_regexp(JSCtx *pCtx);
 
 /* JavaScript RegExp adapters; compilation retains interpreter OOM policy. */
@@ -454,6 +461,21 @@ static inline void jsv_release(JSCtx *pCtx, JSVal value)
         if (pObj && (pObj->nRef > 2 || (pObj->nRef == 2 && pObj->cls != JCLASS_FUNCTION))) pObj->nRef--;
         else jsobj_unref(pCtx, pObj);
     }
+}
+
+/* Only append to an already reserved, unmapped prefix. A new slot owns
+ * the incoming reference and has no previous value to release. */
+static inline int jsarray_append_reserved(JSObj *pArray, int64_t nIndex, JSVal value)
+{
+    size_t nSlot;
+    if ((uint64_t)nIndex != pArray->nArrayUsed || pArray->props.nLive) return 0;
+    nSlot = pArray->nArrayStart + pArray->nArrayUsed;
+    if (nSlot >= pArray->nArrayCapacity) return 0;
+    if (value.tag == JT_OBJ) value.u.o->nMapRefs++;
+    pArray->pArrayData[nSlot] = value;
+    pArray->nArrayUsed++;
+    if (nIndex >= pArray->nArrayLen) pArray->nArrayLen = nIndex + 1;
+    return 1;
 }
 
 static inline int jsv_to_bool(JSVal value)

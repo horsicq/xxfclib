@@ -54,8 +54,8 @@ static size_t program_add_size(size_t a, size_t b)
     return b > SIZE_MAX - a ? SIZE_MAX : a + b;
 }
 
-/* Requested allocation sizes, including spare list capacity and compiled
- * regular expressions. Saturation makes an unrepresentable program uncachable. */
+/* Bytecode lists are allocated at their exact length. Source programs
+ * account for whole blocks instead, including unused list capacity. */
 static size_t program_node_size(const JSNode *pNode)
 {
     size_t nSize = 0;
@@ -67,8 +67,8 @@ static size_t program_node_size(const JSNode *pNode)
         if (pNode->pStr) nSize = program_add_size(nSize, program_add_size(nTextSize, 1));
         if (pNode->pSourceName) nSize = program_add_size(nSize, program_add_size(xx_rt_strlen(pNode->pSourceName), 1));
         if (pNode->pStr2) nSize = program_add_size(nSize, program_add_size(xx_rt_strlen(pNode->pStr2), 1));
-        if (pNode->nListCapacity > SIZE_MAX / sizeof(JSNode *)) return SIZE_MAX;
-        nSize = program_add_size(nSize, pNode->nListCapacity * sizeof(JSNode *));
+        if (pNode->nList > SIZE_MAX / sizeof(JSNode *)) return SIZE_MAX;
+        nSize = program_add_size(nSize, pNode->nList * sizeof(JSNode *));
         if (pNode->nVarNames > SIZE_MAX / sizeof(char *)) return SIZE_MAX;
         nSize = program_add_size(nSize, pNode->nVarNames * sizeof(char *));
         for (i = 0; i < pNode->nVarNames; i++) nSize = program_add_size(nSize, program_add_size(xx_rt_strlen(pNode->ppVarNames[i]), 1));
@@ -77,10 +77,10 @@ static size_t program_node_size(const JSNode *pNode)
             nSize = program_add_size(nSize, sizeof(JSHoistPlan) + pNode->pHoistPlan->nSteps * sizeof(JSHoistStep));
         }
         if (pNode->type == N_FUNCTION && pNode->pLayout) nSize = program_add_size(nSize, pNode->pLayout->nBytes);
-        nSize = program_add_size(nSize, xx_regex_memory_size(pNode->pRegExpLiteral));
-        nSize = program_add_size(nSize, program_node_size(pNode->b));
-        nSize = program_add_size(nSize, program_node_size(pNode->c));
-        nSize = program_add_size(nSize, program_node_size(pNode->d));
+        if (pNode->pRegExpLiteral) nSize = program_add_size(nSize, xx_regex_memory_size(pNode->pRegExpLiteral));
+        if (pNode->b) nSize = program_add_size(nSize, program_node_size(pNode->b));
+        if (pNode->c) nSize = program_add_size(nSize, program_node_size(pNode->c));
+        if (pNode->d) nSize = program_add_size(nSize, program_node_size(pNode->d));
         for (i = 0; i < pNode->nList; i++) nSize = program_add_size(nSize, program_node_size(pNode->ppList[i]));
         pNode = pNode->a;
     }
@@ -203,7 +203,7 @@ static JSProgram *program_load(JSCtx *pCtx, const void *pData, size_t nSize, con
     pProgram->nRefs = 1;
     pProgram->pRoot = pRoot;
     if (!pCache || nSize > pCache->nLimit) return pProgram;
-    nStorage = program_add_size(sizeof(*pProgram), program_node_size(pRoot));
+    nStorage = program_add_size(sizeof(*pProgram), pRoot->bInArena ? js_source_program_size(pRoot) : program_node_size(pRoot));
     /* Serialized bytecode may contain embedded NULs or inconsistent N_STR
      * length metadata. All encoded string payloads together fit in nSize;
      * reserve this conservative extra bound instead of undercounting them. */

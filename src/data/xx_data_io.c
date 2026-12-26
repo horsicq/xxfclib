@@ -29,6 +29,7 @@
 #include "xxfclib/strings/xx_string.h"
 #include "xxfclib/global/xx_global.h"
 #include "../global/xx_read_buffer_internal.h"
+#include "../io/xx_io_buffer.h"
 
 /* ========================================================================= */
 /* --- Internal Helpers                                                  --- */
@@ -757,6 +758,7 @@ int64_t xx_io_find_bytes_in_range(xx_io_device *dev, int64_t offset, int64_t siz
     whole = xx_io_buffer_whole(dev, xx_io_buffer_search_access(dev, size));
     if (whole) {
         if ((uint64_t)offset > SIZE_MAX || (uint64_t)size > SIZE_MAX) return -1;
+        if (xx_io_buffer_lacks(dev, pattern, pattern_size, size)) return -1;
         found = xx_data_find_bytes_buffer_optimize(whole + (size_t)offset, (size_t)size, 0, pattern, pattern_size, pd);
         return found < 0 ? -1 : offset + found;
     }

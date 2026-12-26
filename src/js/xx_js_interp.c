@@ -242,6 +242,58 @@ static void debug_push(JSCtx *pCtx, JSDebugFrameState *pDebug, JSScope *pScope, 
 static JSVal eval_expr_slow(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame);
 static JSCompletion exec_stmt(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame);
 
+/* Only the matching live record can supply an unshadowed slot. Never
+ * hold its address across an evaluation that could change the bindings. */
+static inline JSVal *local_slot(JSFrame *pFrame, JSNode *pNode)
+{
+    JSScope *pScope = pFrame->pScope;
+    if (pNode && pNode->type == N_IDENT && pNode->nSlot >= 0 && pNode->pLayout && pScope && pScope->pVars->pLayout == pNode->pLayout)
+        return &pScope->pVars->props.pEntries[pNode->nSlot].value;
+    return NULL;
+}
+
+/* Borrow a dense element without taking a temporary reference to its
+ * array. Only numeric keys with no conversion or evaluation effects qualify. */
+static inline JSVal *array_slot(JSFrame *pFrame, JSVal *pBase, JSNode *pKey)
+{
+    JSObj *pArray;
+    JSVal *pSlot;
+    double n;
+    if (!pBase || pBase->tag != JT_OBJ || !pKey) return NULL;
+    pArray = pBase->u.o;
+    if (pArray->cls != JCLASS_ARRAY || pArray->bArraySparse) return NULL;
+    if (pKey->type == N_NUM) n = pKey->nNum;
+    else {
+        JSVal *pIndex = local_slot(pFrame, pKey);
+        if (!pIndex || pIndex->tag != JT_NUM) return NULL;
+        n = pIndex->u.n;
+    }
+    if (!(n >= 0 && n < (double)pArray->nArrayUsed && (double)(size_t)n == n)) return NULL;
+    pSlot = &pArray->pArrayData[pArray->nArrayStart + (size_t)n];
+    return (int)pSlot->tag < 0 ? NULL : pSlot;
+}
+
+/* A local or one of its elements can itself be the base of another
+ * lookup. Callers check the nesting budget for the entire expression. */
+static inline JSVal *local_or_element(JSFrame *pFrame, JSNode *pBase)
+{
+    if (pBase && pBase->type == N_INDEX) return array_slot(pFrame, local_slot(pFrame, pBase->a), pBase->b);
+    return local_slot(pFrame, pBase);
+}
+
+static inline int local_length(JSFrame *pFrame, JSNode *pNode, double *pnLength)
+{
+    JSVal *pBase;
+    if (!pNode->bStrKey || pNode->nStrSize != 6 || !jskey_equal(pNode->pStr, "length", 6)) return 0;
+    pBase = local_or_element(pFrame, pNode->a);
+    if (!pBase) return 0;
+    if (pBase->tag == JT_OBJ && (pBase->u.o->cls == JCLASS_ARRAY || pBase->u.o->cls == JCLASS_UINT32_ARRAY))
+        *pnLength = (double)pBase->u.o->nArrayLen;
+    else if (pBase->tag == JT_STR) *pnLength = (double)pBase->u.s->nSize;
+    else return 0;
+    return 1;
+}
+
 /* Number literals and identifiers are most of what an expression is made of.
  * Under the conditions the evaluator would evaluate them at all - nesting
  * budget left, a node, no pending exception - the common ones are answered at
@@ -258,6 +310,8 @@ JS_FORCEINLINE JSVal eval_expr(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
         if (pNode->type == N_NUM) {
             return js_num(pNode->nNum);
         }
+
+        if (pNode->type == N_BOOL) return js_bool(pNode->nNum != 0);
 
         if (pNode->type == N_IDENT) {
             JSScope *pScope = pFrame->pScope;
@@ -1391,6 +1445,37 @@ typedef struct {
 
 static int ref_owns_string(JSCtx *pCtx, JSRef *pRef, JSFrame *pFrame, JSVal current);
 
+static inline JSVal update_number(JSNode *pNode, JSVal *pSlot)
+{
+    double nOld = pSlot->u.n;
+    double nNew = (pNode->op == OP_INC) ? (nOld + 1) : (nOld - 1);
+    pSlot->u.n = nNew;
+    return js_num((pNode->nNum != 0) ? nNew : nOld);
+}
+
+/* Resolve an identifier or its own, ordinary method without running
+ * user code. The returned values are borrowed until argument evaluation. */
+static JSVal borrow_callee(JSCtx *pCtx, JSFrame *pFrame, JSNode *pCallee, JSVal *pThis)
+{
+    JSNode *pName;
+    JSProp *pProp;
+    JSObj *pHolder;
+    *pThis = js_undefined();
+    if (!pCallee) return js_undefined();
+    pName = pCallee->type == N_MEMBER ? pCallee->a : pCallee;
+    if (!pName || pName->type != N_IDENT || !pName->bStrKey) return js_undefined();
+    pProp = scope_find_node(pCtx, pFrame->pScope, pName, &pHolder);
+    if (!pProp || pHolder->cls == JCLASS_ARRAY || pHolder->cls == JCLASS_STRING) return js_undefined();
+    if (pCallee->type == N_MEMBER) {
+        JSVal base = pProp->value;
+        if (!pCallee->bStrKey || base.tag != JT_OBJ || (base.u.o->cls != JCLASS_OBJECT && base.u.o->cls != JCLASS_NATIVE)) return js_undefined();
+        pProp = jsprops_find_hashed(&base.u.o->props, pCallee->pStr, pCallee->nStrSize, pCallee->nStrHash);
+        if (!pProp) return js_undefined();
+        *pThis = base;
+    }
+    return pProp->value;
+}
+
 static JS_NOINLINE JSVal eval_call(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame, JSRef *pAppendRef)
 {
     JSVal thisVal = js_undefined();
@@ -1400,6 +1485,29 @@ static JS_NOINLINE JSVal eval_call(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame, 
     JSVal result = js_undefined();
     size_t i = 0;
     JSNode *pCallee = pNode->a;
+
+    /* With a numeric slot argument we can capture the method and apply a
+     * prefix/postfix update without a second trip through the evaluator. */
+    if (pNode->nList == 1 && !pAppendRef && pCtx->nEvalDepth < pCtx->nMaxEvalDepth) {
+        JSNode *pArg = pNode->ppList[0];
+        int bUpdate = pArg && pArg->type == N_UPDATE;
+        JSVal *pSlot = local_slot(pFrame, bUpdate ? pArg->a : pArg);
+        if (pSlot && pSlot->tag == JT_NUM) {
+            JSVal receiver;
+            JSVal callee = borrow_callee(pCtx, pFrame, pCallee, &receiver);
+            if (js_is_callable(callee)) {
+                JSVal arg;
+                receiver = js_dup(receiver);
+                callee = js_dup(callee);
+                arg = bUpdate ? update_number(pArg, pSlot) : *pSlot;
+                result = js_call_function(pCtx, callee.u.o, receiver, 1, &arg, 0);
+                js_release(pCtx, arg);
+                js_release(pCtx, receiver);
+                js_release(pCtx, callee);
+                return result;
+            }
+        }
+    }
 
     if (pCallee->type == N_MEMBER) {
         thisVal = eval_expr(pCtx, pCallee->a, pFrame);
@@ -1669,25 +1777,37 @@ static JSVal eval_concat_assignment(JSCtx *pCtx, JSNode *pCall, JSFrame *pFrame,
     return result;
 }
 
+/* Resolve the target after any calls or conversions in the RHS. Only
+ * writes between non-reference values can skip jsprop_store. */
+static inline JSVal assign_identifier(JSCtx *pCtx, JSFrame *pFrame, JSNode *pTarget, JSVal value)
+{
+    JSVal *pSlot;
+    if (pCtx->bException) {
+        js_release(pCtx, value);
+        return js_undefined();
+    }
+    pSlot = local_slot(pFrame, pTarget);
+    if (pSlot && pSlot->tag < JT_STR && value.tag < JT_STR) *pSlot = value;
+    else scope_set_node(pCtx, pFrame->pScope, pTarget, js_dup(value));
+    return value;
+}
+
 static JSVal eval_assign(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
 {
     JSVal value = js_undefined();
     JSRef ref;
 
-    /* x = value: resolving an identifier target evaluates nothing, so this
-     * is the sequence below with the empty reference left out. */
-    if ((pNode->nAssignKind == JS_ASSIGN_PLAIN) && (pNode->op == OP_ASSIGN) && (pNode->a->type == N_IDENT)) {
-        value = eval_expr(pCtx, pNode->b, pFrame);
-
-        if (pCtx->bException) {
-            js_release(pCtx, value);
-
-            return js_undefined();
+    if (pNode->op != OP_ASSIGN) {
+        JSVal *pSlot = local_slot(pFrame, pNode->a);
+        if (pSlot && pSlot->tag == JT_NUM) {
+            /* A number can be saved across operand evaluation by value. */
+            JSVal current = *pSlot;
+            JSVal operand = eval_expr(pCtx, pNode->b, pFrame);
+            if (!pCtx->bException && !binary_fast(pCtx, pNode->op, current, operand, &value))
+                value = apply_binary(pCtx, pNode->op, current, operand);
+            js_release(pCtx, operand);
+            return assign_identifier(pCtx, pFrame, pNode->a, value);
         }
-
-        scope_set_node(pCtx, pFrame->pScope, pNode->a, js_dup(value));
-
-        return value;
     }
 
     if (!ref_resolve(pCtx, pNode->a, pFrame, &ref)) {
@@ -1776,11 +1896,7 @@ static JSVal eval_update(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
         JSProp *pProp = scope_find_node(pCtx, pFrame->pScope, pNode->a, &pHolder);
 
         if (pProp && (pProp->value.tag == JT_NUM) && (pHolder->cls != JCLASS_ARRAY) && (pHolder->cls != JCLASS_STRING)) {
-            nOld = pProp->value.u.n;
-            nNew = (pNode->op == OP_INC) ? (nOld + 1) : (nOld - 1);
-            pProp->value = js_num(nNew);
-
-            return js_num((pNode->nNum != 0) ? nNew : nOld);
+            return update_number(pNode, &pProp->value);
         }
     }
 
@@ -1965,7 +2081,9 @@ JS_FORCEINLINE JSVal eval_expr_node(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
             JSVal array = js_new_array(pCtx);
             size_t i = 0;
 
-            for (i = 0; i < pNode->nList; i++) {
+            if (pCtx->nEvalDepth < pCtx->nMaxEvalDepth && pNode->nList && pNode->ppList[0] && pNode->ppList[0]->type == N_NUM)
+                i = js_array_init_numbers(pCtx, array.u.o, pNode);
+            for (; i < pNode->nList; i++) {
                 /* An elision is a missing property, not an own undefined
                  * value: prototype lookup and enumeration can observe it. */
                 if (!pNode->ppList[i] || pNode->ppList[i]->type == N_EMPTY) continue;
@@ -1978,7 +2096,7 @@ JS_FORCEINLINE JSVal eval_expr_node(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
                     return js_undefined();
                 }
 
-                js_set_index(pCtx, array, (int64_t)i, item);
+                if (!jsarray_append_reserved(array.u.o, (int64_t)i, item)) js_set_index(pCtx, array, (int64_t)i, item);
             }
 
             array.u.o->nArrayLen = (int64_t)pNode->nList;
@@ -2015,8 +2133,11 @@ JS_FORCEINLINE JSVal eval_expr_node(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
         case N_FUNCTION: return make_function(pCtx, pNode, pFrame);
 
         case N_MEMBER: {
-            JSVal base = eval_expr(pCtx, pNode->a, pFrame);
-            JSVal result;
+            JSVal base, result;
+            double nLength;
+
+            if (pCtx->nMaxEvalDepth - pCtx->nEvalDepth >= 2 && local_length(pFrame, pNode, &nLength)) return js_num(nLength);
+            base = eval_expr(pCtx, pNode->a, pFrame);
 
             if (pCtx->bException) {
                 js_release(pCtx, base);
@@ -2031,9 +2152,13 @@ JS_FORCEINLINE JSVal eval_expr_node(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
         }
 
         case N_INDEX: {
-            JSVal base = eval_expr(pCtx, pNode->a, pFrame);
-            JSVal key;
-            JSVal result;
+            JSVal base, key, result;
+
+            if (pCtx->nMaxEvalDepth - pCtx->nEvalDepth >= 2) {
+                JSVal *pSlot = array_slot(pFrame, local_or_element(pFrame, pNode->a), pNode->b);
+                if (pSlot) return js_dup(*pSlot);
+            }
+            base = eval_expr(pCtx, pNode->a, pFrame);
 
             if (pCtx->bException) {
                 js_release(pCtx, base);
@@ -2059,8 +2184,33 @@ JS_FORCEINLINE JSVal eval_expr_node(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
 
         case N_CALL: return eval_call(pCtx, pNode, pFrame, NULL);
         case N_NEW: return eval_new(pCtx, pNode, pFrame);
-        case N_ASSIGN: return eval_assign(pCtx, pNode, pFrame);
-        case N_UPDATE: return eval_update(pCtx, pNode, pFrame);
+        case N_ASSIGN: {
+            JSNode *pTarget = pNode->a;
+            JSVal value;
+
+            if (pNode->nAssignKind != JS_ASSIGN_PLAIN || pNode->op != OP_ASSIGN || pTarget->type != N_IDENT)
+                return eval_assign(pCtx, pNode, pFrame);
+
+            /* Skip dispatch for a call on the RHS, retaining its depth. */
+            if (pNode->b && pNode->b->type == N_CALL && pCtx->nEvalDepth < pCtx->nMaxEvalDepth) {
+                pCtx->nEvalDepth++;
+                value = eval_call(pCtx, pNode->b, pFrame, NULL);
+                pCtx->nEvalDepth--;
+            } else value = eval_expr(pCtx, pNode->b, pFrame);
+            return assign_identifier(pCtx, pFrame, pTarget, value);
+        }
+
+        case N_UPDATE: {
+            JSNode *pTarget = pNode->a;
+            JSVal *pSlot = local_slot(pFrame, pTarget);
+            if (pTarget->type == N_INDEX && pCtx->nEvalDepth < pCtx->nMaxEvalDepth) {
+                JSVal *pBase = local_slot(pFrame, pTarget->a);
+                pSlot = array_slot(pFrame, pBase, pTarget->b);
+                if (pSlot && (uint64_t)pBase->u.o->nArrayLen < pBase->u.o->nArrayUsed) pSlot = NULL;
+            }
+            if (pSlot && pSlot->tag == JT_NUM) return update_number(pNode, pSlot);
+            return eval_update(pCtx, pNode, pFrame);
+        }
         case N_UNARY: return eval_unary(pCtx, pNode, pFrame);
 
         case N_BINARY: {
@@ -2143,26 +2293,140 @@ JS_FORCEINLINE JSVal eval_expr_node(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
     return js_undefined();
 }
 
+/* A condition needs only a truth value. Borrow numeric operands as long
+ * as the whole comparison is free of conversions and side effects. */
+static inline int test_number(JSFrame *pFrame, JSNode *pNode, double *pnValue)
+{
+    JSVal *pSlot;
+    if (!pNode) return 0;
+    if (pNode->type == N_NUM) {
+        *pnValue = pNode->nNum;
+        return 1;
+    }
+    if (pNode->type == N_MEMBER) return local_length(pFrame, pNode, pnValue);
+    if (pNode->type == N_INDEX) pSlot = array_slot(pFrame, local_or_element(pFrame, pNode->a), pNode->b);
+    else pSlot = local_slot(pFrame, pNode);
+    if (!pSlot || pSlot->tag != JT_NUM) return 0;
+    *pnValue = pSlot->u.n;
+    return 1;
+}
+
+static int test_builtin(JSCtx *pCtx, JSFrame *pFrame, JSNode *pCall)
+{
+    JSVal *pValue, thisVal, fn;
+    if (pCall->nList != 1 || pCtx->pDebugHook || pCtx->bDebugAborted || pCtx->nCallDepth >= pCtx->nMaxCallDepth) return -1;
+    pValue = local_or_element(pFrame, pCall->ppList[0]);
+    if (!pValue || (pValue->tag == JT_OBJ && pValue->u.o->cls == JCLASS_FUNCTION)) return -1;
+    fn = borrow_callee(pCtx, pFrame, pCall->a, &thisVal);
+    return js_builtin_predicate(fn, *pValue);
+}
+
+static int test_condition_fast(JSCtx *pCtx, JSFrame *pFrame, JSNode *pNode)
+{
+    double a, b;
+    if (!pNode) return -1;
+    if (pNode->type == N_CALL) return test_builtin(pCtx, pFrame, pNode);
+    if (pNode->type == N_UNARY && pNode->op == OP_NOT && pNode->a) {
+        if (pNode->a->type == N_CALL) {
+            int bResult = test_builtin(pCtx, pFrame, pNode->a);
+            return bResult < 0 ? -1 : !bResult;
+        }
+        if (test_number(pFrame, pNode->a, &a)) return a == 0 || a != a;
+    }
+    if (pNode->type != N_BINARY || !test_number(pFrame, pNode->a, &a) || !test_number(pFrame, pNode->b, &b)) return -1;
+    switch (pNode->op) {
+        case OP_LT: return a < b;
+        case OP_GT: return a > b;
+        case OP_LE: return a <= b;
+        case OP_GE: return a >= b;
+        case OP_EQ:
+        case OP_SEQ: return a == b;
+        case OP_NE:
+        case OP_SNE: return a != b;
+        default: return -1;
+    }
+}
+
+static int eval_condition(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
+{
+    JSVal test;
+    int bTest;
+    /* At most logical, comparison, member/index, index, leaf. Near the
+     * limit the ordinary walk must perform each check at its usual point. */
+    if (pNode && !pCtx->bException && pCtx->nMaxEvalDepth - pCtx->nEvalDepth >= 5) {
+        if (pNode->type == N_LOGICAL) {
+            bTest = test_condition_fast(pCtx, pFrame, pNode->a);
+            if (bTest >= 0 && !((pNode->op == OP_LAND && !bTest) || (pNode->op == OP_LOR && bTest)))
+                bTest = test_condition_fast(pCtx, pFrame, pNode->b);
+        } else bTest = test_condition_fast(pCtx, pFrame, pNode);
+        if (bTest >= 0) return bTest;
+    }
+    test = eval_expr(pCtx, pNode, pFrame);
+    bTest = !pCtx->bException && js_to_bool(pCtx, test);
+    js_release(pCtx, test);
+    return bTest;
+}
+
 /* ------------------------------------------------------------ statements  */
+
+JS_FORCEINLINE JSCompletion exec_if(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
+{
+    JSCompletion completion = completion_normal();
+    JSNode *branch = pNode;
+
+    /* An else-if chain is represented as nested N_IF nodes. Walk
+     * the false branches without consuming one C stack frame per
+     * clause; bundled detection scripts can have hundreds of them. */
+    while (branch && branch->type == N_IF) {
+        int bTest;
+        if (branch != pNode && !debug_checkpoint(pCtx, branch, pFrame)) return completion;
+        bTest = eval_condition(pCtx, branch->a, pFrame);
+        if (pCtx->bException) return completion;
+        if (bTest) return exec_stmt(pCtx, branch->b, pFrame);
+        branch = branch->c;
+    }
+    return branch ? exec_stmt(pCtx, branch, pFrame) : completion;
+}
 
 static JSCompletion exec_block_list(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
 {
-    size_t i = 0;
+    size_t i;
 
     for (i = 0; i < pNode->nList; i++) {
-        JSCompletion completion = exec_stmt(pCtx, pNode->ppList[i], pFrame);
+        JSNode *pStmt = pNode->ppList[i];
+        JSCompletion completion;
+
+        /* Keep common loop statements here. Leave debugger checkpoints
+         * and depth failures to the ordinary statement dispatcher. */
+        if (pStmt && !pCtx->pDebugHook && !pCtx->bDebugAborted && !pCtx->bException && pCtx->nEvalDepth < pCtx->nMaxEvalDepth) {
+            if (pStmt->type == N_EXPRSTMT) {
+                JSVal value;
+                pCtx->nEvalDepth++;
+                value = eval_expr(pCtx, pStmt->a, pFrame);
+                js_release(pCtx, value);
+                pCtx->nEvalDepth--;
+                if (pCtx->bException) break;
+                continue;
+            }
+            if (pStmt->type == N_BREAK || pStmt->type == N_CONTINUE) {
+                completion.type = pStmt->type == N_BREAK ? CT_BREAK : CT_CONTINUE;
+                completion.pLabel = pStmt->pStr;
+                completion.value = js_undefined();
+                return completion;
+            }
+            if (pStmt->type == N_IF) {
+                pCtx->nEvalDepth++;
+                completion = exec_if(pCtx, pStmt, pFrame);
+                pCtx->nEvalDepth--;
+            } else completion = exec_stmt(pCtx, pStmt, pFrame);
+        } else completion = exec_stmt(pCtx, pStmt, pFrame);
 
         if (pCtx->bException) {
             js_release(pCtx, completion.value);
-
-            return completion_normal();
+            break;
         }
-
-        if (completion.type != CT_NORMAL) {
-            return completion;
-        }
-
-        js_release(pCtx, completion.value);
+        if (completion.type != CT_NORMAL) return completion;
+        /* Only CT_RETURN carries a value. */
     }
 
     return completion_normal();
@@ -2446,21 +2710,8 @@ static JS_NOINLINE JSCompletion exec_switch(JSCtx *pCtx, JSNode *pNode, JSFrame 
             return completion_normal();
         }
 
-        if (body.type == CT_BREAK) {
-            if (body.pLabel == NULL) {
-                js_release(pCtx, body.value);
-
-                return completion_normal();
-            }
-
-            return body;
-        }
-
-        if (body.type != CT_NORMAL) {
-            return body;
-        }
-
-        js_release(pCtx, body.value);
+        if (body.type == CT_BREAK && body.pLabel == NULL) return completion_normal();
+        if (body.type != CT_NORMAL) return body;
     }
 
     return completion_normal();
@@ -2525,54 +2776,16 @@ JS_FORCEINLINE JSCompletion exec_stmt_node(JSCtx *pCtx, JSNode *pNode, JSFrame *
             return completion;
         }
 
-        case N_IF: {
-            JSNode *branch = pNode;
-
-            /* An else-if chain is represented as nested N_IF nodes. Walk
-             * the false branches without consuming one C stack frame per
-             * clause; bundled detection scripts can have hundreds of them. */
-            while (branch && branch->type == N_IF) {
-                JSVal test;
-                if (branch != pNode && !debug_checkpoint(pCtx, branch, pFrame)) return completion;
-                test = eval_expr(pCtx, branch->a, pFrame);
-                int bTest;
-
-                if (pCtx->bException) {
-                    js_release(pCtx, test);
-                    return completion;
-                }
-
-                bTest = js_to_bool(pCtx, test);
-                js_release(pCtx, test);
-                if (bTest) return exec_stmt(pCtx, branch->b, pFrame);
-                branch = branch->c;
-            }
-            return branch ? exec_stmt(pCtx, branch, pFrame) : completion;
-        }
+        case N_IF: return exec_if(pCtx, pNode, pFrame);
 
         case N_WHILE: {
             int bFirst = 1;
             for (;;) {
-                JSVal test;
-                if (!bFirst && !debug_checkpoint(pCtx, pNode, pFrame)) return completion_normal();
-                bFirst = 0;
-                test = eval_expr(pCtx, pNode->a, pFrame);
-                int bTest = 0;
                 JSCompletion body;
                 JSCompletion out;
-
-                if (pCtx->bException) {
-                    js_release(pCtx, test);
-
-                    return completion_normal();
-                }
-
-                bTest = js_to_bool(pCtx, test);
-                js_release(pCtx, test);
-
-                if (!bTest) {
-                    break;
-                }
+                if (!bFirst && !debug_checkpoint(pCtx, pNode, pFrame)) return completion_normal();
+                bFirst = 0;
+                if (!eval_condition(pCtx, pNode->a, pFrame)) break;
 
                 body = exec_stmt(pCtx, pNode->d, pFrame);
 
@@ -2585,8 +2798,6 @@ JS_FORCEINLINE JSCompletion exec_stmt_node(JSCtx *pCtx, JSNode *pNode, JSFrame *
                 if (loop_break(&body, pLabel, &out)) {
                     return out;
                 }
-
-                js_release(pCtx, body.value);
             }
 
             return completion_normal();
@@ -2600,8 +2811,6 @@ JS_FORCEINLINE JSCompletion exec_stmt_node(JSCtx *pCtx, JSNode *pNode, JSFrame *
                 bFirst = 0;
                 body = exec_stmt(pCtx, pNode->d, pFrame);
                 JSCompletion out;
-                JSVal test;
-                int bTest = 0;
 
                 if (pCtx->bException) {
                     js_release(pCtx, body.value);
@@ -2613,23 +2822,8 @@ JS_FORCEINLINE JSCompletion exec_stmt_node(JSCtx *pCtx, JSNode *pNode, JSFrame *
                     return out;
                 }
 
-                js_release(pCtx, body.value);
-
                 if (!debug_checkpoint(pCtx, pNode, pFrame)) return completion_normal();
-                test = eval_expr(pCtx, pNode->a, pFrame);
-
-                if (pCtx->bException) {
-                    js_release(pCtx, test);
-
-                    return completion_normal();
-                }
-
-                bTest = js_to_bool(pCtx, test);
-                js_release(pCtx, test);
-
-                if (!bTest) {
-                    break;
-                }
+                if (!eval_condition(pCtx, pNode->a, pFrame)) break;
             }
 
             return completion_normal();
@@ -2653,23 +2847,7 @@ JS_FORCEINLINE JSCompletion exec_stmt_node(JSCtx *pCtx, JSNode *pNode, JSFrame *
 
                 if (!bFirst && !debug_checkpoint(pCtx, pNode, pFrame)) return completion_normal();
                 bFirst = 0;
-                if (pNode->b) {
-                    JSVal test = eval_expr(pCtx, pNode->b, pFrame);
-                    int bTest = 0;
-
-                    if (pCtx->bException) {
-                        js_release(pCtx, test);
-
-                        return completion_normal();
-                    }
-
-                    bTest = js_to_bool(pCtx, test);
-                    js_release(pCtx, test);
-
-                    if (!bTest) {
-                        break;
-                    }
-                }
+                if (pNode->b && !eval_condition(pCtx, pNode->b, pFrame)) break;
 
                 body = exec_stmt(pCtx, pNode->d, pFrame);
 
@@ -2682,8 +2860,6 @@ JS_FORCEINLINE JSCompletion exec_stmt_node(JSCtx *pCtx, JSNode *pNode, JSFrame *
                 if (loop_break(&body, pLabel, &out)) {
                     return out;
                 }
-
-                js_release(pCtx, body.value);
 
                 if (pNode->c) {
                     JSVal update;

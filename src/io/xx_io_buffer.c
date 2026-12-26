@@ -24,6 +24,7 @@
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xx_io_buffer.h"
+#include "xx_io_text_index.h"
 #include "../global/xx_tls.h"
 
 static xx_tls_key xx_io_alloc_failure_key;
@@ -65,6 +66,14 @@ struct xx_io_buffer_state {
     unsigned char *scratch;
     size_t scratch_capacity;
     bool loaded, load_failed;
+    /* The source keeps recently read blocks itself, and is too large to be
+     * loaded whole: a small read outside the window goes to it instead of
+     * refilling the window, which random access would do every time. */
+    bool small_direct;
+    /* See xx_io_buffer_lacks(). */
+    uint8_t *text_index;
+    uint64_t searched;
+    bool text_index_failed;
 };
 
 static int xx_io_buffer_close_cb(xx_io_device *device);
@@ -103,6 +112,10 @@ static void xx_io_buffer_clear(xx_io_buffer_state *state)
     xx_mem_free(state->buffer);
     xx_mem_free(state->window_buffer);
     xx_mem_free(state->scratch);
+    xx_mem_free(state->text_index);
+    state->text_index = NULL;
+    state->searched = 0;
+    state->text_index_failed = false;
     state->buffer = NULL;
     state->window_buffer = NULL;
     state->scratch = NULL;
@@ -279,6 +292,13 @@ const unsigned char *xx_io_buffer_view(xx_io_device *device, int64_t offset, siz
     return view;
 }
 
+#define XX_IO_BUFFER_SMALL_READ 1024U
+
+static bool xx_io_buffer_in_window(const xx_io_buffer_state *state, int64_t offset)
+{
+    return state->base >= 0 && offset >= state->base && (uint64_t)(offset - state->base) < state->valid;
+}
+
 static ssize_t xx_io_buffer_read_cb(xx_io_device *device, void *data, size_t count)
 {
     xx_io_buffer_state *state = xx_io_buffer_state_of(device);
@@ -311,6 +331,16 @@ static ssize_t xx_io_buffer_read_cb(xx_io_device *device, void *data, size_t cou
         size_t chunk = count - done;
         const unsigned char *view;
         if (chunk > state->capacity) chunk = state->capacity;
+        if (state->small_direct && chunk <= XX_IO_BUFFER_SMALL_READ && !xx_io_buffer_in_window(state, state->position)) {
+            ssize_t got = xx_io_buffer_source_seek(state, state->position) == 0 ? xx_io_buffer_source_read(state, (unsigned char *)data + done, chunk) : -1;
+            if (got <= 0 || (size_t)got > chunk) {
+                state->failed = true;
+                return done ? (ssize_t)done : -1;
+            }
+            state->position += (int64_t)got;
+            done += (size_t)got;
+            continue;
+        }
         view = xx_io_buffer_view(device, state->position, &chunk);
         if (!view) return done ? (ssize_t)done : -1;
         xx_mem_copy((unsigned char *)data + done, view, chunk);
@@ -390,6 +420,7 @@ xx_io_device *xx_io_buffer_open(xx_io_device *source, size_t capacity, uint64_t 
     state->base = -1;
     state->own_source = take_ownership;
     state->memory_limit = xx_io_is_memory(source) ? 0 : memory_limit;
+    state->small_direct = (uint64_t)size > state->memory_limit && xx_io_file_reads_cached(source);
     state->device.read = xx_io_buffer_read_cb;
     state->device.seek = xx_io_buffer_seek_cb;
     state->device.seek64 = xx_io_buffer_seek64_cb;
@@ -473,6 +504,29 @@ const unsigned char *xx_io_buffer_whole(xx_io_device *device, uint64_t upcoming)
     if (state->resident) return state->resident_data;
     if (!state->loaded && upcoming) xx_io_buffer_load(state, upcoming);
     return state->loaded ? state->buffer : NULL;
+}
+
+/* Below this size a search is cheaper than the memory for the index. */
+#define XX_IO_TEXT_INDEX_MIN_FILE ((int64_t)1024 * 1024)
+#define XX_IO_TEXT_INDEX_MIN_PASSES 4U
+
+bool xx_io_buffer_lacks(xx_io_device *device, const void *pattern, size_t size, int64_t range)
+{
+    xx_io_buffer_state *state = xx_io_buffer_state_of(device);
+    /* Only the wrapper's own copy: other memory may change between searches. */
+    if (!state || state->host || !state->loaded || state->failed || !pattern || size < 4 || range <= 0) return false;
+    if (!state->text_index) {
+        if (state->size < XX_IO_TEXT_INDEX_MIN_FILE || state->text_index_failed) return false;
+        state->searched += (uint64_t)(range < state->size ? range : state->size);
+        if (state->searched / XX_IO_TEXT_INDEX_MIN_PASSES < (uint64_t)state->size) return false;
+        state->text_index = (uint8_t *)xx_mem_calloc(1, XX_IO_TEXT_INDEX_BYTES);
+        if (!state->text_index) {
+            state->text_index_failed = true;
+            return false;
+        }
+        xx_io_text_index_build(state->text_index, state->buffer, (size_t)state->size);
+    }
+    return xx_io_text_index_lacks(state->text_index, (const uint8_t *)pattern, size);
 }
 
 bool xx_io_set_buffer_enabled(xx_io_device *device, bool enabled)

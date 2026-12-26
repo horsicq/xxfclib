@@ -45,6 +45,8 @@ bool xx_maskscan_backend_available(int backend)
 #ifdef XX_MASKSCAN_X86
     if (backend == XX_MASKSCAN_BACKEND_SSE2) return xx_is_sse2_enabled();
     if (backend == XX_MASKSCAN_BACKEND_AVX2) return xx_is_avx2_enabled();
+#elif defined(XX_MASKSCAN_ARM_NEON)
+    if (backend == XX_MASKSCAN_BACKEND_NEON) return xx_is_neon_enabled();
 #endif
     return false;
 }
@@ -54,6 +56,8 @@ static size_t xx_maskscan_run(int backend, const uint8_t *data, size_t first, si
 #ifdef XX_MASKSCAN_X86
     if (backend == XX_MASKSCAN_BACKEND_AVX2) return xx_maskscan_find_avx2(data, first, last, probes, count);
     if (backend == XX_MASKSCAN_BACKEND_SSE2) return xx_maskscan_find_sse2(data, first, last, probes, count);
+#elif defined(XX_MASKSCAN_ARM_NEON)
+    if (backend == XX_MASKSCAN_BACKEND_NEON) return xx_maskscan_find_neon(data, first, last, probes, count);
 #else
     (void)backend;
 #endif
@@ -67,6 +71,8 @@ size_t xx_maskscan_find(const void *data, size_t size, size_t first, size_t last
 #ifdef XX_MASKSCAN_X86
     if (xx_is_avx2_enabled()) backend = XX_MASKSCAN_BACKEND_AVX2;
     else if (xx_is_sse2_enabled()) backend = XX_MASKSCAN_BACKEND_SSE2;
+#elif defined(XX_MASKSCAN_ARM_NEON)
+    if (last - first >= 15U && xx_is_neon_enabled()) backend = XX_MASKSCAN_BACKEND_NEON;
 #endif
     return xx_maskscan_run(backend, (const uint8_t *)data, first, last, probes, count);
 }

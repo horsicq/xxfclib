@@ -151,8 +151,17 @@ typedef struct JSScopeLayout {
 /* The members the evaluator reads on every visit come first so that they
  * share a cache line. */
 struct JSNode {
-    JSNodeType type;
-    JSOp op;
+    /* JSNodeType and JSOp already fit in a byte in the serialized AST. */
+    uint8_t type;
+    uint8_t op;
+    uint8_t bInArena; /* source nodes share the program root's lifetime */
+    uint8_t bStrKey;
+    /* Immutable function-call metadata, prepared with the AST. */
+    uint8_t bNeedsArguments;
+    uint8_t bNeedsHoist;
+    /* N_ASSIGN with OP_ASSIGN: which form eval_assign found by comparing
+     * spellings on every evaluation. 0 = not analysed (compare at run time). */
+    uint8_t nAssignKind;
     JSNode *a;
     JSNode *b;
     char *pStr;
@@ -172,17 +181,9 @@ struct JSNode {
     JSNode *d;
     JSNode **ppList;
     size_t nList;
-    uint8_t bStrKey;
-    /* Immutable function-call metadata, prepared with the AST. */
-    uint8_t bNeedsArguments;
-    uint8_t bNeedsHoist;
-    /* N_ASSIGN with OP_ASSIGN: which form eval_assign found by comparing
-     * spellings on every evaluation. 0 = not analysed (compare at run time). */
-    uint8_t nAssignKind;
     int nLine;
     int nColumn;
     JSHoistPlan *pHoistPlan;
-    size_t nListCapacity;
     char *pStr2;
     /* All nodes borrow the source root, whose name is owned by N_PROGRAM. */
     JSNode *pSourceRoot;
@@ -195,6 +196,7 @@ struct JSNode {
 };
 
 void js_node_set_source(JSNode *pRoot, const char *pName);
+size_t js_source_program_size(const JSNode *pRoot);
 
 JSNode *js_node_new(JSNodeType type, int nLine);
 

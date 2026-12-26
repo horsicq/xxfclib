@@ -6,6 +6,7 @@
 #include "xxfclib/die_engine/die_engine.h"
 #include "xxfclib/rt/xx_rt.h"
 #include "xx_die_engine_engine.h"
+#include "../io/xx_io_buffer.h"
 #include <limits.h>
 
 static void die_engine_legacy_error(xx_scan_result *result, const char *message)
@@ -129,6 +130,7 @@ int die_engine_scan_file_type_pd(const char *file_name, DBase *database, xx_scan
     if (file_type != XFT_UNKNOWN) local.file_type = die_engine_native_from_xft(file_type);
     device = xx_io_file_open(file_name, "rb");
     if (!device) return 0;
+    (void)xx_io_file_cache_reads(device);
     scanned = die_engine_legacy_scan(device, database, &local, result, progress);
     xx_io_close(device);
     return scanned;
@@ -164,6 +166,7 @@ int die_engine_scan_memory(const void *data, int64_t size, DBase *database, xx_s
     if ((!data && size > 0) || (uint64_t)size > (uint64_t)SIZE_MAX) return 0;
     device = xx_io_mem_open_ro(data, (size_t)size);
     if (!device) return 0;
+    (void)xx_io_file_cache_reads(device);
     scanned = die_engine_legacy_scan(device, database, options, result, NULL);
     xx_io_close(device);
     return scanned;

@@ -1398,6 +1398,7 @@ int die_engine_detect_file_types(const char *pFileName, die_engine_file_type_fn 
     if (!pFileName || !pFileName[0]) return 0;
     source = xx_io_file_open(pFileName, "rb");
     if (!source) return 0;
+    (void)xx_io_file_cache_reads(source);
     device = xx_io_buffer_open_auto(source, 0, xx_get_file_memory_limit(), true);
     if (!device) {
         xx_io_close(source);
@@ -1467,6 +1468,7 @@ int die_engine_scan_file_type_debug_pd(const char *file_name, DBase *database, x
         xx_pd_set_error(pd, XXFC_ERR_IO, "Cannot open DIE debugger input");
         goto done;
     }
+    (void)xx_io_file_cache_reads(source);
     total = xx_io_total_size(source);
     if (total < 0) {
         xx_pd_set_error(pd, XXFC_ERR_IO, "Cannot determine DIE debugger input size");

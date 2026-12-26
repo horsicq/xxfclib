@@ -26,58 +26,176 @@
 #include "xx_js_lex.h"
 #include "../regex/xx_regex_js_lex.h"
 
-typedef struct {
-    const char *pText;
-    size_t nSize;
-    JSTokType type;
-} JSLexLiteral;
-
-/* Literal lengths are fixed; calculating them for every source token adds
- * repeated scans to both of the lexer lookup loops. */
-#define JS_LEX_LITERAL(text, token) {text, sizeof(text) - 1, token}
-
-static const JSLexLiteral g_keywords[] = {JS_LEX_LITERAL("debugger", T_DEBUGGER),
-                                          JS_LEX_LITERAL("break", T_BREAK),
-                                          JS_LEX_LITERAL("case", T_CASE),
-                                          JS_LEX_LITERAL("catch", T_CATCH),
-                                          JS_LEX_LITERAL("continue", T_CONTINUE),
-                                          JS_LEX_LITERAL("default", T_DEFAULT),
-                                          JS_LEX_LITERAL("delete", T_DELETE),
-                                          JS_LEX_LITERAL("do", T_DO),
-                                          JS_LEX_LITERAL("else", T_ELSE),
-                                          JS_LEX_LITERAL("finally", T_FINALLY),
-                                          JS_LEX_LITERAL("for", T_FOR),
-                                          JS_LEX_LITERAL("function", T_FUNCTION),
-                                          JS_LEX_LITERAL("if", T_IF),
-                                          JS_LEX_LITERAL("in", T_IN),
-                                          JS_LEX_LITERAL("instanceof", T_INSTANCEOF),
-                                          JS_LEX_LITERAL("new", T_NEW),
-                                          JS_LEX_LITERAL("return", T_RETURN),
-                                          JS_LEX_LITERAL("switch", T_SWITCH),
-                                          JS_LEX_LITERAL("this", T_THIS),
-                                          JS_LEX_LITERAL("throw", T_THROW),
-                                          JS_LEX_LITERAL("try", T_TRY),
-                                          JS_LEX_LITERAL("typeof", T_TYPEOF),
-                                          JS_LEX_LITERAL("var", T_VAR),
-                                          JS_LEX_LITERAL("void", T_VOID),
-                                          JS_LEX_LITERAL("while", T_WHILE),
-                                          JS_LEX_LITERAL("with", T_WITH),
-                                          JS_LEX_LITERAL("null", T_NULL),
-                                          JS_LEX_LITERAL("true", T_TRUE),
-                                          JS_LEX_LITERAL("false", T_FALSE),
-                                          JS_LEX_LITERAL("const", T_VAR),
-                                          JS_LEX_LITERAL("let", T_VAR),
-                                          {NULL, 0, T_EOF}};
-
-static int is_ident_start(int nChar)
+/* A short list per initial avoids searching every keyword. */
+static JSTokType keyword(const char *p, size_t nSize)
 {
-    return (((nChar >= 'a') && (nChar <= 'z')) || ((nChar >= 'A') && (nChar <= 'Z')) || (nChar == '_') || (nChar == '$') || (nChar >= 0x80)) ? 1 : 0;
+#define KEYWORD(word, type) if (nSize == sizeof(word) - 1 && !xx_rt_memcmp(p, word, nSize)) return type
+    switch (*p) {
+        case 'b':
+            KEYWORD("break", T_BREAK);
+            break;
+        case 'c':
+            KEYWORD("case", T_CASE);
+            KEYWORD("catch", T_CATCH);
+            KEYWORD("const", T_VAR);
+            KEYWORD("continue", T_CONTINUE);
+            break;
+        case 'd':
+            KEYWORD("debugger", T_DEBUGGER);
+            KEYWORD("default", T_DEFAULT);
+            KEYWORD("delete", T_DELETE);
+            KEYWORD("do", T_DO);
+            break;
+        case 'e':
+            KEYWORD("else", T_ELSE);
+            break;
+        case 'f':
+            KEYWORD("false", T_FALSE);
+            KEYWORD("finally", T_FINALLY);
+            KEYWORD("for", T_FOR);
+            KEYWORD("function", T_FUNCTION);
+            break;
+        case 'i':
+            KEYWORD("if", T_IF);
+            KEYWORD("in", T_IN);
+            KEYWORD("instanceof", T_INSTANCEOF);
+            break;
+        case 'l':
+            KEYWORD("let", T_VAR);
+            break;
+        case 'n':
+            KEYWORD("new", T_NEW);
+            KEYWORD("null", T_NULL);
+            break;
+        case 'r':
+            KEYWORD("return", T_RETURN);
+            break;
+        case 's':
+            KEYWORD("switch", T_SWITCH);
+            break;
+        case 't':
+            KEYWORD("this", T_THIS);
+            KEYWORD("throw", T_THROW);
+            KEYWORD("true", T_TRUE);
+            KEYWORD("try", T_TRY);
+            KEYWORD("typeof", T_TYPEOF);
+            break;
+        case 'v':
+            KEYWORD("var", T_VAR);
+            KEYWORD("void", T_VOID);
+            break;
+        case 'w':
+            KEYWORD("while", T_WHILE);
+            KEYWORD("with", T_WITH);
+            break;
+    }
+#undef KEYWORD
+    return T_IDENT;
 }
 
-static int is_ident_part(int nChar)
+/* Longest match, including at the terminating NUL. Exponentiation stays
+ * two tokens to preserve the parser's SyntaxError. */
+static JSTokType punctuator(const char *p, size_t *pSize)
 {
-    return (is_ident_start(nChar) || ((nChar >= '0') && (nChar <= '9'))) ? 1 : 0;
+    *pSize = 1;
+    switch (*p) {
+        case '{': return T_LBRACE;
+        case '}': return T_RBRACE;
+        case '(': return T_LPAREN;
+        case ')': return T_RPAREN;
+        case '[': return T_LBRACKET;
+        case ']': return T_RBRACKET;
+        case ';': return T_SEMI;
+        case ',': return T_COMMA;
+        case '~': return T_BNOT;
+        case '?': return T_QUESTION;
+        case ':': return T_COLON;
+        case '.':
+            if (p[1] != '.' || p[2] != '.') return T_DOT;
+            *pSize = 3;
+            return T_ELLIPSIS;
+        case '=':
+            if (p[1] == '>') {
+                *pSize = 2;
+                return T_ARROW;
+            }
+            if (p[1] != '=') return T_ASSIGN;
+            *pSize = p[2] == '=' ? 3 : 2;
+            return p[2] == '=' ? T_SEQ : T_EQ;
+        case '!':
+            if (p[1] != '=') return T_NOT;
+            *pSize = p[2] == '=' ? 3 : 2;
+            return p[2] == '=' ? T_SNE : T_NE;
+        case '<':
+        case '>':
+            if (p[1] == '=') {
+                *pSize = 2;
+                return *p == '<' ? T_LE : T_GE;
+            }
+            if (p[1] != *p) return *p == '<' ? T_LT : T_GT;
+            if (*p == '>' && p[2] == '>') {
+                *pSize = p[3] == '=' ? 4 : 3;
+                return p[3] == '=' ? T_USHR_ASSIGN : T_USHR;
+            }
+            *pSize = p[2] == '=' ? 3 : 2;
+            if (*p == '<') return p[2] == '=' ? T_SHL_ASSIGN : T_SHL;
+            return p[2] == '=' ? T_SHR_ASSIGN : T_SHR;
+        case '+':
+            if (p[1] != '=' && p[1] != '+') return T_ADD;
+            *pSize = 2;
+            return p[1] == '=' ? T_ADD_ASSIGN : T_INC;
+        case '-':
+            if (p[1] != '=' && p[1] != '-') return T_SUB;
+            *pSize = 2;
+            return p[1] == '=' ? T_SUB_ASSIGN : T_DEC;
+        case '&':
+            if (p[1] != '=' && p[1] != '&') return T_AND;
+            *pSize = 2;
+            return p[1] == '=' ? T_AND_ASSIGN : T_LAND;
+        case '|':
+            if (p[1] != '=' && p[1] != '|') return T_OR;
+            *pSize = 2;
+            return p[1] == '=' ? T_OR_ASSIGN : T_LOR;
+        case '*':
+            if (p[1] != '=') return T_MUL;
+            *pSize = 2;
+            return T_MUL_ASSIGN;
+        case '/':
+            if (p[1] != '=') return T_DIV;
+            *pSize = 2;
+            return T_DIV_ASSIGN;
+        case '%':
+            if (p[1] != '=') return T_MOD;
+            *pSize = 2;
+            return T_MOD_ASSIGN;
+        case '^':
+            if (p[1] != '=') return T_XOR;
+            *pSize = 2;
+            return T_XOR_ASSIGN;
+        default: return T_EOF;
+    }
 }
+
+/* One lookup per byte. Digits (2) may continue an identifier, and the
+ * lexer accepts all high bytes at either position. */
+static const uint8_t g_ident[256] = {
+    /* 00 */ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    /* 10 */ 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    /* 20 */ 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    /* 30 */ 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0, 0, 0, 0, 0, 0,
+    /* 40 */ 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    /* 50 */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1,
+    /* 60 */ 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    /* 70 */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0,
+    /* 80 */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    /* 90 */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    /* a0 */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    /* b0 */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    /* c0 */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    /* d0 */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    /* e0 */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    /* f0 */ 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+};
 
 static int is_digit(int nChar)
 {
@@ -107,7 +225,9 @@ static void tok_push(JSLexer *pLexer, JSToken token)
     if (pLexer->nCount + 1 > pLexer->nCapacity) {
         size_t nNew = pLexer->nCapacity ? pLexer->nCapacity * 2 : 256;
 
-        pLexer->pTokens = (JSToken *)xx_js_realloc(pLexer->pTokens, nNew * sizeof(JSToken));
+        /* Saturate an unrepresentable request to take the normal OOM path. */
+        size_t nBytes = nNew > SIZE_MAX / sizeof(JSToken) ? SIZE_MAX : nNew * sizeof(JSToken);
+        pLexer->pTokens = (JSToken *)xx_js_realloc(pLexer->pTokens, nBytes);
         pLexer->nCapacity = nNew;
     }
 
@@ -169,7 +289,7 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
     }
 
     for (;;) {
-        JSToken token;
+        JSToken token = {0};
 
         /* Skip whitespace and comments. */
         for (;;) {
@@ -212,7 +332,6 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
             }
         }
 
-        xx_rt_memset(&token, 0, sizeof(token));
         token.nLine = nLine;
         token.nColumn = (int)(p - pLineStart) + 1;
         token.bNewLineBefore = bNewLineBefore;
@@ -225,26 +344,19 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
         }
 
         /* Identifier or keyword. */
-        if (is_ident_start((unsigned char)*p)) {
+        if (g_ident[(unsigned char)*p] == 1) {
             const char *pStart = p;
-            size_t nSize = 0;
-            int i = 0;
+            size_t nSize;
 
-            while (is_ident_part((unsigned char)*p)) {
+            do {
                 p++;
-            }
+            } while (g_ident[(unsigned char)*p]);
 
             nSize = (size_t)(p - pStart);
-            token.type = T_IDENT;
-            for (i = 0; g_keywords[i].pText; i++) {
-                if ((g_keywords[i].nSize == nSize) && (g_keywords[i].pText[0] == pStart[0]) && (xx_rt_memcmp(g_keywords[i].pText, pStart, nSize) == 0)) {
-                    token.type = g_keywords[i].type;
-                    token.pText = (char *)g_keywords[i].pText;
-                    break;
-                }
-            }
-
-            if (token.type == T_IDENT) token.pText = xx_js_strndup(pStart, nSize);
+            token.type = keyword(pStart, nSize);
+            /* Property names retain the spelling even for let and const. */
+            token.pText = (char *)pStart;
+            token.value.nTextSize = nSize;
             tok_push(pLexer, token);
             continue;
         }
@@ -272,7 +384,7 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
                 }
 
                 token.type = T_NUMBER;
-                token.nNum = nValue;
+                token.value.nNum = nValue;
                 tok_push(pLexer, token);
                 continue;
             }
@@ -296,7 +408,7 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
                 }
 
                 token.type = T_NUMBER;
-                token.nNum = nValue;
+                token.value.nNum = nValue;
                 tok_push(pLexer, token);
                 continue;
             }
@@ -320,7 +432,7 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
                 }
 
                 token.type = T_NUMBER;
-                token.nNum = nValue;
+                token.value.nNum = nValue;
                 tok_push(pLexer, token);
                 continue;
             }
@@ -366,10 +478,10 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
                     for (; i < nLength && is_digit((unsigned char)pStart[i]); i++) nValue = nValue * 10 + (pStart[i] - '0');
                 }
                 token.type = T_NUMBER;
-                if (i == nLength) token.nNum = nValue;
+                if (i == nLength) token.value.nNum = nValue;
                 else {
                     char *pCopy = xx_js_strndup(pStart, nLength);
-                    token.nNum = xx_rt_strtod(pCopy, NULL);
+                    token.value.nNum = xx_rt_strtod(pCopy, NULL);
                     xx_js_free(pCopy);
                 }
             }
@@ -480,8 +592,11 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
                         nLine++;
                         pLineStart = p;
                     } else {
-                        xx_buf_append_char(&buf, *p);
-                        p++;
+                        const char *pStart = p;
+                        do {
+                            p++;
+                        } while (*p && *p != nQuote && *p != '\\' && *p != '\n' && *p != '\r');
+                        xx_buf_append(&buf, pStart, (size_t)(p - pStart));
                     }
                 }
             }
@@ -496,7 +611,7 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
             }
 
             token.type = T_STRING;
-            token.nTextSize = buf.size;
+            token.value.nTextSize = buf.size;
             token.pText = xx_buf_detach(&buf, NULL);
             if (!token.pText) {
                 /* The buffer's own allocation failed: no token without text. */
@@ -508,8 +623,7 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
             continue;
         }
 
-        /* Regular expression literal. */
-        {
+        if (*p == '/') {
             const char *pEnd;
 
             if (js_regex_lex_literal(pLexer, p, &token, &pEnd)) {
@@ -519,78 +633,12 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
             }
         }
 
-        /* Punctuators, longest match first. There is deliberately no '**' or
-         * '**=': QJSEngine rejects exponentiation, so lexing them as two
-         * tokens keeps the SyntaxError the reference reports.               */
         {
-            static const JSLexLiteral punctuators[] = {JS_LEX_LITERAL(">>>=", T_USHR_ASSIGN),
-                                                       JS_LEX_LITERAL("===", T_SEQ),
-                                                       JS_LEX_LITERAL("!==", T_SNE),
-                                                       JS_LEX_LITERAL("<<=", T_SHL_ASSIGN),
-                                                       JS_LEX_LITERAL(">>=", T_SHR_ASSIGN),
-                                                       JS_LEX_LITERAL(">>>", T_USHR),
-                                                       JS_LEX_LITERAL("...", T_ELLIPSIS),
-                                                       JS_LEX_LITERAL("==", T_EQ),
-                                                       JS_LEX_LITERAL("!=", T_NE),
-                                                       JS_LEX_LITERAL("<=", T_LE),
-                                                       JS_LEX_LITERAL(">=", T_GE),
-                                                       JS_LEX_LITERAL("&&", T_LAND),
-                                                       JS_LEX_LITERAL("||", T_LOR),
-                                                       JS_LEX_LITERAL("++", T_INC),
-                                                       JS_LEX_LITERAL("--", T_DEC),
-                                                       JS_LEX_LITERAL("<<", T_SHL),
-                                                       JS_LEX_LITERAL(">>", T_SHR),
-                                                       JS_LEX_LITERAL("+=", T_ADD_ASSIGN),
-                                                       JS_LEX_LITERAL("-=", T_SUB_ASSIGN),
-                                                       JS_LEX_LITERAL("*=", T_MUL_ASSIGN),
-                                                       JS_LEX_LITERAL("/=", T_DIV_ASSIGN),
-                                                       JS_LEX_LITERAL("%=", T_MOD_ASSIGN),
-                                                       JS_LEX_LITERAL("&=", T_AND_ASSIGN),
-                                                       JS_LEX_LITERAL("|=", T_OR_ASSIGN),
-                                                       JS_LEX_LITERAL("^=", T_XOR_ASSIGN),
-                                                       JS_LEX_LITERAL("=>", T_ARROW),
-                                                       JS_LEX_LITERAL("{", T_LBRACE),
-                                                       JS_LEX_LITERAL("}", T_RBRACE),
-                                                       JS_LEX_LITERAL("(", T_LPAREN),
-                                                       JS_LEX_LITERAL(")", T_RPAREN),
-                                                       JS_LEX_LITERAL("[", T_LBRACKET),
-                                                       JS_LEX_LITERAL("]", T_RBRACKET),
-                                                       JS_LEX_LITERAL(";", T_SEMI),
-                                                       JS_LEX_LITERAL(",", T_COMMA),
-                                                       JS_LEX_LITERAL("<", T_LT),
-                                                       JS_LEX_LITERAL(">", T_GT),
-                                                       JS_LEX_LITERAL("+", T_ADD),
-                                                       JS_LEX_LITERAL("-", T_SUB),
-                                                       JS_LEX_LITERAL("*", T_MUL),
-                                                       JS_LEX_LITERAL("/", T_DIV),
-                                                       JS_LEX_LITERAL("%", T_MOD),
-                                                       JS_LEX_LITERAL("&", T_AND),
-                                                       JS_LEX_LITERAL("|", T_OR),
-                                                       JS_LEX_LITERAL("^", T_XOR),
-                                                       JS_LEX_LITERAL("!", T_NOT),
-                                                       JS_LEX_LITERAL("~", T_BNOT),
-                                                       JS_LEX_LITERAL("?", T_QUESTION),
-                                                       JS_LEX_LITERAL(":", T_COLON),
-                                                       JS_LEX_LITERAL("=", T_ASSIGN),
-                                                       JS_LEX_LITERAL(".", T_DOT),
-                                                       {NULL, 0, T_EOF}};
-#undef JS_LEX_LITERAL
-            int i = 0;
-            int bFound = 0;
-
-            for (i = 0; punctuators[i].pText; i++) {
-                size_t nSize = punctuators[i].nSize;
-
-                if ((p[0] == punctuators[i].pText[0]) && (xx_rt_strncmp(p, punctuators[i].pText, nSize) == 0)) {
-                    token.type = punctuators[i].type;
-                    tok_push(pLexer, token);
-                    p += nSize;
-                    bFound = 1;
-                    break;
-                }
-            }
-
-            if (bFound) {
+            size_t nSize;
+            token.type = punctuator(p, &nSize);
+            if (token.type != T_EOF) {
+                tok_push(pLexer, token);
+                p += nSize;
                 continue;
             }
         }
@@ -613,10 +661,10 @@ void js_lex_free(JSLexer *pLexer)
     size_t i = 0;
 
     for (i = 0; i < pLexer->nCount; i++) {
-        /* Keyword text points at the immutable literal table. */
-        JSTokType type = pLexer->pTokens[i].type;
-        if (type == T_IDENT || type == T_STRING || type == T_REGEXP) xx_js_free(pLexer->pTokens[i].pText);
-        xx_js_free(pLexer->pTokens[i].pText2);
+        /* Identifier and keyword spans are borrowed. */
+        JSToken *pToken = &pLexer->pTokens[i];
+        if (pToken->type == T_REGEXP) xx_js_free(pToken->value.pFlags);
+        if (pToken->type == T_STRING || pToken->type == T_REGEXP) xx_js_free(pToken->pText);
     }
 
     xx_js_free(pLexer->pTokens);

@@ -38,6 +38,7 @@
 #include "xxfclib/strings/xx_string.h"
 #include "xxfclib/global/xx_global.h"
 #include "../data/platforms/xx_data_platform.h"
+#include "../io/xx_io_buffer.h"
 
 #if (defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))) || ((defined(__GNUC__) || defined(__clang__)) && (defined(__i386__) || defined(__x86_64__)))
 #define SIG_ANY_SSE2 1
@@ -1662,6 +1663,16 @@ int64_t xx_io_signature_find(xx_io_device *device, int64_t offset, int64_t lengt
         return -1;
     if (input.size <= SIZE_MAX) {
         input.bytes = xx_io_buffer_whole(device, xx_io_buffer_search_access(device, length));
+    }
+    if (input.bytes) {
+        /* The first literal has to match as it stands. */
+        const xx_data_sig_record *record = signature->records;
+        while (record->kind == XX_DATA_SIG_SKIP && record + 1 < signature->records + signature->count) ++record;
+        if (record->kind == XX_DATA_SIG_BYTES && record->data && record->data_size > 0 && (uint64_t)record->data_size <= SIZE_MAX &&
+            xx_io_buffer_lacks(device, record->data, (size_t)record->data_size, length)) {
+            sig_input_release(&input);
+            return -1;
+        }
     }
     result = sig_input_find_signature(&input, offset, length, signature, context);
     sig_input_release(&input);

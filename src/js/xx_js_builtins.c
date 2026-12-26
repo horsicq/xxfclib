@@ -2362,6 +2362,16 @@ static JSVal fn_isnan(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void 
     return js_bool(nValue != nValue);
 }
 
+/* Only these exact, unbound builtins have no callbacks or other effects
+ * for these arguments. Names alone cannot identify a builtin. */
+int js_builtin_predicate(JSVal fn, JSVal arg)
+{
+    if (fn.tag != JT_OBJ || fn.u.o->cls != JCLASS_NATIVE || fn.u.o->pBoundTarget) return -1;
+    if (fn.u.o->nativeFn == fn_array_isarray) return arg.tag == JT_OBJ && arg.u.o->cls == JCLASS_ARRAY;
+    if (fn.u.o->nativeFn == fn_isnan && arg.tag == JT_NUM) return arg.u.n != arg.u.n;
+    return -1;
+}
+
 static JSVal fn_isfinite(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     double nValue = js_to_number(pCtx, ARG(0));

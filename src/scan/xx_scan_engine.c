@@ -858,6 +858,7 @@ xx_scan_result *xx_scan_file(xx_scan_engine *engine, const char *path, const xx_
         xx_pd_set_error(pd, XXFC_ERR_IO, "Cannot open scan input");
         return NULL;
     }
+    (void)xx_io_file_cache_reads(device);
     result = xx_scan_device(engine, device, &file_options, pd);
     xx_io_close(device);
     return result;

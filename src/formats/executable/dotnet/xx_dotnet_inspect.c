@@ -921,6 +921,7 @@ int xx_dotnet_inspect_parse(xx_dotnet_inspection *state, xx_dotnet *reader, xx_p
     input = state->pe.pInput;
     input->pd = pd;
     input->parsing = true;
+    input->window_size = 0;
     if (!parse_net(state)) goto failed;
     state->pe.map.file_type = XX_FILE_TYPE_DOTNET;
     if ((state->cli.nFlags & 0x11U) == 1U) state->pe.map.arch = XX_ARCH_DOTNET;

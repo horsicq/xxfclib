@@ -120,10 +120,12 @@ typedef struct {
     int nLine;
     int nColumn;
     int bNewLineBefore;
-    double nNum;
-    char *pText;
-    char *pText2; /* regexp flags */
-    size_t nTextSize;
+    char *pText; /* Identifiers and keywords borrow a source span, without a terminator. */
+    union {
+        size_t nTextSize;
+        double nNum;
+        char *pFlags;
+    } value;
 } JSToken;
 
 typedef struct {

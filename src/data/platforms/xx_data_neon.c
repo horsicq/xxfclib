@@ -8,7 +8,6 @@
 #ifdef XX_DATA_ARM_NEON
 
 #include "xxfclib/data/xx_pd.h"
-#include "xxfclib/memory/xx_memory.h"
 #include <arm_neon.h>
 
 #if defined(_MSC_VER)
@@ -21,8 +20,7 @@
 
 static XX_DATA_NEON_INLINE int xx_data_neon_any(uint8x16_t value)
 {
-    uint64x2_t words = vreinterpretq_u64_u8(value);
-    return (vgetq_lane_u64(words, 0) | vgetq_lane_u64(words, 1)) != 0;
+    return vmaxvq_u8(value) != 0;
 }
 
 static XX_DATA_NEON_INLINE int xx_data_neon_should_stop(xx_pd_struct *pd, size_t at, size_t start)
@@ -32,11 +30,109 @@ static XX_DATA_NEON_INLINE int xx_data_neon_should_stop(xx_pd_struct *pd, size_t
     return pd && (((at - start) & 0x3fffU) == 0) && xx_pd_is_stopped(pd);
 }
 
+static XX_DATA_NEON_INLINE uint8x16_t xx_data_neon_filter(const uint8_t *p1, const uint8_t *p2, uint8x16_t wanted1, uint8x16_t wanted2)
+{
+    return vandq_u8(vceqq_u8(vld1q_u8(p1), wanted1), vceqq_u8(vld1q_u8(p2), wanted2));
+}
+
+static XX_DATA_NEON_INLINE int xx_data_neon_equal(const uint8_t *data, const uint8_t *value, const uint8_t *mask, size_t size)
+{
+    size_t i;
+    if (mask) {
+        for (i = 0; i < size; ++i) {
+            if ((uint8_t)(data[i] & mask[i]) != value[i]) return 0;
+        }
+    } else if (size > 2) {
+        if (data[size - 1] != value[size - 1]) return 0;
+        for (i = 0; size - i >= 16; i += 16) {
+            if (xx_data_neon_any(veorq_u8(vld1q_u8(data + i), vld1q_u8(value + i)))) return 0;
+        }
+        for (; i < size; ++i) {
+            if (data[i] != value[i]) return 0;
+        }
+    }
+    return 1;
+}
+
+static XX_DATA_NEON_INLINE size_t xx_data_neon_check(uint8x16_t matches, const uint8_t *data, size_t pos, const uint8_t *value, const uint8_t *mask, size_t size)
+{
+#if (defined(__GNUC__) || defined(__clang__)) && defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    /* Keep a nibble per candidate so we only visit the matching starts. */
+    uint64_t bits = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(matches), 4)), 0);
+    while (bits) {
+        unsigned lane = (unsigned)__builtin_ctzll(bits) >> 2;
+        if (xx_data_neon_equal(data + pos + lane, value, mask, size)) return pos + lane;
+        bits &= ~(UINT64_C(15) << (lane * 4));
+    }
+#else
+    uint8_t lanes[16];
+    size_t lane;
+    vst1q_u8(lanes, matches);
+    for (lane = 0; lane < 16; ++lane) {
+        if (lanes[lane] && xx_data_neon_equal(data + pos + lane, value, mask, size)) return pos + lane;
+    }
+#endif
+    return SIZE_MAX;
+}
+
+static XX_DATA_NEON_INLINE size_t xx_data_neon_search(const uint8_t *data, size_t count, const uint8_t *value, const uint8_t *mask, size_t size, size_t idx1,
+                                                       size_t idx2, xx_pd_struct *pd)
+{
+    uint8x16_t wanted1 = vdupq_n_u8(value[idx1]);
+    uint8x16_t wanted2 = vdupq_n_u8(value[idx2]);
+    const uint8_t *p1 = data + idx1;
+    const uint8_t *p2 = data + idx2;
+    size_t i = 0;
+
+    /* count includes only complete starts. Keep polling at the original
+     * 16 KiB boundaries, outside the common no-match loop. */
+    while (count - i >= 128) {
+        size_t span = count - i;
+        size_t end;
+        if (pd && xx_pd_is_stopped(pd)) return SIZE_MAX;
+        if (span > 16384) span = 16384;
+        end = i + (span & ~(size_t)127);
+        do {
+            /* Reduce once per block, then verify candidates in address order. */
+            uint8x16_t any = vdupq_n_u8(0);
+            uint8x16_t matches[8];
+            size_t k;
+            for (k = 0; k < 128; k += 16) {
+                uint8x16_t m = xx_data_neon_filter(p1 + i + k, p2 + i + k, wanted1, wanted2);
+                matches[k / 16] = m;
+                any = vmaxq_u8(any, m);
+            }
+            if (xx_data_neon_any(any)) {
+                for (k = 0; k < 128; k += 16) {
+                    uint8x16_t m = matches[k / 16];
+                    size_t found = xx_data_neon_check(m, data, i + k, value, mask, size);
+                    if (found != SIZE_MAX) return found;
+                }
+            }
+            i += 128;
+        } while (i < end);
+    }
+    while (count - i >= 16) {
+        uint8x16_t matches;
+        if (xx_data_neon_should_stop(pd, i, 0)) return SIZE_MAX;
+        matches = xx_data_neon_filter(p1 + i, p2 + i, wanted1, wanted2);
+        if (xx_data_neon_any(matches)) {
+            size_t found = xx_data_neon_check(matches, data, i, value, mask, size);
+            if (found != SIZE_MAX) return found;
+        }
+        i += 16;
+    }
+    for (; i < count; ++i) {
+        if (p1[i] == value[idx1] && p2[i] == value[idx2] && xx_data_neon_equal(data + i, value, mask, size)) return i;
+    }
+    return SIZE_MAX;
+}
+
 int64_t xx_data_find_bytes_neon(const uint8_t *pdata, size_t data_size, size_t start_offset, const uint8_t *pat, size_t pattern_size, xx_pd_struct *pd)
 {
     size_t i;
 
-    if (!pdata || !pat || pattern_size == 0 || start_offset + pattern_size > data_size || start_offset + pattern_size < start_offset) return -1;
+    if (!pdata || !pat || pattern_size == 0 || start_offset > data_size || pattern_size > data_size - start_offset) return -1;
     if (xx_pd_is_stopped(pd)) return -1;
 
     i = start_offset;
@@ -64,127 +160,21 @@ int64_t xx_data_find_bytes_neon(const uint8_t *pdata, size_t data_size, size_t s
     }
 
     {
-        size_t limit = data_size - pattern_size;
-        size_t idx1;
-        size_t idx2;
-        uint8x16_t wanted1;
-        uint8x16_t wanted2;
-
+        size_t idx1, idx2;
+        size_t found;
         xx_select_filter_indices(pat, pattern_size, &idx1, &idx2);
-        wanted1 = vdupq_n_u8(pat[idx1]);
-        wanted2 = vdupq_n_u8(pat[idx2]);
-
-        /* Four independent vectors hide load/compare latency and amortize
-         * loop control and the reduction across 64 candidate starts.  The
-         * combined test keeps the common no-candidate path free of stores. */
-        while (i <= limit && limit - i >= 63) {
-            uint8x16_t matches0;
-            uint8x16_t matches1;
-            uint8x16_t matches2;
-            uint8x16_t matches3;
-            uint8x16_t any;
-
-            if (xx_data_neon_should_stop(pd, i, start_offset)) return -1;
-            matches0 = vandq_u8(vceqq_u8(vld1q_u8(pdata + i + idx1), wanted1), vceqq_u8(vld1q_u8(pdata + i + idx2), wanted2));
-            matches1 = vandq_u8(vceqq_u8(vld1q_u8(pdata + i + 16 + idx1), wanted1), vceqq_u8(vld1q_u8(pdata + i + 16 + idx2), wanted2));
-            matches2 = vandq_u8(vceqq_u8(vld1q_u8(pdata + i + 32 + idx1), wanted1), vceqq_u8(vld1q_u8(pdata + i + 32 + idx2), wanted2));
-            matches3 = vandq_u8(vceqq_u8(vld1q_u8(pdata + i + 48 + idx1), wanted1), vceqq_u8(vld1q_u8(pdata + i + 48 + idx2), wanted2));
-            any = vorrq_u8(vorrq_u8(matches0, matches1), vorrq_u8(matches2, matches3));
-            if (xx_data_neon_any(any)) {
-                uint8_t lanes[64];
-                size_t lane;
-
-                vst1q_u8(lanes, matches0);
-                vst1q_u8(lanes + 16, matches1);
-                vst1q_u8(lanes + 32, matches2);
-                vst1q_u8(lanes + 48, matches3);
-                for (lane = 0; lane < 64; ++lane) {
-                    size_t match_offset;
-                    if (lanes[lane] == 0) continue;
-                    match_offset = i + lane;
-                    if (pattern_size <= 2 || xx_mem_compare(pdata + match_offset, pat, pattern_size) == 0) {
-                        return (int64_t)match_offset;
-                    }
-                }
-            }
-            i += 64;
-        }
-
-        /* Each iteration tests 16 candidate starts. The subtraction form
-         * keeps both selected-byte loads in bounds without overflow. */
-        while (i <= limit && limit - i >= 15) {
-            uint8x16_t matches;
-            if (xx_data_neon_should_stop(pd, i, start_offset)) return -1;
-            matches = vandq_u8(vceqq_u8(vld1q_u8(pdata + i + idx1), wanted1), vceqq_u8(vld1q_u8(pdata + i + idx2), wanted2));
-            if (xx_data_neon_any(matches)) {
-                uint8_t lanes[16];
-                size_t lane;
-                vst1q_u8(lanes, matches);
-                for (lane = 0; lane < 16; ++lane) {
-                    size_t match_offset;
-                    if (lanes[lane] == 0) continue;
-                    match_offset = i + lane;
-                    if (pattern_size <= 2 || xx_mem_compare(pdata + match_offset, pat, pattern_size) == 0) {
-                        return (int64_t)match_offset;
-                    }
-                }
-            }
-            i += 16;
-        }
-
-        for (; i <= limit; ++i) {
-            if (pdata[i + idx1] == pat[idx1] && pdata[i + idx2] == pat[idx2] && (pattern_size <= 2 || xx_mem_compare(pdata + i, pat, pattern_size) == 0)) {
-                return (int64_t)i;
-            }
-        }
+        found = xx_data_neon_search(pdata + start_offset, data_size - start_offset - pattern_size + 1, pat, NULL, pattern_size, idx1, idx2, pd);
+        return found == SIZE_MAX ? -1 : (int64_t)(start_offset + found);
     }
-    return -1;
-}
-
-#undef XX_DATA_NEON_INLINE
-
-static int xx_data_masked_equal_neon(const uint8_t *data, const uint8_t *value, const uint8_t *mask, size_t size)
-{
-    size_t i;
-    for (i = 0; i < size; ++i) {
-        if ((uint8_t)(data[i] & mask[i]) != value[i]) return 0;
-    }
-    return 1;
 }
 
 int64_t xx_data_find_masked_neon(const uint8_t *data, size_t size, const uint8_t *value, const uint8_t *mask, size_t pattern_size, size_t idx1, size_t idx2)
 {
-    size_t last;
-    size_t p = 0;
-    uint8x16_t wanted1;
-    uint8x16_t wanted2;
-
+    size_t found;
     if (!data || !value || !mask || pattern_size == 0 || pattern_size > size || idx1 >= pattern_size || idx2 >= pattern_size) return -1;
-
-    last = size - pattern_size;
-    wanted1 = vdupq_n_u8(value[idx1]);
-    wanted2 = vdupq_n_u8(value[idx2]);
-    while (p <= last && last - p >= 15) {
-        uint8x16_t matches = vandq_u8(vceqq_u8(vld1q_u8(data + p + idx1), wanted1), vceqq_u8(vld1q_u8(data + p + idx2), wanted2));
-        if (xx_data_neon_any(matches)) {
-            uint8_t lanes[16];
-            size_t lane;
-            vst1q_u8(lanes, matches);
-            for (lane = 0; lane < 16; ++lane) {
-                if (lanes[lane] != 0 && xx_data_masked_equal_neon(data + p + lane, value, mask, pattern_size)) {
-                    return (int64_t)(p + lane);
-                }
-            }
-        }
-        p += 16;
-    }
-
-    for (; p <= last; ++p) {
-        if (data[p + idx1] == value[idx1] && data[p + idx2] == value[idx2] && xx_data_masked_equal_neon(data + p, value, mask, pattern_size)) {
-            return (int64_t)p;
-        }
-    }
-    return -1;
+    found = xx_data_neon_search(data, size - pattern_size + 1, value, mask, pattern_size, idx1, idx2, NULL);
+    return found == SIZE_MAX ? -1 : (int64_t)found;
 }
 
+#undef XX_DATA_NEON_INLINE
 #endif

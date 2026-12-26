@@ -124,13 +124,50 @@ static unsigned int db_metadata_kind_mask(DBKind kind)
     return 1U << (unsigned int)kind;
 }
 
-static void db_apply_metadata_entry(DBase *pDb, const DBSignatureMetadata *pMetadata, int nFirstRecord)
+/* A metadata file can describe thousands of signatures. Keep both searches
+ * in input order, using indices because the catalog can move as it grows.
+ * Zero ends a chain, so store index + 1. Allocation failure just leaves the
+ * original linear search. */
+#define DB_NAME_BUCKETS 1024U
+typedef struct db_name_index {
+    int first[DB_NAME_BUCKETS];
+    int last[DB_NAME_BUCKETS];
+    int next[];
+} db_name_index;
+
+static db_name_index *db_name_index_new(size_t nCount)
+{
+    if (nCount > (SIZE_MAX - sizeof(db_name_index)) / sizeof(int)) return NULL;
+    return (db_name_index *)xx_rt_calloc(1, sizeof(db_name_index) + nCount * sizeof(int));
+}
+
+static unsigned db_name_bucket(const char *pName, size_t nSize)
+{
+    unsigned nHash = 0;
+    size_t i;
+    /* A stored name ends at the first NUL even in malformed metadata. */
+    for (i = 0; i < nSize && pName[i]; ++i) nHash = nHash * 31U + db_ascii_fold((unsigned char)pName[i]);
+    return nHash % DB_NAME_BUCKETS;
+}
+
+static void db_name_index_add(db_name_index *pIndex, int i, const char *pName)
+{
+    unsigned bucket = db_name_bucket(pName, xx_rt_strlen(pName));
+    int last = pIndex->last[bucket];
+    if (last) pIndex->next[last - 1] = i + 1;
+    else pIndex->first[bucket] = i + 1;
+    pIndex->last[bucket] = i + 1;
+}
+
+static void db_apply_metadata_entry(DBase *pDb, const DBSignatureMetadata *pMetadata, int nFirstRecord, const db_name_index *pIndex)
 {
     int i;
     if (!pDb || !pMetadata || !pMetadata->pName) return;
     if (nFirstRecord < 0) nFirstRecord = 0;
-    for (i = nFirstRecord; i < pDb->nCount; ++i) {
+    i = pIndex ? pIndex->first[db_name_bucket(pMetadata->pName, xx_rt_strlen(pMetadata->pName))] - 1 : nFirstRecord;
+    for (; i >= 0 && i < pDb->nCount; i = pIndex ? pIndex->next[i] - 1 : i + 1) {
         DBSignature *pRecord = &pDb->pRecords[i];
+        if (pRecord->fileType != pMetadata->fileType) continue;
         if ((unsigned int)pRecord->databaseType > (unsigned int)DB_CUSTOM) continue;
         if ((pMetadata->databaseKinds & (1U << (unsigned int)pRecord->databaseType)) == 0U) continue;
         if (!db_metadata_matches(pMetadata, pRecord->fileType, pRecord->pName ? pRecord->pName : "", pRecord->pName ? xx_rt_strlen(pRecord->pName) : 0U)) continue;
@@ -144,16 +181,18 @@ static void db_apply_stored_metadata(DBase *pDb, int nFirstRecord)
     int i;
     if (!pDb) return;
     for (i = 0; i < pDb->nMetadataCount; ++i) {
-        db_apply_metadata_entry(pDb, &pDb->pMetadata[i], nFirstRecord);
+        db_apply_metadata_entry(pDb, &pDb->pMetadata[i], nFirstRecord, NULL);
     }
 }
 
-static DBSignatureMetadata *db_store_metadata(DBase *pDb, XFileType fileType, const char *pName, size_t nNameSize, char *pNormalizedTags, unsigned int databaseKinds)
+static DBSignatureMetadata *db_store_metadata(DBase *pDb, XFileType fileType, const char *pName, size_t nNameSize, char *pNormalizedTags, unsigned int databaseKinds,
+                                              db_name_index *pIndex)
 {
     DBSignatureMetadata *pMetadata;
     int i;
     if (!pDb || !pName || !nNameSize || !pNormalizedTags) return NULL;
-    for (i = 0; i < pDb->nMetadataCount; ++i) {
+    i = pIndex ? pIndex->first[db_name_bucket(pName, nNameSize)] - 1 : 0;
+    for (; i >= 0 && i < pDb->nMetadataCount; i = pIndex ? pIndex->next[i] - 1 : i + 1) {
         pMetadata = &pDb->pMetadata[i];
         if (pMetadata->databaseKinds != databaseKinds || !db_metadata_matches(pMetadata, fileType, pName, nNameSize)) continue;
         cd_free(pMetadata->pTags);
@@ -172,13 +211,38 @@ static DBSignatureMetadata *db_store_metadata(DBase *pDb, XFileType fileType, co
     pMetadata->pTags = pNormalizedTags;
     pMetadata->fileType = fileType;
     pMetadata->databaseKinds = databaseKinds;
+    if (pIndex) db_name_index_add(pIndex, pDb->nMetadataCount - 1, pMetadata->pName);
     return pMetadata;
 }
 
 static void db_apply_metadata_text(DBase *pDb, DBKind metadataKind, XFileType fileType, const char *pText, size_t nTextSize)
 {
     size_t nPosition = 0;
+    db_name_index *pRecords = NULL, *pCatalog = NULL;
     if (!pDb || !pText) return;
+    if (nTextSize >= 512) {
+        size_t nLines = 1, j;
+        int k;
+        for (j = 0; j < nTextSize; ++j) {
+            if (pText[j] == '\n') ++nLines;
+        }
+        pRecords = db_name_index_new((size_t)pDb->nCount);
+        if (nLines <= SIZE_MAX - (size_t)pDb->nMetadataCount) pCatalog = db_name_index_new((size_t)pDb->nMetadataCount + nLines);
+        if (pRecords) {
+            for (k = 0; k < pDb->nCount; ++k) {
+                const DBSignature *pRecord = &pDb->pRecords[k];
+                if (pRecord->fileType == fileType || (fileType == XFT_PE && pRecord->fileType == XFT_CLI_ASSEMBLY))
+                    db_name_index_add(pRecords, k, pRecord->pName ? pRecord->pName : "");
+            }
+        }
+        if (pCatalog) {
+            for (k = 0; k < pDb->nMetadataCount; ++k) {
+                const DBSignatureMetadata *pEntry = &pDb->pMetadata[k];
+                if (pEntry->pName && (pEntry->fileType == fileType || (fileType == XFT_PE && pEntry->fileType == XFT_CLI_ASSEMBLY)))
+                    db_name_index_add(pCatalog, k, pEntry->pName);
+            }
+        }
+    }
     while (nPosition < nTextSize) {
         size_t nLineStart = nPosition;
         size_t nLineEnd;
@@ -222,10 +286,12 @@ static void db_apply_metadata_text(DBase *pDb, DBKind metadataKind, XFileType fi
             db_trim_span(&pTags, &nTagsSize);
         }
         pNormalized = db_normalize_metadata_tags(pTags ? pTags : "", nTagsSize);
-        pMetadata = db_store_metadata(pDb, recordFileType, pName, nNameSize, pNormalized, db_metadata_kind_mask(metadataKind));
-        if (pMetadata) db_apply_metadata_entry(pDb, pMetadata, 0);
+        pMetadata = db_store_metadata(pDb, recordFileType, pName, nNameSize, pNormalized, db_metadata_kind_mask(metadataKind), pCatalog);
+        if (pMetadata) db_apply_metadata_entry(pDb, pMetadata, 0, pRecords);
         else cd_free(pNormalized);
     }
+    xx_rt_free(pRecords);
+    xx_rt_free(pCatalog);
 }
 
 static int db_metadata_name_type(const char *pName, XFileType *pFileType)
@@ -360,7 +426,10 @@ static int is_signature_name(const char *pName)
  * database views retain their existing ownership contract and need no cache. */
 static void db_prepare_program_cache(DBase *pDb)
 {
-    if (!pDb->pJsProgramCache) pDb->pJsProgramCache = js_program_cache_new(64U * 1024U * 1024U);
+    /* The whole database takes about 100 MB once parsed. Files are scanned in
+     * turn with the same rules, so a cache slightly too small for them would
+     * drop each program just before its next use and never hit. */
+    if (!pDb->pJsProgramCache) pDb->pJsProgramCache = js_program_cache_new((sizeof(void *) > 4 ? 256U : 64U) * 1024U * 1024U);
 }
 
 static void db_add(DBase *pDb, const char *pName, const char *pPath, char *pText, size_t nSize, XFileType fileType, DBKind kind)
@@ -539,7 +608,7 @@ static void db_load_directory(DBase *pDb, const char *pPath, XFileType fileType,
             continue;
         }
 
-        if (pEntry->type == XX_FS_ENTRY_FILE && is_signature_path(pEntry->path)) {
+        if (pEntry->type == XX_FS_ENTRY_FILE && is_signature_path(pEntry->name)) {
             size_t nSize = 0;
             char *pText = NULL;
 
@@ -817,7 +886,7 @@ static int db_create_tar_internal(const char *pDbPath, const char *pTarPath, int
             nDirectory = nCount ? xx_io_platform_read_directory_open(pDirPath) : -1;
             for (j = 0; j < nCount; j++) {
                 xx_fs_entry_t *pEntry = *(xx_fs_entry_t **)xx_list_at(&list, j);
-                if (bResult && pEntry && pEntry->type == XX_FS_ENTRY_FILE && is_signature_path(pEntry->path)) {
+                if (bResult && pEntry && pEntry->type == XX_FS_ENTRY_FILE && is_signature_path(pEntry->name)) {
                     size_t nFileSize = 0;
                     char *pText = NULL;
                     /* Compilation uses the same regular-file reader and

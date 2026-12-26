@@ -166,7 +166,7 @@ int js_regex_lex_literal(const JSLexer *pLexer, const char *pInput, JSToken *pTo
 
             pToken->type = T_REGEXP;
             pToken->pText = xx_js_strndup(pStart, (size_t)(q - pStart));
-            pToken->pText2 = xx_js_strndup(pFlags, (size_t)(pFlagsEnd - pFlags));
+            pToken->value.pFlags = xx_js_strndup(pFlags, (size_t)(pFlagsEnd - pFlags));
             *ppEnd = pFlagsEnd;
             return 1;
         }

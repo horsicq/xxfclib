@@ -35,6 +35,7 @@ static const size_t g_jspool_size[JS_POOL_COUNT] = {
     sizeof(JSStr),
     JS_PROPS_INITIAL * sizeof(JSProp),
     JS_PROPS_INITIAL_INDEX * sizeof(int32_t),
+    JS_ARRAY_INITIAL * sizeof(JSVal),
 };
 
 static void *jspool_get(JSCtx *pCtx, int nClass)
@@ -198,7 +199,8 @@ void jsstr_unref(JSCtx *pCtx, JSStr *pStr)
 
 void jsprops_init(JSPropMap *pMap)
 {
-    xx_rt_memset(pMap, 0, sizeof(*pMap));
+    static const JSPropMap empty = {0};
+    *pMap = empty;
 }
 
 /* Puts value into an entry: the entry takes over the caller's reference and
@@ -274,7 +276,7 @@ void jsprops_free(JSCtx *pCtx, JSPropMap *pMap)
                 pMap->pEntries[i].value.u.o->nMapRefs--;
             }
 
-            js_release(pCtx, pMap->pEntries[i].value);
+            jsv_release(pCtx, pMap->pEntries[i].value);
         }
     }
 
@@ -343,11 +345,10 @@ JSProp *jsprops_find(JSPropMap *pMap, const char *pKey, size_t nKeySize)
     return pMap->nIndexSize ? jsprops_find_hashed(pMap, pKey, nKeySize, xx_js_hash_str(pKey, nKeySize)) : NULL;
 }
 
-static JSProp *jsprops_put_hashed_impl(JSCtx *pCtx, JSPropMap *pMap, const char *pKey, size_t nKeySize, uint32_t nHash, int bBorrowedKey)
+static JSProp *jsprops_insert(JSCtx *pCtx, JSPropMap *pMap, const char *pKey, size_t nKeySize, uint32_t nHash, int bBorrowedKey)
 {
     size_t nSlot, nProbe, nDeleted = (size_t)-1;
-    JSProp *pProp = jsprops_find_hashed(pMap, pKey, nKeySize, nHash);
-    if (pProp) return pProp;
+    JSProp *pProp;
     if (pMap->nSize > 32 && pMap->nSize - pMap->nLive > pMap->nLive) jsprops_compact(pCtx, pMap);
     if (!pMap->nIndexSize || (pMap->nLive + 1) * 2 > pMap->nIndexSize) jsprops_rehash(pCtx, pMap);
     nSlot = nHash & (pMap->nIndexSize - 1);
@@ -372,6 +373,12 @@ static JSProp *jsprops_put_hashed_impl(JSCtx *pCtx, JSPropMap *pMap, const char 
     pMap->pIndex[nSlot] = (int32_t)pMap->nSize++;
     pMap->nLive++;
     return pProp;
+}
+
+static JSProp *jsprops_put_hashed_impl(JSCtx *pCtx, JSPropMap *pMap, const char *pKey, size_t nKeySize, uint32_t nHash, int bBorrowedKey)
+{
+    JSProp *pProp = jsprops_find_hashed(pMap, pKey, nKeySize, nHash);
+    return pProp ? pProp : jsprops_insert(pCtx, pMap, pKey, nKeySize, nHash, bBorrowedKey);
 }
 
 static JSProp *jsprops_put_impl(JSCtx *pCtx, JSPropMap *pMap, const char *pKey, size_t nKeySize, int bBorrowedKey)
@@ -486,27 +493,44 @@ static int jsarray_can_grow(JSObj *pObj)
     return 1;
 }
 
-static void jsarray_reserve(JSObj *pObj, size_t nNeeded)
+static void jsarray_reserve(JSCtx *pCtx, JSObj *pObj, size_t nNeeded)
 {
-    size_t i, nNew;
+    size_t nNew;
     if (pObj->nArrayStart + nNeeded <= pObj->nArrayCapacity) return;
     if (pObj->nArrayStart && nNeeded <= pObj->nArrayCapacity) {
         xx_rt_memmove(pObj->pArrayData, pObj->pArrayData + pObj->nArrayStart, pObj->nArrayUsed * sizeof(JSVal));
         pObj->nArrayStart = 0;
         return;
     }
-    nNew = pObj->nArrayCapacity ? pObj->nArrayCapacity : 8;
+    nNew = pObj->nArrayCapacity ? pObj->nArrayCapacity : JS_ARRAY_INITIAL;
     while (nNew < nNeeded) nNew *= 2;
     if (pObj->nArrayStart) {
         xx_rt_memmove(pObj->pArrayData, pObj->pArrayData + pObj->nArrayStart, pObj->nArrayUsed * sizeof(JSVal));
         pObj->nArrayStart = 0;
     }
-    pObj->pArrayData = (JSVal *)xx_js_realloc(pObj->pArrayData, nNew * sizeof(JSVal));
-    for (i = pObj->nArrayUsed; i < nNew; i++) {
-        pObj->pArrayData[i] = js_undefined();
-        pObj->pArrayData[i].tag = JS_ARRAY_HOLE;
-    }
+    /* Short-lived literals often fit in the initial allocation. Pool
+     * only that size; a recycled block is still safe to realloc. */
+    if (!pObj->pArrayData && nNew == JS_ARRAY_INITIAL) pObj->pArrayData = (JSVal *)jspool_get(pCtx, JS_POOL_ARRAY);
+    else pObj->pArrayData = (JSVal *)xx_js_realloc(pObj->pArrayData, nNew * sizeof(JSVal));
+    /* Both growing writes and unshift initialize every slot they expose. */
     pObj->nArrayCapacity = nNew;
+}
+
+/* Initialize a numeric prefix of a fresh literal. Use the same first
+ * allocation as jsarray_put_dense and stop before any evaluated element. */
+size_t js_array_init_numbers(JSCtx *pCtx, JSObj *pArray, JSNode *pLiteral)
+{
+    size_t i = 0;
+    JSVal *pData = (JSVal *)jspool_get(pCtx, JS_POOL_ARRAY);
+    do {
+        pData[i] = jsv_num(pLiteral->ppList[i]->nNum);
+        i++;
+    } while (i < JS_ARRAY_INITIAL && i < pLiteral->nList && pLiteral->ppList[i] && pLiteral->ppList[i]->type == N_NUM);
+    pArray->pArrayData = pData;
+    pArray->nArrayCapacity = JS_ARRAY_INITIAL;
+    pArray->nArrayUsed = i;
+    pArray->nArrayLen = (int64_t)i;
+    return i;
 }
 
 static int jsarray_put_dense(JSCtx *pCtx, JSObj *pObj, int64_t nIndex, JSVal value)
@@ -514,11 +538,17 @@ static int jsarray_put_dense(JSCtx *pCtx, JSObj *pObj, int64_t nIndex, JSVal val
     size_t i, nSlot;
     int bNew = (uint64_t)nIndex >= pObj->nArrayUsed;
     if (pObj->bArraySparse || nIndex < 0 || nIndex >= JS_DENSE_ARRAY_LIMIT) return 0;
+    /* A contiguous append with no map entries needs neither a temporary
+     * hole nor a decimal key to check for a descriptor. */
+    if ((uint64_t)nIndex == pObj->nArrayUsed && !pObj->props.nLive) {
+        if (pObj->nArrayStart + pObj->nArrayUsed == pObj->nArrayCapacity) jsarray_reserve(pCtx, pObj, pObj->nArrayUsed + 1);
+        return jsarray_append_reserved(pObj, nIndex, value);
+    }
     if ((uint64_t)nIndex >= pObj->nArrayUsed) {
         /* Bound hole allocations and retain old ordering of arbitrary sparse
          * writes. A hole in a freshly built array can grow by at most 64. */
         if ((uint64_t)nIndex > pObj->nArrayUsed + 64 || !jsarray_can_grow(pObj)) return 0;
-        jsarray_reserve(pObj, (size_t)nIndex + 1);
+        jsarray_reserve(pCtx, pObj, (size_t)nIndex + 1);
         for (i = pObj->nArrayUsed; i <= (size_t)nIndex; i++) {
             pObj->pArrayData[pObj->nArrayStart + i] = js_undefined();
             pObj->pArrayData[pObj->nArrayStart + i].tag = JS_ARRAY_GAP;
@@ -574,7 +604,7 @@ int js_array_unshift_dense(JSCtx *pCtx, JSObj *pObj, int nArgc, JSVal *pArgv)
     nTotal = pObj->nArrayUsed + (size_t)nArgc;
     if (pObj->nArrayStart >= (size_t)nArgc) pObj->nArrayStart -= (size_t)nArgc;
     else {
-        jsarray_reserve(pObj, nTotal);
+        jsarray_reserve(pCtx, pObj, nTotal);
         xx_rt_memmove(pObj->pArrayData + pObj->nArrayStart + nArgc, pObj->pArrayData + pObj->nArrayStart, pObj->nArrayUsed * sizeof(JSVal));
     }
     for (i = 0; i < (size_t)nArgc; i++) {
@@ -603,12 +633,7 @@ JSObj *jsobj_new(JSCtx *pCtx, JSClass cls, JSObj *pProto)
     pObj->cls = cls;
     pObj->pProto = pProto ? jsobj_ref(pProto) : NULL;
     pObj->bExtensible = 1;
-    pObj->primitive = js_undefined();
-    pObj->boundThis = js_undefined();
-
-    jsprops_init(&pObj->props);
-
-    pObj->pPrevAll = NULL;
+    /* g_jsobj_zero already provides an empty map and undefined values. */
     pObj->pNextAll = pCtx->pAllObjects;
 
     if (pCtx->pAllObjects) {
@@ -688,16 +713,18 @@ void jsobj_unref(JSCtx *pCtx, JSObj *pObj)
 
     pCtx->nFreeDepth++;
 
-    jsprops_free(pCtx, &pObj->props);
-    {
+    if (pObj->props.pEntries || pObj->props.pIndex) jsprops_free(pCtx, &pObj->props);
+    if (pObj->pArrayData) {
         size_t j;
         for (j = 0; j < pObj->nArrayUsed; j++) {
-            if (pObj->pArrayData[pObj->nArrayStart + j].tag == JT_OBJ) pObj->pArrayData[pObj->nArrayStart + j].u.o->nMapRefs--;
-            js_release(pCtx, pObj->pArrayData[pObj->nArrayStart + j]);
+            JSVal item = pObj->pArrayData[pObj->nArrayStart + j];
+            if (item.tag == JT_OBJ) item.u.o->nMapRefs--;
+            jsv_release(pCtx, item);
         }
-        if (pObj->pArrayData) xx_js_free(pObj->pArrayData);
+        if (pObj->nArrayCapacity == JS_ARRAY_INITIAL) jspool_put(pCtx, JS_POOL_ARRAY, pObj->pArrayData);
+        else xx_js_free(pObj->pArrayData);
     }
-    if (pObj->pProto) jsobj_unref(pCtx, pObj->pProto);
+    if (pObj->pProto) jsv_release(pCtx, jsval_obj(pObj->pProto));
     if (pObj->pBoundTarget) jsobj_unref(pCtx, pObj->pBoundTarget);
     if (pObj->pScope) jsscope_unref(pCtx, pObj->pScope);
     js_release(pCtx, pObj->primitive);
@@ -1935,6 +1962,7 @@ static void jsobj_put_impl(JSCtx *pCtx, JSObj *pObj, const char *pKey, size_t nK
 
         if (js_is_array_index(pKey, nKeySize, &nIndex)) {
             if (jsarray_put_dense(pCtx, pObj, nIndex, value)) return;
+            if (nIndex >= pObj->nArrayMapEnd) pObj->nArrayMapEnd = (uint32_t)nIndex + 1;
             if (nIndex >= pObj->nArrayLen) {
                 pObj->nArrayLen = nIndex + 1;
             }
@@ -2164,7 +2192,25 @@ void js_set_index(JSCtx *pCtx, JSVal object, int64_t nIndex, JSVal value)
         js_release(pCtx, value);
         return;
     }
-    if (object.u.o->cls == JCLASS_ARRAY && jsarray_put_dense(pCtx, object.u.o, nIndex, value)) return;
+    if (object.u.o->cls == JCLASS_ARRAY) {
+        JSObj *pArray = object.u.o;
+        if (jsarray_append_reserved(pArray, nIndex, value) || jsarray_put_dense(pCtx, pArray, nIndex, value)) return;
+        /* jsobj_put would parse the index and retry the same dense write.
+         * Outside js_is_array_index's range this is an ordinary named key. */
+        if ((uint64_t)nIndex <= 0x7FFFFFFFu && nIndex >= pArray->nArrayLen) pArray->nArrayLen = nIndex + 1;
+        pArray->bArrayMapOrder = 1;
+        nKeySize = js_index_key(sKey, nIndex);
+        /* Unlike length, this bound never shrinks. Both indexed and named
+         * writes advance it. Numeric descriptors force sparse mode. */
+        if (!pArray->bArraySparse && nIndex >= pArray->nArrayMapEnd && nIndex <= 0x7FFFFFFFll) {
+            uint32_t nHash = xx_js_hash_str(sKey, nKeySize);
+            pArray->nArrayMapEnd = (uint32_t)nIndex + 1;
+            jsprop_store(pCtx, jsprops_insert(pCtx, &pArray->props, sKey, nKeySize, nHash, 0), value);
+        } else {
+            jsprop_store(pCtx, jsprops_put(pCtx, &pArray->props, sKey, nKeySize), value);
+        }
+        return;
+    }
     nKeySize = js_index_key(sKey, nIndex);
     jsobj_put(pCtx, object.u.o, sKey, nKeySize, value);
 }

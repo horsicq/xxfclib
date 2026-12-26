@@ -2438,9 +2438,28 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 size_t j;
 
                 if (!bytes || !nCount) break;
-                for (j = 0; j < nCount; ++j) {
-                    cd_u8 nByte = bytes[j];
-                    js_set_index(pCtx, result, i + (cd_i64)j, js_num((bReplaceZero && (nByte == 0)) ? 32 : (double)nByte));
+                for (j = 0; j < nCount;) {
+                    JSObj *array = result.u.o;
+                    cd_i64 index = i + (cd_i64)j;
+                    /* This array is private until return. Fill unused dense
+                     * slots directly, keeping growth and sparse keys in JS. */
+                    if ((cd_u64)index == array->nArrayUsed && array->nArrayUsed < array->nArrayCapacity &&
+                        !array->nArrayStart && !array->bArraySparse && !array->bArrayMapOrder) {
+                        size_t count = array->nArrayCapacity - array->nArrayUsed;
+                        JSVal *slots = array->pArrayData + array->nArrayUsed;
+                        size_t k;
+                        if (count > nCount - j) count = nCount - j;
+                        for (k = 0; k < count; ++k) {
+                            cd_u8 nByte = bytes[j + k];
+                            slots[k] = jsv_num((bReplaceZero && !nByte) ? 32 : nByte);
+                        }
+                        array->nArrayUsed += count;
+                        array->nArrayLen += (cd_i64)count;
+                        j += count;
+                    } else {
+                        cd_u8 nByte = bytes[j++];
+                        js_set_index(pCtx, result, index, jsv_num((bReplaceZero && !nByte) ? 32 : nByte));
+                    }
                 }
                 i += (cd_i64)nCount;
             }

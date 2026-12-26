@@ -436,10 +436,66 @@ static const ApiEntry g_dotnet_api_table[] = {{"isCompressedBat2Exe", A_isCompre
                                               {"compareEP_NET", A_compareEP_NET, 2},
                                               {NULL, A_NONE, 0}};
 
+/* Only the two membership predicates below use these private lists. Group
+ * their pointers once, leaving the metadata heaps and row order untouched. */
+static unsigned net_string_bucket(const char *pString)
+{
+    unsigned first = (unsigned char)pString[0];
+    return first ? (first * 31U + (unsigned char)pString[1]) & 255U : 0;
+}
+
+static void net_group_strings(char **ppStrings, int nCount)
+{
+    int next[256] = {0};
+    int end[256];
+    int i, total = 0;
+
+    for (i = 0; i < nCount; ++i) ++next[net_string_bucket(ppStrings[i])];
+    for (i = 0; i < 256; ++i) {
+        end[i] = total + next[i];
+        next[i] = total;
+        total = end[i];
+    }
+    for (i = 0; i < 256; ++i) {
+        while (next[i] < end[i]) {
+            char *pString = ppStrings[next[i]];
+            unsigned bucket = net_string_bucket(pString);
+            int position = next[bucket];
+            ppStrings[next[i]] = ppStrings[position];
+            ppStrings[position] = pString;
+            ++next[bucket];
+        }
+    }
+}
+
+static int net_string_present(char **ppStrings, int nCount, const char *pString)
+{
+    unsigned bucket = net_string_bucket(pString);
+    int low = 0, high = nCount;
+
+    while (low < high) {
+        int mid = low + (high - low) / 2;
+        if (net_string_bucket(ppStrings[mid]) < bucket) low = mid + 1;
+        else high = mid;
+    }
+    while (low < nCount && net_string_bucket(ppStrings[low]) == bucket) {
+        if (x_strcmp(ppStrings[low], pString) == 0) return 1;
+        ++low;
+    }
+    return 0;
+}
+
 void die_engine_api_register_dotnet(JSCtx *pCtx, JSVal object)
 {
+    DieEngine *pEngine = engine_of(pCtx);
+    if (pEngine && pEngine->bHasDotNet) {
+        xx_dotnet_inspection *pDotNet = &pEngine->dotnet;
+        net_group_strings(pDotNet->ppNetAnsiStrings, pDotNet->nNetAnsiCount);
+        net_group_strings(pDotNet->ppNetUnicodeStrings, pDotNet->nNetUnicodeCount);
+    }
     die_engine_api_register_entries(pCtx, object, g_dotnet_api_table);
 }
+
 bool die_engine_api_dispatch_dotnet(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int nArgc, JSVal *pArgv, JSVal *pResult)
 {
     xx_dotnet_inspection *pDotNet = &pEngine->dotnet;
@@ -447,42 +503,16 @@ bool die_engine_api_dispatch_dotnet(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
 
     switch (id) {
         case A_isCompressedBat2Exe: *pResult = js_bool(bat_compressed(pEngine)); return true;
-        case A_isNetObjectPresent: {
-            char *pString = arg_string(pCtx, nArgc, pArgv, 0);
-            int i = 0;
-            int bResult = 0;
-
-            if (pEngine->bHasDotNet) {
-                for (i = 0; i < pDotNet->nNetAnsiCount; i++) {
-                    if (x_strcmp(pDotNet->ppNetAnsiStrings[i], pString) == 0) {
-                        bResult = 1;
-                        break;
-                    }
-                }
-            }
-
-            cd_free(pString);
-
-            *pResult = js_bool(bResult);
-            return true;
-        }
-
+        case A_isNetObjectPresent:
         case A_isNetUStringPresent: {
             char *pString = arg_string(pCtx, nArgc, pArgv, 0);
-            int i = 0;
             int bResult = 0;
 
             if (pEngine->bHasDotNet) {
-                for (i = 0; i < pDotNet->nNetUnicodeCount; i++) {
-                    if (x_strcmp(pDotNet->ppNetUnicodeStrings[i], pString) == 0) {
-                        bResult = 1;
-                        break;
-                    }
-                }
+                if (id == A_isNetObjectPresent) bResult = net_string_present(pDotNet->ppNetAnsiStrings, pDotNet->nNetAnsiCount, pString);
+                else bResult = net_string_present(pDotNet->ppNetUnicodeStrings, pDotNet->nNetUnicodeCount, pString);
             }
-
             cd_free(pString);
-
             *pResult = js_bool(bResult);
             return true;
         }

@@ -75,14 +75,15 @@ struct xx_pdf_qscan {
     xx_io_device *device;
     xx_pd_struct *pd;
     int64_t base, size, header_offset;
-    uint8_t *cache;
+    uint8_t *storage;
+    const uint8_t *cache;
     int64_t cache_start;
     size_t cache_size;
-    bool failed; /* I/O error or out of memory */
     int64_t rtsn_covered;
     size_t rtsn_tail_size;
     uint8_t rtsn_tail[64];
-    bool rtsn_found;
+    bool rtsn_found, borrow;
+    bool failed; /* I/O error or out of memory */
     qs_href *href;
     size_t href_count, href_capacity;
     qs_objects objects;
@@ -98,6 +99,16 @@ static bool qs_stopped(xx_pdf_qscan *q)
 {
     return q->failed || (q->pd && xx_pd_is_stopped(q->pd));
 }
+/* A resident view is stable within a call without observer callbacks.
+ * Preserve the last cached block across calls, even if buffering changes. */
+static void qs_release_view(xx_pdf_qscan *q)
+{
+    if (q->cache != q->storage) {
+        xx_rt_memcpy(q->storage, q->cache, q->cache_size);
+        q->cache = q->storage;
+    }
+    q->borrow = false;
+}
 static bool qs_fill(xx_pdf_qscan *q, int64_t at)
 {
     size_t want, done = 0;
@@ -108,8 +119,18 @@ static bool qs_fill(xx_pdf_qscan *q, int64_t at)
         q->failed = true;
         return false;
     }
+    q->cache = q->storage;
+    /* Do not force promotion or borrow a window that a miss can overwrite. */
+    if (q->borrow && xx_io_buffer_whole(q->device, 0)) {
+        size_t available = want;
+        const uint8_t *view = xx_io_buffer_view(q->device, q->base + q->cache_start, &available);
+        if (view && available == want && !xx_io_seek64(q->device, (int64_t)want, SEEK_CUR)) {
+            q->cache = view;
+            done = want;
+        }
+    }
     while (done < want) {
-        ssize_t got = xx_io_read(q->device, q->cache + done, want - done);
+        ssize_t got = xx_io_read(q->device, q->storage + done, want - done);
         if (got <= 0 || (size_t)got > want - done) {
             q->failed = true;
             return false;
@@ -186,6 +207,23 @@ static size_t qs_read(xx_pdf_qscan *q, int64_t at, uint8_t *out, size_t size)
         at += (int64_t)part;
     }
     return done;
+}
+/* Short lines and tokens usually share the same lookahead bytes. Borrow
+ * them until the next cache miss, keeping the original reads at boundaries. */
+static const uint8_t *qs_window(xx_pdf_qscan *q, int64_t at, uint8_t *scratch, size_t size, size_t *got)
+{
+    size_t in_cache;
+    if (qs_byte(q, at) < 0) {
+        *got = 0;
+        return scratch;
+    }
+    in_cache = (size_t)(at - q->cache_start);
+    if (q->cache_size - in_cache >= size) {
+        *got = size;
+        return q->cache + in_cache;
+    }
+    *got = qs_read(q, at, scratch, size);
+    return scratch;
 }
 /* find_ansiString / find_signature for a literal: size -1 means to the end. */
 static int64_t qs_find(xx_pdf_qscan *q, int64_t at, int64_t size, const char *needle)
@@ -304,11 +342,7 @@ static const char *qs_section(const char *text, size_t size, unsigned index, siz
     *out_size = 0;
     return text + size;
 }
-static bool qs_is(const char *text, size_t size, const char *literal)
-{
-    size_t length = xx_rt_strlen(literal);
-    return size == length && !xx_rt_memcmp(text, literal, length);
-}
+#define qs_is(text, size, literal) ((size) == sizeof(literal) - 1U && !xx_rt_memcmp((text), "" literal, sizeof(literal) - 1U))
 /* XPDF::_isObject: "N G obj" at the start of the line. */
 static bool qs_is_object(const char *s, size_t n)
 {
@@ -407,28 +441,32 @@ static int64_t qs_skip_space(xx_pdf_qscan *q, int64_t *offset)
 static size_t qs_line(xx_pdf_qscan *q, int64_t offset, size_t window, bool title, char *out, int64_t *consumed)
 {
     size_t got, at;
+    const uint8_t *line;
     int64_t end;
     out[0] = 0;
     *consumed = 0;
-    if (offset < 0 || offset >= q->size) return 0;
-    got = qs_read(q, offset, (uint8_t *)out, window);
+    line = qs_window(q, offset, (uint8_t *)out, window, &got);
+    if (!got) return 0;
     for (at = 0; at < got; ++at) {
-        char c = out[at];
+        char c = (char)line[at];
         if (c == 0 || c == 10 || c == 13 || (title && c == '<')) break;
+        out[at] = c;
     }
     out[at] = 0;
     end = offset + (int64_t)at;
     *consumed = (int64_t)at + qs_skip_ending(q, &end);
     return at;
 }
-static bool qs_name_end(int c) /* isPdfNameTerminator */
-{
-    return c == 0 || c == 10 || c == 13 || c == '[' || c == ']' || c == '<' || c == '>' || c == ' ' || c == 9 || c == 12 || c == '(';
-}
-static bool qs_value_end(int c) /* isPdfValueTerminator */
-{
-    return c == 0 || c == 10 || c == 13 || c == '[' || c == ']' || c == '<' || c == '>' || c == '/';
-}
+/* XPDF uses different terminators for names (1), values (2) and the
+ * trailing whitespace (4). A slash ends a name only after its first byte. */
+static const uint8_t qs_class[256] = {
+    7, 0, 0, 0, 0, 0, 0, 0, 0, 5, 7, 0, 5, 7, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 3, /* space ( / */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 3, 0, /* < > */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 0, 3, 0, 0  /* [ ] */
+};
 static bool qs_units_add(xx_pdf_qscan *q, qs_units *u, unsigned unit)
 {
     if (!u) return true;
@@ -571,7 +609,6 @@ static void qs_parts_free(qs_parts *p)
 {
     xx_mem_free(p->token);
     xx_mem_free(p->pool);
-    xx_mem_zero(p, sizeof(*p));
 }
 static bool qs_parts_add(xx_pdf_qscan *q, qs_parts *p, const char *text, size_t size, int64_t offset, int64_t full, bool null)
 {
@@ -591,7 +628,11 @@ static bool qs_parts_add(xx_pdf_qscan *q, qs_parts *p, const char *text, size_t 
         p->pool = next;
         p->pool_capacity = n;
     }
-    if (size) xx_mem_copy(p->pool + p->used, text, size);
+    /* Avoid a copy call for the common short tokens. */
+    if (size <= 8U) {
+        size_t i;
+        for (i = 0; i < size; ++i) p->pool[p->used + i] = text[i];
+    } else xx_mem_copy(p->pool + p->used, text, size);
     p->pool[p->used + size] = 0;
     p->token[p->count].at = p->used;
     p->token[p->count].size = size;
@@ -610,18 +651,21 @@ static const char *qs_part(const qs_parts *p, size_t index, size_t *size)
     *size = p->token[index].size;
     return p->pool + p->token[index].at;
 }
+static bool qs_part_matches(const qs_parts *p, size_t index, const char *key, size_t length)
+{
+    const qs_token *token = &p->token[index];
+    return token->size == length && !xx_rt_memcmp(p->pool + token->at, key, length);
+}
 static bool qs_part_is(const qs_parts *p, size_t index, const char *literal)
 {
-    size_t size;
-    const char *text = qs_part(p, index, &size);
-    return qs_is(text, size, literal);
+    return qs_part_matches(p, index, literal, xx_rt_strlen(literal));
 }
 /* QList::indexOf: SIZE_MAX when absent. */
 static size_t qs_parts_find(const qs_parts *p, const char *literal)
 {
-    size_t i;
+    size_t i, length = xx_rt_strlen(literal);
     for (i = 0; i < p->count; ++i)
-        if (qs_part_is(p, i, literal)) return i;
+        if (qs_part_matches(p, i, literal, length)) return i;
     return SIZE_MAX;
 }
 /* XPDF::_readPDFStringPart: appends one token and returns the bytes consumed,
@@ -630,26 +674,33 @@ static size_t qs_parts_find(const qs_parts *p, const char *literal)
  * after it never crosses the window. */
 static bool qs_read_part(xx_pdf_qscan *q, int64_t offset, qs_parts *parts, int64_t *consumed, bool *empty)
 {
-    uint8_t data[516];
+    uint8_t scratch[516];
+    const uint8_t *data;
     size_t got, pos = 0, token_end = 0, token_size = 0;
-    const char *token = (const char *)data;
+    const char *token;
     bool null = false;
     *consumed = 0;
     *empty = true;
-    got = offset >= 0 && offset < q->size ? qs_read(q, offset, data, 512U) : 0;
+    data = qs_window(q, offset, scratch, 512U, &got);
     if (!got) return !q->failed && qs_parts_add(q, parts, "", 0, offset, 0, true);
+    token = (const char *)data;
     if (data[0] == '/') {
-        for (pos = 0; pos < got; ++pos)
-            if (qs_name_end(data[pos]) || (pos && data[pos] == '/')) break;
+        for (pos = 1; pos < got; ++pos)
+            if (qs_class[data[pos]] & 1U) break;
         token_size = token_end = pos;
     } else if (data[0] == '(' || (data[0] == '<' && !(got > 1U && data[1] == '<'))) {
         int64_t size, end;
         if (data[0] == '(') {
             size = qs_string(q, offset, NULL);
+            token = "(";
             token_size = 1;
         } else {
             /* _readPDFStringPart_hex: through the first '>' or to the end. */
-            int64_t close = qs_find(q, offset, -1, ">");
+            int64_t close;
+            /* qs_find and the whitespace readers can replace the cache. */
+            if (data != scratch) xx_rt_memcpy(scratch, data, got);
+            token = (const char *)scratch;
+            close = qs_find(q, offset, -1, ">");
             size = close < 0 ? q->size - offset : close - offset + 1;
             token_size = size < (int64_t)QS_TOKEN_KEEP ? (size_t)size : QS_TOKEN_KEEP;
             if (token_size > got) token_size = got;
@@ -669,7 +720,7 @@ static bool qs_read_part(xx_pdf_qscan *q, int64_t offset, qs_parts *parts, int64
     } else {
         bool space = false;
         for (pos = 0; pos < got; ++pos) {
-            if (qs_value_end(data[pos])) break;
+            if (qs_class[data[pos]] & 2U) break;
             if (data[pos] == ' ' || data[pos] == 9 || data[pos] == 12) {
                 ++pos;
                 space = true;
@@ -684,9 +735,12 @@ static bool qs_read_part(xx_pdf_qscan *q, int64_t offset, qs_parts *parts, int64
                 if (data[pos] == '0' && data[pos + 1U] == ' ' && data[pos + 2U] == 'R') token_size = token_end = pos + 3U;
             } else if (q->size - (offset + (int64_t)pos) >= 3) {
                 uint8_t suffix[3];
+                if (data != scratch) xx_rt_memcpy(scratch, data, got);
+                data = scratch;
+                token = (const char *)scratch;
                 if (qs_read(q, offset + (int64_t)pos, suffix, 3U) == 3U && suffix[0] == '0' && suffix[1] == ' ' && suffix[2] == 'R') {
                     /* QString::append(" 0 R") after the text without its space. */
-                    xx_mem_copy(data + token_size, " 0 R", 4U);
+                    xx_mem_copy(scratch + token_size, " 0 R", 4U);
                     token_size += 4U;
                     token_end = pos + 3U;
                 }
@@ -696,7 +750,7 @@ static bool qs_read_part(xx_pdf_qscan *q, int64_t offset, qs_parts *parts, int64
     if (q->failed) return false;
     if (!qs_parts_add(q, parts, token, token_size, offset, (int64_t)token_size, null)) return false;
     pos = token_end;
-    while (pos < got && (data[pos] == ' ' || data[pos] == '\t' || data[pos] == '\f' || data[pos] == '\n' || data[pos] == '\r' || data[pos] == 0)) ++pos;
+    while (pos < got && (qs_class[data[pos]] & 4U)) ++pos;
     *consumed = (int64_t)pos;
     *empty = !token_size;
     return true;
@@ -708,7 +762,7 @@ static size_t qs_read_value(xx_pdf_qscan *q, int64_t offset, char *out /* 257 by
     got = offset >= 0 && offset < q->size ? qs_read(q, offset, (uint8_t *)out, 256U) : 0;
     for (pos = 0; pos < got; ++pos) {
         uint8_t c = (uint8_t)out[pos];
-        if (qs_value_end(c) || c == ' ' || c == 9 || c == 12) break;
+        if ((qs_class[c] & 2U) || c == ' ' || c == 9 || c == 12) break;
     }
     /* A following "0 R" makes the text a reference, never a number. */
     if (pos < got && (out[pos] == ' ' || out[pos] == 9 || out[pos] == 12) && qs_byte(q, offset + (int64_t)pos + 1) == '0' &&
@@ -751,12 +805,16 @@ static int qs_object_compare(const void *a, const void *b, void *context)
 static void qs_objects_by_offset(qs_objects *list)
 {
     size_t i, out = 0;
-    xx_sort_context(list->item, list->count, sizeof(*list->item), qs_object_compare, NULL);
-    for (i = 0; i < list->count; ++i) {
-        if (i + 1U < list->count && list->item[i + 1U].offset == list->item[i].offset) continue;
-        list->item[out++] = list->item[i];
+    for (i = 1; i < list->count; ++i)
+        if (list->item[i - 1U].offset >= list->item[i].offset) break;
+    if (i < list->count) {
+        xx_sort_context(list->item, list->count, sizeof(*list->item), qs_object_compare, NULL);
+        for (i = 0; i < list->count; ++i) {
+            if (i + 1U < list->count && list->item[i + 1U].offset == list->item[i].offset) continue;
+            list->item[out++] = list->item[i];
+        }
+        list->count = out;
     }
-    list->count = out;
     for (i = 0; i + 1U < list->count; ++i) list->item[i].size = list->item[i + 1U].offset - list->item[i].offset;
 }
 static size_t qs_map_slot(const qs_map *m, uint64_t key)
@@ -1015,7 +1073,7 @@ static size_t qs_filter_key(const qs_parts *p)
 {
     size_t i;
     for (i = 0; i + 1U < p->count; ++i)
-        if (qs_part_is(p, i, "/Filter")) return i;
+        if (qs_part_matches(p, i, "/Filter", sizeof("/Filter") - 1U)) return i;
     return SIZE_MAX;
 }
 /* Calls visit for every filter name of the object; returns the last one. */
@@ -1070,7 +1128,8 @@ static bool qs_handle_xpart(xx_pdf_qscan *q, int64_t offset, int part_limit, boo
     size_t length_size = 0, length_part = SIZE_MAX;
     char joined[80];
     bool want_length = false;
-    xx_mem_zero(x, sizeof(*x));
+    static const qs_xpart empty_part = {0};
+    *x = empty_part;
     while (!qs_stopped(q)) {
         int64_t consumed;
         size_t n = qs_line(q, offset, 20U, true, line, &consumed);
@@ -1091,14 +1150,19 @@ static bool qs_handle_xpart(xx_pdf_qscan *q, int64_t offset, int part_limit, boo
                 offset += consumed;
                 if (empty) break;
                 token = qs_part(&x->parts, x->parts.count - 1U, &size);
-                if (qs_is(token, size, "<<")) ++dicts;
-                else if (qs_is(token, size, ">>")) --dicts;
-                else if (qs_is(token, size, "[")) ++arrays;
-                else if (qs_is(token, size, "]")) --arrays;
-                if (want_length) {
-                    want_length = false;
-                    length_part = x->parts.count - 1U;
-                } else if (qs_is(token, size, "/Length")) want_length = true;
+                if (size == 2U) {
+                    if (token[0] == '<' && token[1] == '<') ++dicts;
+                    else if (token[0] == '>' && token[1] == '>') --dicts;
+                } else if (size == 1U) {
+                    if (token[0] == '[') ++arrays;
+                    else if (token[0] == ']') --arrays;
+                }
+                if (resolve_streams) {
+                    if (want_length) {
+                        want_length = false;
+                        length_part = x->parts.count - 1U;
+                    } else if (qs_is(token, size, "/Length")) want_length = true;
+                }
                 if (!dicts && !arrays) break;
             }
             if (stop) break;
@@ -1720,7 +1784,7 @@ done:
 void xx_pdf_qscan_free(xx_pdf_qscan *q)
 {
     if (!q) return;
-    xx_mem_free(q->cache);
+    xx_mem_free(q->storage);
     xx_mem_free(q->href);
     xx_mem_free(q->objects.item);
     qs_map_free(&q->id_offset);
@@ -1739,11 +1803,13 @@ xx_pdf_qscan *xx_pdf_qscan_create(xx_io_device *device, int64_t base_address, xx
     xx_mem_zero(q, sizeof(*q));
     q->device = device;
     q->pd = pd;
+    q->borrow = !pd;
     q->base = base_address;
     q->size = total - base_address;
     q->cache_start = -1;
-    q->cache = (uint8_t *)xx_mem_alloc(QS_CACHE_SIZE);
-    if (!q->cache) goto fail;
+    q->storage = (uint8_t *)xx_mem_alloc(QS_CACHE_SIZE);
+    if (!q->storage) goto fail;
+    q->cache = q->storage;
     /* XPDF::getHeaderOffset: "%PDF" at 0, or "%PDF-" in the first 1024 bytes. */
     q->header_offset = -1;
     if (q->size > 4) {
@@ -1754,6 +1820,7 @@ xx_pdf_qscan *xx_pdf_qscan_create(xx_io_device *device, int64_t base_address, xx
         }
     }
     if (q->header_offset < 0 || !qs_scan(q)) goto fail;
+    qs_release_view(q);
     return q;
 fail:
     xx_pdf_qscan_free(q);
@@ -1837,7 +1904,7 @@ static bool qs_names_add(void *context, const char *text, size_t size)
     size_t i;
     char *copy;
     for (i = 0; i < names->count; ++i)
-        if (qs_is(text, size, names->name[i])) return true;
+        if (size == xx_rt_strlen(names->name[i]) && !xx_rt_memcmp(text, names->name[i], size)) return true;
     if (names->count == names->capacity) {
         size_t n = names->capacity ? names->capacity * 2U : 8U;
         char **next = (char **)xx_mem_realloc(names->name, n * sizeof(*next));
@@ -1876,17 +1943,21 @@ static bool qs_append(char **out, const char *text, size_t size, const char *sep
     *out = next;
     return true;
 }
-static bool qs_contains(const uint8_t *data, size_t size, const char *needle)
+/* Decoded streams allow substring matches. Check each slash once. */
+static uint32_t qs_stream_triggers(const uint8_t *data, size_t size, const size_t *length, uint32_t found)
 {
-    size_t length = xx_rt_strlen(needle);
-    const uint8_t *at = data, *end = data + size;
-    if (!data || length > size) return false;
-    end -= length - 1U;
-    while (at < end && (at = (const uint8_t *)xx_rt_memchr(at, (uint8_t)needle[0], (size_t)(end - at))) != NULL) {
-        if (!xx_rt_memcmp(at, needle, length)) return true;
-        ++at;
+    size_t i, k;
+    if (!data) return found;
+    for (i = 0; i + 1U < size; ++i) {
+        if (data[i] != '/') continue;
+        for (k = 0; k < QS_TRIGGERS; ++k)
+            if (data[i + 1U] == (uint8_t)qs_triggers[k][1] && !(found & (1U << k)) && length[k] <= size - i &&
+                !xx_rt_memcmp(data + i, qs_triggers[k], length[k])) {
+                found |= 1U << k;
+                if (found == (1U << QS_TRIGGERS) - 1U) return found;
+            }
     }
-    return false;
+    return found;
 }
 void xx_pdf_qscan_info_free(xx_pdf_qscan_info *info)
 {
@@ -1906,6 +1977,7 @@ const char *const xx_pdf_qscan_meta_keys[XX_PDF_QSCAN_META_COUNT] = {"/Title", "
 bool xx_pdf_qscan_get_info(xx_pdf_qscan *q, int part_limit, bool locked, xx_pdf_qscan_info *info, xx_pd_struct *pd)
 {
     qs_names names;
+    size_t meta_size[XX_PDF_QSCAN_META_COUNT], trigger_size[QS_TRIGGERS];
     size_t *streams = NULL, stream_count = 0, stream_capacity = 0, i, t;
     uint32_t found = 0;
     const uint32_t all = (1U << QS_TRIGGERS) - 1U;
@@ -1915,11 +1987,14 @@ bool xx_pdf_qscan_get_info(xx_pdf_qscan *q, int part_limit, bool locked, xx_pdf_
     xx_mem_zero(&names, sizeof(names));
     if (!q || q->failed) return false;
     q->pd = pd;
+    q->borrow = !pd;
+    for (t = 0; t < XX_PDF_QSCAN_META_COUNT; ++t) meta_size[t] = xx_rt_strlen(xx_pdf_qscan_meta_keys[t]);
+    for (t = 0; t < QS_TRIGGERS; ++t) trigger_size[t] = xx_rt_strlen(qs_triggers[t]);
     /* XPDF::getParts: one token list per object, in scan order. */
     for (i = 0; i < q->objects.count; ++i) {
         qs_xpart x;
         size_t last_size;
-        bool good;
+        bool good, object_stream = false;
         if (!qs_handle_xpart(q, q->objects.item[i].offset, part_limit, false, &x)) {
             qs_parts_free(&x.parts);
             goto done;
@@ -1942,14 +2017,21 @@ bool xx_pdf_qscan_get_info(xx_pdf_qscan *q, int part_limit, bool locked, xx_pdf_
                 goto done;
             }
         }
-        /* getMetaInfoString: per key, the first value that is not empty. */
-        for (t = 0; t + 1U < x.parts.count; ++t) {
-            size_t k;
-            if (x.parts.pool[x.parts.token[t].at] != '/') continue;
+        /* Visit names once. A final key can be a trigger but has no value. */
+        for (t = 0; t < x.parts.count; ++t) {
+            size_t k, size;
+            const char *name = qs_part(&x.parts, t, &size);
+            if (size < 2U || name[0] != '/') continue;
+            if (size == sizeof("/ObjStm") - 1U && !xx_rt_memcmp(name, "/ObjStm", size)) object_stream = true;
+            for (k = 0; k < QS_TRIGGERS; ++k)
+                if (size == trigger_size[k] && name[1] == qs_triggers[k][1] && !(found & (1U << k)) && !xx_rt_memcmp(name, qs_triggers[k], size))
+                    found |= 1U << k;
+            if (t + 1U == x.parts.count) break;
+            /* getMetaInfoString: per key, the first value that is not empty. */
             for (k = 0; k < XX_PDF_QSCAN_META_COUNT; ++k) {
                 xx_pdf_qscan_value_type type;
                 char *text;
-                if (info->meta[k] || !qs_part_is(&x.parts, t, xx_pdf_qscan_meta_keys[k])) continue;
+                if (size != meta_size[k] || name[1] != xx_pdf_qscan_meta_keys[k][1] || info->meta[k] || xx_rt_memcmp(name, xx_pdf_qscan_meta_keys[k], size)) continue;
                 if (!qs_value_text(q, &x.parts, t + 1U, &text, &type)) {
                     qs_parts_free(&x.parts);
                     goto done;
@@ -1958,9 +2040,7 @@ bool xx_pdf_qscan_get_info(xx_pdf_qscan *q, int part_limit, bool locked, xx_pdf_
                 else xx_str_free(text);
             }
         }
-        for (t = 0; t < QS_TRIGGERS; ++t)
-            if (!(found & (1U << t)) && qs_parts_find(&x.parts, qs_triggers[t]) != SIZE_MAX) found |= 1U << t;
-        if (qs_parts_find(&x.parts, "/ObjStm") != SIZE_MAX) {
+        if (object_stream) {
             if (stream_count == stream_capacity) {
                 size_t n = stream_capacity ? stream_capacity * 2U : 16U;
                 size_t *next = (size_t *)xx_mem_realloc(streams, n * sizeof(*next));
@@ -1993,8 +2073,7 @@ bool xx_pdf_qscan_get_info(xx_pdf_qscan *q, int part_limit, bool locked, xx_pdf_
         }
         data = qs_stream_data(q, x.stream_offset, x.stream_size, qs_filter_method(last, last_size), &data_size);
         qs_parts_free(&x.parts);
-        for (t = 0; t < QS_TRIGGERS; ++t)
-            if (!(found & (1U << t)) && qs_contains(data, data_size, qs_triggers[t])) found |= 1U << t;
+        found = qs_stream_triggers(data, data_size, trigger_size, found);
         xx_mem_free(data);
         if (qs_stopped(q)) goto done;
     }
@@ -2007,7 +2086,7 @@ bool xx_pdf_qscan_get_info(xx_pdf_qscan *q, int part_limit, bool locked, xx_pdf_
         if (!good) goto done;
     }
     for (t = 0; t < QS_TRIGGERS; ++t)
-        if ((found & (1U << t)) && !qs_append(&info->suspicious, qs_triggers[t], xx_rt_strlen(qs_triggers[t]), ", ")) goto done;
+        if ((found & (1U << t)) && !qs_append(&info->suspicious, qs_triggers[t], trigger_size[t], ", ")) goto done;
     if (!info->filters) info->filters = xx_str_create("");
     if (!info->linearized) info->linearized = xx_str_create("");
     if (!info->suspicious) info->suspicious = xx_str_create("");
@@ -2020,6 +2099,7 @@ done:
     for (i = 0; i < names.count; ++i) xx_str_free(names.name[i]);
     xx_mem_free(names.name);
     xx_mem_free(streams);
+    qs_release_view(q);
     if (!ok) xx_pdf_qscan_info_free(info);
     return ok;
 }
@@ -2033,11 +2113,13 @@ void xx_pdf_qscan_values_free(xx_pdf_qscan_value *values, size_t count)
 bool xx_pdf_qscan_get_values(xx_pdf_qscan *q, const char *key, int part_limit, xx_pdf_qscan_value **values, size_t *count, xx_pd_struct *pd)
 {
     xx_pdf_qscan_value *list = NULL;
-    size_t used = 0, capacity = 0, i, j, k;
+    size_t used = 0, capacity = 0, i, j, k, key_size;
     if (values) *values = NULL;
     if (count) *count = 0;
     if (!q || q->failed || !key || !values || !count) return false;
+    key_size = pd ? 0 : xx_rt_strlen(key);
     q->pd = pd;
+    q->borrow = !pd;
     for (i = 0; i < q->objects.count; ++i) {
         qs_xpart x;
         if (!qs_handle_xpart(q, q->objects.item[i].offset, part_limit, false, &x)) {
@@ -2047,7 +2129,7 @@ bool xx_pdf_qscan_get_values(xx_pdf_qscan *q, const char *key, int part_limit, x
         for (j = 0; j + 1U < x.parts.count; ++j) {
             xx_pdf_qscan_value_type type;
             char *text;
-            if (!qs_part_is(&x.parts, j, key)) continue;
+            if (!qs_part_matches(&x.parts, j, key, pd ? xx_rt_strlen(key) : key_size)) continue;
             if (!qs_value_text(q, &x.parts, j + 1U, &text, &type)) {
                 qs_parts_free(&x.parts);
                 goto fail;
@@ -2077,10 +2159,12 @@ bool xx_pdf_qscan_get_values(xx_pdf_qscan *q, const char *key, int part_limit, x
         qs_parts_free(&x.parts);
     }
     if (qs_stopped(q)) goto fail;
+    qs_release_view(q);
     *values = list;
     *count = used;
     return true;
 fail:
+    qs_release_view(q);
     xx_pdf_qscan_values_free(list, used);
     return false;
 }

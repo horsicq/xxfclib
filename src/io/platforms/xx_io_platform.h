@@ -54,6 +54,16 @@ bool xx_io_platform_temp_free_space(uint64_t *bytes);
 ssize_t xx_io_platform_file_read(void *handle, void *buf, size_t n);
 
 /**
+ * @brief Read at an absolute offset, for read-only handles of regular files.
+ *
+ * Bypasses the stream's own buffer; the handle's position is unspecified
+ * afterwards. Returns 0 at EOF and -1 on failure.
+ */
+ssize_t xx_io_platform_file_read_at(void *handle, void *buf, size_t n, int64_t offset);
+/** Whether read_at applies: a seekable regular file. */
+bool xx_io_platform_file_is_regular(void *handle);
+
+/**
  * @brief Write bytes to platform file handle.
  */
 ssize_t xx_io_platform_file_write(void *handle, const void *buf, size_t n);

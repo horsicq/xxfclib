@@ -667,6 +667,27 @@ ssize_t xx_io_platform_file_read(void *handle, void *buf, size_t n)
     return (ssize_t)bytes_read;
 }
 
+ssize_t xx_io_platform_file_read_at(void *handle, void *buf, size_t n, int64_t offset)
+{
+    OVERLAPPED at;
+    DWORD count = 0;
+    if (!handle || handle == INVALID_HANDLE_VALUE || !buf || offset < 0) return -1;
+    if (n > 0x7FFFFFFFU) n = 0x7FFFFFFFU;
+    at.Internal = 0;
+    at.InternalHigh = 0;
+    at.Offset = (DWORD)((uint64_t)offset & 0xFFFFFFFFU);
+    at.OffsetHigh = (DWORD)((uint64_t)offset >> 32);
+    at.hEvent = NULL;
+    /* The handles are synchronous: the offset applies to this call alone. */
+    if (!ReadFile((HANDLE)handle, buf, (DWORD)n, &count, &at)) return GetLastError() == ERROR_HANDLE_EOF ? 0 : -1;
+    return (ssize_t)count;
+}
+
+bool xx_io_platform_file_is_regular(void *handle)
+{
+    return handle && handle != INVALID_HANDLE_VALUE && GetFileType((HANDLE)handle) == FILE_TYPE_DISK;
+}
+
 ssize_t xx_io_platform_file_write(void *handle, const void *buf, size_t n)
 {
     if (!xx_io_policy_mutation_allowed()) return -1;

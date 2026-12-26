@@ -4,6 +4,7 @@
 #include "xx_entropy_platform.h"
 
 #ifdef XX_ENTROPY_NEON
+#include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/rt/xx_rt.h"
 #include <arm_neon.h>
 
@@ -20,17 +21,18 @@
 
 #define XX_ENTROPY_NEON_LARGE_MIN_SIZE ((size_t)65536U)
 
-#define XX_ENTROPY_NEON_COUNT8(q, offset, h0, h1, h2, h3, h4, h5, h6, h7) \
-    do {                                                                  \
-        (h0)[(q)[(offset)]]++;                                            \
-        (h1)[(q)[(offset) + 1U]]++;                                       \
-        (h2)[(q)[(offset) + 2U]]++;                                       \
-        (h3)[(q)[(offset) + 3U]]++;                                       \
-        (h4)[(q)[(offset) + 4U]]++;                                       \
-        (h5)[(q)[(offset) + 5U]]++;                                       \
-        (h6)[(q)[(offset) + 6U]]++;                                       \
-        (h7)[(q)[(offset) + 7U]]++;                                       \
-    } while (0)
+/* Byte order only changes which bank gets each increment. */
+static inline void xx_entropy_neon_count8(uint32_t counts[8][256], uint64_t word)
+{
+    counts[0][(uint8_t)word]++;
+    counts[1][(uint8_t)(word >> 8)]++;
+    counts[2][(uint8_t)(word >> 16)]++;
+    counts[3][(uint8_t)(word >> 24)]++;
+    counts[4][(uint8_t)(word >> 32)]++;
+    counts[5][(uint8_t)(word >> 40)]++;
+    counts[6][(uint8_t)(word >> 48)]++;
+    counts[7][(uint8_t)(word >> 56)]++;
+}
 
 static double xx_entropy_neon_finish(const uint32_t total_counts[256], size_t size)
 {
@@ -49,34 +51,37 @@ static double xx_entropy_neon_finish(const uint32_t total_counts[256], size_t si
 static XX_ENTROPY_NEON_NOINLINE void xx_entropy_histogram_neon_large(const uint8_t *p, size_t size, uint32_t total_counts[256])
 {
     XX_ENTROPY_NEON_ALIGN64 uint32_t counts[8][256] = {{0}};
-    uint32_t *h0 = counts[0];
-    uint32_t *h1 = counts[1];
-    uint32_t *h2 = counts[2];
-    uint32_t *h3 = counts[3];
-    uint32_t *h4 = counts[4];
-    uint32_t *h5 = counts[5];
-    uint32_t *h6 = counts[6];
-    uint32_t *h7 = counts[7];
     size_t i = 0U;
 
-    /* Eight independent histograms break the indexed read/modify/write
-     * dependency chains in the hot loop. A 64-byte unroll was faster than
-     * prefetching or wider histogram sets on ARM64. */
+    /* Loading whole words leaves more load bandwidth for the independent
+     * counters. Skip the indexed updates altogether for zero padding. */
     for (; size - i >= 64U; i += 64U) {
         const uint8_t *q = p + i;
-        XX_ENTROPY_NEON_COUNT8(q, 0U, h0, h1, h2, h3, h4, h5, h6, h7);
-        XX_ENTROPY_NEON_COUNT8(q, 8U, h0, h1, h2, h3, h4, h5, h6, h7);
-        XX_ENTROPY_NEON_COUNT8(q, 16U, h0, h1, h2, h3, h4, h5, h6, h7);
-        XX_ENTROPY_NEON_COUNT8(q, 24U, h0, h1, h2, h3, h4, h5, h6, h7);
-        XX_ENTROPY_NEON_COUNT8(q, 32U, h0, h1, h2, h3, h4, h5, h6, h7);
-        XX_ENTROPY_NEON_COUNT8(q, 40U, h0, h1, h2, h3, h4, h5, h6, h7);
-        XX_ENTROPY_NEON_COUNT8(q, 48U, h0, h1, h2, h3, h4, h5, h6, h7);
-        XX_ENTROPY_NEON_COUNT8(q, 56U, h0, h1, h2, h3, h4, h5, h6, h7);
+        uint64_t a = xx_mem_load64(q);
+        uint64_t b = xx_mem_load64(q + 8U);
+        uint64_t c = xx_mem_load64(q + 16U);
+        uint64_t d = xx_mem_load64(q + 24U);
+        uint64_t e = xx_mem_load64(q + 32U);
+        uint64_t f = xx_mem_load64(q + 40U);
+        uint64_t g = xx_mem_load64(q + 48U);
+        uint64_t h = xx_mem_load64(q + 56U);
+        if ((a | b | c | d | e | f | g | h) == 0U) {
+            counts[0][0] += 64U;
+            continue;
+        }
+        xx_entropy_neon_count8(counts, a);
+        xx_entropy_neon_count8(counts, b);
+        xx_entropy_neon_count8(counts, c);
+        xx_entropy_neon_count8(counts, d);
+        xx_entropy_neon_count8(counts, e);
+        xx_entropy_neon_count8(counts, f);
+        xx_entropy_neon_count8(counts, g);
+        xx_entropy_neon_count8(counts, h);
     }
-    for (; i < size; ++i) h0[p[i]]++;
+    for (; i < size; ++i) counts[0][p[i]]++;
 
     for (i = 0U; i < 256U; ++i) {
-        total_counts[i] = h0[i] + h1[i] + h2[i] + h3[i] + h4[i] + h5[i] + h6[i] + h7[i];
+        total_counts[i] = counts[0][i] + counts[1][i] + counts[2][i] + counts[3][i] + counts[4][i] + counts[5][i] + counts[6][i] + counts[7][i];
     }
 }
 
@@ -138,7 +143,6 @@ double xx_entropy_calculate_neon(const void *data, size_t size)
     return xx_entropy_neon_finish(total_counts, size);
 }
 
-#undef XX_ENTROPY_NEON_COUNT8
 #undef XX_ENTROPY_NEON_LARGE_MIN_SIZE
 #undef XX_ENTROPY_NEON_NOINLINE
 #undef XX_ENTROPY_NEON_ALIGN64

@@ -10,7 +10,7 @@
  * equals a value in the bits selected by a mask. The search returns the
  * lowest position at which every probe holds. It is a prefilter for byte
  * patterns with wildcards, nibble masks and gaps, where no literal run is
- * long enough for a substring search. SSE2/AVX2 backends test 16/32
+ * long enough for a substring search. NEON/SSE2/AVX2 backends test 16/32
  * positions at once and are chosen at run time; the portable scalar code is
  * the reference they must equal.
  */
@@ -31,6 +31,7 @@ extern "C" {
 #define XX_MASKSCAN_BACKEND_SCALAR 0
 #define XX_MASKSCAN_BACKEND_SSE2 1
 #define XX_MASKSCAN_BACKEND_AVX2 2
+#define XX_MASKSCAN_BACKEND_NEON 3
 
 /** Most probes one search can test. */
 #define XX_MASKSCAN_MAX_PROBES 4

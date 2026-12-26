@@ -58,11 +58,26 @@
 #include <unistd.h>
 #endif
 
+/* Header and table parsers hop between a few places of a file with reads of a
+ * few bytes. Every hop costs a seek and a read of the system (stdio drops its
+ * buffer on a seek; a Windows handle has none), so a device that serves such a
+ * parser keeps recently read blocks, direct-mapped by block number. */
+#define XX_IO_FILE_BLOCK_SIZE 16384U
+#define XX_IO_FILE_BLOCK_COUNT 64U
+
+typedef struct xx_io_file_cache {
+    int64_t position;
+    int64_t index[XX_IO_FILE_BLOCK_COUNT]; /* block number, -1 = empty */
+    size_t valid[XX_IO_FILE_BLOCK_COUNT];
+    unsigned char *data[XX_IO_FILE_BLOCK_COUNT];
+} xx_io_file_cache;
+
 typedef struct xx_io_file_state {
     void *handle;
     char *path;
     int read_write_at;
     int read_only;
+    xx_io_file_cache *cache; /* NULL unless xx_io_file_cache_reads succeeded */
 } xx_io_file_state;
 
 /* Internal dispatch keeps an attached read cache coherent for direct calls
@@ -83,12 +98,82 @@ int xx_io_file_read_write_at_capability(xx_io_device *device)
     return state ? state->read_write_at : -1;
 }
 
+static ssize_t xx_io_file_cached_read(xx_io_file_state *state, unsigned char *buf, size_t n)
+{
+    xx_io_file_cache *cache = state->cache;
+    size_t done = 0;
+    if (!buf) return -1;
+    if (n > (size_t)PTRDIFF_MAX) n = (size_t)PTRDIFF_MAX;
+    while (done < n) {
+        int64_t block = cache->position / (int64_t)XX_IO_FILE_BLOCK_SIZE;
+        size_t within = (size_t)(cache->position % (int64_t)XX_IO_FILE_BLOCK_SIZE);
+        size_t slot = (size_t)((uint64_t)block % XX_IO_FILE_BLOCK_COUNT);
+        size_t chunk = n - done;
+        ssize_t got;
+        if (cache->index[slot] != block || within >= cache->valid[slot]) {
+            /* Large transfers go straight to the caller. */
+            if (chunk >= XX_IO_FILE_BLOCK_SIZE / 2U || (!cache->data[slot] && !(cache->data[slot] = (unsigned char *)xx_mem_alloc(XX_IO_FILE_BLOCK_SIZE)))) {
+                got = xx_io_platform_file_read_at(state->handle, buf + done, chunk, cache->position);
+                if (got <= 0) return done ? (ssize_t)done : got;
+                done += (size_t)got;
+                cache->position += (int64_t)got;
+                continue;
+            }
+            cache->index[slot] = -1;
+            got = xx_io_platform_file_read_at(state->handle, cache->data[slot], XX_IO_FILE_BLOCK_SIZE, block * (int64_t)XX_IO_FILE_BLOCK_SIZE);
+            if (got < 0) return done ? (ssize_t)done : -1;
+            cache->index[slot] = block;
+            cache->valid[slot] = (size_t)got;
+            if (within >= (size_t)got) break; /* EOF */
+        }
+        if (chunk > cache->valid[slot] - within) chunk = cache->valid[slot] - within;
+        xx_rt_memcpy(buf + done, cache->data[slot] + within, chunk);
+        done += chunk;
+        cache->position += (int64_t)chunk;
+    }
+    return (ssize_t)done;
+}
+
+static void xx_io_file_cache_free(xx_io_file_cache *cache)
+{
+    size_t slot;
+    if (!cache) return;
+    for (slot = 0; slot < XX_IO_FILE_BLOCK_COUNT; ++slot) xx_mem_free(cache->data[slot]);
+    xx_mem_free(cache);
+}
+
+bool xx_io_file_cache_reads(xx_io_device *device)
+{
+    xx_io_file_state *state = xx_io_file_state_of(device);
+    xx_io_file_cache *cache;
+    int64_t position;
+    size_t slot;
+    if (!state || !state->handle || !state->read_only || !xx_io_platform_file_is_regular(state->handle)) return false;
+    if (state->cache) return true;
+    position = xx_io_platform_file_tell(state->handle);
+    if (position < 0) return false;
+    cache = (xx_io_file_cache *)xx_mem_calloc(1, sizeof(*cache));
+    if (!cache) return false;
+    cache->position = position;
+    for (slot = 0; slot < XX_IO_FILE_BLOCK_COUNT; ++slot) cache->index[slot] = -1;
+    state->cache = cache;
+    return true;
+}
+
+bool xx_io_file_reads_cached(const xx_io_device *device)
+{
+    xx_io_device *parent = NULL;
+    while (device && !device->buffer_state && xx_io_sub_get_range(device, &parent, NULL, NULL)) device = parent;
+    return device && !device->buffer_state && device->close == xx_io_file_close_cb && device->priv && ((const xx_io_file_state *)device->priv)->cache;
+}
+
 static ssize_t xx_io_file_read_cb(xx_io_device *self, void *buf, size_t n)
 {
     xx_io_file_state *state = xx_io_file_state_of(self);
     if (!state || !state->handle) {
         return -1;
     }
+    if (state->cache) return xx_io_file_cached_read(state, (unsigned char *)buf, n);
     return xx_io_platform_file_read(state->handle, buf, n);
 }
 
@@ -125,12 +210,24 @@ static int xx_io_file_resize_cb(xx_io_device *self, int64_t new_size)
     return result;
 }
 
+static int xx_io_file_cached_seek(xx_io_file_state *state, int64_t off, int whence)
+{
+    int64_t base = 0;
+    if (whence == SEEK_CUR) base = state->cache->position;
+    else if (whence == SEEK_END) base = xx_io_platform_file_size_read_only(state->handle);
+    else if (whence != SEEK_SET) return -1;
+    if (base < 0 || off < -base || off > INT64_MAX - base) return -1;
+    state->cache->position = base + off;
+    return 0;
+}
+
 static int xx_io_file_seek_cb(xx_io_device *self, long off, int whence)
 {
     xx_io_file_state *state = xx_io_file_state_of(self);
     if (!state || !state->handle) {
         return -1;
     }
+    if (state->cache) return xx_io_file_cached_seek(state, (int64_t)off, whence);
     return xx_io_platform_file_seek(state->handle, off, whence);
 }
 
@@ -140,6 +237,7 @@ static int xx_io_file_seek64_cb(xx_io_device *self, int64_t off, int whence)
     if (!state || !state->handle) {
         return -1;
     }
+    if (state->cache) return xx_io_file_cached_seek(state, off, whence);
     return xx_io_platform_file_seek64(state->handle, off, whence);
 }
 
@@ -149,6 +247,7 @@ static int64_t xx_io_file_tell_cb(xx_io_device *self)
     if (!state || !state->handle) {
         return -1;
     }
+    if (state->cache) return state->cache->position;
     return xx_io_platform_file_tell(state->handle);
 }
 
@@ -166,6 +265,7 @@ static int xx_io_file_close_cb(xx_io_device *self)
             rc = xx_io_platform_file_close(state->handle);
             xx_io_file_temp_failed(state, kept);
         }
+        xx_io_file_cache_free(state->cache);
         xx_mem_free(state->path);
         xx_mem_free(state);
     }

@@ -31,6 +31,7 @@
 
 typedef struct {
     JSLexer lexer;
+    JSNode *pRoot;
     size_t nPos;
     char *pError;
     const char *pName;
@@ -46,6 +47,100 @@ static JSNode *parse_function(JSParser *pParser, int bExpression);
 
 /* ------------------------------------------------------------------ util  */
 
+/* Source trees are released as a unit, including a partial parse. Bytecode
+ * readers can discard individual subtrees and keep their own allocations. */
+typedef union JSArenaBlock {
+    union JSArenaBlock *pNext;
+    double alignDouble;
+    uint64_t alignInt;
+} JSArenaBlock;
+
+typedef struct JSLiteralRef {
+    JSRegExp *pRegExp;
+    struct JSLiteralRef *pNext;
+} JSLiteralRef;
+
+typedef struct {
+    JSNode root;
+    JSArenaBlock *pBlocks;
+    char *pNext;
+    size_t nRemaining;
+    size_t nBytes;
+    JSLiteralRef *pLiterals;
+} JSSourceProgram;
+
+#define JS_ARENA_BYTES 4096U
+
+/* Put the first block after the root. Short scripts need considerably
+ * less than a full block, especially when retained by a small cache. */
+static JSNode *source_program_new(size_t nTokens)
+{
+    JSSourceProgram *pProgram;
+    size_t nBytes = JS_ARENA_BYTES;
+    if (nTokens < (nBytes - sizeof(*pProgram)) / sizeof(JSNode)) nBytes = sizeof(*pProgram) + (nTokens + 1) * sizeof(JSNode);
+    pProgram = (JSSourceProgram *)xx_js_calloc(1, nBytes);
+    pProgram->pNext = (char *)pProgram + sizeof(*pProgram);
+    pProgram->nRemaining = (nBytes - sizeof(*pProgram)) / sizeof(JSArenaBlock);
+    pProgram->nBytes = nBytes;
+    pProgram->root.bInArena = 1;
+    pProgram->root.type = N_PROGRAM;
+    pProgram->root.nLine = pProgram->root.nColumn = 1;
+    return &pProgram->root;
+}
+
+static void *source_alloc(JSNode *pRoot, size_t nBytes)
+{
+    JSSourceProgram *pProgram = (JSSourceProgram *)pRoot;
+    size_t nUnits = nBytes / sizeof(JSArenaBlock) + (nBytes % sizeof(JSArenaBlock) != 0);
+    char *pResult;
+    if (nUnits > pProgram->nRemaining) {
+        /* Bound speculative growth well below the soft OOM reserve. calloc
+         * checks the product and gives each node its original zero state. */
+        size_t nCount = JS_ARENA_BYTES / sizeof(JSArenaBlock);
+        JSArenaBlock *pBlock;
+        if (nCount <= nUnits) nCount = nUnits + 1;
+        pBlock = (JSArenaBlock *)xx_js_calloc(nCount, sizeof(JSArenaBlock));
+        pBlock->pNext = pProgram->pBlocks;
+        pProgram->pBlocks = pBlock;
+        pProgram->pNext = (char *)pBlock + sizeof(JSArenaBlock);
+        pProgram->nRemaining = nCount - 1;
+        pProgram->nBytes += nCount * sizeof(JSArenaBlock);
+    }
+    pResult = pProgram->pNext;
+    pProgram->pNext += nUnits * sizeof(JSArenaBlock);
+    pProgram->nRemaining -= nUnits;
+    return pResult;
+}
+
+/* Charge the cache for entire blocks, including alignment and unused space.
+ * The source name can be replaced, and regexps have separate references. */
+size_t js_source_program_size(const JSNode *pRoot)
+{
+    const JSSourceProgram *pProgram = (const JSSourceProgram *)pRoot;
+    const JSLiteralRef *pRef;
+    size_t nSize = pProgram->nBytes + xx_rt_strlen(pRoot->pSourceName) + 1;
+    for (pRef = pProgram->pLiterals; pRef; pRef = pRef->pNext) {
+        size_t nLiteral = xx_regex_memory_size(pRef->pRegExp);
+        if (nLiteral > SIZE_MAX - nSize) return SIZE_MAX;
+        nSize += nLiteral;
+    }
+    return nSize;
+}
+
+static void source_free(JSNode *pRoot)
+{
+    JSSourceProgram *pProgram = (JSSourceProgram *)pRoot;
+    JSLiteralRef *pRef;
+    for (pRef = pProgram->pLiterals; pRef; pRef = pRef->pNext) xx_regex_free(pRef->pRegExp);
+    while (pProgram->pBlocks) {
+        JSArenaBlock *pBlock = pProgram->pBlocks;
+        pProgram->pBlocks = pBlock->pNext;
+        xx_js_free(pBlock);
+    }
+    xx_js_free(pRoot->pSourceName);
+    xx_js_free(pProgram);
+}
+
 JSNode *js_node_new(JSNodeType type, int nLine)
 {
     JSNode *pNode = (JSNode *)xx_js_calloc(1, sizeof(JSNode));
@@ -58,25 +153,19 @@ JSNode *js_node_new(JSNodeType type, int nLine)
 
 static JSNode *parser_node_new(JSParser *pParser, JSNodeType type, int nLine)
 {
-    JSNode *pNode = js_node_new(type, nLine);
+    JSNode *pNode = (JSNode *)source_alloc(pParser->pRoot, sizeof(JSNode));
     size_t nPos = pParser->bError || pParser->nPos >= pParser->lexer.nCount ? pParser->lexer.nCount - 1 : pParser->nPos;
+    pNode->bInArena = 1;
+    pNode->type = type;
+    pNode->nLine = nLine;
     pNode->nColumn = pParser->lexer.pTokens[nPos].nColumn;
+    pNode->pSourceRoot = pParser->pRoot;
     return pNode;
 }
 #define node_new(type, line) parser_node_new(pParser, type, line)
 
-static void node_set_source_walk(JSNode *pNode, JSNode *pRoot)
-{
-    while (pNode) {
-        size_t i;
-        pNode->pSourceRoot = pRoot;
-        node_set_source_walk(pNode->b, pRoot);
-        node_set_source_walk(pNode->c, pRoot);
-        node_set_source_walk(pNode->d, pRoot);
-        for (i = 0; i < pNode->nList; i++) node_set_source_walk(pNode->ppList[i], pRoot);
-        pNode = pNode->a;
-    }
-}
+/* Both readers install the root link when allocating a node. A bytecode
+ * caller may replace the root name without visiting the tree again. */
 void js_node_set_source(JSNode *pRoot, const char *pName)
 {
     if (!pRoot) return;
@@ -84,15 +173,19 @@ void js_node_set_source(JSNode *pRoot, const char *pName)
         xx_js_free(pRoot->pSourceName);
         pRoot->pSourceName = xx_js_strdup(pName ? pName : "");
     }
-    node_set_source_walk(pRoot, pRoot);
+    pRoot->pSourceRoot = pRoot;
 }
 
 static void node_add(JSNode *pNode, JSNode *pChild)
 {
-    if (pNode->nList == pNode->nListCapacity) {
-        size_t nCapacity = pNode->nListCapacity ? pNode->nListCapacity * 2 : 8;
-        pNode->ppList = (JSNode **)xx_js_realloc(pNode->ppList, nCapacity * sizeof(JSNode *));
-        pNode->nListCapacity = nCapacity;
+    /* Lists start at two and grow at powers of two. Capacity would
+     * otherwise cost a word on every node, including leaves. */
+    size_t n = pNode->nList;
+    if (!n || (n >= 2 && !(n & (n - 1)))) {
+        size_t nCapacity = n ? n * 2 : 2;
+        JSNode **ppNew = (JSNode **)source_alloc(pNode->pSourceRoot, nCapacity * sizeof(JSNode *));
+        if (pNode->nList) xx_rt_memcpy(ppNew, pNode->ppList, pNode->nList * sizeof(JSNode *));
+        pNode->ppList = ppNew;
     }
     pNode->ppList[pNode->nList++] = pChild;
 }
@@ -102,13 +195,17 @@ static void node_add(JSNode *pNode, JSNode *pChild)
  * unrolled here instead of recursed over.                                  */
 void js_free_node(JSNode *pNode)
 {
+    if (pNode && pNode->bInArena) {
+        if (pNode == pNode->pSourceRoot) source_free(pNode);
+        return;
+    }
     while (pNode != NULL) {
         JSNode *pLeft = pNode->a;
         size_t i = 0;
 
-        js_free_node(pNode->b);
-        js_free_node(pNode->c);
-        js_free_node(pNode->d);
+        if (pNode->b) js_free_node(pNode->b);
+        if (pNode->c) js_free_node(pNode->c);
+        if (pNode->d) js_free_node(pNode->d);
 
         for (i = 0; i < pNode->nList; i++) {
             js_free_node(pNode->ppList[i]);
@@ -120,12 +217,12 @@ void js_free_node(JSNode *pNode)
 
         if (pNode->pRegExpLiteral) xx_regex_free(pNode->pRegExpLiteral);
         if (pNode->type == N_FUNCTION) xx_js_free(pNode->pLayout);
-        xx_js_free(pNode->pHoistPlan);
-        xx_js_free(pNode->ppVarNames);
-        xx_js_free(pNode->ppList);
-        xx_js_free(pNode->pStr);
-        xx_js_free(pNode->pStr2);
-        xx_js_free(pNode->pSourceName);
+        if (pNode->pHoistPlan) xx_js_free(pNode->pHoistPlan);
+        if (pNode->ppVarNames) xx_js_free(pNode->ppVarNames);
+        if (pNode->ppList) xx_js_free(pNode->ppList);
+        if (pNode->pStr) xx_js_free(pNode->pStr);
+        if (pNode->pStr2) xx_js_free(pNode->pStr2);
+        if (pNode->pSourceName) xx_js_free(pNode->pSourceName);
         xx_js_free(pNode);
 
         pNode = pLeft;
@@ -254,10 +351,12 @@ static JSHoistPlan *prepare_hoist_plan(JSNode *pBody)
 {
     HoistBuilder builder = {0};
     JSHoistPlan *pPlan;
+    size_t nBytes;
     hoist_plan_walk(&builder, pBody, 0);
     hoist_plan_add(&builder, NULL, 0);
     if (builder.nSteps > (SIZE_MAX - sizeof(*pPlan)) / sizeof(JSHoistStep)) return NULL;
-    pPlan = (JSHoistPlan *)xx_js_malloc(sizeof(*pPlan) + builder.nSteps * sizeof(JSHoistStep));
+    nBytes = sizeof(*pPlan) + builder.nSteps * sizeof(JSHoistStep);
+    pPlan = (JSHoistPlan *)(pBody && pBody->bInArena ? source_alloc(pBody->pSourceRoot, nBytes) : xx_js_malloc(nBytes));
     pPlan->nSteps = builder.nSteps;
     builder.pPlan = pPlan;
     builder.nSteps = 0;
@@ -266,7 +365,7 @@ static JSHoistPlan *prepare_hoist_plan(JSNode *pBody)
     hoist_plan_walk(&builder, pBody, 0);
     hoist_plan_add(&builder, NULL, 0);
     if (builder.nVars > 1) hoist_plan_compact(pPlan);
-    if (pPlan->nSteps < builder.nSteps) {
+    if (pPlan->nSteps < builder.nSteps && !(pBody && pBody->bInArena)) {
         pPlan = (JSHoistPlan *)xx_js_realloc(pPlan, sizeof(*pPlan) + pPlan->nSteps * sizeof(JSHoistStep));
     }
     return pPlan;
@@ -317,6 +416,12 @@ static int32_t layout_add(JSScopeLayout *pLayout, const char *pKey, size_t nKeyS
  * with every step accepted. NULL keeps the incremental sequence. */
 static JSScopeLayout *prepare_scope_layout(JSNode *pFn)
 {
+    /* A JSProp can require stricter alignment than a pointer on 32-bit ARM. */
+    typedef struct {
+        JSScopeLayout header;
+        JSProp firstEntry;
+    } LayoutBlock;
+    const size_t nHeader = offsetof(LayoutBlock, firstEntry);
     static const char sArguments[] = "arguments";
     JSNode *pParams = pFn->a;
     JSHoistPlan *pPlan = pFn->bNeedsHoist ? pFn->pHoistPlan : NULL;
@@ -337,12 +442,12 @@ static JSScopeLayout *prepare_scope_layout(JSNode *pFn)
     }
     nMax = 2 + nParams + nSteps;
     while (nIndexSize < (nMax + 1) * 2) nIndexSize *= 2;
-    nBytes = sizeof(JSScopeLayout) + nMax * sizeof(JSProp) + (nIndexSize + nParams + nSteps) * sizeof(int32_t);
-    pBlock = (char *)xx_js_calloc(1, nBytes);
+    nBytes = nHeader + nMax * sizeof(JSProp) + (nIndexSize + nParams + nSteps) * sizeof(int32_t);
+    pBlock = (char *)(pFn->bInArena ? source_alloc(pFn->pSourceRoot, nBytes) : xx_js_calloc(1, nBytes));
     pLayout = (JSScopeLayout *)pBlock;
     pLayout->nBytes = nBytes;
-    pLayout->pEntries = (JSProp *)(pBlock + sizeof(JSScopeLayout));
-    pLayout->pIndex = (int32_t *)(pBlock + sizeof(JSScopeLayout) + nMax * sizeof(JSProp));
+    pLayout->pEntries = (JSProp *)(pBlock + nHeader);
+    pLayout->pIndex = (int32_t *)(pBlock + nHeader + nMax * sizeof(JSProp));
     pLayout->pParamSlots = pLayout->pIndex + nIndexSize;
     pLayout->pStepSlots = pLayout->pParamSlots + nParams;
     pLayout->nIndexSize = (uint32_t)nIndexSize;
@@ -402,9 +507,9 @@ static void layout_assign_slots(JSNode *pNode, JSScopeLayout *pLayout)
             pNode->nSlot = layout_find(pLayout, pNode->pStr, pNode->nStrSize, pNode->nStrHash);
             pNode->pLayout = pLayout;
         }
-        layout_assign_slots(pNode->b, pLayout);
-        layout_assign_slots(pNode->c, pLayout);
-        layout_assign_slots(pNode->d, pLayout);
+        if (pNode->b) layout_assign_slots(pNode->b, pLayout);
+        if (pNode->c) layout_assign_slots(pNode->c, pLayout);
+        if (pNode->d) layout_assign_slots(pNode->d, pLayout);
         for (i = 0; i < pNode->nList; i++) layout_assign_slots(pNode->ppList[i], pLayout);
         pNode = pNode->a;
     }
@@ -422,10 +527,9 @@ static unsigned prepare_program_node(JSNode *pNode, unsigned nDepth)
         size_t i;
         unsigned nChildren = 0;
         JSNode *pLeft = pNode->a;
-        /* Identifier, declaration and member-name nodes are passed to
-         * node_key(). Literal strings and object-literal keys (which may hold
-         * NUL bytes and carry their size in nNum) need no cached hash. */
-        if (pNode->pStr && (pNode->type == N_IDENT || pNode->type == N_VARDECL || pNode->type == N_FUNCTION || pNode->type == N_MEMBER)) {
+        /* Source identifiers already carry the hash of their token span.
+         * Bytecode names still use their first NUL as the end. */
+        if (pNode->pStr && !pNode->bStrKey && (pNode->type == N_IDENT || pNode->type == N_VARDECL || pNode->type == N_FUNCTION || pNode->type == N_MEMBER)) {
             pNode->nStrSize = xx_rt_strlen(pNode->pStr);
             pNode->nStrHash = xx_js_hash_str(pNode->pStr, pNode->nStrSize);
             pNode->bStrKey = 1;
@@ -455,12 +559,19 @@ static unsigned prepare_program_node(JSNode *pNode, unsigned nDepth)
         if (pNode->type == N_REGEXP && !pNode->pRegExpLiteral) {
             char *pError = NULL;
             pNode->pRegExpLiteral = js_compile_regexp(pNode->pStr ? pNode->pStr : "", pNode->pStr2 ? pNode->pStr2 : "", &pError);
+            if (pNode->bInArena && pNode->pRegExpLiteral) {
+                JSSourceProgram *pProgram = (JSSourceProgram *)pNode->pSourceRoot;
+                JSLiteralRef *pRef = (JSLiteralRef *)source_alloc(pNode->pSourceRoot, sizeof(*pRef));
+                pRef->pRegExp = pNode->pRegExpLiteral;
+                pRef->pNext = pProgram->pLiterals;
+                pProgram->pLiterals = pRef;
+            }
             /* Preserve evaluation-time errors for invalid, unreachable literals. */
             xx_js_free(pError);
         }
-        nChildren |= prepare_program_node(pNode->b, nDepth + 1);
-        nChildren |= prepare_program_node(pNode->c, nDepth + 1);
-        nChildren |= prepare_program_node(pNode->d, nDepth + 1);
+        if (pNode->b) nChildren |= prepare_program_node(pNode->b, nDepth + 1);
+        if (pNode->c) nChildren |= prepare_program_node(pNode->c, nDepth + 1);
+        if (pNode->d) nChildren |= prepare_program_node(pNode->d, nDepth + 1);
         for (i = 0; i < pNode->nList; i++) nChildren |= prepare_program_node(pNode->ppList[i], nDepth + 1);
         if (pNode->type == N_FUNCTION) {
             /* Parameters use N_IDENT nodes too, but their spellings declare
@@ -480,7 +591,9 @@ static unsigned prepare_program_node(JSNode *pNode, unsigned nDepth)
          * obtain eval. Literal strings, object keys and member spellings do
          * not read a variable. Keep propagating identifier references from
          * nested functions because closures can observe enclosing scopes. */
-        if (pNode->type == N_IDENT && pNode->pStr && (!xx_rt_strcmp(pNode->pStr, "arguments") || !xx_rt_strcmp(pNode->pStr, "eval"))) nInfo |= PREPARE_ARGUMENTS;
+        if (pNode->type == N_IDENT && pNode->pStr &&
+            ((pNode->nStrSize == 9 && !xx_rt_memcmp(pNode->pStr, "arguments", 9)) || (pNode->nStrSize == 4 && !xx_rt_memcmp(pNode->pStr, "eval", 4))))
+            nInfo |= PREPARE_ARGUMENTS;
         if (pNode->type == N_VAR || (pNode->type == N_FUNCTION && pNode->nNum == 0 && pNode->pStr)) nInfo |= PREPARE_HOIST;
         pNode = pLeft;
     }
@@ -580,37 +693,40 @@ static void consume_semicolon(JSParser *pParser)
     parse_error(pParser, "expected ';'");
 }
 
-/* An identifier token is consumed exactly once. Its owned text can become
- * the AST's owned text, avoiding a duplicate allocation and copy. Keyword
- * tokens instead borrow the lexer's immutable table and must be copied. */
-static char *take_token_text(JSToken *pToken)
+/* Source text can be modified as soon as evaluation returns. Copy counted
+ * spans, including embedded NULs in string literals, before publishing. */
+static char *parser_text(JSParser *pParser, const char *pText, size_t nSize)
 {
-    if (pToken->type == T_IDENT) {
-        char *pText = pToken->pText;
-        pToken->pText = NULL;
-        return pText;
+    char *pResult;
+    if (!pText) return NULL;
+    pResult = (char *)source_alloc(pParser->pRoot, nSize + 1);
+    if (nSize) xx_rt_memcpy(pResult, pText, nSize);
+    pResult[nSize] = '\0';
+    return pResult;
+}
+
+static char *token_text(JSParser *pParser, const JSToken *pToken)
+{
+    return parser_text(pParser, pToken->pText, pToken->value.nTextSize);
+}
+
+static char *token_key(JSParser *pParser, JSNode *pNode, const JSToken *pToken)
+{
+    if (pToken->pText) {
+        pNode->nStrSize = pToken->value.nTextSize;
+        pNode->nStrHash = xx_js_hash_str(pToken->pText, pNode->nStrSize);
+        pNode->bStrKey = 1;
     }
-    return xx_js_strdup(pToken->pText);
+    return token_text(pParser, pToken);
 }
 
 /* Identifier-like tokens usable as property names. */
-static char *property_name(JSParser *pParser)
+static char *property_name(JSParser *pParser, JSNode *pNode)
 {
     JSToken *pTok = tok(pParser);
 
     if ((pTok->type == T_IDENT) || ((pTok->type >= T_BREAK) && (pTok->type <= T_FALSE))) {
-        char *pResult = NULL;
-
-        if (pTok->pText) {
-            pResult = take_token_text(pTok);
-        } else {
-            static const char *pNames[] = {"break",    "case", "catch", "continue",   "default", "delete", "do",     "else", "finally", "for",
-                                           "function", "if",   "in",    "instanceof", "new",     "return", "switch", "this", "throw",   "try",
-                                           "typeof",   "var",  "void",  "while",      "with",    "null",   "true",   "false"};
-
-            pResult = xx_js_strdup(pNames[pTok->type - T_BREAK]);
-        }
-
+        char *pResult = pNode->type == N_MEMBER ? token_key(pParser, pNode, pTok) : token_text(pParser, pTok);
         pParser->nPos++;
 
         return pResult;
@@ -635,20 +751,20 @@ static JSNode *parse_object_literal(JSParser *pParser)
         if (tok(pParser)->type == T_STRING) {
             /* The lexer keeps embedded NULs, so the key carries its byte
              * count the same way N_STR does.                            */
-            pProp->pStr = xx_js_strndup(tok(pParser)->pText, tok(pParser)->nTextSize);
-            pProp->nNum = (double)tok(pParser)->nTextSize;
+            pProp->pStr = token_text(pParser, tok(pParser));
+            pProp->nNum = (double)tok(pParser)->value.nTextSize;
             pParser->nPos++;
         } else if (tok(pParser)->type == T_NUMBER) {
             char sBuf[64];
 
             /* ECMAScript ToString(Number), so the literal key and a computed
              * lookup of the same number agree.                              */
-            xx_rt_dtoa_shortest(tok(pParser)->nNum, sBuf, sizeof(sBuf));
-            pProp->pStr = xx_js_strdup(sBuf);
+            xx_rt_dtoa_shortest(tok(pParser)->value.nNum, sBuf, sizeof(sBuf));
+            pProp->pStr = parser_text(pParser, sBuf, xx_rt_strlen(sBuf));
             pProp->nNum = (double)xx_rt_strlen(sBuf);
             pParser->nPos++;
         } else {
-            pProp->pStr = property_name(pParser);
+            pProp->pStr = property_name(pParser, pProp);
             pProp->nNum = (pProp->pStr != NULL) ? (double)xx_rt_strlen(pProp->pStr) : 0;
         }
 
@@ -701,27 +817,27 @@ static JSNode *parse_primary(JSParser *pParser)
     switch (pTok->type) {
         case T_NUMBER:
             pNode = node_new(N_NUM, pTok->nLine);
-            pNode->nNum = pTok->nNum;
+            pNode->nNum = pTok->value.nNum;
             pParser->nPos++;
             return pNode;
 
         case T_STRING:
             pNode = node_new(N_STR, pTok->nLine);
-            pNode->pStr = xx_js_strndup(pTok->pText, pTok->nTextSize);
-            pNode->nNum = (double)pTok->nTextSize;
+            pNode->pStr = token_text(pParser, pTok);
+            pNode->nNum = (double)pTok->value.nTextSize;
             pParser->nPos++;
             return pNode;
 
         case T_REGEXP:
             pNode = node_new(N_REGEXP, pTok->nLine);
-            pNode->pStr = take_token_text(pTok);
-            pNode->pStr2 = xx_js_strdup(pTok->pText2);
+            pNode->pStr = parser_text(pParser, pTok->pText, xx_rt_strlen(pTok->pText));
+            pNode->pStr2 = parser_text(pParser, pTok->value.pFlags, xx_rt_strlen(pTok->value.pFlags));
             pParser->nPos++;
             return pNode;
 
         case T_IDENT:
             pNode = node_new(N_IDENT, pTok->nLine);
-            pNode->pStr = take_token_text(pTok);
+            pNode->pStr = token_key(pParser, pNode, pTok);
             pParser->nPos++;
             return pNode;
 
@@ -781,7 +897,7 @@ static JSNode *parse_member_tail(JSParser *pParser, JSNode *pBase, int bAllowCal
 
             pParser->nPos++;
             pNode->a = pBase;
-            pNode->pStr = property_name(pParser);
+            pNode->pStr = property_name(pParser, pNode);
             pBase = pNode;
         } else if (tok(pParser)->type == T_LBRACKET) {
             JSNode *pNode = node_new(N_INDEX, tok(pParser)->nLine);
@@ -1103,7 +1219,7 @@ static JSNode *parse_function(JSParser *pParser, int bExpression)
     expect(pParser, T_FUNCTION, "'function'");
 
     if (tok(pParser)->type == T_IDENT) {
-        pNode->pStr = take_token_text(tok(pParser));
+        pNode->pStr = token_key(pParser, pNode, tok(pParser));
         pParser->nPos++;
     } else if (!bExpression) {
         parse_error(pParser, "expected function name");
@@ -1120,7 +1236,7 @@ static JSNode *parse_function(JSParser *pParser, int bExpression)
             parse_error(pParser, "expected parameter name");
         }
 
-        pParam->pStr = take_token_text(tok(pParser));
+        pParam->pStr = token_key(pParser, pParam, tok(pParser));
         pParser->nPos++;
         node_add(pNode->a, pParam);
 
@@ -1152,7 +1268,7 @@ static JSNode *parse_var_statement(JSParser *pParser, int bNoIn)
             parse_error(pParser, "expected variable name");
         }
 
-        pDecl->pStr = take_token_text(tok(pParser));
+        pDecl->pStr = token_key(pParser, pDecl, tok(pParser));
         pParser->nPos++;
 
         if (accept(pParser, T_ASSIGN)) {
@@ -1271,7 +1387,7 @@ static JSNode *parse_try(JSParser *pParser)
                 parse_error(pParser, "expected catch parameter");
             }
 
-            pNode->pStr = take_token_text(tok(pParser));
+            pNode->pStr = token_text(pParser, tok(pParser));
             pParser->nPos++;
             expect(pParser, T_RPAREN, "')'");
         }
@@ -1391,7 +1507,7 @@ static JSNode *parse_statement_inner(JSParser *pParser)
             pParser->nPos++;
 
             if ((tok(pParser)->type == T_IDENT) && (!tok(pParser)->bNewLineBefore)) {
-                pNode->pStr = take_token_text(tok(pParser));
+                pNode->pStr = token_text(pParser, tok(pParser));
                 pParser->nPos++;
             }
 
@@ -1407,7 +1523,7 @@ static JSNode *parse_statement_inner(JSParser *pParser)
     if ((pTok->type == T_IDENT) && (tok_at(pParser, 1)->type == T_COLON)) {
         JSNode *pNode = node_new(N_LABELED, pTok->nLine);
 
-        pNode->pStr = take_token_text(pTok);
+        pNode->pStr = token_text(pParser, pTok);
         pParser->nPos += 2;
         pNode->a = parse_statement(pParser);
 
@@ -1471,9 +1587,9 @@ JSNode *js_parse_program(JSCtx *pCtx, const char *pSource, const char *pName, ch
         return NULL;
     }
 
-    pProgram = js_node_new(N_PROGRAM, 1);
-    pProgram->nColumn = 1;
+    pProgram = source_program_new(parser.lexer.nCount);
     js_node_set_source(pProgram, pName);
+    parser.pRoot = pProgram;
 
     while ((tok(&parser)->type != T_EOF) && (!parser.bError)) {
         node_add(pProgram, parse_statement(&parser));
@@ -1493,7 +1609,6 @@ JSNode *js_parse_program(JSCtx *pCtx, const char *pSource, const char *pName, ch
         return NULL;
     }
 
-    js_node_set_source(pProgram, NULL);
     js_prepare_program(pProgram);
     return pProgram;
 }

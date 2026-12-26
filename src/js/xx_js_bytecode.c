@@ -300,7 +300,7 @@ static char *bc_read_str(BcReader *r, size_t *pnSize)
     return s;
 }
 
-static JSNode *deserialize_node(BcReader *r)
+static JSNode *deserialize_node(BcReader *r, JSNode *pRoot)
 {
     uint8_t type = 0;
     uint8_t op = 0;
@@ -326,6 +326,8 @@ static JSNode *deserialize_node(BcReader *r)
     }
 
     pNode = js_node_new((JSNodeType)type, (int)line);
+    if (!pRoot) pRoot = pNode;
+    pNode->pSourceRoot = pRoot;
     pNode->op = (JSOp)op;
     if (type > N_DEBUGGER || (r->nVersion < 3 && type > N_EXPRSTMT) || op > OP_ASSIGN) {
         js_free_node(pNode);
@@ -363,10 +365,10 @@ static JSNode *deserialize_node(BcReader *r)
         pNode->nNum = 0;
     }
     if (flags & BC_FLAG_STR2) pNode->pStr2 = bc_read_str(r, NULL);
-    if (flags & BC_FLAG_NODE_A) pNode->a = deserialize_node(r);
-    if (flags & BC_FLAG_NODE_B) pNode->b = deserialize_node(r);
-    if (flags & BC_FLAG_NODE_C) pNode->c = deserialize_node(r);
-    if (flags & BC_FLAG_NODE_D) pNode->d = deserialize_node(r);
+    if (flags & BC_FLAG_NODE_A) pNode->a = deserialize_node(r, pRoot);
+    if (flags & BC_FLAG_NODE_B) pNode->b = deserialize_node(r, pRoot);
+    if (flags & BC_FLAG_NODE_C) pNode->c = deserialize_node(r, pRoot);
+    if (flags & BC_FLAG_NODE_D) pNode->d = deserialize_node(r, pRoot);
 
     if (flags & BC_FLAG_LIST) {
         uint32_t count = 0;
@@ -382,7 +384,6 @@ static JSNode *deserialize_node(BcReader *r)
             }
             pNode->ppList = (JSNode **)xx_js_calloc(count, sizeof(JSNode *));
             pNode->nList = count;
-            pNode->nListCapacity = count;
             for (i = 0; i < count; i++) {
                 uint8_t marker = 0;
                 if (!bc_read(r, &marker, 1)) {
@@ -390,7 +391,7 @@ static JSNode *deserialize_node(BcReader *r)
                     break;
                 }
                 if (marker != 0) {
-                    pNode->ppList[i] = deserialize_node(r);
+                    pNode->ppList[i] = deserialize_node(r, pRoot);
                 } else {
                     pNode->ppList[i] = NULL;
                 }
@@ -493,7 +494,7 @@ JSNode *js_parse_bytecode(const void *pBytecode, size_t nSize)
     r.nDepth = 0;
     xx_rt_memcpy(&r.nVersion, r.pData + 4, sizeof(r.nVersion));
     if (r.nVersion < 1 || r.nVersion > JS_BC_VERSION) return NULL;
-    pProgram = deserialize_node(&r);
+    pProgram = deserialize_node(&r, NULL);
     if (!pProgram || r.bError || pProgram->type != N_PROGRAM || !bc_valid_tree(pProgram, 0)) {
         js_free_node(pProgram);
         return NULL;
@@ -959,7 +960,7 @@ char *js_decompile_bytecode(const void *pBytecode, size_t nSize)
     xx_rt_memcpy(&r.nVersion, r.pData + 4, sizeof(r.nVersion));
     if (r.nVersion < 1 || r.nVersion > JS_BC_VERSION) return NULL;
 
-    pProgram = deserialize_node(&r);
+    pProgram = deserialize_node(&r, NULL);
     if (!pProgram || r.bError || pProgram->type != N_PROGRAM || !bc_valid_tree(pProgram, 0)) {
         if (pProgram) {
             js_free_node(pProgram);

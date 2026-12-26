@@ -16,5 +16,9 @@ typedef struct xx_executable_input {
     bool parsing;
     size_t string_bytes;
     size_t read_work;
+    /* The bytes around the last small read, kept while parsing is set. */
+    int64_t window_offset;
+    size_t window_size;
+    uint8_t window[512];
 } xx_executable_input;
 #endif

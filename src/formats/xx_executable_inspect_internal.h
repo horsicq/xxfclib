@@ -32,18 +32,12 @@ static inline char *xx_exec_copy_string(xx_executable_input *input, const char *
     return result;
 }
 
-static inline bool xx_exec_read(xx_executable_input *input, int64_t offset, void *output, size_t size)
+static inline bool xx_exec_read_direct(xx_executable_input *input, int64_t offset, void *output, size_t size)
 {
     int64_t saved;
     xx_io_device *parent = NULL;
     int64_t parent_saved = -1;
     bool okay = false;
-    if (!input || !input->device || offset < 0 || offset > input->size || (uint64_t)size > (uint64_t)(input->size - offset) || xx_pd_is_stopped(input->pd)) return false;
-    if (size > XX_EXEC_MAX_READ_WORK - input->read_work) {
-        input->failed = true;
-        return false;
-    }
-    input->read_work += size;
     saved = xx_io_tell(input->device);
     if (xx_io_sub_get_range(input->device, &parent, NULL, NULL)) parent_saved = xx_io_tell(parent);
     if (xx_io_seek64(input->device, offset, XX_RT_SEEK_SET) == 0) {
@@ -57,8 +51,36 @@ static inline bool xx_exec_read(xx_executable_input *input, int64_t offset, void
     }
     if (saved >= 0 && xx_io_seek64(input->device, saved, XX_RT_SEEK_SET) != 0) okay = false;
     if (parent_saved >= 0 && xx_io_seek64(parent, parent_saved, XX_RT_SEEK_SET) != 0) okay = false;
-    if (!okay) input->failed = true;
     return okay;
+}
+
+static inline bool xx_exec_read(xx_executable_input *input, int64_t offset, void *output, size_t size)
+{
+    if (!input || !input->device || offset < 0 || offset > input->size || (uint64_t)size > (uint64_t)(input->size - offset) || xx_pd_is_stopped(input->pd)) return false;
+    if (size > XX_EXEC_MAX_READ_WORK - input->read_work) {
+        input->failed = true;
+        return false;
+    }
+    input->read_work += size;
+    /* One parse reads tables field by field, and nobody writes to the device
+     * meanwhile: a window saves the device calls behind every field. */
+    if (input->parsing && size <= sizeof(input->window) / 8U) {
+        if (!input->window_size || offset < input->window_offset || (uint64_t)(offset - input->window_offset) + size > input->window_size) {
+            size_t count = (uint64_t)(input->size - offset) < sizeof(input->window) ? (size_t)(input->size - offset) : sizeof(input->window);
+            input->window_size = 0;
+            if (xx_exec_read_direct(input, offset, input->window, count)) {
+                input->window_offset = offset;
+                input->window_size = count;
+            }
+        }
+        if (input->window_size) {
+            xx_rt_memcpy(output, input->window + (size_t)(offset - input->window_offset), size);
+            return true;
+        }
+    }
+    if (xx_exec_read_direct(input, offset, output, size)) return true;
+    input->failed = true;
+    return false;
 }
 
 static inline bool xx_exec_match(xx_executable_input *input, int64_t offset, const void *expected, size_t size)
@@ -231,6 +253,7 @@ static inline xx_executable_input *xx_exec_input_create(Abstractformat *format, 
     input->size = size - format->base_address;
     input->pd = pd;
     input->parsing = true;
+    input->window_size = 0;
     input->device = xx_io_sub_open_ro(format->device, format->base_address, input->size);
     if (!input->device) {
         xx_mem_free(input);

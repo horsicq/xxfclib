@@ -29,6 +29,7 @@
 #define PDF_MAX_FILTERS 8U
 #define PDF_MAX_REVISIONS 64U
 #define PDF_MAX_TEXT (1024U * 1024U)
+#define PDF_INITIAL_TEXT 32U
 
 typedef enum {
     PV_NULL,
@@ -102,6 +103,8 @@ typedef struct {
 static bool pdf_load(pdf_document *, pdf_entry *);
 static pdf_value *pdf_resolve(pdf_document *, pdf_value *);
 
+/* Callers initialize the live data. Clearing full capacities would also
+ * write every byte about to be copied by pdf_resize or pdf_read. */
 static void *pdf_alloc(pdf_document *d, size_t n)
 {
     pdf_alloc_header *p;
@@ -111,7 +114,6 @@ static void *pdf_alloc(pdf_document *d, size_t n)
     if (!p) return NULL;
     p->size = n + sizeof(*p);
     d->used += p->size;
-    xx_mem_zero(p + 1, n);
     return p + 1;
 }
 static void pdf_release(pdf_document *d, void *p)
@@ -147,7 +149,7 @@ static int pdf_at(pdf_cursor *c, int64_t at)
 {
     pdf_document *d = c->doc;
     size_t n;
-    if (at < 0 || at >= c->end || xx_pd_is_stopped(d->pd)) return -1;
+    if (at < 0 || at >= c->end || (d->pd && xx_pd_is_stopped(d->pd))) return -1;
     if (c->memory) return c->memory[(size_t)at];
     if (at < d->cache_start || at - d->cache_start >= (int64_t)d->cache_size) {
         d->cache_start = at - at % (int64_t)sizeof(d->cache);
@@ -158,15 +160,26 @@ static int pdf_at(pdf_cursor *c, int64_t at)
     }
     return d->cache[(size_t)(at - d->cache_start)];
 }
+/* PDF whitespace (1) and other token delimiters (2). */
+static const uint8_t pdf_class[256] = {
+    1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    1, 0, 0, 0, 0, 2, 0, 0, 2, 2, 0, 0, 0, 0, 0, 2, /* space % ( ) / */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, /* < > */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0, /* [ ] */
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 0  /* { } */
+};
 static bool pdf_space(int ch)
 {
-    return ch == 0 || ch == 9 || ch == 10 || ch == 12 || ch == 13 || ch == 32;
+    return ch >= 0 && pdf_class[(uint8_t)ch] == 1;
 }
 static bool pdf_delimiter(int ch)
 {
-    return ch < 0 || pdf_space(ch) || ch == '(' || ch == ')' || ch == '<' || ch == '>' || ch == '[' || ch == ']' || ch == '{' || ch == '}' || ch == '/' || ch == '%';
+    return ch < 0 || pdf_class[(uint8_t)ch] != 0;
 }
-static void pdf_skip(pdf_cursor *c)
+static int pdf_skip(pdf_cursor *c)
 {
     int ch;
     while ((ch = pdf_at(c, c->pos)) >= 0) {
@@ -177,29 +190,54 @@ static void pdf_skip(pdf_cursor *c)
         if (ch != '%') break;
         while ((ch = pdf_at(c, c->pos)) >= 0 && ch != 10 && ch != 13) ++c->pos;
     }
+    return ch;
 }
-static bool pdf_word(pdf_cursor *c, const char *s)
+static int pdf_first(pdf_cursor *c)
 {
-    size_t i, n = xx_rt_strlen(s);
+    int ch = pdf_skip(c);
+    /* Preserve observer polls and retries after a failed read. */
+    return c->doc->pd || ch < 0 ? pdf_at(c, c->pos) : ch;
+}
+/* Never refill speculatively: short reads and observer polls are observable. */
+static const uint8_t *pdf_cached(pdf_cursor *c, int64_t at, size_t n)
+{
+    pdf_document *d = c->doc;
+    if (d->pd || at < 0 || at >= c->end || (uint64_t)n > (uint64_t)(c->end - at)) return NULL;
+    if (c->memory) return c->memory + (size_t)at;
+    if (at < d->cache_start || n > d->cache_size || at - d->cache_start > (int64_t)(d->cache_size - n)) return NULL;
+    return d->cache + (size_t)(at - d->cache_start);
+}
+static bool pdf_word_length(pdf_cursor *c, const char *s, size_t n)
+{
+    size_t i;
+    const uint8_t *word;
     pdf_skip(c);
-    for (i = 0; i < n; ++i)
-        if (pdf_at(c, c->pos + (int64_t)i) != (uint8_t)s[i]) return false;
-    if (!pdf_delimiter(pdf_at(c, c->pos + (int64_t)n))) return false;
+    word = pdf_cached(c, c->pos, n + 1U);
+    if (word) {
+        if (word[0] != (uint8_t)s[0] || !pdf_delimiter(word[n]) || xx_rt_memcmp(word, s, n)) return false;
+    } else {
+        for (i = 0; i < n; ++i)
+            if (pdf_at(c, c->pos + (int64_t)i) != (uint8_t)s[i]) return false;
+        if (!pdf_delimiter(pdf_at(c, c->pos + (int64_t)n))) return false;
+    }
     c->pos += (int64_t)n;
     return true;
 }
+#define pdf_word(c, literal) pdf_word_length(c, "" literal, sizeof(literal) - 1U)
 static bool pdf_uint(pdf_cursor *c, uint64_t *out)
 {
     uint64_t n = 0;
     int ch;
     bool digit = false;
-    pdf_skip(c);
-    if (pdf_at(c, c->pos) == '+') ++c->pos;
-    while ((ch = pdf_at(c, c->pos)) >= '0' && ch <= '9') {
+    ch = pdf_first(c);
+    if (ch == '+') ++c->pos;
+    if (ch == '+' || c->doc->pd || ch < 0) ch = pdf_at(c, c->pos);
+    while (ch >= '0' && ch <= '9') {
         if (n > (UINT64_MAX - (uint64_t)(ch - '0')) / 10U) return false;
         n = n * 10U + (uint64_t)(ch - '0');
         ++c->pos;
         digit = true;
+        ch = pdf_at(c, c->pos);
     }
     if (!digit || !pdf_delimiter(ch)) return false;
     *out = n;
@@ -216,7 +254,7 @@ static void pdf_value_free(pdf_document *d, pdf_value *v)
 {
     while (v) {
         pdf_value *next = v->next;
-        pdf_value_free(d, v->child);
+        if (v->child) pdf_value_free(d, v->child);
         pdf_release(d, v->text);
         pdf_release(d, v->raw);
         pdf_release(d, v);
@@ -228,7 +266,7 @@ static bool pdf_text_add(pdf_document *d, pdf_value *v, size_t *cap, int ch)
 {
     if (v->size >= PDF_MAX_TEXT) return false;
     if (v->size + 1U >= *cap) {
-        size_t n = *cap ? *cap * 2U : 32U;
+        size_t n = *cap ? *cap * 2U : PDF_INITIAL_TEXT;
         uint8_t *next = (uint8_t *)pdf_resize(d, v->text, v->size, n);
         if (!next) return false;
         v->text = next;
@@ -241,10 +279,17 @@ static bool pdf_text_add(pdf_document *d, pdf_value *v, size_t *cap, int ch)
 static bool pdf_raw(pdf_cursor *c, pdf_value *v, int64_t start)
 {
     size_t i;
+    const uint8_t *data;
     if (c->pos < start || (uint64_t)(c->pos - start) > PDF_MAX_TEXT) return false;
     v->raw_size = (size_t)(c->pos - start);
     v->raw = (uint8_t *)pdf_alloc(c->doc, v->raw_size + 1U);
     if (!v->raw) return false;
+    v->raw[v->raw_size] = 0;
+    data = pdf_cached(c, start, v->raw_size);
+    if (data) {
+        xx_rt_memcpy(v->raw, data, v->raw_size);
+        return true;
+    }
     for (i = 0; i < v->raw_size; ++i) {
         int ch = pdf_at(c, start + (int64_t)i);
         if (ch < 0) return false;
@@ -255,17 +300,18 @@ static bool pdf_raw(pdf_cursor *c, pdf_value *v, int64_t start)
 static pdf_value *pdf_parse_value(pdf_cursor *c, unsigned depth)
 {
     pdf_document *d = c->doc;
+    static const pdf_value empty = {0};
     pdf_value *v, **tail;
     int ch;
     int64_t start;
     size_t cap = 0;
-    if (depth > PDF_MAX_DEPTH || d->nodes >= PDF_MAX_NODES || xx_pd_is_stopped(d->pd)) return NULL;
-    pdf_skip(c);
-    ch = pdf_at(c, c->pos);
+    if (depth > PDF_MAX_DEPTH || d->nodes >= PDF_MAX_NODES || (d->pd && xx_pd_is_stopped(d->pd))) return NULL;
+    ch = pdf_first(c);
     start = c->pos;
     if (ch < 0) return NULL;
     v = (pdf_value *)pdf_alloc(d, sizeof(*v));
     if (!v) return NULL;
+    *v = empty;
     ++d->nodes;
     if (ch == '[' || (ch == '<' && pdf_at(c, c->pos + 1) == '<')) {
         bool dict = ch == '<';
@@ -274,8 +320,7 @@ static pdf_value *pdf_parse_value(pdf_cursor *c, unsigned depth)
         tail = &v->child;
         for (;;) {
             pdf_value *item;
-            pdf_skip(c);
-            ch = pdf_at(c, c->pos);
+            ch = pdf_first(c);
             if ((!dict && ch == ']') || (dict && ch == '>' && pdf_at(c, c->pos + 1) == '>')) {
                 c->pos += dict ? 2 : 1;
                 return v;
@@ -296,8 +341,22 @@ static pdf_value *pdf_parse_value(pdf_cursor *c, unsigned depth)
         }
     }
     if (ch == '/') {
+        const uint8_t *name;
         v->type = PV_NAME;
         ++c->pos;
+        /* Consume the plain prefix in one pass, stopping before any
+         * escape, cache boundary or second text allocation. */
+        name = pdf_cached(c, c->pos, PDF_INITIAL_TEXT);
+        if (name && name[0] != '#' && !pdf_delimiter(name[0])) {
+            ++c->pos;
+            if (!pdf_text_add(d, v, &cap, name[0])) goto fail;
+            while (v->size + 1U < PDF_INITIAL_TEXT && name[v->size] != '#' && !pdf_delimiter(name[v->size])) {
+                v->text[v->size] = name[v->size];
+                ++v->size;
+            }
+            c->pos += (int64_t)v->size - 1;
+            v->text[v->size] = 0;
+        }
         while (!pdf_delimiter(ch = pdf_at(c, c->pos))) {
             ++c->pos;
             if (ch == '#') {
@@ -508,7 +567,6 @@ static bool pdf_filters(pdf_document *d, pdf_value *dict, pdf_entry *e, bool dir
         size_t k;
         if (i >= PDF_MAX_FILTERS || !item || item->type != PV_NAME) return false;
         s = &e->filters[i];
-        xx_mem_zero(s, sizeof(*s));
         s->params.predictor = 1;
         s->params.colors = 1;
         s->params.bits_per_component = 8;
@@ -616,6 +674,7 @@ static bool pdf_add_entry(pdf_document *d, uint32_t id, uint32_t gen, uint32_t k
         size_t n = d->capacity ? d->capacity * 2U : 256U;
         pdf_entry *next = (pdf_entry *)pdf_resize(d, d->entries, d->count * sizeof(*e), n * sizeof(*e));
         if (!next) return false;
+        xx_rt_memset(next + d->count, 0, (n - d->count) * sizeof(*next));
         d->entries = next;
         d->capacity = n;
     }
@@ -788,6 +847,10 @@ done:
 static bool pdf_compact(pdf_document *d)
 {
     size_t i, n = 0;
+    /* A strictly increasing xref is already compact and has no rank ties. */
+    for (i = 1; i < d->count; ++i)
+        if (d->entries[i - 1U].id >= d->entries[i].id) break;
+    if (i >= d->count) return true;
     xx_sort_context(d->entries, d->count, sizeof(*d->entries), pdf_entry_compare, NULL);
     /* Validate before moving owned AST pointers: failure must leave every
      * allocation with a single owner for document cleanup. */

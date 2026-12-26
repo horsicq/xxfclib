@@ -235,6 +235,26 @@ ssize_t xx_io_platform_file_read(void *handle, void *buf, size_t n)
     return (ssize_t)bytes_read;
 }
 
+ssize_t xx_io_platform_file_read_at(void *handle, void *buf, size_t n, int64_t offset)
+{
+    ssize_t count;
+    int descriptor;
+    if (!handle || !buf || offset < 0 || (int64_t)(off_t)offset != offset) return -1;
+    if (n > (size_t)INT_MAX) n = (size_t)INT_MAX; /* macOS refuses more */
+    descriptor = fileno((FILE *)handle);
+    do {
+        count = pread(descriptor, buf, n, (off_t)offset);
+    } while (count < 0 && errno == EINTR);
+    return count;
+}
+
+bool xx_io_platform_file_is_regular(void *handle)
+{
+    struct stat info;
+    int descriptor = handle ? fileno((FILE *)handle) : -1;
+    return descriptor >= 0 && fstat(descriptor, &info) == 0 && S_ISREG(info.st_mode);
+}
+
 ssize_t xx_io_platform_file_write(void *handle, const void *buf, size_t n)
 {
     if (!xx_io_policy_mutation_allowed()) return -1;

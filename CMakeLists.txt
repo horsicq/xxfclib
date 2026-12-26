@@ -2288,6 +2288,7 @@ set(XXFCLIB_SOURCES
     src/algo/maskscan/xx_maskscan.c
     src/algo/maskscan/platforms/xx_maskscan_sse2.c
     src/algo/maskscan/platforms/xx_maskscan_avx2.c
+    src/algo/maskscan/platforms/xx_maskscan_neon.c
     src/algo/byteset/xx_byteset.c
     src/algo/byteset/platforms/xx_byteset_sse2.c
     src/algo/byteset/platforms/xx_byteset_avx2.c
@@ -6211,6 +6212,10 @@ if(XXFC_BUILD_TESTS OR XXFC_BUILD_THREAD_TESTS)
     target_link_libraries(test_threads PRIVATE xxfclib::xxfclib)
     add_test(NAME test_threads COMMAND test_threads)
     set_tests_properties(test_threads PROPERTIES TIMEOUT 60)
+    add_executable(test_io_search_cache tests/test_io_search_cache.c)
+    target_link_libraries(test_io_search_cache PRIVATE xxfclib::xxfclib)
+    add_test(NAME test_io_search_cache COMMAND test_io_search_cache)
+    set_tests_properties(test_io_search_cache PROPERTIES TIMEOUT 60)
     add_executable(test_thread_pool tests/test_thread_pool.c)
     target_link_libraries(test_thread_pool PRIVATE xxfclib::xxfclib)
     add_executable(test_parallel tests/test_parallel.c)
