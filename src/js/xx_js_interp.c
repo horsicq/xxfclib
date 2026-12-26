@@ -22,6 +22,7 @@
 /* js_interp.c - tree walking evaluator. */
 
 #include "xx_js_ast.h"
+#include "xx_js_code.h"
 
 #include <limits.h>
 
@@ -241,6 +242,7 @@ static void debug_push(JSCtx *pCtx, JSDebugFrameState *pDebug, JSScope *pScope, 
 
 static JSVal eval_expr_slow(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame);
 static JSCompletion exec_stmt(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame);
+static JSCompletion exec_body(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame);
 
 /* Only the matching live record can supply an unshadowed slot. Never
  * hold its address across an evaluation that could change the bindings. */
@@ -974,7 +976,7 @@ JSVal js_call_function(JSCtx *pCtx, JSObj *pFn, JSVal thisVal, int nArgc, JSVal 
             }
         }
 
-        completion = exec_stmt(pCtx, pFn->pFnNode->b, &frame);
+        completion = exec_body(pCtx, pFnNode, &frame);
 
         if (completion.type == CT_RETURN) {
             result = completion.value;
@@ -2947,6 +2949,933 @@ JS_FORCEINLINE JSCompletion exec_stmt_node(JSCtx *pCtx, JSNode *pNode, JSFrame *
     }
 }
 
+/* ------------------------------------------------------------- run code  */
+
+/* Runs the code xx_js_code.c makes of a function or program. The tree
+ * evaluator above defines the behaviour and still runs whatever has no code,
+ * everything while a debugger is attached, and activations that could reach
+ * the nesting limit (so that the limit is hit at the same place). */
+
+typedef enum {
+    VM_END = 0, /* the end of a protected, catch or finally range */
+    VM_LEAVE,   /* go on at pc in the enclosing range */
+    VM_RETURN,
+    VM_THROW
+} VMStatus;
+
+typedef struct {
+    JSVal value;
+    uint32_t pc;
+} VMOut;
+
+static VMStatus vm_run(JSCtx *pCtx, const JSCode *pCode, JSFrame *pFrame, JSVal *T, uint32_t pc, uint32_t nBase, int nEntry, VMOut *pOut);
+
+/* A borrowed operand is held while user code may run. */
+static JS_NOINLINE JSVal vm_binary(JSCtx *pCtx, int op, JSVal left, JSVal right)
+{
+    JSVal result;
+    if (binary_fast(pCtx, (JSOp)op, left, right, &result)) return result;
+    left = js_dup(left);
+    right = js_dup(right);
+    result = apply_binary(pCtx, (JSOp)op, left, right);
+    js_release(pCtx, left);
+    js_release(pCtx, right);
+    return result;
+}
+
+static JS_NOINLINE JSVal vm_unary(JSCtx *pCtx, int op, JSVal value)
+{
+    JSVal result = js_undefined();
+    value = js_dup(value);
+    switch (op) {
+        case OP_BNOT: result = js_num((double)(~js_to_int32(pCtx, value))); break;
+        case OP_NEG: result = js_num(-js_to_number(pCtx, value)); break;
+        case OP_POS: result = js_num(js_to_number(pCtx, value)); break;
+        case OP_TYPEOF: result = js_str(pCtx, typeof_string(value)); break;
+        default: break;
+    }
+    js_release(pCtx, value);
+    return result;
+}
+
+static JS_NOINLINE JSVal vm_get_index(JSCtx *pCtx, JSVal base, JSVal key)
+{
+    JSVal result;
+    if (key.tag < JT_OBJ) return get_indexed_property(pCtx, base, key);
+    base = js_dup(base);
+    key = js_dup(key);
+    result = get_indexed_property(pCtx, base, key);
+    js_release(pCtx, base);
+    js_release(pCtx, key);
+    return result;
+}
+
+static JS_NOINLINE void vm_set_index(JSCtx *pCtx, JSVal base, JSVal key, JSVal value)
+{
+    base = js_dup(base);
+    key = js_dup(key);
+    set_indexed_property(pCtx, base, key, value);
+    js_release(pCtx, base);
+    js_release(pCtx, key);
+}
+
+/* A present element of a dense array, as js_get_index finds it. */
+JS_FORCEINLINE JSVal *vm_element(JSVal base, JSVal key)
+{
+    JSObj *pArray;
+    JSVal *pSlot;
+    if (base.tag != JT_OBJ || key.tag != JT_NUM) return NULL;
+    pArray = base.u.o;
+    if (pArray->cls != JCLASS_ARRAY || pArray->bArraySparse || !(key.u.n >= 0 && key.u.n < (double)pArray->nArrayUsed)) return NULL;
+    if ((double)(int64_t)key.u.n != key.u.n) return NULL;
+    pSlot = &pArray->pArrayData[pArray->nArrayStart + (size_t)(int64_t)key.u.n];
+    return (int)pSlot->tag < 0 ? NULL : pSlot;
+}
+
+JS_FORCEINLINE int vm_int32(JSVal value, int32_t *pnResult)
+{
+    if (value.tag != JT_NUM) return 0;
+#if defined(__ARM_FEATURE_JCVT) && defined(__clang__)
+    *pnResult = __builtin_arm_jcvt(value.u.n);
+    return 1;
+#else
+    return jsv_int32_fast(value.u.n, pnResult);
+#endif
+}
+
+/* The value of a binding found by name; throws when there is none. */
+JS_FORCEINLINE JSVal vm_get_var(JSCtx *pCtx, JSFrame *pFrame, JSNode *pNode)
+{
+    JSScope *pScope = pFrame->pScope;
+    int bFound = 0;
+    JSVal value;
+    if (!pScope || (pNode->pLayout && pNode->nSlot < 0 && !pScope->pParent && pScope->pVars->pLayout == pNode->pLayout)) {
+        JSGlobalCacheEntry *pCache = &pCtx->globalCache[JS_GLOBAL_CACHE_SLOT(pNode->pStr)];
+        if (pCache->pName == pNode->pStr && pCache->nEpoch == pCtx->nGlobalEpoch) return js_dup(pCtx->pGlobal->props.pEntries[pCache->nIndex].value);
+    }
+    value = scope_get_node(pCtx, pScope, pNode, &bFound);
+    if (!bFound) {
+        js_release(pCtx, value);
+        return js_throw(pCtx, "ReferenceError: %s is not defined (line %d)", pNode->pStr, pNode->nLine);
+    }
+    return value;
+}
+
+/* Whether fn can be called; if not, reports the call pNode makes. */
+static int vm_callable(JSCtx *pCtx, JSVal fn, JSNode *pNode)
+{
+    JSNode *pCallee = pNode->a;
+    if (js_is_callable(fn)) return 1;
+    js_throw(pCtx, "TypeError: %s is not a function (line %d)", (pCallee->type == N_MEMBER || pCallee->type == N_IDENT) ? pCallee->pStr : "expression", pNode->nLine);
+    return 0;
+}
+
+/* The compound assignment whose reference, current value and operand are at
+ * pAt. Takes them and returns the assigned value. */
+static JS_NOINLINE JSVal vm_assign_ref(JSCtx *pCtx, JSFrame *pFrame, JSNode *pNode, JSVal *pAt)
+{
+    uint32_t nPops = js_ref_pops(pNode);
+    int op = pNode->op == OP_ASSIGN ? OP_ADD : pNode->op;
+    JSVal current = pAt[nPops - 2], operand = pAt[nPops - 1], value = js_undefined();
+    JSRef ref;
+    ref.pTarget = pNode->a;
+    ref.base = nPops > 2 ? pAt[0] : js_undefined();
+    ref.key = nPops > 3 ? pAt[1] : js_undefined();
+    if (op == OP_ADD && operand.tag == JT_STR && ref_owns_string(pCtx, &ref, pFrame, current)) value = js_concat_str_assign(pCtx, current, operand);
+    if (value.tag == JT_UNDEF && !binary_fast(pCtx, (JSOp)op, current, operand, &value)) value = apply_binary(pCtx, (JSOp)op, current, operand);
+    js_release(pCtx, current);
+    js_release(pCtx, operand);
+    if (pCtx->bException) {
+        js_release(pCtx, value);
+        value = js_undefined();
+    } else ref_put(pCtx, &ref, pFrame, js_dup(value));
+    ref_free(pCtx, &ref);
+    return value;
+}
+
+/* pSlot <op>= operand. Takes both; current is the value read earlier. */
+static JS_NOINLINE void vm_assign_local(JSCtx *pCtx, JSProp *pProp, int op, JSVal current, JSVal operand)
+{
+    JSVal value = js_undefined();
+    if (op == OP_ADD && operand.tag == JT_STR && current.tag == JT_STR && current.u.s->nRef == 2 && pProp->value.tag == JT_STR && pProp->value.u.s == current.u.s)
+        value = js_concat_str_assign(pCtx, current, operand);
+    if (value.tag == JT_UNDEF && !binary_fast(pCtx, (JSOp)op, current, operand, &value)) value = apply_binary(pCtx, (JSOp)op, current, operand);
+    js_release(pCtx, current);
+    js_release(pCtx, operand);
+    if (pCtx->bException) js_release(pCtx, value);
+    else jsprop_store(pCtx, pProp, value);
+}
+
+/* ++ and -- of a binding that does not hold a number. */
+static JS_NOINLINE double vm_update_local(JSCtx *pCtx, JSProp *pProp, double nDelta)
+{
+    JSVal current = js_dup(pProp->value);
+    double nOld = js_to_number(pCtx, current);
+    js_release(pCtx, current);
+    jsprop_store(pCtx, pProp, js_num(nOld + nDelta));
+    return nOld;
+}
+
+/* ++ and -- of base.name or base[key]. */
+static JS_NOINLINE JSVal vm_update_ref(JSCtx *pCtx, JSFrame *pFrame, JSNode *pNode, JSVal base, JSVal key)
+{
+    JSRef ref;
+    JSVal current;
+    double nOld = 0, nNew = 0;
+    ref.pTarget = pNode->a;
+    if (pNode->a->type == N_INDEX) {
+        JSVal *pSlot = vm_element(base, key);
+        if (pSlot && pSlot->tag == JT_NUM && (uint64_t)base.u.o->nArrayLen >= base.u.o->nArrayUsed) return update_number(pNode, pSlot);
+    }
+    ref.base = js_dup(base);
+    ref.key = js_dup(key);
+    current = ref_get(pCtx, &ref, pFrame);
+    if (pCtx->bException) js_release(pCtx, current);
+    else {
+        nOld = current.tag == JT_NUM ? current.u.n : js_to_number(pCtx, current);
+        js_release(pCtx, current);
+        nNew = pNode->op == OP_INC ? nOld + 1 : nOld - 1;
+        ref_put(pCtx, &ref, pFrame, js_num(nNew));
+    }
+    ref_free(pCtx, &ref);
+    return js_num(pNode->nNum != 0 ? nNew : nOld);
+}
+
+/* The object to enumerate is in T[0]; adds the keys, the index and the count. */
+static JS_NOINLINE void vm_forin(JSCtx *pCtx, JSVal *T)
+{
+    JSVal object = T[0];
+    JSVal keys = object.tag == JT_OBJ ? jsobj_keys(pCtx, object.u.o) : js_new_array(pCtx);
+    if (object.tag == JT_STR) {
+        size_t j;
+        for (j = 0; j < object.u.s->nSize; j++) {
+            char sBuf[32];
+            xx_rt_snprintf(sBuf, sizeof(sBuf), "%llu", (unsigned long long)j);
+            js_set_index(pCtx, keys, (int64_t)j, js_str(pCtx, sBuf));
+        }
+    }
+    T[1] = keys;
+    T[2] = js_num(0);
+    T[3] = js_num((double)js_array_length(pCtx, keys));
+}
+
+/* var without a value: declares the name unless the record has it. */
+static JS_NOINLINE void vm_declare(JSCtx *pCtx, JSFrame *pFrame, JSNode *pDecl)
+{
+    JSObj *pVars = pFrame->pScope ? pFrame->pScope->pVars : pCtx->pGlobal;
+    size_t nNameSize = 0;
+    uint32_t nHash = 0;
+    node_key(pDecl, &nNameSize, &nHash);
+    if (!jsprops_find_hashed(&pVars->props, pDecl->pStr, nNameSize, nHash)) scope_declare_key(pCtx, pFrame->pScope, pDecl->pStr, nNameSize, nHash, js_undefined());
+}
+
+/* exec_try for the three ranges of the TRY at pc. */
+static JS_NOINLINE VMStatus vm_try(JSCtx *pCtx, const JSCode *pCode, JSFrame *pFrame, JSVal *T, uint32_t pc, int nEntry, VMOut *pOut)
+{
+    const JSIns *p = &pCode->pIns[pc];
+    VMStatus status = vm_run(pCtx, pCode, pFrame, T, pc + 1, p->d, nEntry, pOut);
+
+    if (status == VM_THROW && p->a) {
+        JSNode *pNode = pCode->ppNodes[p->n];
+        JSVal exception = pCtx->exception;
+        JSScope *pCatchScope = jsscope_new(pCtx, pFrame->pScope);
+        JSFrame catchFrame = *pFrame;
+
+        pCtx->bException = 0;
+        pCtx->exception = js_undefined();
+        xx_js_free(pCtx->pErrorText);
+        pCtx->pErrorText = NULL;
+        catchFrame.pScope = pCatchScope;
+        if (pNode->pStr) scope_declare(pCtx, pCatchScope, pNode->pStr, exception);
+        else js_release(pCtx, exception);
+        status = vm_run(pCtx, pCode, &catchFrame, T, p->a, p->d, nEntry, pOut);
+        jsscope_unref(pCtx, pCatchScope);
+    }
+
+    if (p->b) {
+        int bSavedException = pCtx->bException;
+        JSVal savedValue = pCtx->exception;
+        char *pSavedText = pCtx->pErrorText;
+        VMOut finallyOut;
+        VMStatus finallyStatus;
+
+        pCtx->bException = 0;
+        pCtx->exception = js_undefined();
+        pCtx->pErrorText = NULL;
+        finallyStatus = vm_run(pCtx, pCode, pFrame, T, p->b, p->d, nEntry, &finallyOut);
+        if (finallyStatus != VM_END) {
+            /* It replaces a pending exception or completion. */
+            if (bSavedException) {
+                js_release(pCtx, savedValue);
+                xx_js_free(pSavedText);
+            }
+            if (status == VM_RETURN) js_release(pCtx, pOut->value);
+            *pOut = finallyOut;
+            return finallyStatus;
+        }
+        pCtx->bException = bSavedException;
+        pCtx->exception = savedValue;
+        pCtx->pErrorText = pSavedText;
+    }
+    return status;
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+#define VM_THREADED 1
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wpedantic"
+#define OP(name) L_##name
+#define NEXT          \
+    do {              \
+        p++;          \
+        goto *pLabels[p->op]; \
+    } while (0)
+#define JUMP                      \
+    do {                          \
+        p = pCode->pIns + p->c;   \
+        goto *pLabels[p->op];     \
+    } while (0)
+#else
+#define VM_THREADED 0
+#define OP(name) case JC_##name
+#define NEXT      \
+    do {          \
+        p++;      \
+        goto next; \
+    } while (0)
+#define JUMP                    \
+    do {                        \
+        p = pCode->pIns + p->c; \
+        goto next;              \
+    } while (0)
+#endif
+
+#define VAL(mode, offset) (*(JSVal *)(void *)(pBases[(mode)&JM_MASK] + (offset)))
+#define VA VAL(p->ma, p->a)
+#define VB VAL(p->mb, p->b)
+#define FREE_A(value) \
+    do {              \
+        if (p->ma & JM_REL) js_release(pCtx, value); \
+    } while (0)
+#define FREE_B(value) \
+    do {              \
+        if (p->mb & JM_REL) js_release(pCtx, value); \
+    } while (0)
+/* An operand's value as an owned one. */
+#define TAKE_A(value) ((p->ma & JM_REL) ? (value) : js_dup(value))
+#define TAKE_B(value) ((p->mb & JM_REL) ? (value) : js_dup(value))
+#define NODE pCode->ppNodes[p->n]
+#define DEPTH pCtx->nEvalDepth = nEntry + p->depth
+/* The record entry a local operand is the value of. */
+#define PROP_B ((JSProp *)(void *)(pBases[JM_L] + p->b - offsetof(JSProp, value)))
+
+#define ARITHMETIC(name, code, number)            \
+    OP(name) :                                    \
+    {                                             \
+        JSVal a = VA, b = VB;                     \
+        if (a.tag == JT_NUM && b.tag == JT_NUM) { \
+            T[p->d] = js_num(number);             \
+            NEXT;                                 \
+        }                                         \
+        op = code;                                \
+        goto binary;                              \
+    }
+#define BITWISE(name, code, number)               \
+    OP(name) :                                    \
+    {                                             \
+        JSVal a = VA, b = VB;                     \
+        int32_t ia, ib;                           \
+        if (vm_int32(a, &ia) && vm_int32(b, &ib)) { \
+            T[p->d] = js_num((double)(number));   \
+            NEXT;                                 \
+        }                                         \
+        op = code;                                \
+        goto binary;                              \
+    }
+#define COMPARE(name, code, test)                 \
+    OP(name) :                                    \
+    {                                             \
+        JSVal a = VA, b = VB;                     \
+        if (a.tag == JT_NUM && b.tag == JT_NUM) { \
+            if ((test) == p->x) JUMP;             \
+            NEXT;                                 \
+        }                                         \
+        op = code;                                \
+        goto compare;                             \
+    }
+#define STRICT(name, test, equal)                 \
+    OP(name) :                                    \
+    {                                             \
+        JSVal a = VA, b = VB;                     \
+        int bTest;                                \
+        if (a.tag == JT_NUM && b.tag == JT_NUM) bTest = (test); \
+        else {                                    \
+            bTest = jsv_strict_equals(a, b) == (equal); \
+            FREE_A(a);                            \
+            FREE_B(b);                            \
+        }                                         \
+        if (bTest == p->x) JUMP;                  \
+        NEXT;                                     \
+    }
+
+static VMStatus vm_run(JSCtx *pCtx, const JSCode *pCode, JSFrame *pFrame, JSVal *T, uint32_t pc, uint32_t nBase, int nEntry, VMOut *pOut)
+{
+    const JSIns *p = pCode->pIns + pc;
+    char *pBases[4];
+    int op;
+#if VM_THREADED
+    static const void *const pLabels[JC_COUNT] = {
+#define X(name, flags, pops, pushes) &&L_##name,
+        JS_CODE_OPS(X)
+#undef X
+    };
+#endif
+
+    pBases[JM_T] = (char *)T;
+    pBases[JM_L] = pCode->nLocals ? (char *)pFrame->pScope->pVars->props.pEntries : NULL;
+    pBases[JM_K] = (char *)pCode->pConst;
+    pBases[JM_THIS] = (char *)&pFrame->thisVal;
+
+#if VM_THREADED
+    goto *pLabels[p->op];
+    {
+#else
+next:
+    switch (p->op) {
+#endif
+        OP(LOAD) : {
+            JSVal a = VA;
+            T[p->d] = TAKE_A(a);
+            NEXT;
+        }
+        OP(STR) : {
+            JSNode *pNode = NODE;
+            T[p->d] = js_strn(pCtx, pNode->pStr, (size_t)pNode->nNum);
+            NEXT;
+        }
+        OP(GETVAR) : {
+            T[p->d] = vm_get_var(pCtx, pFrame, NODE);
+            if (pCtx->bException) goto drop1;
+            NEXT;
+        }
+        OP(GETMEM) : {
+            JSVal a = VA;
+            JSNode *pNode = NODE;
+            JSVal result = get_member(pCtx, a, pNode);
+            FREE_A(a);
+            T[p->d] = result;
+            if (pCtx->bException) goto drop1;
+            NEXT;
+        }
+        OP(GETIDX) : {
+            JSVal a = VA, b = VB, result;
+            JSVal *pSlot = vm_element(a, b);
+            if (pSlot) result = js_dup(*pSlot);
+            else {
+                DEPTH;
+                result = vm_get_index(pCtx, a, b);
+            }
+            FREE_A(a);
+            FREE_B(b);
+            T[p->d] = result;
+            if (pCtx->bException) goto drop1;
+            NEXT;
+        }
+        OP(BIN) : {
+            op = p->x;
+            goto binary;
+        }
+        ARITHMETIC(ADD, OP_ADD, a.u.n + b.u.n)
+        ARITHMETIC(SUB, OP_SUB, a.u.n - b.u.n)
+        ARITHMETIC(MUL, OP_MUL, a.u.n * b.u.n)
+        BITWISE(AND, OP_AND, ia & ib)
+        BITWISE(OR, OP_OR, ia | ib)
+        BITWISE(XOR, OP_XOR, ia ^ ib)
+        BITWISE(SHL, OP_SHL, (int32_t)(((uint32_t)ia) << (ib & 31)))
+        BITWISE(SHR, OP_SHR, ia >> (ib & 31))
+        BITWISE(USHR, OP_USHR, ((uint32_t)ia) >> (ib & 31))
+        OP(NOT) : {
+            JSVal a = VA;
+            int bValue = jsv_to_bool(a);
+            FREE_A(a);
+            T[p->d] = js_bool(!bValue);
+            NEXT;
+        }
+        OP(UNARY) : {
+            JSVal a = VA, result;
+            DEPTH;
+            result = vm_unary(pCtx, p->x, a);
+            FREE_A(a);
+            T[p->d] = result;
+            if (pCtx->bException) goto drop1;
+            NEXT;
+        }
+        OP(JMP) : JUMP;
+        OP(JT) : {
+            JSVal a = VA;
+            int bValue = jsv_to_bool(a);
+            FREE_A(a);
+            if (bValue) JUMP;
+            NEXT;
+        }
+        OP(JF) : {
+            JSVal a = VA;
+            int bValue = jsv_to_bool(a);
+            FREE_A(a);
+            if (!bValue) JUMP;
+            NEXT;
+        }
+        OP(JTK) : {
+            JSVal a = VA;
+            if (jsv_to_bool(a)) {
+                T[p->d] = TAKE_A(a);
+                JUMP;
+            }
+            FREE_A(a);
+            NEXT;
+        }
+        OP(JFK) : {
+            JSVal a = VA;
+            if (!jsv_to_bool(a)) {
+                T[p->d] = TAKE_A(a);
+                JUMP;
+            }
+            FREE_A(a);
+            NEXT;
+        }
+        COMPARE(JLT, OP_LT, a.u.n < b.u.n)
+        COMPARE(JGT, OP_GT, a.u.n > b.u.n)
+        COMPARE(JLE, OP_LE, a.u.n <= b.u.n)
+        COMPARE(JGE, OP_GE, a.u.n >= b.u.n)
+        COMPARE(JEQ, OP_EQ, a.u.n == b.u.n)
+        COMPARE(JNE, OP_NE, !(a.u.n == b.u.n))
+        STRICT(JSEQ, a.u.n == b.u.n, 1)
+        STRICT(JSNE, !(a.u.n == b.u.n), 0)
+        OP(METHOD) : {
+            JSVal a = VA, fn;
+            JSNode *pNode = NODE;
+            a = TAKE_A(a);
+            fn = get_member(pCtx, a, pNode->a);
+            T[p->d] = a;
+            T[p->d + 1] = fn;
+            if (pCtx->bException || !vm_callable(pCtx, fn, pNode)) goto drop2;
+            NEXT;
+        }
+        OP(METHODV) : {
+            JSNode *pNode = NODE;
+            JSVal a = vm_get_var(pCtx, pFrame, pNode->a->a), fn;
+            T[p->d] = a;
+            if (pCtx->bException) goto drop1;
+            fn = get_member(pCtx, a, pNode->a);
+            T[p->d + 1] = fn;
+            if (pCtx->bException || !vm_callable(pCtx, fn, pNode)) goto drop2;
+            NEXT;
+        }
+        OP(METHODI) : {
+            JSVal key = T[p->d + 1], fn;
+            DEPTH;
+            fn = vm_get_index(pCtx, T[p->d], key);
+            js_release(pCtx, key);
+            T[p->d + 1] = fn;
+            if (pCtx->bException || !vm_callable(pCtx, fn, NODE)) goto drop2;
+            NEXT;
+        }
+        OP(FNVAR) : {
+            JSNode *pNode = NODE;
+            JSVal fn = vm_get_var(pCtx, pFrame, pNode->a);
+            T[p->d] = js_undefined();
+            T[p->d + 1] = fn;
+            if (pCtx->bException || !vm_callable(pCtx, fn, pNode)) goto drop2;
+            NEXT;
+        }
+        OP(FNVAL) : {
+            JSVal fn = VA;
+            fn = TAKE_A(fn);
+            T[p->d] = js_undefined();
+            T[p->d + 1] = fn;
+            if (!vm_callable(pCtx, fn, NODE)) goto drop2;
+            NEXT;
+        }
+        OP(CALL) : {
+            JSVal *pAt = T + p->d;
+            uint32_t i, nArgs = p->b;
+            JSVal result;
+            int bPredicate = -1;
+            if (nArgs == 1 && pAt[2].tag != JT_STR && pCtx->nCallDepth < pCtx->nMaxCallDepth) bPredicate = js_builtin_predicate(pAt[1], pAt[2]);
+            if (bPredicate >= 0) result = js_bool(bPredicate);
+            else {
+                DEPTH;
+                /* js_call also accepts what only verified code can put here. */
+                if (js_is_callable(pAt[1])) result = js_call_function(pCtx, pAt[1].u.o, pAt[0], (int)nArgs, nArgs ? pAt + 2 : NULL, 0);
+                else result = js_call(pCtx, pAt[1], pAt[0], (int)nArgs, pAt + 2);
+            }
+            for (i = 0; i < nArgs + 2; i++) js_release(pCtx, pAt[i]);
+            if (pCtx->bException) {
+                js_release(pCtx, result);
+                goto fail;
+            }
+            if (p->x & 1) T[p->d] = result;
+            else js_release(pCtx, result);
+            NEXT;
+        }
+        OP(CALLCAT) : {
+            JSVal *pAt = T + p->d;
+            JSVal result = js_undefined();
+            JSRef ref;
+            ref.pTarget = NODE->a;
+            ref.base = ref.key = js_undefined();
+            DEPTH;
+            if (!js_is_callable(pAt[1])) js_throw(pCtx, "TypeError: value is not a function");
+            else {
+                if (pAt[0].tag == JT_STR && pAt[2].tag == JT_STR && js_is_string_concat(pAt[1].u.o) && pCtx->nCallDepth < pCtx->nMaxCallDepth &&
+                    ref_owns_string(pCtx, &ref, pFrame, pAt[0]))
+                    result = js_concat_str_assign(pCtx, pAt[0], pAt[2]);
+                if (result.tag == JT_UNDEF) result = js_call_function(pCtx, pAt[1].u.o, pAt[0], 1, pAt + 2, 0);
+            }
+            js_release(pCtx, pAt[2]);
+            js_release(pCtx, pAt[0]);
+            js_release(pCtx, pAt[1]);
+            T[p->d] = result;
+            if (pCtx->bException) goto drop1;
+            NEXT;
+        }
+        OP(NEW) : {
+            JSVal *pAt = T + p->d;
+            uint32_t i;
+            JSVal result;
+            DEPTH;
+            result = js_construct(pCtx, pAt[0], (int)p->b, p->b ? pAt + 1 : NULL);
+            for (i = 0; i <= p->b; i++) js_release(pCtx, pAt[i]);
+            T[p->d] = result;
+            if (pCtx->bException) goto drop1;
+            NEXT;
+        }
+        OP(ARRAY) : {
+            JSNode *pNode = NODE;
+            JSVal array = js_new_array(pCtx);
+            if (pNode->nList && pNode->ppList[0] && pNode->ppList[0]->type == N_NUM) (void)js_array_init_numbers(pCtx, array.u.o, pNode);
+            T[p->d] = array;
+            NEXT;
+        }
+        OP(ELEM) : {
+            JSVal a = VA, array = T[p->d - 1];
+            a = TAKE_A(a);
+            if (array.tag != JT_OBJ || array.u.o->cls != JCLASS_ARRAY || !jsarray_append_reserved(array.u.o, (int64_t)p->b, a)) js_set_index(pCtx, array, (int64_t)p->b, a);
+            NEXT;
+        }
+        OP(ARREND) : {
+            JSVal array = T[p->d - 1];
+            if (array.tag == JT_OBJ && array.u.o->cls == JCLASS_ARRAY && (uint64_t)p->b >= array.u.o->nArrayUsed) array.u.o->nArrayLen = (int64_t)p->b;
+            NEXT;
+        }
+        OP(OBJECT) : {
+            T[p->d] = js_new_object(pCtx);
+            NEXT;
+        }
+        OP(PROP) : {
+            JSVal a = VA, object = T[p->d - 1];
+            JSNode *pNode = NODE;
+            a = TAKE_A(a);
+            if (object.tag != JT_OBJ) js_release(pCtx, a);
+            else if (pNode->bStrKey) jsobj_put_borrowed_hashed(pCtx, object.u.o, pNode->pStr, pNode->nStrSize, pNode->nStrHash, a);
+            else jsobj_put(pCtx, object.u.o, pNode->pStr, (size_t)pNode->nNum, a);
+            NEXT;
+        }
+        OP(STL) : {
+            JSVal a = VA;
+            JSVal *pSlot = &VB;
+            if (a.tag < JT_STR && pSlot->tag < JT_STR) *pSlot = a;
+            else jsprop_store(pCtx, PROP_B, TAKE_A(a));
+            NEXT;
+        }
+        OP(STV) : {
+            JSVal a = VA;
+            a = TAKE_A(a);
+            if (p->x & 1) T[p->d] = js_dup(a);
+            scope_set_node(pCtx, pFrame->pScope, NODE, a);
+            NEXT;
+        }
+        OP(SETMEM) : {
+            JSVal a = VA, b = VB;
+            set_member(pCtx, a, NODE, js_dup(b));
+            FREE_A(a);
+            if (p->x & 1) T[p->d] = TAKE_B(b);
+            else FREE_B(b);
+            NEXT;
+        }
+        OP(SETIDX) : {
+            JSVal a = VA, b = VB;
+            unsigned mc = p->x >> 4;
+            JSVal value = VAL(mc, (uint32_t)p->c);
+            JSVal *pSlot = value.tag < JT_STR ? vm_element(a, b) : NULL;
+            if (pSlot && pSlot->tag < JT_STR && (uint64_t)a.u.o->nArrayLen >= a.u.o->nArrayUsed) *pSlot = value;
+            else {
+                DEPTH;
+                vm_set_index(pCtx, a, b, js_dup(value));
+            }
+            FREE_A(a);
+            FREE_B(b);
+            if (p->x & 1) T[p->d] = (mc & JM_REL) ? value : js_dup(value);
+            else if (mc & JM_REL) js_release(pCtx, value);
+            if (pCtx->bException) goto keep1;
+            NEXT;
+        }
+        OP(OPL) : {
+            JSVal a = VA;
+            JSVal *pSlot = &VB;
+            if (a.tag == JT_NUM && pSlot->tag == JT_NUM) {
+                if (p->x == OP_ADD) {
+                    pSlot->u.n += a.u.n;
+                    NEXT;
+                }
+                if (binary_fast(pCtx, (JSOp)p->x, *pSlot, a, pSlot)) NEXT;
+            }
+            DEPTH;
+            vm_assign_local(pCtx, PROP_B, p->x, js_dup(*pSlot), TAKE_A(a));
+            if (pCtx->bException) goto fail;
+            NEXT;
+        }
+        OP(OPL2) : {
+            JSVal a = VA;
+            DEPTH;
+            vm_assign_local(pCtx, PROP_B, p->x, T[p->d], TAKE_A(a));
+            if (pCtx->bException) goto fail;
+            NEXT;
+        }
+        OP(OPREF) : {
+            DEPTH;
+            T[p->d] = vm_assign_ref(pCtx, pFrame, NODE, T + p->d);
+            if (pCtx->bException) goto drop1;
+            NEXT;
+        }
+        OP(INCL) : {
+            JSVal *pSlot = &VB;
+            double nDelta = (p->x & 2) ? -1.0 : 1.0, nOld;
+            if (pSlot->tag == JT_NUM) {
+                nOld = pSlot->u.n;
+                pSlot->u.n = nOld + nDelta;
+            } else {
+                DEPTH;
+                nOld = vm_update_local(pCtx, PROP_B, nDelta);
+                if (pCtx->bException) goto fail;
+            }
+            if (p->x & 1) T[p->d] = js_num(nOld);
+            NEXT;
+        }
+        OP(UPDVAR) : {
+            JSVal result;
+            DEPTH;
+            result = eval_update(pCtx, NODE, pFrame);
+            if (pCtx->bException) {
+                js_release(pCtx, result);
+                goto fail;
+            }
+            if (p->x & 1) T[p->d] = result;
+            NEXT;
+        }
+        OP(UPDREF) : {
+            JSVal a = VA, b = VB, result;
+            DEPTH;
+            result = vm_update_ref(pCtx, pFrame, NODE, a, b);
+            FREE_A(a);
+            FREE_B(b);
+            if (pCtx->bException) goto fail;
+            if (p->x & 1) T[p->d] = result;
+            NEXT;
+        }
+        OP(CASE) : {
+            JSVal a = VA, value = T[p->d - 1];
+            int bMatch = jsv_strict_equals(value, a);
+            FREE_A(a);
+            if (bMatch) {
+                js_release(pCtx, value);
+                JUMP;
+            }
+            NEXT;
+        }
+        OP(DROP) : {
+            uint32_t i;
+            for (i = 0; i < p->b; i++) js_release(pCtx, T[p->d + i]);
+            NEXT;
+        }
+        OP(FORIN) : {
+            JSVal a = VA;
+            T[p->d] = TAKE_A(a);
+            vm_forin(pCtx, T + p->d);
+            if (pCtx->bException) goto drop2;
+            NEXT;
+        }
+        OP(FORNEXT) : {
+            JSVal *pIndex = &T[p->d - 2];
+            if (pIndex->tag != JT_NUM || T[p->d - 1].tag != JT_NUM || !(pIndex->u.n < T[p->d - 1].u.n)) JUMP;
+            T[p->d] = js_get_index(pCtx, T[p->d - 3], (int64_t)pIndex->u.n);
+            pIndex->u.n += 1;
+            NEXT;
+        }
+        OP(KEYMEM) : {
+            JSVal key = VA, base = VB;
+            JSNode *pNode = NODE;
+            set_property(pCtx, base, pNode->pStr, xx_rt_strlen(pNode->pStr), TAKE_A(key));
+            FREE_B(base);
+            NEXT;
+        }
+        OP(KEYIDX) : {
+            JSVal key = VA, base = VB;
+            unsigned mc = p->x >> 4;
+            JSVal index = VAL(mc, (uint32_t)p->c);
+            char sScratch[KEY_SCRATCH_SIZE];
+            size_t nKeySize = 0;
+            char *pKey;
+            key = TAKE_A(key);
+            base = TAKE_B(base);
+            if (!(mc & JM_REL)) index = js_dup(index);
+            DEPTH;
+            pKey = key_from_value(pCtx, index, &nKeySize, sScratch);
+            set_property(pCtx, base, pKey, nKeySize, key);
+            key_release(pKey, sScratch, index);
+            js_release(pCtx, index);
+            js_release(pCtx, base);
+            if (pCtx->bException) goto fail;
+            NEXT;
+        }
+        OP(RET) : {
+            JSVal a = VA;
+            pOut->value = TAKE_A(a);
+            goto leave;
+        }
+        OP(RETU) : {
+            pOut->value = js_undefined();
+            goto leave;
+        }
+        OP(THROW) : {
+            JSVal a = VA;
+            DEPTH;
+            js_throw_value(pCtx, TAKE_A(a));
+            goto fail;
+        }
+        OP(TRY) : {
+            VMStatus status = vm_try(pCtx, pCode, pFrame, T, (uint32_t)(p - pCode->pIns), nEntry, pOut);
+            if (status == VM_THROW) goto fail;
+            if (status == VM_RETURN) goto leave;
+            p = pCode->pIns + (status == VM_LEAVE ? (int32_t)pOut->pc : p->c);
+#if VM_THREADED
+            goto *pLabels[p->op];
+#else
+            goto next;
+#endif
+        }
+        OP(ENDTRY) : return VM_END;
+        OP(LEAVE) : {
+            pOut->pc = (uint32_t)p->c;
+            return VM_LEAVE;
+        }
+        OP(VAR) : {
+            vm_declare(pCtx, pFrame, NODE);
+            NEXT;
+        }
+        OP(EVAL) : {
+            DEPTH;
+            T[p->d] = eval_expr(pCtx, NODE, pFrame);
+            if (pCtx->bException) goto drop1;
+            NEXT;
+        }
+#if !VM_THREADED
+        default: break;
+#endif
+    }
+
+binary: {
+    JSVal a = VA, b = VB, result;
+    DEPTH;
+    result = vm_binary(pCtx, op, a, b);
+    FREE_A(a);
+    FREE_B(b);
+    T[p->d] = result;
+    if (pCtx->bException) goto drop1;
+    NEXT;
+}
+compare: {
+    JSVal a = VA, b = VB, result;
+    int bResult;
+    DEPTH;
+    result = vm_binary(pCtx, op, a, b);
+    FREE_A(a);
+    FREE_B(b);
+    bResult = result.tag == JT_BOOL && result.u.b;
+    js_release(pCtx, result);
+    if (pCtx->bException) goto fail;
+    if (bResult == p->x) JUMP;
+    NEXT;
+}
+drop2:
+    js_release(pCtx, T[p->d + 1]);
+drop1:
+    js_release(pCtx, T[p->d]);
+    goto fail;
+keep1:
+    if (p->x & 1) js_release(pCtx, T[p->d]);
+fail: {
+    uint32_t i = p->d;
+    while (i > nBase) js_release(pCtx, T[--i]);
+    return VM_THROW;
+}
+leave: {
+    uint32_t i = p->d;
+    while (i > nBase) js_release(pCtx, T[--i]);
+    return VM_RETURN;
+}
+}
+
+#undef OP
+#undef NEXT
+#undef JUMP
+#undef VAL
+#undef VA
+#undef VB
+#undef FREE_A
+#undef FREE_B
+#undef TAKE_A
+#undef TAKE_B
+#undef NODE
+#undef DEPTH
+#undef PROP_B
+#undef ARITHMETIC
+#undef BITWISE
+#undef COMPARE
+#undef STRICT
+#if VM_THREADED
+#pragma GCC diagnostic pop
+#endif
+
+/* Most functions need only a few temporaries. */
+#define VM_LOCAL_TEMPS 24u
+
+/* The statements of an N_FUNCTION or N_PROGRAM, in an activation the caller
+ * has set up. */
+static JSCompletion exec_body(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
+{
+    if (!pCtx->pDebugHook && !pCtx->bDebugAborted && !pCtx->bException) {
+        const JSCode *pCode = js_code_get(pNode);
+        if (pCode && pCtx->nEvalDepth <= pCtx->nMaxEvalDepth && pCode->nMaxDepth <= (uint32_t)(pCtx->nMaxEvalDepth - pCtx->nEvalDepth) &&
+            (!pCode->nLocals || (pFrame->pScope && pFrame->pScope->pVars->pLayout == pNode->pLayout))) {
+            JSVal temps[VM_LOCAL_TEMPS];
+            JSVal *T = temps;
+            JSCompletion completion = completion_normal();
+            VMOut out;
+            int nEntry = pCtx->nEvalDepth;
+            if (pCode->nTemps > VM_LOCAL_TEMPS) T = (JSVal *)xx_js_malloc(pCode->nTemps * sizeof(JSVal));
+            if (vm_run(pCtx, pCode, pFrame, T, 0, 0, nEntry, &out) == VM_RETURN) {
+                completion.type = CT_RETURN;
+                completion.value = out.value;
+            }
+            pCtx->nEvalDepth = nEntry;
+            if (T != temps) xx_js_free(T);
+            return completion;
+        }
+    }
+    return exec_stmt(pCtx, pNode->type == N_FUNCTION ? pNode->b : pNode, pFrame);
+}
+
 /* ---------------------------------------------------------------- driver  */
 
 JSVal js_run_program(JSCtx *pCtx, JSNode *pProgram, JSScope *pScope, JSVal thisVal)
@@ -2969,7 +3898,7 @@ JSVal js_run_program(JSCtx *pCtx, JSNode *pProgram, JSScope *pScope, JSVal thisV
         return js_undefined();
     }
 
-    completion = exec_stmt(pCtx, pProgram, &frame);
+    completion = exec_body(pCtx, pProgram, &frame);
     pCtx->pDebugFrame = debug.pPrevious;
     /* The caller hands over one reference to thisVal; nothing kept it. */
     js_release(pCtx, thisVal);

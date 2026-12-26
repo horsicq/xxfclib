@@ -196,6 +196,38 @@ static uint8_t arm64_chained(const xx_pe_inspection *pe, xx_io_device *device, u
     return 0;
 }
 
+/* The exception handler an .xdata record names after its epilogue scopes and
+ * its codes (X, bit 20), and the first of its data. */
+static void arm_handler(const xx_pe_inspection *pe, xx_io_device *device, uint32_t unwind, uint32_t header, int wide, xx_pe_arm_function *out)
+{
+    unsigned char bytes[16];
+    uint64_t at = (uint64_t)unwind + 4;
+    uint32_t words = wide ? header >> 27 : header >> 28, epilogs = wide ? header >> 22 & 31u : header >> 23 & 31u, count, i;
+    int64_t offset;
+    if ((header >> 20 & 1u) == 0) return;
+    if (words == 0 && epilogs == 0) { /* Both counts are in a second word. */
+        offset = records_offset(pe, device, at, 4);
+        if (offset < 0 || !xx_io_read_at(device, offset, bytes, 4)) return;
+        epilogs = xx_data_get_le32(bytes) & 0xffffu;
+        words = xx_data_get_le32(bytes) >> 16 & 0xffu;
+        at += 4;
+    }
+    if ((header >> 21 & 1u) == 0) at += (uint64_t)epilogs * 4;
+    at += (uint64_t)words * 4;
+    offset = records_offset(pe, device, at, 8);
+    if (offset < 0 || !xx_io_read_at(device, offset, bytes, 8)) return;
+    out->handler_rva = xx_data_get_le32(bytes);
+    out->handler_word = count = xx_data_get_le32(bytes + 4);
+    if (count == 0 || count > 4096u) return;
+    for (i = 0; i < count; ++i) {
+        offset = records_offset(pe, device, at + 8 + (uint64_t)i * 16, 16);
+        if (offset < 0 || !xx_io_read_at(device, offset, bytes, 16)) return;
+        if ((xx_data_get_le32(bytes) & ~1u) >= (xx_data_get_le32(bytes + 4) & ~1u) || (xx_data_get_le32(bytes) & ~1u) < out->begin_rva ||
+            (xx_data_get_le32(bytes + 4) & ~1u) > (uint64_t)out->begin_rva + out->size)
+            return;
+    }
+    out->handler_scopes = 1;
+}
 int xx_pe_inspect_arm_functions(const xx_pe_inspection *pe, xx_io_device *device, xx_pe_arm_function *functions, uint32_t capacity, uint32_t *total)
 {
     uint32_t count, i, stored = 0;
@@ -238,6 +270,10 @@ int xx_pe_inspect_arm_functions(const xx_pe_inspection *pe, xx_io_device *device
             functions[stored].size = size;
             functions[stored].thumb = (uint8_t)(!wide && (begin & 1u));
             functions[stored].fragment = fragment;
+            functions[stored].handler_scopes = 0;
+            functions[stored].handler_rva = functions[stored].handler_word = 0;
+            if ((unwind & 3u) == 0 && (offset = records_offset(pe, device, unwind, 4)) >= 0 && xx_io_read_at(device, offset, bytes, 4))
+                arm_handler(pe, device, unwind, xx_data_get_le32(bytes), wide, functions + stored);
         }
         ++stored;
     }

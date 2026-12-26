@@ -21,7 +21,8 @@
 
 /* js_parse.c - recursive descent parser producing the AST of js_ast.h. */
 
-#include "xx_js_ast.h"
+#include "xx_js_code.h"
+#include "xxfclib/threads/xx_threads.h"
 #include "xx_js_lex.h"
 
 /* Bound on the recursive descent. Nesting this deep does not occur in a
@@ -67,6 +68,7 @@ typedef struct {
     size_t nRemaining;
     size_t nBytes;
     JSLiteralRef *pLiterals;
+    JSCode *volatile pCodes; /* made while the program runs, by any thread */
 } JSSourceProgram;
 
 #define JS_ARENA_BYTES 4096U
@@ -127,10 +129,29 @@ size_t js_source_program_size(const JSNode *pRoot)
     return nSize;
 }
 
+void js_code_own(JSNode *pRoot, JSCode *pCode)
+{
+    void *volatile *ppHead = (void *volatile *)&((JSSourceProgram *)pRoot)->pCodes;
+    void *pHead = xx_atomic_load_ptr(ppHead);
+    for (;;) {
+        void *pSeen;
+        pCode->pNext = (JSCode *)pHead;
+        pSeen = xx_atomic_compare_exchange_ptr(ppHead, pHead, pCode);
+        if (pSeen == pHead) return;
+        pHead = pSeen;
+    }
+}
+
 static void source_free(JSNode *pRoot)
 {
     JSSourceProgram *pProgram = (JSSourceProgram *)pRoot;
     JSLiteralRef *pRef;
+    JSCode *pCode = pProgram->pCodes;
+    while (pCode) {
+        JSCode *pNext = pCode->pNext;
+        js_code_free(pCode);
+        pCode = pNext;
+    }
     for (pRef = pProgram->pLiterals; pRef; pRef = pRef->pNext) xx_regex_free(pRef->pRegExp);
     while (pProgram->pBlocks) {
         JSArenaBlock *pBlock = pProgram->pBlocks;
@@ -217,6 +238,7 @@ void js_free_node(JSNode *pNode)
 
         if (pNode->pRegExpLiteral) xx_regex_free(pNode->pRegExpLiteral);
         if (pNode->type == N_FUNCTION) xx_js_free(pNode->pLayout);
+        if (pNode->pCode) js_code_free(pNode->pCode);
         if (pNode->pHoistPlan) xx_js_free(pNode->pHoistPlan);
         if (pNode->ppVarNames) xx_js_free(pNode->ppVarNames);
         if (pNode->ppList) xx_js_free(pNode->ppList);

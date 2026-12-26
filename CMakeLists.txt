@@ -2094,6 +2094,7 @@ set(XXFCLIB_SOURCES
     src/regex/xx_regex_js_lex.c
     src/regex/xx_regex_js_strings.c
     src/js/xx_js_bytecode.c
+    src/js/xx_js_code.c
     # Detect It Easy signature execution engine, moved here from cdie. The
     # script API binds the JavaScript interpreter above to the scan driver.
     # xx_die_engine_compat.* carries the handful of cdie runtime

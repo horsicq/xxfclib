@@ -87,6 +87,7 @@ set(XXFC_DIE_ENGINE_SOURCES
     # Script interpreter
     ${CMAKE_CURRENT_LIST_DIR}/src/js/xx_js_builtins.c
     ${CMAKE_CURRENT_LIST_DIR}/src/js/xx_js_bytecode.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/js/xx_js_code.c
     ${CMAKE_CURRENT_LIST_DIR}/src/js/xx_js_deps.c
     ${CMAKE_CURRENT_LIST_DIR}/src/js/xx_js_engine.c
     ${CMAKE_CURRENT_LIST_DIR}/src/js/xx_js_interp.c

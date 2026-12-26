@@ -77,6 +77,26 @@ static int unwind_range_contains(const unwind_mapped_range *ranges, size_t count
     return 1;
 }
 
+/* The handler behind the codes, and whether its data is what
+ * __C_specific_handler reads: a count, then that many ranges of the function
+ * with their filter and their target. */
+static void unwind_handler(const unwind_context *context, uint32_t at, xx_pe_amd64_function *out)
+{
+    unsigned char bytes[8], scope[16];
+    int64_t offset = section_file_offset(context, at, sizeof(bytes), 0);
+    uint32_t count, i;
+    if (offset < 0 || !xx_io_read_at(context->device, offset, bytes, sizeof(bytes))) return;
+    out->handler_rva = xx_data_get_le32(bytes);
+    out->handler_word = count = xx_data_get_le32(bytes + 4);
+    if (count == 0 || count > 4096u) return;
+    for (i = 0; i < count; i++) {
+        offset = section_file_offset(context, (uint64_t)at + 8u + (uint64_t)i * 16u, sizeof(scope), 0);
+        if (offset < 0 || !xx_io_read_at(context->device, offset, scope, sizeof(scope))) return;
+        if (xx_data_get_le32(scope) >= xx_data_get_le32(scope + 4) || xx_data_get_le32(scope) < out->begin_rva || xx_data_get_le32(scope + 4) > out->end_rva) return;
+    }
+    out->handler_scopes = 1;
+}
+
 /* What an entry's UNWIND_INFO declares about its frame.
  *
  * The record is a version and five flag bits, the prologue's length, a count
@@ -142,6 +162,8 @@ static int unwind_describe(const unwind_context *context, uint32_t unwind_rva, x
                 at += slots * 2u;
             }
         }
+        if (depth == 0 && (flags & XX_PE_AMD64_UNW_CHAININFO) == 0 && (flags & (XX_PE_AMD64_UNW_EHANDLER | XX_PE_AMD64_UNW_UHANDLER)) != 0)
+            unwind_handler(context, unwind_rva + 4u + ((count + 1u) & ~1u) * 2u, out);
         if ((flags & XX_PE_AMD64_UNW_CHAININFO) == 0) {
             out->primary_begin_rva = begin;
             return 1;

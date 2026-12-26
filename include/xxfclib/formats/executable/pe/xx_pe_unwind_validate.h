@@ -57,6 +57,10 @@ typedef struct {
     uint8_t frame_offset;     /* Scaled by 16, as the format stores it. */
     uint8_t pushed_registers; /* Count of UWOP_PUSH_NONVOL in the prologue. */
     uint8_t unwind_read;
+    /* With XX_PE_AMD64_UNW_EHANDLER or _UHANDLER, when readable: */
+    uint8_t handler_scopes;  /* Its data is a table of __try ranges inside this function. */
+    uint32_t handler_rva;    /* 0 when there is none. */
+    uint32_t handler_word;   /* The first four bytes of its data. */
 } xx_pe_amd64_function;
 
 /* The AMD64 exception directory's own statement of where each function begins

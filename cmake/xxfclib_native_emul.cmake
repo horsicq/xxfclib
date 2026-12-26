@@ -59,7 +59,7 @@ if(XXFC_EMUL_DEBUGSCRIPT)
     list(APPEND XXFC_EMUL_FORMAT_SOURCES
         src/js/xx_js_deps.c src/js/xx_js_engine.c src/js/xx_js_lex.c
         src/js/xx_js_parse.c src/js/xx_js_interp.c src/js/xx_js_value.c
-        src/js/xx_js_builtins.c src/js/xx_js_bytecode.c
+        src/js/xx_js_builtins.c src/js/xx_js_bytecode.c src/js/xx_js_code.c
         src/regex/xx_regex.c src/regex/xx_regex_search.c src/regex/xx_regex_unicode.c
         src/regex/xx_regex_unicode16.c src/regex/xx_regex_js.c
         src/regex/xx_regex_js_lex.c src/regex/xx_regex_js_strings.c

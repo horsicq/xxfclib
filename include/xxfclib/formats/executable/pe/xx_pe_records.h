@@ -48,6 +48,9 @@ typedef struct {
     uint32_t size;      /* Bytes; 0 when the unwind record is not readable. */
     uint8_t thumb;
     uint8_t fragment; /* Continues another function: no prologue of its own. */
+    uint8_t handler_scopes; /* As in xx_pe_amd64_function. */
+    uint32_t handler_rva;   /* 0 when the record names no exception handler. */
+    uint32_t handler_word;
 } xx_pe_arm_function;
 
 #define XX_PE_RECORDS_LIMIT UINT32_C(16777216) /* Entries of one table. */

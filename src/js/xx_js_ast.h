@@ -150,6 +150,9 @@ typedef struct JSScopeLayout {
 
 /* The members the evaluator reads on every visit come first so that they
  * share a cache line. */
+/* Executable code of a function or program; see xx_js_code.h. */
+typedef struct JSCode JSCode;
+
 struct JSNode {
     /* JSNodeType and JSOp already fit in a byte in the serialized AST. */
     uint8_t type;
@@ -193,6 +196,8 @@ struct JSNode {
     /* Function bodies cache their declared variable names for hoisting. */
     char **ppVarNames;
     size_t nVarNames;
+    /* N_FUNCTION and the N_PROGRAM root: published once by js_code_get. */
+    JSCode *pCode;
 };
 
 void js_node_set_source(JSNode *pRoot, const char *pName);
