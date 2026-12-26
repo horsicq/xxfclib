@@ -19,17 +19,24 @@
  * SOFTWARE.
  */
 
-/* xx_js_bytecode.c - binary AST / bytecode serialization and deserialization. */
+/* xx_js_bytecode.c - bytecode files.
+ *
+ * Header, the syntax tree, and since version 4 the executable code of the
+ * program and its functions (xx_js_code.h). The engine runs that code; the
+ * tree supplies names, literals and line numbers, and is what the debugger and
+ * the decompiler work on. Versions 1 to 3 hold only the tree, and their
+ * functions are compiled when they are called. */
 
 #include "xx_js_internal.h"
 #include "xx_js_ast.h"
+#include "xx_js_code.h"
 #include "xxfclib/buf/xx_buf.h"
 
 #define JS_BC_MAGIC_0 0x1B
 #define JS_BC_MAGIC_1 'D'
 #define JS_BC_MAGIC_2 'I'
 #define JS_BC_MAGIC_3 'E'
-#define JS_BC_VERSION 3
+#define JS_BC_VERSION 4
 /* Serialized trees feed the same recursive evaluator as parsed source, so
  * their nesting must fit below the depth that evaluator is capped at; the
  * serializer and the reader both stop there instead of exhausting the stack. */
@@ -237,6 +244,7 @@ void *js_compile_to_bytecode(JSCtx *pCtx, const char *pSource, const char *pName
 
     xx_buf_append(&buf, header, sizeof(header));
     serialize_node(&buf, pProgram);
+    if (xx_buf_ok(&buf)) js_code_write_program(&buf, pProgram);
 
     js_free_node(pProgram);
 
@@ -501,6 +509,10 @@ JSNode *js_parse_bytecode(const void *pBytecode, size_t nSize)
     }
     js_node_set_source(pProgram, NULL);
     js_prepare_program(pProgram);
+    if (r.nVersion >= 4 && !js_code_read_program(pProgram, r.pData + r.nPos, r.nSize - r.nPos)) {
+        js_free_node(pProgram);
+        return NULL;
+    }
     return pProgram;
 }
 
