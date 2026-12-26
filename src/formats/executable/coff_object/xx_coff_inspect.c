@@ -1,0 +1,119 @@
+/* Copyright (c) 2026 hors<horsicq@gmail.com>
+ * SPDX-License-Identifier: MIT
+ */
+#include "xxfclib/formats/executable/coff_object/xx_coff_inspect.h"
+#include "xxfclib/data/xx_data.h"
+#include "xxfclib/memory/xx_memory.h"
+
+#define COFF_HEADER_SIZE 20U
+#define COFF_AOUT_HEADER_SIZE 28U
+#define COFF_SECTION_SIZE 40U
+#define COFF_RELOCATION_SIZE 10U
+#define COFF_SYMBOL_SIZE 18U
+
+static bool coff_read(xx_io_device *device, const xx_coff_header *header, uint64_t offset, void *bytes, size_t size)
+{
+    return device && offset <= header->file_size && size <= header->file_size - offset && xx_io_read_at(device, header->base_address + (int64_t)offset, bytes, size);
+}
+
+bool xx_coff_read_header(xx_io_device *device, int64_t base_address, xx_coff_header *header)
+{
+    uint8_t h[COFF_AOUT_HEADER_SIZE];
+    int64_t total;
+    if (!header) return false;
+    xx_mem_zero(header, sizeof(*header));
+    total = device ? xx_io_total_size(device) : -1;
+    if (base_address < 0 || total < base_address) return false;
+    header->base_address = base_address;
+    header->file_size = (uint64_t)(total - base_address);
+    if (!coff_read(device, header, 0, h, COFF_HEADER_SIZE)) return false;
+    header->machine = xx_data_get_le16(h);
+    header->section_count = xx_data_get_le16(h + 2);
+    header->timestamp = xx_data_get_le32(h + 4);
+    header->symbol_table_offset = xx_data_get_le32(h + 8);
+    header->symbol_count = xx_data_get_le32(h + 12);
+    header->optional_header_size = xx_data_get_le16(h + 16);
+    header->flags = xx_data_get_le16(h + 18);
+    header->sections_offset = (uint64_t)COFF_HEADER_SIZE + header->optional_header_size;
+    if (header->sections_offset + (uint64_t)header->section_count * COFF_SECTION_SIZE > header->file_size) return false;
+    if (header->optional_header_size == COFF_AOUT_HEADER_SIZE) {
+        if (!coff_read(device, header, COFF_HEADER_SIZE, h, COFF_AOUT_HEADER_SIZE)) return false;
+        header->has_aout_header = true;
+        header->aout_magic = xx_data_get_le16(h);
+        header->aout_version = xx_data_get_le16(h + 2);
+        header->text_size = xx_data_get_le32(h + 4);
+        header->data_size = xx_data_get_le32(h + 8);
+        header->bss_size = xx_data_get_le32(h + 12);
+        header->entry_point = xx_data_get_le32(h + 16);
+        header->text_address = xx_data_get_le32(h + 20);
+        header->data_address = xx_data_get_le32(h + 24);
+    }
+    if (header->symbol_table_offset && header->symbol_count) {
+        header->strings_offset = (uint64_t)header->symbol_table_offset + (uint64_t)header->symbol_count * COFF_SYMBOL_SIZE;
+        header->symbols_in_file = header->strings_offset <= header->file_size;
+    } else {
+        header->symbol_count = 0;
+        header->symbols_in_file = true;
+    }
+    return true;
+}
+
+bool xx_coff_read_section(xx_io_device *device, const xx_coff_header *header, uint32_t index, xx_coff_section *section)
+{
+    uint8_t s[COFF_SECTION_SIZE];
+    if (!section) return false;
+    xx_mem_zero(section, sizeof(*section));
+    if (!header || index >= header->section_count || !coff_read(device, header, header->sections_offset + (uint64_t)index * COFF_SECTION_SIZE, s, sizeof(s))) return false;
+    xx_mem_copy(section->name, s, 8);
+    section->physical_address = xx_data_get_le32(s + 8);
+    section->virtual_address = xx_data_get_le32(s + 12);
+    section->size = xx_data_get_le32(s + 16);
+    section->data_offset = xx_data_get_le32(s + 20);
+    section->relocations_offset = xx_data_get_le32(s + 24);
+    section->line_numbers_offset = xx_data_get_le32(s + 28);
+    section->relocation_count = xx_data_get_le16(s + 32);
+    section->line_number_count = xx_data_get_le16(s + 34);
+    section->flags = xx_data_get_le32(s + 36);
+    if ((section->flags & XX_COFF_SECTION_MANY_RELOCATIONS) && section->relocation_count == 0xffffU) {
+        uint8_t first[COFF_RELOCATION_SIZE];
+        if (coff_read(device, header, section->relocations_offset, first, sizeof(first))) section->relocation_count = xx_data_get_le32(first);
+    }
+    section->data_in_file = !(section->flags & XX_COFF_SECTION_BSS) && (uint64_t)section->data_offset + section->size <= header->file_size;
+    return true;
+}
+
+bool xx_coff_read_relocation(xx_io_device *device, const xx_coff_header *header, const xx_coff_section *section, uint32_t index, xx_coff_relocation *relocation)
+{
+    uint8_t r[COFF_RELOCATION_SIZE];
+    if (!relocation) return false;
+    xx_mem_zero(relocation, sizeof(*relocation));
+    if (!header || !section || index >= section->relocation_count || !coff_read(device, header, (uint64_t)section->relocations_offset + (uint64_t)index * COFF_RELOCATION_SIZE, r, sizeof(r)))
+        return false;
+    relocation->address = xx_data_get_le32(r);
+    relocation->symbol = xx_data_get_le32(r + 4);
+    relocation->type = xx_data_get_le16(r + 8);
+    return true;
+}
+
+bool xx_coff_read_symbol(xx_io_device *device, const xx_coff_header *header, uint32_t index, xx_coff_symbol *symbol)
+{
+    uint8_t s[COFF_SYMBOL_SIZE];
+    if (!symbol) return false;
+    xx_mem_zero(symbol, sizeof(*symbol));
+    if (!header || !header->symbols_in_file || index >= header->symbol_count || !coff_read(device, header, header->symbol_table_offset + (uint64_t)index * COFF_SYMBOL_SIZE, s, sizeof(s))) return false;
+    if (xx_data_get_le32(s)) xx_mem_copy(symbol->name, s, 8);
+    else {
+        const uint64_t at = header->strings_offset + xx_data_get_le32(s + 4);
+        uint64_t room = at < header->file_size ? header->file_size - at : 0;
+        if (room > sizeof(symbol->name) - 1U) room = sizeof(symbol->name) - 1U;
+        if (room && !coff_read(device, header, at, symbol->name, (size_t)room)) return false;
+    }
+    while (symbol->name[symbol->name_length]) ++symbol->name_length;
+    xx_mem_zero(symbol->name + symbol->name_length, sizeof(symbol->name) - symbol->name_length);
+    symbol->value = xx_data_get_le32(s + 8);
+    symbol->section = (int16_t)xx_data_get_le16(s + 12);
+    symbol->type = xx_data_get_le16(s + 14);
+    symbol->storage_class = s[16];
+    symbol->auxiliary_count = s[17];
+    return true;
+}
