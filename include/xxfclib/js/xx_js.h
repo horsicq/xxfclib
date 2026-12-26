@@ -110,6 +110,9 @@ XXFC_API int js_eval_nested(JSCtx *pCtx, const char *pSource, const char *pName)
 XXFC_API int js_is_bytecode(const void *pData, size_t nSize);
 
 /* Compiles JavaScript source to serialized binary bytecode.
+ * Format version 4 holds the program tree and, for each function, the commands
+ * the engine executes. Files of versions 1 to 3 hold the tree alone; they are
+ * still accepted and their functions are compiled when first called.
  * Returns an allocated buffer (owned by caller, free with xx_rt_free or cd_free).
  * Stores buffer size in *pOutSize. Returns NULL on error. */
 XXFC_API void *js_compile_to_bytecode(JSCtx *pCtx, const char *pSource, const char *pName, size_t *pOutSize);

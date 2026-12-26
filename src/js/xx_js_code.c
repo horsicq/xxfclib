@@ -935,6 +935,10 @@ static void stmt(Comp *c, JSNode *pNode, unsigned D, const char *pLabel)
 void js_code_free(JSCode *pCode)
 {
     if (!pCode || pCode == &g_no_code) return;
+    if (pCode->bBlock) {
+        xx_js_free(pCode);
+        return;
+    }
     xx_js_free(pCode->pIns);
     xx_js_free(pCode->pConst);
     xx_js_free(pCode->ppNodes);
@@ -1021,6 +1025,7 @@ typedef struct {
     VPoint *pPoints;
     uint32_t *pWork;
     uint32_t nWork;
+    uint32_t nCapacity; /* the tables serve every function of a file */
     int bBad;
 } Verifier;
 
@@ -1170,25 +1175,33 @@ bad:
     v->bBad = 1;
 }
 
-static int code_verify(const JSCode *pCode)
+static int code_verify(Verifier *v, const JSCode *pCode)
 {
-    Verifier v;
     uint32_t i;
+    if (!pCode->nIns) return 0;
+    if (pCode->nIns > v->nCapacity) {
+        v->nCapacity = pCode->nIns < 512 ? 512 : pCode->nIns;
+        xx_js_free(v->pPoints);
+        xx_js_free(v->pWork);
+        v->pPoints = (VPoint *)xx_js_malloc(v->nCapacity * sizeof(VPoint));
+        v->pWork = (uint32_t *)xx_js_malloc(v->nCapacity * sizeof(uint32_t));
+    }
+    v->pCode = pCode;
+    v->nWork = 0;
+    v->bBad = 0;
     for (i = 0; i < pCode->nIns; i++) {
         if (pCode->pIns[i].op >= JC_COUNT) return 0;
+        v->pPoints[i].h = -1;
     }
-    if (!pCode->nIns) return 0;
-    v.pCode = pCode;
-    v.pPoints = (VPoint *)xx_js_malloc(pCode->nIns * sizeof(VPoint));
-    v.pWork = (uint32_t *)xx_js_malloc(pCode->nIns * sizeof(uint32_t));
-    v.nWork = 0;
-    v.bBad = 0;
-    for (i = 0; i < pCode->nIns; i++) v.pPoints[i].h = -1;
-    flow(&v, 0, 0, 0);
-    while (v.nWork && !v.bBad) verify_ins(&v, v.pWork[--v.nWork]);
-    xx_js_free(v.pPoints);
-    xx_js_free(v.pWork);
-    return !v.bBad;
+    flow(v, 0, 0, 0);
+    while (v->nWork && !v->bBad) verify_ins(v, v->pWork[--v->nWork]);
+    return !v->bBad;
+}
+
+static void verifier_free(Verifier *v)
+{
+    xx_js_free(v->pPoints);
+    xx_js_free(v->pWork);
 }
 
 /* ------------------------------------------------------------- publish   */
@@ -1198,9 +1211,9 @@ static const JSCode *code_publish(JSNode *pNode, JSCode *pCode)
     JSCode *pOther;
     if (pCode) {
 #if defined(XX_JS_CODE_CHECK)
-        if (!code_verify(pCode)) {
-            abort();
-        }
+        Verifier v = {0};
+        if (!code_verify(&v, pCode)) abort();
+        verifier_free(&v);
 #endif
         code_link(pCode);
     } else pCode = &g_no_code;
@@ -1221,28 +1234,26 @@ const JSCode *js_code_get(JSNode *pNode)
 
 /* -------------------------------------------------------------- storage  */
 
-/* Nodes are named by their position in this walk, which visits the parsed
- * tree and the tree read back in the same order. */
-typedef struct {
-    JSNode **ppNodes;
-    size_t nCount, nCapacity;
-} NodeList;
-
-static void list_nodes(NodeList *pList, JSNode *pNode)
+static void list_node(JSCodeNodes *pList, JSNode *pNode)
 {
-    while (pNode) {
-        size_t i;
-        if (pList->nCount == pList->nCapacity) {
-            pList->nCapacity = pList->nCapacity ? pList->nCapacity * 2 : 256;
-            pList->ppNodes = (JSNode **)xx_js_realloc(pList->ppNodes, pList->nCapacity * sizeof(JSNode *));
-        }
-        pList->ppNodes[pList->nCount++] = pNode;
-        if (pNode->b) list_nodes(pList, pNode->b);
-        if (pNode->c) list_nodes(pList, pNode->c);
-        if (pNode->d) list_nodes(pList, pNode->d);
-        for (i = 0; i < pNode->nList; i++) list_nodes(pList, pNode->ppList[i]);
-        pNode = pNode->a;
+    if (pList->nCount == pList->nCapacity) {
+        pList->nCapacity = pList->nCapacity ? pList->nCapacity * 2 : 256;
+        pList->ppNodes = (JSNode **)xx_js_realloc(pList->ppNodes, pList->nCapacity * sizeof(JSNode *));
     }
+    pList->ppNodes[pList->nCount++] = pNode;
+}
+
+/* Nodes are named by their position in the file, which this walk follows. */
+static void list_nodes(JSCodeNodes *pList, JSNode *pNode)
+{
+    size_t i;
+    if (!pNode) return;
+    list_node(pList, pNode);
+    list_nodes(pList, pNode->a);
+    list_nodes(pList, pNode->b);
+    list_nodes(pList, pNode->c);
+    list_nodes(pList, pNode->d);
+    for (i = 0; i < pNode->nList; i++) list_nodes(pList, pNode->ppList[i]);
 }
 
 static size_t node_hash(const JSNode *pNode, size_t nMask)
@@ -1251,41 +1262,139 @@ static size_t node_hash(const JSNode *pNode, size_t nMask)
     return (size_t)((n >> 4) ^ (n >> 13)) & nMask;
 }
 
-static void put_u32(xx_buf_t *pBuf, uint32_t n)
+void js_code_put_u32(xx_buf_t *pBuf, uint32_t n)
 {
-    xx_buf_append(pBuf, &n, sizeof(n));
+    uint8_t bytes[5];
+    size_t nSize = 0;
+    while (n >= 0x80u) {
+        bytes[nSize++] = (uint8_t)(n | 0x80u);
+        n >>= 7;
+    }
+    bytes[nSize++] = (uint8_t)n;
+    xx_buf_append(pBuf, bytes, nSize);
 }
 
-static void write_code(xx_buf_t *pBuf, JSNode *pOwner, uint32_t nOwner, const NodeList *pList, const uint32_t *pIndex, size_t nMask)
+unsigned js_code_num_kind(double n)
+{
+    double zero = 0.0;
+    if (n >= 0.0 && n <= 4294967295.0 && (double)(uint32_t)n == n && (n != 0.0 || !xx_rt_memcmp(&n, &zero, sizeof(n)))) return JS_CODE_NUM_INT;
+    return JS_CODE_NUM_DOUBLE;
+}
+
+void js_code_put_num(xx_buf_t *pBuf, unsigned nKind, double n)
+{
+    if (nKind == JS_CODE_NUM_INT) js_code_put_u32(pBuf, (uint32_t)n);
+    else xx_buf_append(pBuf, &n, sizeof(n));
+}
+
+double js_code_get_num(JSCodeReader *r, unsigned nKind)
+{
+    double n = 0.0;
+    if (nKind == JS_CODE_NUM_INT) return (double)js_code_get_u32(r);
+    if (r->nLeft < sizeof(n)) {
+        r->bBad = 1;
+        return 0.0;
+    }
+    xx_rt_memcpy(&n, r->p, sizeof(n));
+    r->p += sizeof(n);
+    r->nLeft -= sizeof(n);
+    return n;
+}
+
+/* An instruction is its code, a byte telling which fields are not zero, and
+ * those fields. The depth is the difference to the instruction before; a jump
+ * target the distance from the instruction. */
+#define INS_X 0x01u
+#define INS_MODES 0x02u
+#define INS_D 0x04u
+#define INS_DEPTH 0x08u
+#define INS_B 0x10u
+#define INS_A 0x20u
+#define INS_C 0x40u
+#define INS_N 0x80u
+
+static int jumps(uint8_t op)
+{
+    return (js_code_flags[op] & JI_J) || op == JC_TRY || op == JC_LEAVE;
+}
+
+/* The fields an instruction can have. */
+static unsigned ins_fields(uint8_t op)
+{
+    unsigned nFields = INS_X | INS_MODES | INS_D | INS_DEPTH | INS_B;
+    if ((js_code_flags[op] & JI_A) || op == JC_TRY) nFields |= INS_A;
+    if ((js_code_flags[op] & JI_C) || jumps(op)) nFields |= INS_C;
+    if (js_code_flags[op] & JI_N) nFields |= INS_N;
+    return nFields;
+}
+
+#define JS_CODE_MIN_INS 2u /* bytes */
+
+static void write_ins(xx_buf_t *pBuf, const JSCode *pCode, uint32_t nAt)
+{
+    const JSIns *p = &pCode->pIns[nAt];
+    uint32_t nDepth = nAt ? p[-1].depth : 0;
+    uint32_t c = (uint32_t)p->c - (jumps(p->op) ? nAt : 0);
+    unsigned nFields = 0;
+    uint8_t head[4];
+    size_t nHead = 2;
+    if (p->x) nFields |= INS_X;
+    if (p->ma | p->mb) nFields |= INS_MODES;
+    if (p->d) nFields |= INS_D;
+    if (p->depth != nDepth) nFields |= INS_DEPTH;
+    if (p->b) nFields |= INS_B;
+    if (p->a) nFields |= INS_A;
+    if (c) nFields |= INS_C;
+    if (p->n) nFields |= INS_N;
+    nFields &= ins_fields(p->op);
+    head[0] = p->op;
+    head[1] = (uint8_t)nFields;
+    if (nFields & INS_X) head[nHead++] = p->x;
+    if (nFields & INS_MODES) head[nHead++] = (uint8_t)(p->ma | (p->mb << 4));
+    xx_buf_append(pBuf, head, nHead);
+    if (nFields & INS_D) js_code_put_u32(pBuf, p->d);
+    if (nFields & INS_DEPTH) js_code_put_u32(pBuf, js_code_zigzag((uint32_t)p->depth - nDepth));
+    if (nFields & INS_B) js_code_put_u32(pBuf, p->b);
+    if (nFields & INS_A) js_code_put_u32(pBuf, p->a);
+    if (nFields & INS_C) js_code_put_u32(pBuf, js_code_zigzag(c));
+    if (nFields & INS_N) js_code_put_u32(pBuf, p->n);
+}
+
+#define CONST_INT 0x80u /* a number stored as a whole number */
+
+static void write_code(xx_buf_t *pBuf, JSNode *pOwner, uint32_t nOwner, const JSCodeNodes *pList, const uint32_t *pIndex, size_t nMask)
 {
     JSCode *pCode = code_build(pOwner);
-    uint32_t i;
+    uint32_t i, nLast = nOwner;
     if (!pCode) return;
-    put_u32(pBuf, nOwner + 1);
-    put_u32(pBuf, pCode->nIns);
-    put_u32(pBuf, pCode->nConst);
-    put_u32(pBuf, pCode->nNodes);
-    put_u32(pBuf, pCode->nTemps);
-    put_u32(pBuf, pCode->nMaxDepth);
-    put_u32(pBuf, pCode->nLocals);
+    js_code_put_u32(pBuf, nOwner + 1);
+    js_code_put_u32(pBuf, pCode->nIns);
+    js_code_put_u32(pBuf, pCode->nConst);
+    js_code_put_u32(pBuf, pCode->nNodes);
+    js_code_put_u32(pBuf, pCode->nTemps);
+    js_code_put_u32(pBuf, pCode->nMaxDepth);
+    js_code_put_u32(pBuf, pCode->nLocals);
     for (i = 0; i < pCode->nConst; i++) {
-        double n = pCode->pConst[i].tag == JT_NUM ? pCode->pConst[i].u.n : (pCode->pConst[i].tag == JT_BOOL ? (double)pCode->pConst[i].u.b : 0.0);
-        xx_buf_append_char(pBuf, (char)pCode->pConst[i].tag);
-        xx_buf_append(pBuf, &n, sizeof(n));
+        const JSVal *pValue = &pCode->pConst[i];
+        unsigned nKind = pValue->tag == JT_NUM ? js_code_num_kind(pValue->u.n) : 0;
+        xx_buf_append_char(pBuf, (char)((unsigned)pValue->tag | (nKind == JS_CODE_NUM_INT ? CONST_INT : 0)));
+        if (nKind) js_code_put_num(pBuf, nKind, pValue->u.n);
+        else if (pValue->tag == JT_BOOL) xx_buf_append_char(pBuf, pValue->u.b ? 1 : 0);
     }
     for (i = 0; i < pCode->nNodes; i++) {
         size_t s = node_hash(pCode->ppNodes[i], nMask);
         while (pList->ppNodes[pIndex[s] - 1] != pCode->ppNodes[i]) s = (s + 1) & nMask;
-        put_u32(pBuf, pIndex[s] - 1);
+        js_code_put_u32(pBuf, js_code_zigzag(pIndex[s] - 1 - nLast));
+        nLast = pIndex[s] - 1;
     }
-    xx_buf_append(pBuf, pCode->pIns, (size_t)pCode->nIns * sizeof(JSIns));
+    for (i = 0; i < pCode->nIns; i++) write_ins(pBuf, pCode, i);
     js_code_free(pCode);
 }
 
 /* One record per function the compiler accepts, then a zero. */
 void js_code_write_program(xx_buf_t *pBuf, JSNode *pProgram)
 {
-    NodeList list = {0};
+    JSCodeNodes list = {0};
     uint32_t *pIndex;
     size_t i, nSize = 64;
     list_nodes(&list, pProgram);
@@ -1299,75 +1408,82 @@ void js_code_write_program(xx_buf_t *pBuf, JSNode *pProgram)
     for (i = 0; i < list.nCount; i++) {
         if (list.ppNodes[i]->type == N_FUNCTION || list.ppNodes[i] == pProgram) write_code(pBuf, list.ppNodes[i], (uint32_t)i, &list, pIndex, nSize - 1);
     }
-    put_u32(pBuf, 0);
+    js_code_put_u32(pBuf, 0);
     xx_js_free(pIndex);
     xx_js_free(list.ppNodes);
 }
 
-typedef struct {
-    const uint8_t *p;
-    size_t nLeft;
-    int bBad;
-} Reader;
-
-static void get(Reader *r, void *pTo, size_t nSize)
+static int read_ins(JSCodeReader *r, JSCode *pCode, uint32_t nAt)
 {
-    if (r->bBad || nSize > r->nLeft) {
-        r->bBad = 1;
-        xx_rt_memset(pTo, 0, nSize);
-        return;
+    JSIns *p = &pCode->pIns[nAt];
+    uint32_t nOp = js_code_get_byte(r), nFields = js_code_get_byte(r), d = 0, nDepth = nAt ? p[-1].depth : 0, c = 0;
+    if (nOp >= JC_COUNT || (nFields & ~ins_fields((uint8_t)nOp))) return 0;
+    xx_rt_memset(p, 0, sizeof(*p));
+    p->op = (uint8_t)nOp;
+    if (nFields & INS_X) p->x = (uint8_t)js_code_get_byte(r);
+    if (nFields & INS_MODES) {
+        uint32_t nModes = js_code_get_byte(r);
+        p->ma = nModes & 15;
+        p->mb = (uint8_t)(nModes >> 4);
     }
-    if (nSize) xx_rt_memcpy(pTo, r->p, nSize);
-    r->p += nSize;
-    r->nLeft -= nSize;
+    if (nFields & INS_D) d = js_code_get_u32(r);
+    if (nFields & INS_DEPTH) nDepth += js_code_unzigzag(js_code_get_u32(r));
+    if (nFields & INS_B) p->b = js_code_get_u32(r);
+    if (nFields & INS_A) p->a = js_code_get_u32(r);
+    if (nFields & INS_C) c = js_code_unzigzag(js_code_get_u32(r));
+    if (nFields & INS_N) p->n = js_code_get_u32(r);
+    if (jumps(p->op)) c += nAt;
+    p->c = (int32_t)c;
+    p->d = (uint16_t)d;
+    p->depth = (uint16_t)nDepth;
+    return !r->bBad && d <= 0xFFFFu && nDepth <= 0xFFFFu;
 }
 
-static uint32_t get_u32(Reader *r)
+static int read_code(JSCodeReader *r, JSNode *pProgram, uint32_t nOwner, const JSCodeNodes *pList, Verifier *v)
 {
-    uint32_t n;
-    get(r, &n, sizeof(n));
-    return n;
-}
-
-static int read_code(Reader *r, JSNode *pOwner, const NodeList *pList)
-{
-    JSCode *pCode = (JSCode *)xx_js_calloc(1, sizeof(*pCode));
-    uint32_t i, nIns = get_u32(r), nConst = get_u32(r), nNodes = get_u32(r);
-    pCode->nTemps = get_u32(r);
-    pCode->nMaxDepth = get_u32(r);
-    pCode->nLocals = get_u32(r);
+    JSNode *pOwner = pList->ppNodes[nOwner];
+    JSCode *pCode;
+    uint32_t i, nLast = nOwner, nIns = js_code_get_u32(r), nConst = js_code_get_u32(r), nNodes = js_code_get_u32(r);
+    uint32_t nTemps = js_code_get_u32(r), nMaxDepth = js_code_get_u32(r), nLocals = js_code_get_u32(r);
     /* Bound the counts by the input before allocating for them. */
-    if (r->bBad || nIns > r->nLeft / sizeof(JSIns) || nConst > r->nLeft / 9 || nNodes > r->nLeft / 4 || pCode->nTemps > JS_CODE_MAX_TEMPS ||
-        pCode->nMaxDepth > 0xFFFFu || (pCode->nLocals && (!pOwner->pLayout || pOwner->type != N_FUNCTION || pCode->nLocals > pOwner->pLayout->nCount)))
-        goto bad;
-    pCode->pIns = (JSIns *)xx_js_malloc((nIns ? nIns : 1) * sizeof(JSIns));
-    pCode->pConst = (JSVal *)xx_js_malloc((nConst ? nConst : 1) * sizeof(JSVal));
-    pCode->ppNodes = (JSNode **)xx_js_malloc((nNodes ? nNodes : 1) * sizeof(JSNode *));
+    if (r->bBad || pOwner->pCode || nIns > r->nLeft / JS_CODE_MIN_INS || nConst > r->nLeft || nNodes > r->nLeft || nTemps > JS_CODE_MAX_TEMPS ||
+        nMaxDepth > 0xFFFFu || (nLocals && (!pOwner->pLayout || pOwner->type != N_FUNCTION || nLocals > pOwner->pLayout->nCount)))
+        return 0;
+    /* One block, the strictest alignment first. */
+    pCode = (JSCode *)xx_js_malloc(sizeof(JSCodeBlock) + nConst * sizeof(JSVal) + nNodes * sizeof(JSNode *) + nIns * sizeof(JSIns));
+    xx_rt_memset(pCode, 0, sizeof(*pCode));
+    pCode->bBlock = 1;
+    pCode->pConst = (JSVal *)(void *)((char *)pCode + sizeof(JSCodeBlock));
+    pCode->ppNodes = (JSNode **)(void *)(pCode->pConst + nConst);
+    pCode->pIns = (JSIns *)(void *)(pCode->ppNodes + nNodes);
+    pCode->nIns = nIns;
+    pCode->nConst = nConst;
+    pCode->nNodes = nNodes;
+    pCode->nTemps = nTemps;
+    pCode->nMaxDepth = nMaxDepth;
+    pCode->nLocals = nLocals;
     for (i = 0; i < nConst; i++) {
-        uint8_t nTag = 0;
-        double n = 0;
-        get(r, &nTag, 1);
-        get(r, &n, sizeof(n));
-        switch (nTag) {
+        switch (js_code_get_byte(r)) {
             case JT_UNDEF: pCode->pConst[i] = js_undefined(); break;
             case JT_NULL: pCode->pConst[i] = jsv_null(); break;
-            case JT_BOOL: pCode->pConst[i] = jsv_bool(n != 0); break;
-            case JT_NUM: pCode->pConst[i] = jsv_num(n); break;
+            case JT_BOOL: pCode->pConst[i] = jsv_bool(js_code_get_byte(r) != 0); break;
+            case JT_NUM: pCode->pConst[i] = jsv_num(js_code_get_num(r, JS_CODE_NUM_DOUBLE)); break;
+            case JT_NUM | CONST_INT: pCode->pConst[i] = jsv_num(js_code_get_num(r, JS_CODE_NUM_INT)); break;
             default: goto bad;
         }
     }
     for (i = 0; i < nNodes; i++) {
-        uint32_t n = get_u32(r);
-        if (r->bBad || n >= pList->nCount) goto bad;
-        pCode->ppNodes[i] = pList->ppNodes[n];
+        nLast += js_code_unzigzag(js_code_get_u32(r));
+        if (r->bBad || nLast >= pList->nCount) goto bad;
+        pCode->ppNodes[i] = pList->ppNodes[nLast];
     }
-    get(r, pCode->pIns, (size_t)nIns * sizeof(JSIns));
-    pCode->nIns = nIns;
-    pCode->nConst = nConst;
-    pCode->nNodes = nNodes;
-    if (r->bBad || pOwner->pCode || !code_verify(pCode)) goto bad;
+    for (i = 0; i < nIns; i++) {
+        if (!read_ins(r, pCode, i)) goto bad;
+    }
+    if (r->bBad || !code_verify(v, pCode)) goto bad;
     code_link(pCode);
     pOwner->pCode = pCode;
+    js_code_own(pProgram, pCode);
     return 1;
 bad:
     js_code_free(pCode);
@@ -1376,20 +1492,15 @@ bad:
 
 /* The program is not shared yet. Functions without a record are compiled when
  * they are first called, like those of older files. */
-int js_code_read_program(JSNode *pProgram, const uint8_t *pData, size_t nSize)
+int js_code_read_program(JSNode *pProgram, const JSCodeNodes *pNodes, JSCodeReader *r)
 {
-    Reader r;
-    NodeList list = {0};
+    Verifier v = {0};
     uint32_t nOwner;
     int bOk = 1;
-    r.p = pData;
-    r.nLeft = nSize;
-    r.bBad = 0;
-    list_nodes(&list, pProgram);
-    while (bOk && (nOwner = get_u32(&r)) != 0) {
-        JSNode *pOwner = nOwner <= list.nCount ? list.ppNodes[nOwner - 1] : NULL;
-        bOk = pOwner && (pOwner->type == N_FUNCTION || pOwner == pProgram) && read_code(&r, pOwner, &list);
+    while (bOk && (nOwner = js_code_get_u32(r)) != 0) {
+        bOk = nOwner <= pNodes->nCount && (pNodes->ppNodes[nOwner - 1]->type == N_FUNCTION || pNodes->ppNodes[nOwner - 1] == pProgram) &&
+              read_code(r, pProgram, nOwner - 1, pNodes, &v);
     }
-    xx_js_free(list.ppNodes);
-    return bOk && !r.bBad;
+    verifier_free(&v);
+    return bOk && !r->bBad;
 }

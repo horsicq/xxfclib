@@ -48,8 +48,9 @@ static JSNode *parse_function(JSParser *pParser, int bExpression);
 
 /* ------------------------------------------------------------------ util  */
 
-/* Source trees are released as a unit, including a partial parse. Bytecode
- * readers can discard individual subtrees and keep their own allocations. */
+/* Source trees, and trees read from files of format 4, are released as a unit,
+ * including a partial parse. The reader of older files can discard individual
+ * subtrees and keeps separate allocations. */
 typedef union JSArenaBlock {
     union JSArenaBlock *pNext;
     double alignDouble;
@@ -112,6 +113,17 @@ static void *source_alloc(JSNode *pRoot, size_t nBytes)
     pProgram->pNext += nUnits * sizeof(JSArenaBlock);
     pProgram->nRemaining -= nUnits;
     return pResult;
+}
+
+/* The same storage for the reader of bytecode files. */
+JSNode *js_program_new(size_t nNodes)
+{
+    return source_program_new(nNodes);
+}
+
+void *js_program_alloc(JSNode *pRoot, size_t nBytes)
+{
+    return source_alloc(pRoot, nBytes);
 }
 
 /* Charge the cache for entire blocks, including alignment and unused space.

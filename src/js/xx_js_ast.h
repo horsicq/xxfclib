@@ -202,6 +202,10 @@ struct JSNode {
 
 void js_node_set_source(JSNode *pRoot, const char *pName);
 size_t js_source_program_size(const JSNode *pRoot);
+/* A root whose nodes and strings come from js_program_alloc (zeroed) and are
+ * all released by js_free_node(root). */
+JSNode *js_program_new(size_t nNodes);
+void *js_program_alloc(JSNode *pRoot, size_t nBytes);
 
 JSNode *js_node_new(JSNodeType type, int nLine);
 

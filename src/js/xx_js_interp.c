@@ -352,40 +352,6 @@ static JSCompletion completion_normal(void)
 
 /* ------------------------------------------------------------ variables  */
 
-/* Walks the scope chain, then the global object, with a hash the caller has
- * already computed, and hands back the entry itself so that the caller does
- * not have to look it up a second time. Variable access is by far the
- * hottest operation in the engine.                                        */
-static JSProp *scope_find_prop(JSCtx *pCtx, JSScope *pScope, const char *pName, size_t nNameSize, uint32_t nHash, JSObj **ppHolder)
-{
-    JSScope *pCurrent = pScope;
-    JSProp *pProp = NULL;
-
-    while (pCurrent) {
-        pProp = jsprops_find_hashed(&pCurrent->pVars->props, pName, nNameSize, nHash);
-
-        if (pProp) {
-            *ppHolder = pCurrent->pVars;
-
-            return pProp;
-        }
-
-        pCurrent = pCurrent->pParent;
-    }
-
-    pProp = jsprops_find_hashed(&pCtx->pGlobal->props, pName, nNameSize, nHash);
-
-    if (pProp) {
-        *ppHolder = pCtx->pGlobal;
-
-        return pProp;
-    }
-
-    *ppHolder = NULL;
-
-    return NULL;
-}
-
 /* Fills in a node's cached key length and hash on first use. */
 static void node_key(JSNode *pNode, size_t *pnSize, uint32_t *pnHash)
 {
@@ -399,52 +365,8 @@ static void node_key(JSNode *pNode, size_t *pnSize, uint32_t *pnHash)
     *pnHash = pNode->nStrHash;
 }
 
-static JSVal scope_get(JSCtx *pCtx, JSScope *pScope, const char *pName, size_t nNameSize, uint32_t nHash, int *pbFound)
-{
-    JSObj *pHolder = NULL;
-    JSProp *pProp = scope_find_prop(pCtx, pScope, pName, nNameSize, nHash, &pHolder);
-
-    if (pProp == NULL) {
-        if (pbFound) {
-            *pbFound = 0;
-        }
-
-        return js_undefined();
-    }
-
-    if (pbFound) {
-        *pbFound = 1;
-    }
-
-    /* jsobj_get_own only deviates from the stored value for arrays and for
-     * string wrappers, which a scope record and the global object are not. */
-    if ((pHolder->cls == JCLASS_ARRAY) || (pHolder->cls == JCLASS_STRING)) {
-        return jsobj_get_own(pCtx, pHolder, pName, nNameSize, NULL);
-    }
-
-    return js_dup(pProp->value);
-}
-
-static void scope_set(JSCtx *pCtx, JSScope *pScope, const char *pName, size_t nNameSize, uint32_t nHash, JSVal value)
-{
-    JSObj *pHolder = NULL;
-    JSProp *pProp = scope_find_prop(pCtx, pScope, pName, nNameSize, nHash, &pHolder);
-
-    if (pHolder == NULL) {
-        /* Implicit global, as in sloppy-mode ECMAScript. */
-        pHolder = pCtx->pGlobal;
-    } else if (pHolder->cls != JCLASS_ARRAY) {
-        /* Overwriting an existing entry of a plain object is all jsobj_put
-         * would do here, and the entry is already in hand.                */
-        jsprop_store(pCtx, pProp, value);
-
-        return;
-    }
-
-    jsobj_put(pCtx, pHolder, pName, nNameSize, value);
-}
-
-/* The binding an N_IDENT / N_VARDECL node names, as scope_find_prop finds it.
+/* The binding an N_IDENT / N_VARDECL node names: the scope chain, then the
+ * global object. Variable access is by far the hottest operation in the engine.
  * While the innermost record is still the untouched layout of the function
  * the node belongs to, the layout answers for that record: either the entry
  * at the node's slot or, for a name the function does not bind, nothing, and
@@ -468,7 +390,7 @@ static JSProp *scope_find_node(JSCtx *pCtx, JSScope *pScope, JSNode *pNode, JSOb
 
     node_key(pNode, &nNameSize, &nHash);
 
-    /* scope_find_prop, with the global object's entry remembered per spelling. */
+    /* The global object's entry is remembered per spelling. */
     while (pScope) {
         JSProp *pProp = jsprops_find_hashed(&pScope->pVars->props, pNode->pStr, nNameSize, nHash);
 
@@ -523,7 +445,8 @@ static JSVal scope_get_node(JSCtx *pCtx, JSScope *pScope, JSNode *pNode, int *pb
 
     *pbFound = 1;
 
-    /* See scope_get. */
+    /* jsobj_get_own only deviates from the stored value for arrays and for
+     * string wrappers, which a scope record and the global object are not. */
     if ((pHolder->cls == JCLASS_ARRAY) || (pHolder->cls == JCLASS_STRING)) {
         return jsobj_get_own(pCtx, pHolder, pNode->pStr, pNode->nStrSize, NULL);
     }
@@ -536,10 +459,12 @@ static void scope_set_node(JSCtx *pCtx, JSScope *pScope, JSNode *pNode, JSVal va
     JSObj *pHolder = NULL;
     JSProp *pProp = scope_find_node(pCtx, pScope, pNode, &pHolder);
 
-    /* See scope_set. */
     if (pHolder == NULL) {
+        /* Implicit global, as in sloppy-mode ECMAScript. */
         pHolder = pCtx->pGlobal;
     } else if (pHolder->cls != JCLASS_ARRAY) {
+        /* Overwriting an existing entry of a plain object is all jsobj_put
+         * would do here, and the entry is already in hand.                */
         jsprop_store(pCtx, pProp, value);
 
         return;

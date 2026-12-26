@@ -154,7 +154,73 @@ struct JSCode {
     uint32_t nTemps;
     uint32_t nMaxDepth;
     uint32_t nLocals; /* scope record entries addressed; 0 = none */
+    uint8_t bBlock;   /* the tables follow in the same allocation */
 };
+
+/* Keeps what follows a JSCode aligned for a JSVal. */
+typedef union {
+    JSCode code;
+    JSVal value;
+} JSCodeBlock;
+
+/* The nodes of a file in the order they are stored. */
+typedef struct {
+    JSNode **ppNodes;
+    size_t nCount, nCapacity;
+} JSCodeNodes;
+
+/* Numbers of a file: seven bits a byte, the lowest first, since nearly all are
+ * small; signed ones and differences with the sign in the lowest bit. */
+typedef struct {
+    const uint8_t *p;
+    size_t nLeft;
+    int bBad; /* sticky; everything read from then on is 0 */
+} JSCodeReader;
+
+static inline uint32_t js_code_zigzag(uint32_t n)
+{
+    return (n << 1) ^ (0u - (n >> 31));
+}
+
+static inline uint32_t js_code_unzigzag(uint32_t n)
+{
+    return (n >> 1) ^ (0u - (n & 1u));
+}
+
+static inline uint32_t js_code_get_byte(JSCodeReader *r)
+{
+    if (!r->nLeft) {
+        r->bBad = 1;
+        return 0;
+    }
+    r->nLeft--;
+    return *r->p++;
+}
+
+static inline uint32_t js_code_get_u32(JSCodeReader *r)
+{
+    uint32_t c = js_code_get_byte(r), n = c & 0x7Fu;
+    unsigned nShift = 7;
+    while (c & 0x80u) {
+        if (nShift > 28) {
+            r->bBad = 1;
+            return 0;
+        }
+        c = js_code_get_byte(r);
+        n |= (c & 0x7Fu) << nShift;
+        nShift += 7;
+    }
+    return n;
+}
+
+void js_code_put_u32(xx_buf_t *pBuf, uint32_t n);
+/* A number constant or literal: a whole number as such, else a double. */
+#define JS_CODE_NUM_INT 1u
+#define JS_CODE_NUM_DOUBLE 2u
+unsigned js_code_num_kind(double n);
+void js_code_put_num(xx_buf_t *pBuf, unsigned nKind, double n);
+double js_code_get_num(JSCodeReader *r, unsigned nKind);
+
 
 extern const uint8_t js_code_flags[JC_COUNT];
 extern const uint8_t js_code_pops[JC_COUNT];
@@ -172,6 +238,6 @@ void js_code_free(JSCode *pCode);
 void js_code_own(JSNode *pRoot, JSCode *pCode);
 
 void js_code_write_program(xx_buf_t *pBuf, JSNode *pProgram);
-int js_code_read_program(JSNode *pProgram, const uint8_t *pData, size_t nSize);
+int js_code_read_program(JSNode *pProgram, const JSCodeNodes *pNodes, JSCodeReader *r);
 
 #endif /* XX_JS_CODE_H */

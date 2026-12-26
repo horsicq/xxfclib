@@ -21,11 +21,14 @@
 
 /* xx_js_bytecode.c - bytecode files.
  *
- * Header, the syntax tree, and since version 4 the executable code of the
- * program and its functions (xx_js_code.h). The engine runs that code; the
- * tree supplies names, literals and line numbers, and is what the debugger and
- * the decompiler work on. Versions 1 to 3 hold only the tree, and their
- * functions are compiled when they are called. */
+ * Version 4: header; the number of nodes; the strings, each once; the syntax
+ * tree; the executable code of the program and its functions (xx_js_code.h).
+ * The engine runs that code; the tree supplies names, literals and line
+ * numbers, and is what the debugger and the decompiler work on.
+ *
+ * Versions 1 to 3 hold only a tree, of fixed-size numbers and with every
+ * string in place. They are read but no longer written, and their functions
+ * are compiled when they are called. */
 
 #include "xx_js_internal.h"
 #include "xx_js_ast.h"
@@ -42,6 +45,7 @@
  * serializer and the reader both stop there instead of exhausting the stack. */
 #define JS_BC_MAX_DEPTH 8000
 
+/* What a node of versions 1 to 3 has. */
 #define BC_FLAG_STR 0x0001
 #define BC_FLAG_STR2 0x0002
 #define BC_FLAG_NODE_A 0x0004
@@ -64,58 +68,94 @@ int js_is_bytecode(const void *pData, size_t nSize)
 
 /* ----------------------------------------------------------- serialization  */
 
-/* Reserve a complete fixed-size node prefix once instead of appending each
- * scalar separately. Keep the buffer's sticky failure and trailing-zero
- * contracts, including when the requested size cannot be represented. */
-static uint8_t *serialize_append_space(xx_buf_t *pBuf, size_t nSize)
+/* A node is
+ *   the type, with BC_HEAD_OP and BC_HEAD_LINE;
+ *   what it has, BC_HAS_...;
+ *   with BC_HAS_MORE a second such byte, BC_MORE_...;
+ *   the operator;
+ *   the line as the difference to the node before and the column, or on the
+ *   same line only the difference in columns;
+ *   the number, the strings by their place in the table, and the children. */
+#define BC_HEAD_TYPE 0x3Fu
+#define BC_HEAD_OP 0x40u
+#define BC_HEAD_LINE 0x80u
+#define BC_HEAD_NONE 0x3Fu /* a missing entry of a list */
+#define BC_HAS_STR 0x01u
+#define BC_HAS_STR2 0x02u
+#define BC_HAS_A 0x04u
+#define BC_HAS_B 0x08u
+#define BC_HAS_C 0x10u
+#define BC_HAS_D 0x20u
+#define BC_HAS_LIST 0x40u
+#define BC_HAS_MORE 0x80u
+#define BC_MORE_NUM 0x03u /* JS_CODE_NUM_... */
+#define BC_MORE_VARNAMES 0x04u
+#define BC_MORE_SOURCE 0x08u
+
+typedef struct {
+    const char *pText; /* borrowed from the tree */
+    uint32_t nSize;
+    uint32_t nHash;
+} BcString;
+
+typedef struct {
+    xx_buf_t tree;
+    BcString *pStrings;
+    uint32_t nStrings, nCapacity;
+    uint32_t *pIndex; /* open addressing, place + 1; twice nCapacity slots */
+    uint32_t nNodes;
+    uint32_t nLine, nColumn;
+} BcWriter;
+
+static uint32_t *writer_find(BcWriter *w, const char *pText, uint32_t nSize, uint32_t nHash)
 {
-    size_t nNewSize;
-    uint8_t *pResult;
-
-    if (pBuf->failed) {
-        return NULL;
+    uint32_t nMask = w->nCapacity * 2 - 1, i = nHash & nMask;
+    while (w->pIndex[i]) {
+        const BcString *pString = &w->pStrings[w->pIndex[i] - 1];
+        if (pString->nHash == nHash && pString->nSize == nSize && !xx_rt_memcmp(pString->pText, pText, nSize)) break;
+        i = (i + 1) & nMask;
     }
-    if (nSize > (size_t)-1 - pBuf->size) {
-        pBuf->failed = true;
-        return NULL;
-    }
-    nNewSize = pBuf->size + nSize;
-    if (nNewSize >= pBuf->capacity && !xx_buf_reserve(pBuf, nNewSize)) {
-        return NULL;
-    }
-
-    pResult = (uint8_t *)pBuf->data + pBuf->size;
-    pBuf->size = nNewSize;
-    pBuf->data[nNewSize] = '\0';
-    return pResult;
+    return &w->pIndex[i];
 }
 
-/* The format stores scalar object representations in native byte order.
- * Byte access avoids alignment requirements and structure padding, while the
- * fixed sizes at the call sites let the compiler fold these small copies. */
-static void serialize_scalar(uint8_t *pDest, const void *pValue, size_t nSize)
+static void write_string(BcWriter *w, const char *pText, size_t nTextSize)
 {
-    const uint8_t *pBytes = (const uint8_t *)pValue;
-    size_t i;
-    for (i = 0; i < nSize; i++) {
-        pDest[i] = pBytes[i];
-    }
-}
-
-static void serialize_node(xx_buf_t *pBuf, const JSNode *pNode);
-
-static void serialize_node_impl(xx_buf_t *pBuf, const JSNode *pNode, int nDepth)
-{
-    uint8_t type = 0;
-    uint8_t op = 0;
-    int32_t line = 0;
-    int32_t column = 0;
-    uint16_t flags = 0;
-    uint8_t *pPrefix;
-
-    if (!pNode || pBuf->failed) {
+    uint32_t nSize = (uint32_t)nTextSize, nHash = xx_js_hash_str(pText, nTextSize);
+    uint32_t *pSlot;
+    if (nTextSize > 0x7FFFFFFFu) {
+        w->tree.failed = true;
         return;
     }
+    if (w->nStrings == w->nCapacity) {
+        uint32_t i;
+        w->nCapacity = w->nCapacity ? w->nCapacity * 2 : 64;
+        w->pStrings = (BcString *)xx_js_realloc(w->pStrings, w->nCapacity * sizeof(BcString));
+        xx_js_free(w->pIndex);
+        w->pIndex = (uint32_t *)xx_js_calloc((size_t)w->nCapacity * 2, sizeof(uint32_t));
+        for (i = 0; i < w->nStrings; i++) *writer_find(w, w->pStrings[i].pText, w->pStrings[i].nSize, w->pStrings[i].nHash) = i + 1;
+    }
+    pSlot = writer_find(w, pText, nSize, nHash);
+    if (!*pSlot) {
+        BcString *pString = &w->pStrings[w->nStrings++];
+        pString->pText = pText;
+        pString->nSize = nSize;
+        pString->nHash = nHash;
+        *pSlot = w->nStrings;
+    }
+    js_code_put_u32(&w->tree, *pSlot - 1);
+}
+
+static void write_node(BcWriter *w, const JSNode *pNode, int nDepth)
+{
+    xx_buf_t *pBuf = &w->tree;
+    /* The number of these is the size of the string. */
+    int bSized = pNode->type == N_STR || pNode->type == N_PROP;
+    unsigned nHead = pNode->type, nHas = 0, nMore = 0;
+    uint32_t nLine = (uint32_t)pNode->nLine, nColumn = pNode->nColumn > 0 ? (uint32_t)pNode->nColumn : 0;
+    uint8_t head[4];
+    size_t nBytes = 0, i;
+
+    if (pBuf->failed) return;
     if (nDepth >= JS_BC_MAX_DEPTH) {
         /* A left-leaning operator chain nests in ->a as deep as it is long;
          * the parser folds those iteratively, so without a ceiling a large
@@ -123,93 +163,70 @@ static void serialize_node_impl(xx_buf_t *pBuf, const JSNode *pNode, int nDepth)
         pBuf->failed = true;
         return;
     }
+    if (pNode->op) nHead |= BC_HEAD_OP;
+    if (nLine != w->nLine) nHead |= BC_HEAD_LINE;
+    if (pNode->pStr) nHas |= BC_HAS_STR;
+    if (pNode->pStr2) nHas |= BC_HAS_STR2;
+    if (pNode->a) nHas |= BC_HAS_A;
+    if (pNode->b) nHas |= BC_HAS_B;
+    if (pNode->c) nHas |= BC_HAS_C;
+    if (pNode->d) nHas |= BC_HAS_D;
+    if (pNode->nList > 0 && pNode->ppList) nHas |= BC_HAS_LIST;
+    if (!bSized && (pNode->type == N_NUM || pNode->nNum != 0.0)) nMore |= js_code_num_kind(pNode->nNum);
+    if (pNode->nVarNames > 0 && pNode->ppVarNames) nMore |= BC_MORE_VARNAMES;
+    if (pNode->type == N_PROGRAM && pNode->pSourceName) nMore |= BC_MORE_SOURCE;
+    if (nMore) nHas |= BC_HAS_MORE;
 
-    type = (uint8_t)pNode->type;
-    op = (uint8_t)pNode->op;
-    line = (int32_t)pNode->nLine;
-    column = (int32_t)pNode->nColumn;
-
-    if (pNode->type == N_PROGRAM && pNode->pSourceName) flags |= BC_FLAG_SOURCE;
-    if (pNode->pStr) flags |= BC_FLAG_STR;
-    if (pNode->pStr2) flags |= BC_FLAG_STR2;
-    if (pNode->a) flags |= BC_FLAG_NODE_A;
-    if (pNode->b) flags |= BC_FLAG_NODE_B;
-    if (pNode->c) flags |= BC_FLAG_NODE_C;
-    if (pNode->d) flags |= BC_FLAG_NODE_D;
-    if (pNode->nList > 0 && pNode->ppList) flags |= BC_FLAG_LIST;
-    if (pNode->nVarNames > 0 && pNode->ppVarNames) flags |= BC_FLAG_VARNAMES;
-    if (pNode->type == N_NUM || pNode->nNum != 0.0) flags |= BC_FLAG_NUM;
-
-    pPrefix = serialize_append_space(pBuf, 12U + ((flags & BC_FLAG_NUM) ? sizeof(double) : 0U));
-    if (!pPrefix) {
-        return;
-    }
-    pPrefix[0] = type;
-    pPrefix[1] = op;
-    serialize_scalar(pPrefix + 2, &line, sizeof(line));
-    serialize_scalar(pPrefix + 6, &flags, sizeof(flags));
-    serialize_scalar(pPrefix + 8, &column, sizeof(column));
-    if (flags & BC_FLAG_NUM) {
-        serialize_scalar(pPrefix + 12, &pNode->nNum, sizeof(double));
-    }
-
-    if (flags & BC_FLAG_SOURCE) {
-        uint32_t len = (uint32_t)xx_rt_strlen(pNode->pSourceName);
-        xx_buf_append(pBuf, &len, sizeof(len));
-        xx_buf_append(pBuf, pNode->pSourceName, len);
-    }
-    if (flags & BC_FLAG_STR) {
-        uint32_t len = 0;
-        if ((pNode->type == N_STR || pNode->type == N_PROP) && pNode->nNum > 0.0) {
-            len = (uint32_t)pNode->nNum;
-        } else {
-            len = (uint32_t)xx_rt_strlen(pNode->pStr);
-        }
-        xx_buf_append(pBuf, &len, sizeof(len));
-        xx_buf_append(pBuf, pNode->pStr, len);
-    }
-    if (flags & BC_FLAG_STR2) {
-        uint32_t len = (uint32_t)xx_rt_strlen(pNode->pStr2);
-        xx_buf_append(pBuf, &len, sizeof(len));
-        xx_buf_append(pBuf, pNode->pStr2, len);
-    }
-    if (flags & BC_FLAG_NODE_A) serialize_node_impl(pBuf, pNode->a, nDepth + 1);
-    if (flags & BC_FLAG_NODE_B) serialize_node_impl(pBuf, pNode->b, nDepth + 1);
-    if (flags & BC_FLAG_NODE_C) serialize_node_impl(pBuf, pNode->c, nDepth + 1);
-    if (flags & BC_FLAG_NODE_D) serialize_node_impl(pBuf, pNode->d, nDepth + 1);
-    if (pBuf->failed) {
-        return;
-    }
-
-    if (flags & BC_FLAG_LIST) {
-        uint32_t count = (uint32_t)pNode->nList;
-        size_t i = 0;
-        xx_buf_append(pBuf, &count, sizeof(count));
-        for (i = 0; i < pNode->nList; i++) {
-            if (pNode->ppList[i] == NULL) {
-                xx_buf_append_char(pBuf, 0);
-            } else {
-                xx_buf_append_char(pBuf, 1);
-                serialize_node_impl(pBuf, pNode->ppList[i], nDepth + 1);
-            }
-            if (pBuf->failed) {
-                return;
-            }
+    w->nNodes++;
+    head[nBytes++] = (uint8_t)nHead;
+    head[nBytes++] = (uint8_t)nHas;
+    if (nMore) head[nBytes++] = (uint8_t)nMore;
+    if (pNode->op) head[nBytes++] = pNode->op;
+    xx_buf_append(pBuf, head, nBytes);
+    if (nHead & BC_HEAD_LINE) {
+        js_code_put_u32(pBuf, js_code_zigzag(nLine - w->nLine));
+        js_code_put_u32(pBuf, nColumn);
+    } else js_code_put_u32(pBuf, js_code_zigzag(nColumn - w->nColumn));
+    w->nLine = nLine;
+    w->nColumn = nColumn;
+    if (nMore & BC_MORE_NUM) js_code_put_num(pBuf, nMore & BC_MORE_NUM, pNode->nNum);
+    if (nMore & BC_MORE_SOURCE) write_string(w, pNode->pSourceName, xx_rt_strlen(pNode->pSourceName));
+    if (pNode->pStr) write_string(w, pNode->pStr, bSized && pNode->nNum > 0.0 ? (size_t)pNode->nNum : xx_rt_strlen(pNode->pStr));
+    if (pNode->pStr2) write_string(w, pNode->pStr2, xx_rt_strlen(pNode->pStr2));
+    if (pNode->a) write_node(w, pNode->a, nDepth + 1);
+    if (pNode->b) write_node(w, pNode->b, nDepth + 1);
+    if (pNode->c) write_node(w, pNode->c, nDepth + 1);
+    if (pNode->d) write_node(w, pNode->d, nDepth + 1);
+    if (nHas & BC_HAS_LIST) {
+        js_code_put_u32(pBuf, (uint32_t)pNode->nList);
+        for (i = 0; i < pNode->nList && !pBuf->failed; i++) {
+            if (pNode->ppList[i]) write_node(w, pNode->ppList[i], nDepth + 1);
+            else xx_buf_append_char(pBuf, (char)BC_HEAD_NONE);
         }
     }
-    if (flags & BC_FLAG_VARNAMES) {
-        uint32_t count = (uint32_t)pNode->nVarNames;
-        size_t i = 0;
-        xx_buf_append(pBuf, &count, sizeof(count));
-        for (i = 0; i < pNode->nVarNames; i++) {
-            uint32_t len = (uint32_t)xx_rt_strlen(pNode->ppVarNames[i]);
-            xx_buf_append(pBuf, &len, sizeof(len));
-            xx_buf_append(pBuf, pNode->ppVarNames[i], len);
-            if (pBuf->failed) {
-                return;
-            }
-        }
+    if (nMore & BC_MORE_VARNAMES) {
+        js_code_put_u32(pBuf, (uint32_t)pNode->nVarNames);
+        for (i = 0; i < pNode->nVarNames && !pBuf->failed; i++) write_string(w, pNode->ppVarNames[i], xx_rt_strlen(pNode->ppVarNames[i]));
     }
+}
+
+static void write_program(xx_buf_t *pBuf, JSNode *pProgram)
+{
+    BcWriter w = {0};
+    uint32_t i;
+    xx_buf_init(&w.tree);
+    write_node(&w, pProgram, 0);
+    js_code_put_u32(pBuf, w.nNodes);
+    js_code_put_u32(pBuf, w.nStrings);
+    /* The sizes, then the text. */
+    for (i = 0; i < w.nStrings; i++) js_code_put_u32(pBuf, w.pStrings[i].nSize);
+    for (i = 0; i < w.nStrings; i++) xx_buf_append(pBuf, w.pStrings[i].pText, w.pStrings[i].nSize);
+    if (xx_buf_ok(&w.tree)) xx_buf_append(pBuf, w.tree.data, w.tree.size);
+    else pBuf->failed = true;
+    xx_buf_free(&w.tree);
+    xx_js_free(w.pStrings);
+    xx_js_free(w.pIndex);
+    if (xx_buf_ok(pBuf)) js_code_write_program(pBuf, pProgram);
 }
 
 void *js_compile_to_bytecode(JSCtx *pCtx, const char *pSource, const char *pName, size_t *pOutSize)
@@ -243,8 +260,7 @@ void *js_compile_to_bytecode(JSCtx *pCtx, const char *pSource, const char *pName
     xx_rt_memcpy(&header[6], &reserved, sizeof(reserved));
 
     xx_buf_append(&buf, header, sizeof(header));
-    serialize_node(&buf, pProgram);
-    if (xx_buf_ok(&buf)) js_code_write_program(&buf, pProgram);
+    write_program(&buf, pProgram);
 
     js_free_node(pProgram);
 
@@ -256,7 +272,7 @@ void *js_compile_to_bytecode(JSCtx *pCtx, const char *pSource, const char *pName
     return xx_buf_detach(&buf, pOutSize);
 }
 
-/* --------------------------------------------------------- deserialization  */
+/* ------------------------------------------------- reading versions 1 to 3  */
 
 typedef struct {
     const uint8_t *pData;
@@ -266,11 +282,6 @@ typedef struct {
     int nDepth;
     uint16_t nVersion;
 } BcReader;
-
-static void serialize_node(xx_buf_t *pBuf, const JSNode *pNode)
-{
-    serialize_node_impl(pBuf, pNode, 0);
-}
 
 static bool bc_read(BcReader *r, void *dest, size_t len)
 {
@@ -489,31 +500,218 @@ static int bc_valid_tree(const JSNode *pNode, int nDepth)
     return bc_valid_tree(pNode->a, nDepth + 1) && bc_valid_tree(pNode->b, nDepth + 1) && bc_valid_tree(pNode->c, nDepth + 1) && bc_valid_tree(pNode->d, nDepth + 1);
 }
 
-/* Decode without retaining any context state; the caller owns the AST. */
-JSNode *js_parse_bytecode(const void *pBytecode, size_t nSize)
+static JSNode *read_old_tree(const uint8_t *pData, size_t nSize, uint16_t nVersion)
 {
     BcReader r;
     JSNode *pProgram;
-    if (!js_is_bytecode(pBytecode, nSize)) return NULL;
-    r.pData = (const uint8_t *)pBytecode;
+    r.pData = pData;
     r.nSize = nSize;
     r.nPos = 8;
     r.bError = 0;
     r.nDepth = 0;
-    xx_rt_memcpy(&r.nVersion, r.pData + 4, sizeof(r.nVersion));
-    if (r.nVersion < 1 || r.nVersion > JS_BC_VERSION) return NULL;
+    r.nVersion = nVersion;
     pProgram = deserialize_node(&r, NULL);
-    if (!pProgram || r.bError || pProgram->type != N_PROGRAM || !bc_valid_tree(pProgram, 0)) {
-        js_free_node(pProgram);
+    if (pProgram && !r.bError) return pProgram;
+    js_free_node(pProgram);
+    return NULL;
+}
+
+/* ------------------------------------------------------- reading version 4  */
+
+typedef struct {
+    char *pText; /* zero-terminated, shared by the nodes that use it */
+    size_t nSize;
+    size_t nKeySize; /* up to the first zero: a name */
+    uint32_t nKeyHash;
+} TreeString;
+
+typedef struct {
+    JSCodeReader in;
+    JSNode *pRoot; /* owns every node, list and string */
+    TreeString *pStrings;
+    uint32_t nStrings;
+    JSCodeNodes nodes;
+    uint32_t nLine, nColumn;
+} TreeReader;
+
+static const TreeString *read_string(TreeReader *r)
+{
+    static const TreeString none = {NULL, 0, 0, 0};
+    uint32_t n = js_code_get_u32(&r->in);
+    if (r->in.bBad || n >= r->nStrings) {
+        r->in.bBad = 1;
+        return &none;
+    }
+    return &r->pStrings[n];
+}
+
+/* NULL for a missing list entry, and on an error. */
+static JSNode *read_node(TreeReader *r, int nDepth)
+{
+    JSCodeReader *in = &r->in;
+    uint32_t nHead = js_code_get_byte(in), nType = nHead & BC_HEAD_TYPE, nHas, nMore = 0, nOp = 0, i;
+    JSNode *pNode;
+
+    if (in->bBad || nHead == BC_HEAD_NONE) return NULL;
+    nHas = js_code_get_byte(in);
+    if (nHas & BC_HAS_MORE) nMore = js_code_get_byte(in);
+    if (nHead & BC_HEAD_OP) nOp = js_code_get_byte(in);
+    if (in->bBad || nDepth >= JS_BC_MAX_DEPTH || nType > N_DEBUGGER || nOp > OP_ASSIGN || nMore > (BC_MORE_NUM | BC_MORE_VARNAMES | BC_MORE_SOURCE) ||
+        (nMore & BC_MORE_NUM) == BC_MORE_NUM || r->nodes.nCount == r->nodes.nCapacity) {
+        in->bBad = 1;
         return NULL;
     }
-    js_node_set_source(pProgram, NULL);
-    js_prepare_program(pProgram);
-    if (r.nVersion >= 4 && !js_code_read_program(pProgram, r.pData + r.nPos, r.nSize - r.nPos)) {
-        js_free_node(pProgram);
-        return NULL;
+    /* The first node is the root, which exists already. */
+    pNode = r->nodes.nCount ? (JSNode *)js_program_alloc(r->pRoot, sizeof(JSNode)) : r->pRoot;
+    r->nodes.ppNodes[r->nodes.nCount++] = pNode;
+    pNode->bInArena = 1;
+    pNode->pSourceRoot = r->pRoot;
+    pNode->type = (uint8_t)nType;
+    pNode->op = (uint8_t)nOp;
+    if (nHead & BC_HEAD_LINE) {
+        r->nLine += js_code_unzigzag(js_code_get_u32(in));
+        r->nColumn = js_code_get_u32(in);
+    } else r->nColumn += js_code_unzigzag(js_code_get_u32(in));
+    pNode->nLine = (int)(int32_t)r->nLine;
+    pNode->nColumn = (int32_t)r->nColumn > 0 ? (int)r->nColumn : 0;
+    if (nMore & BC_MORE_NUM) pNode->nNum = js_code_get_num(in, nMore & BC_MORE_NUM);
+    if (nMore & BC_MORE_SOURCE) {
+        const TreeString *pName = read_string(r);
+        if (pNode == r->pRoot && pName->pText) pNode->pSourceName = xx_js_strdup(pName->pText);
     }
-    return pProgram;
+    if (nHas & BC_HAS_STR) {
+        const TreeString *pString = read_string(r);
+        pNode->pStr = pString->pText;
+        if (nType == N_STR || nType == N_PROP) pNode->nNum = (double)pString->nSize;
+        else if (nType == N_IDENT || nType == N_VARDECL || nType == N_FUNCTION || nType == N_MEMBER) {
+            /* What js_prepare_program would work out for each use. */
+            pNode->nStrSize = pString->nKeySize;
+            pNode->nStrHash = pString->nKeyHash;
+            pNode->bStrKey = 1;
+        }
+    } else if (nType == N_STR || nType == N_PROP) pNode->nNum = 0;
+    if (nHas & BC_HAS_STR2) pNode->pStr2 = read_string(r)->pText;
+    if (nHas & BC_HAS_A) pNode->a = read_node(r, nDepth + 1);
+    if (nHas & BC_HAS_B) pNode->b = read_node(r, nDepth + 1);
+    if (nHas & BC_HAS_C) pNode->c = read_node(r, nDepth + 1);
+    if (nHas & BC_HAS_D) pNode->d = read_node(r, nDepth + 1);
+    if (nHas & BC_HAS_LIST) {
+        uint32_t nCount = js_code_get_u32(in);
+        /* An entry takes a byte at least. */
+        if (in->bBad || nCount > in->nLeft) {
+            in->bBad = 1;
+            return NULL;
+        }
+        pNode->ppList = (JSNode **)js_program_alloc(r->pRoot, nCount * sizeof(JSNode *));
+        pNode->nList = nCount;
+        for (i = 0; i < nCount && !in->bBad; i++) pNode->ppList[i] = read_node(r, nDepth + 1);
+    }
+    if (nMore & BC_MORE_VARNAMES) {
+        uint32_t nCount = js_code_get_u32(in);
+        if (in->bBad || nCount > in->nLeft) {
+            in->bBad = 1;
+            return NULL;
+        }
+        pNode->ppVarNames = (char **)js_program_alloc(r->pRoot, nCount * sizeof(char *));
+        pNode->nVarNames = nCount;
+        for (i = 0; i < nCount; i++) pNode->ppVarNames[i] = read_string(r)->pText;
+    }
+    return in->bBad ? NULL : pNode;
+}
+
+/* The string table. Nothing is allocated before the input is known to hold it. */
+static void read_strings(TreeReader *r)
+{
+    JSCodeReader *in = &r->in;
+    size_t nTotal = 0;
+    uint32_t i;
+    char *pText;
+    r->nStrings = js_code_get_u32(in);
+    if (in->bBad || r->nStrings > in->nLeft) {
+        in->bBad = 1;
+        return;
+    }
+    r->pStrings = (TreeString *)xx_js_malloc((r->nStrings ? r->nStrings : 1) * sizeof(TreeString));
+    for (i = 0; i < r->nStrings; i++) {
+        uint32_t nSize = js_code_get_u32(in);
+        /* The sum stays below the size of the input, so it cannot wrap. */
+        if (in->bBad || nSize > in->nLeft || nTotal > in->nLeft - nSize) {
+            in->bBad = 1;
+            return;
+        }
+        r->pStrings[i].nSize = nSize;
+        nTotal += nSize;
+    }
+    if (nTotal > in->nLeft) {
+        in->bBad = 1;
+        return;
+    }
+    pText = (char *)js_program_alloc(r->pRoot, nTotal + r->nStrings + 1);
+    for (i = 0; i < r->nStrings; i++) {
+        TreeString *pString = &r->pStrings[i];
+        pString->pText = pText;
+        if (pString->nSize) xx_rt_memcpy(pText, in->p, pString->nSize);
+        pText[pString->nSize] = '\0';
+        pString->nKeySize = xx_rt_strlen(pText);
+        pString->nKeyHash = xx_js_hash_str(pText, pString->nKeySize);
+        pText += pString->nSize + 1;
+        in->p += pString->nSize;
+        in->nLeft -= pString->nSize;
+    }
+}
+
+/* Leaves the reader behind the tree; the caller frees pStrings and nodes. */
+static JSNode *read_tree(TreeReader *r)
+{
+    uint32_t nNodes = js_code_get_u32(&r->in);
+    JSNode *pRoot;
+    /* A node takes three bytes at least. */
+    if (r->in.bBad || !nNodes || nNodes > r->in.nLeft / 3) return NULL;
+    pRoot = r->pRoot = js_program_new(nNodes);
+    r->nodes.ppNodes = (JSNode **)xx_js_malloc(nNodes * sizeof(JSNode *));
+    r->nodes.nCapacity = nNodes;
+    read_strings(r);
+    if (!r->in.bBad && read_node(r, 0) && r->nodes.nCount == nNodes) return pRoot;
+    /* Whatever type was read, this is the root of the storage. */
+    pRoot->pSourceRoot = pRoot;
+    js_free_node(pRoot);
+    return NULL;
+}
+
+/* The tree of a file of any version, with the code of version 4 when the
+ * program is to be run. */
+static JSNode *read_program(const void *pBytecode, size_t nSize, int bRun)
+{
+    const uint8_t *pData = (const uint8_t *)pBytecode;
+    TreeReader r = {0};
+    JSNode *pProgram;
+    uint16_t nVersion;
+    int bOk = 0;
+    if (!js_is_bytecode(pBytecode, nSize)) return NULL;
+    xx_rt_memcpy(&nVersion, pData + 4, sizeof(nVersion));
+    if (nVersion < 1 || nVersion > JS_BC_VERSION) return NULL;
+    r.in.p = pData + 8;
+    r.in.nLeft = nSize - 8;
+    pProgram = nVersion >= 4 ? read_tree(&r) : read_old_tree(pData, nSize, nVersion);
+    if (pProgram && pProgram->type == N_PROGRAM && bc_valid_tree(pProgram, 0)) {
+        bOk = 1;
+        if (bRun) {
+            js_node_set_source(pProgram, NULL);
+            js_prepare_program(pProgram);
+            if (nVersion >= 4) bOk = js_code_read_program(pProgram, &r.nodes, &r.in);
+        }
+    }
+    xx_js_free(r.pStrings);
+    xx_js_free(r.nodes.ppNodes);
+    if (bOk) return pProgram;
+    js_free_node(pProgram);
+    return NULL;
+}
+
+/* Decode without retaining any context state; the caller owns the AST. */
+JSNode *js_parse_bytecode(const void *pBytecode, size_t nSize)
+{
+    return read_program(pBytecode, nSize, 1);
 }
 
 /* ------------------------------------------------------------- decompiler  */
@@ -955,30 +1153,12 @@ static void bc_decompile_node(xx_buf_t *buf, const JSNode *node)
 
 char *js_decompile_bytecode(const void *pBytecode, size_t nSize)
 {
-    BcReader r;
     JSNode *pProgram = NULL;
     xx_buf_t buf;
     char *pResult = NULL;
 
-    if (!pBytecode || !js_is_bytecode(pBytecode, nSize)) {
-        return NULL;
-    }
-
-    r.pData = (const uint8_t *)pBytecode;
-    r.nSize = nSize;
-    r.nPos = 8;
-    r.bError = 0;
-    r.nDepth = 0;
-    xx_rt_memcpy(&r.nVersion, r.pData + 4, sizeof(r.nVersion));
-    if (r.nVersion < 1 || r.nVersion > JS_BC_VERSION) return NULL;
-
-    pProgram = deserialize_node(&r, NULL);
-    if (!pProgram || r.bError || pProgram->type != N_PROGRAM || !bc_valid_tree(pProgram, 0)) {
-        if (pProgram) {
-            js_free_node(pProgram);
-        }
-        return NULL;
-    }
+    pProgram = read_program(pBytecode, nSize, 0);
+    if (!pProgram) return NULL;
 
     xx_buf_init(&buf);
     bc_decompile_node(&buf, pProgram);
