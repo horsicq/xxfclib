@@ -3415,6 +3415,7 @@ set(XXFCLIB_SOURCES
     src/formats/executable/ne/xx_ne_extractor.c
     src/formats/executable/le/xx_le.c
     src/formats/executable/cpp/xx_cpp_classes.c
+    src/formats/executable/cpp/xx_cpp_eh.c
     src/formats/executable/le/xx_linear_records.c
     src/formats/executable/coff_object/xx_coff_inspect.c
     src/formats/executable/aout/xx_aout_records.c

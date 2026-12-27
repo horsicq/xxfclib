@@ -305,7 +305,7 @@ char *xx_io_get_uuid(xx_io_device *dev, int64_t offset)
     fields[0] = xx_io_get_u32(dev, offset, false);
     fields[1] = xx_io_get_u16(dev, offset + 4, false);
     fields[2] = xx_io_get_u16(dev, offset + 6, false);
-    fields[3] = xx_io_get_u16(dev, offset + 8, false);
+    fields[3] = xx_io_get_u16(dev, offset + 8, true); /* bytes, not a number */
     for (field = 0; field < 4; ++field) {
         for (shift = field ? 12 : 28; shift >= 0; shift -= 4) {
             result[position++] = digits[(fields[field] >> shift) & 0xf];
