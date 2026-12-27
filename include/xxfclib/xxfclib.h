@@ -1622,6 +1622,7 @@
 #include "xxfclib/formats/executable/lx/xx_lx.h"
 #include "xxfclib/formats/executable/cpp/xx_cpp_classes.h"
 #include "xxfclib/formats/executable/cpp/xx_cpp_eh.h"
+#include "xxfclib/formats/executable/cpp/xx_cpp_old_classes.h"
 #include "xxfclib/formats/executable/le/xx_linear_records.h"
 #include "xxfclib/formats/executable/coff_object/xx_coff_inspect.h"
 #include "xxfclib/formats/executable/aout/xx_aout_records.h"
