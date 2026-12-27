@@ -167,6 +167,7 @@ XXFC_API char *xx_dex_map_hash_hex(const xx_dex *dex); /* owned */
 XXFC_API bool xx_dex_string_present(const xx_dex *dex, const char *value);
 XXFC_API bool xx_dex_item_string_present(const xx_dex *dex, const char *value);
 XXFC_API const char *xx_dex_android_version(const xx_dex *dex);
+XXFC_API const char *xx_dex_android_version_name(const char *version);
 XXFC_API const char *xx_dex_map_item_type_to_string(uint16_t type);
 
 static inline Abstractformat *xx_dex_to_format(xx_dex *dex)

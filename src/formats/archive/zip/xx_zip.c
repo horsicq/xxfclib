@@ -1338,8 +1338,9 @@ bool xx_zip_parse_cd_entry(xx_zip *zip, xx_io_device *device, int64_t dev_size, 
         }
         fn_buf[fn_len] = '\0';
         if (xx_rt_memchr(fn_buf, '\0', fn_len) != NULL) {
-            if (!xx_zip_c_terminated_name(device, local_offset, zip->cd_offset, fn_buf, fn_len, flags, method, crc32, comp_size, uncomp_size)) goto parse_failed;
-            --display_length;
+            if (zip && zip->allow_nul_names) display_length = strlen(fn_buf);
+            else if (!xx_zip_c_terminated_name(device, local_offset, zip->cd_offset, fn_buf, fn_len, flags, method, crc32, comp_size, uncomp_size)) goto parse_failed;
+            else --display_length;
         }
 
         wchar_t *wfn = NULL;
@@ -1357,7 +1358,8 @@ bool xx_zip_parse_cd_entry(xx_zip *zip, xx_io_device *device, int64_t dev_size, 
             (void)xx_archive_record_set_original_name_w(rec, wfn);
             xx_str_wfree(wfn);
         }
-        bool is_dir = fn_buf[display_length - 1] == '/' || fn_buf[display_length - 1] == '\\' || (external_attrs & 0x10) != 0;
+        char last_char = display_length ? fn_buf[display_length - 1] : '\0';
+        bool is_dir = last_char == '/' || last_char == '\\' || (external_attrs & 0x10) != 0;
         if (fn_buf_is_alloc) {
             xx_mem_free(fn_buf);
             fn_buf_is_alloc = false;

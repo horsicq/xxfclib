@@ -96,6 +96,10 @@ struct xx_zip {
     /** Set by the archive opener before validation: the ZIP may follow other
      * data (a self-extractor stub, a script), found from its end records. */
     bool allow_leading_data;
+    /** Set by a caller that only looks at the members (the scanner) before it
+     * reads the records: a name with a NUL in it is taken up to the NUL
+     * instead of ending the walk. Never set it to unpack to files. */
+    bool allow_nul_names;
     int64_t lhdr_cache_offset; /**< Cached local file header block start offset */
     size_t lhdr_cache_size;    /**< Cached local file header block byte count */
     uint8_t *lhdr_cache;       /**< Owned dynamic buffer for read-ahead local header caching */

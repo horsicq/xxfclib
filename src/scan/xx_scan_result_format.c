@@ -302,30 +302,34 @@ static void scan_value_to_hex_ex(uint64_t val, char *buf, size_t buf_size)
     xx_rt_snprintf(buf, buf_size, "%0*llx", width, (unsigned long long)val);
 }
 
-static void append_group_header(xx_buf_t *buf, const xx_scan_result *result, const xx_scan_record *record)
+/* The heading of a scan pass, as XScanEngine::createTypeString builds it. */
+static void append_group_title(xx_buf_t *buf, const xx_scan_result *result, const xx_scan_record *record, const xx_scan_options *options)
 {
-    if (record && record->scan_part == XX_SCAN_PART_ARCHIVE) {
-        char sOffset[32];
-        char sSize[32];
+    const char *space = options->format_result ? " " : "";
+    char sOffset[32];
+    char sSize[32];
+
+    if (!record || record->scan_part == XX_SCAN_PART_INPUT) {
+        xx_buf_append_str(buf, record_file_type(result, record));
+        return;
+    }
+    if (record->scan_part == XX_SCAN_PART_ARCHIVE) {
         const char *method = record->archive_method ? record->archive_method : record->archive_compressed ? "Deflate" : "Store";
+        xx_buf_appendf(buf, "Stream%s[%s]: %s", space, method, record_file_type(result, record));
+        if (record->archive_member && record->archive_member[0]) xx_buf_appendf(buf, "%s(\"%s\")", space, record->archive_member);
         scan_value_to_hex_ex((uint64_t)record->archive_offset, sOffset, sizeof(sOffset));
         scan_value_to_hex_ex((uint64_t)record->archive_size, sSize, sizeof(sSize));
-        if (record->archive_member && record->archive_member[0]) {
-            xx_buf_appendf(buf, "Stream [%s]: %s (\"%s\") [Offset = 0x%s, Size = 0x%s]", method, record_file_type(result, record), record->archive_member, sOffset,
-                           sSize);
-        } else {
-            xx_buf_appendf(buf, "Stream [%s]: %s [Offset = 0x%s, Size = 0x%s]", method, record_file_type(result, record), sOffset, sSize);
-        }
-    } else if (record && (record->scan_part == XX_SCAN_PART_OVERLAY || record->scan_part == XX_SCAN_PART_RESOURCE)) {
-        char sOffset[32];
-        char sSize[32];
+    } else {
+        xx_buf_appendf(buf, "%s: %s", record->scan_part == XX_SCAN_PART_OVERLAY ? "Overlay" : "Resource", record_file_type(result, record));
         scan_value_to_hex_ex((uint64_t)record->offset, sOffset, sizeof(sOffset));
         scan_value_to_hex_ex((uint64_t)record->size, sSize, sizeof(sSize));
-        xx_buf_appendf(buf, "%s: %s [Offset = 0x%s, Size = 0x%s]", record->scan_part == XX_SCAN_PART_OVERLAY ? "Overlay" : "Resource", record_file_type(result, record),
-                       sOffset, sSize);
-    } else {
-        xx_buf_append_str(buf, record_file_type(result, record));
     }
+    xx_buf_appendf(buf, options->format_result ? " [Offset = 0x%s, Size = 0x%s]" : "[Offset=0x%s,Size=0x%s]", sOffset, sSize);
+}
+
+static void append_group_header(xx_buf_t *buf, const xx_scan_result *result, const xx_scan_record *record, const xx_scan_options *options)
+{
+    append_group_title(buf, result, record, options);
     if (record_zip_not_aligned(result, record)) xx_buf_appendf(buf, " [%s]", zip_layout_warning);
 }
 
@@ -376,7 +380,7 @@ char *xx_scan_format_text(xx_scan_result *pResult, xx_scan_options *pOptions)
 
     xx_buf_init(&buf);
     if (!pResult->nCount) {
-        append_group_header(&buf, pResult, NULL);
+        append_group_header(&buf, pResult, NULL, pOptions);
         xx_buf_append_char(&buf, '\n');
     }
 
@@ -385,7 +389,7 @@ char *xx_scan_format_text(xx_scan_result *pResult, xx_scan_options *pOptions)
         if (!first_record_in_group(pResult, i)) continue;
         depth = record_depth(pResult, &pResult->pRecords[i]);
         append_indent(&buf, depth);
-        append_group_header(&buf, pResult, &pResult->pRecords[i]);
+        append_group_header(&buf, pResult, &pResult->pRecords[i], pOptions);
         xx_buf_append_char(&buf, '\n');
         for (j = i; j < pResult->nCount; ++j) {
             if (!same_record_group(&pResult->pRecords[i], &pResult->pRecords[j])) continue;
@@ -427,7 +431,7 @@ xxfc_status_t xx_scan_print_text(xx_scan_result *result, xx_scan_options *option
             char *text;
             xx_buf_init(&header);
             append_indent(&header, depth);
-            append_group_header(&header, result, &result->pRecords[i]);
+            append_group_header(&header, result, &result->pRecords[i], options);
             text = xx_buf_detach(&header, NULL);
             if (!text) return XXFC_ERR_OUT_OF_MEMORY;
             status = xx_terminal_print(terminal, text);
@@ -457,23 +461,6 @@ xxfc_status_t xx_scan_print_text(xx_scan_result *result, xx_scan_options *option
         }
     }
     return status;
-}
-
-/* How many records the structured formats will actually emit. */
-static int visible_count(xx_scan_result *pResult, xx_scan_options *pOptions)
-{
-    int nResult = 0;
-    int i = 0;
-
-    for (i = 0; i < pResult->nCount; i++) {
-        if (pResult->pRecords[i].is_unknown && pOptions->hide_unknown) {
-            continue;
-        }
-
-        nResult++;
-    }
-
-    return nResult;
 }
 
 static xxfc_status_t structured_buffer_sink(void *pContext, const char *pData, size_t nSize)
@@ -506,229 +493,362 @@ static void xml_text(xx_buf_t *pBuf, const char *pString)
     (void)xx_terminal_writer_xml_text(&writer, pString);
 }
 
-/* Lowercase display label used by the XML and delimited formatters. */
-static char *format_type_lower(const char *pType)
+/* The tree ScanItemModel builds for its structured formats: every scan pass is
+ * a node holding its detections and the passes over its parts (overlay,
+ * resources, archive members), all in the order of the records. */
+typedef struct {
+    xx_scan_result *result;
+    xx_scan_options *options;
+    int *heads;   /* first record of the pass a record belongs to */
+    int *parents; /* for a first record, that of the enclosing pass, or -1 */
+    char separator;
+} result_tree;
+
+#define RESULT_TREE_DEPTH_MAX 64
+
+static bool result_tree_init(result_tree *tree, xx_scan_result *result, xx_scan_options *options)
 {
-    char *pResult = xx_scan_translate_type(pType);
-    size_t i = 0;
+    size_t count = result->nCount > 0 ? (size_t)result->nCount : 1;
+    int i, j;
 
-    for (i = 0; pResult[i]; i++) {
-        if ((pResult[i] >= 'A') && (pResult[i] <= 'Z')) {
-            pResult[i] = (char)(pResult[i] - 'A' + 'a');
-        }
+    xx_rt_memset(tree, 0, sizeof(*tree));
+    tree->result = result;
+    tree->options = options;
+    tree->heads = (int *)xx_rt_malloc(count * sizeof(int));
+    tree->parents = (int *)xx_rt_malloc(count * sizeof(int));
+    if (!tree->heads || !tree->parents) {
+        xx_rt_free(tree->heads);
+        xx_rt_free(tree->parents);
+        return false;
     }
+    for (i = 0; i < result->nCount; ++i) {
+        const xx_scan_record *record = &result->pRecords[i];
+        int depth = 0;
 
-    return pResult;
+        tree->heads[i] = i;
+        tree->parents[i] = -1;
+        /* The records of a pass are normally adjacent, so look back. */
+        for (j = i - 1; j >= 0; --j) {
+            if (same_record_group(&result->pRecords[j], record)) {
+                tree->heads[i] = tree->heads[j];
+                break;
+            }
+        }
+        if (tree->heads[i] != i || !record->parent_id) continue;
+        /* Passes over the same bytes share a scan_id; the parts belong to the
+         * main interpretation, which is scanned last. A parent_id naming no
+         * earlier record stays at the top level. */
+        for (j = i - 1; j >= 0; --j) {
+            if (result->pRecords[j].scan_id == record->parent_id) {
+                tree->parents[i] = tree->heads[j];
+                break;
+            }
+        }
+        for (j = tree->parents[i]; j >= 0; j = tree->parents[j]) ++depth;
+        if (depth > RESULT_TREE_DEPTH_MAX) tree->parents[i] = -1;
+    }
+    return true;
 }
 
-/* Reproduces DiE's QJsonDocument output, including one header for every
- * independent pass. Groups keep their first encounter order, and detections
- * keep their order within the group even when callers interleave records. */
+static void result_tree_free(result_tree *tree)
+{
+    xx_rt_free(tree->heads);
+    xx_rt_free(tree->parents);
+}
+
+/* Records a child of node "head" (-1: the root) may be, from index "i" on;
+ * -1 when there are no more. A child is a visible detection or another pass. */
+static int result_tree_next(const result_tree *tree, int head, int i)
+{
+    for (; i < tree->result->nCount; ++i) {
+        if (head >= 0 && tree->heads[i] == head) {
+            if (!(tree->result->pRecords[i].is_unknown && tree->options->hide_unknown)) return i;
+        } else if (tree->heads[i] == i && tree->parents[i] == head) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static char *group_title(const result_tree *tree, const xx_scan_record *record)
+{
+    xx_buf_t title;
+
+    xx_buf_init(&title);
+    append_group_title(&title, tree->result, record, tree->options);
+    return xx_buf_detach(&title, NULL);
+}
+
+static char *record_string(const result_tree *tree, const xx_scan_record *record)
+{
+    xx_buf_t line;
+
+    xx_buf_init(&line);
+    append_record(&line, record, tree->options);
+    return xx_buf_detach(&line, NULL);
+}
+
+static const char *record_part_name(const xx_scan_record *record)
+{
+    if (!record) return "Header";
+    /* XScanEngine labels archive members FILEPART_STREAM ("Stream"). */
+    return record->scan_part == XX_SCAN_PART_ARCHIVE    ? "Stream"
+           : record->scan_part == XX_SCAN_PART_RESOURCE ? "Resource"
+           : record->scan_part == XX_SCAN_PART_OVERLAY  ? "Overlay"
+                                                        : "Header";
+}
+
+/* Where the part lies in its parent, the offset its heading shows. */
+static int64_t record_part_offset(const xx_scan_record *record)
+{
+    if (!record || record->file_type == XX_FILE_TYPE_UNKNOWN) return 0;
+    return record->scan_part == XX_SCAN_PART_ARCHIVE ? record->archive_offset : record->offset;
+}
+
+static int64_t record_part_size(const result_tree *tree, const xx_scan_record *record)
+{
+    if (!record || record->file_type == XX_FILE_TYPE_UNKNOWN) return tree->result->nFileSize;
+    return record->size;
+}
+
+static void json_member(xx_buf_t *pBuf, int nIndent, const char *pKey, const char *pValue)
+{
+    append_indent(pBuf, nIndent);
+    xx_buf_appendf(pBuf, "\"%s\": ", pKey);
+    json_string(pBuf, pValue);
+}
+
+/* A detection, or a pass with nothing to show, which ScanItemModel leaves as a
+ * bare leaf holding only its heading. */
+static void json_leaf(xx_buf_t *pBuf, int nIndent, const xx_scan_record *pRecord, const char *pString, bool bNotAligned)
+{
+    append_indent(pBuf, nIndent);
+    xx_buf_append_str(pBuf, "{\n");
+    json_member(pBuf, nIndent + 1, "info", pRecord ? pRecord->info : "");
+    xx_buf_append_str(pBuf, ",\n");
+    json_member(pBuf, nIndent + 1, "name", pRecord ? pRecord->name : "");
+    xx_buf_append_str(pBuf, ",\n");
+    json_member(pBuf, nIndent + 1, "string", pString);
+    xx_buf_append_str(pBuf, ",\n");
+    if (bNotAligned) {
+        append_indent(pBuf, nIndent + 1);
+        xx_buf_append_str(pBuf, "\"zip_not_aligned\": true,\n");
+    }
+    /* The raw signature type, including case and heuristic markers; only the
+     * rendered string translates it. */
+    json_member(pBuf, nIndent + 1, "type", pRecord ? pRecord->type : "");
+    xx_buf_append_str(pBuf, ",\n");
+    json_member(pBuf, nIndent + 1, "version", pRecord ? pRecord->version : "");
+    xx_buf_append_char(pBuf, '\n');
+    append_indent(pBuf, nIndent);
+    xx_buf_append_char(pBuf, '}');
+}
+
+static void json_group(xx_buf_t *pBuf, const result_tree *pTree, int nHead, int nIndent)
+{
+    const xx_scan_record *pHeader = nHead >= 0 ? &pTree->result->pRecords[nHead] : NULL;
+    bool bNotAligned = record_zip_not_aligned(pTree->result, pHeader);
+    int nItem = nHead >= 0 ? result_tree_next(pTree, nHead, nHead) : -1;
+    bool bFirst = true;
+
+    if (nItem < 0) {
+        char *pTitle = group_title(pTree, pHeader);
+        json_leaf(pBuf, nIndent, NULL, pTitle, bNotAligned);
+        xx_rt_free(pTitle);
+        return;
+    }
+
+    append_indent(pBuf, nIndent);
+    xx_buf_append_str(pBuf, "{\n");
+    json_member(pBuf, nIndent + 1, "filetype", record_file_type(pTree->result, pHeader));
+    xx_buf_append_str(pBuf, ",\n");
+    json_member(pBuf, nIndent + 1, "info", "");
+    xx_buf_append_str(pBuf, ",\n");
+    append_indent(pBuf, nIndent + 1);
+    xx_buf_appendf(pBuf, "\"offset\": \"%lld\",\n", (long long)record_part_offset(pHeader));
+    json_member(pBuf, nIndent + 1, "parentfilepart", record_part_name(pHeader));
+    xx_buf_append_str(pBuf, ",\n");
+    /* Not in DiE, which names the member only in its headings. */
+    if (pHeader->scan_part == XX_SCAN_PART_ARCHIVE) {
+        json_member(pBuf, nIndent + 1, "archive_member", pHeader->archive_member);
+        xx_buf_append_str(pBuf, ",\n");
+        append_indent(pBuf, nIndent + 1);
+        xx_buf_appendf(pBuf, "\"archive_size\": \"%lld\",\n", (long long)pHeader->archive_size);
+        append_indent(pBuf, nIndent + 1);
+        xx_buf_appendf(pBuf, "\"archive_compressed\": %s,\n", pHeader->archive_compressed ? "true" : "false");
+    }
+    if (bNotAligned) {
+        append_indent(pBuf, nIndent + 1);
+        xx_buf_append_str(pBuf, "\"zip_not_aligned\": true,\n");
+    }
+    append_indent(pBuf, nIndent + 1);
+    xx_buf_appendf(pBuf, "\"size\": \"%lld\",\n", (long long)record_part_size(pTree, pHeader));
+    append_indent(pBuf, nIndent + 1);
+    xx_buf_append_str(pBuf, "\"values\": [\n");
+    for (; nItem >= 0; nItem = result_tree_next(pTree, nHead, nItem + 1)) {
+        if (!bFirst) xx_buf_append_str(pBuf, ",\n");
+        bFirst = false;
+        if (pTree->heads[nItem] == nHead) {
+            char *pString = record_string(pTree, &pTree->result->pRecords[nItem]);
+            json_leaf(pBuf, nIndent + 2, &pTree->result->pRecords[nItem], pString, false);
+            xx_rt_free(pString);
+        } else {
+            json_group(pBuf, pTree, nItem, nIndent + 2);
+        }
+    }
+    xx_buf_append_char(pBuf, '\n');
+    append_indent(pBuf, nIndent + 1);
+    xx_buf_append_str(pBuf, "]\n");
+    append_indent(pBuf, nIndent);
+    xx_buf_append_char(pBuf, '}');
+}
+
+/* Reproduces DiE's QJsonDocument output. */
 char *xx_scan_format_json(xx_scan_result *pResult, xx_scan_options *pOptions)
 {
+    result_tree tree;
     xx_buf_t buf;
-    int i, j;
-    int nGroups = 0;
+    int nItem;
+    bool bFirst = true;
 
+    if (!result_tree_init(&tree, pResult, pOptions)) return NULL;
     xx_buf_init(&buf);
     xx_buf_append_str(&buf, "{\n    \"detects\": [\n");
-
-    for (i = 0; i < pResult->nCount || (i == 0 && !pResult->nCount); ++i) {
-        xx_scan_record *header = pResult->nCount ? &pResult->pRecords[i] : NULL;
-        int nVisible = 0;
-        int nWritten = 0;
-        if (header && !first_record_in_group(pResult, i)) continue;
-        for (j = i; j < pResult->nCount; ++j) {
-            if (same_record_group(header, &pResult->pRecords[j]) && !(pResult->pRecords[j].is_unknown && pOptions->hide_unknown)) ++nVisible;
-        }
-        if (nGroups++) xx_buf_append_str(&buf, ",\n");
-
-        /* ScanItemModel leaves a hidden-only group's header as a bare leaf. */
-        if (!nVisible && (!header || header->scan_part != XX_SCAN_PART_ARCHIVE)) {
-            xx_buf_append_str(&buf, "        {\n            \"info\": \"\",\n            \"name\": \"\",\n            \"string\": ");
-            json_string(&buf, record_file_type(pResult, header));
-            if (record_zip_not_aligned(pResult, header)) xx_buf_append_str(&buf, ",\n            \"zip_not_aligned\": true");
-            xx_buf_append_str(&buf, ",\n            \"type\": \"\",\n            \"version\": \"\"\n        }");
-            continue;
-        }
-
-        xx_buf_append_str(&buf, "        {\n            \"filetype\": ");
-        json_string(&buf, record_file_type(pResult, header));
-        xx_buf_append_str(&buf, ",\n            \"info\": \"\",\n");
-        xx_buf_appendf(&buf, "            \"offset\": \"%lld\",\n            \"parentfilepart\": \"%s\",\n",
-                       (long long)(header->file_type == XX_FILE_TYPE_UNKNOWN ? 0 : header->offset),
-                       /* XScanEngine labels archive members FILEPART_STREAM ("Stream"), in 4.0.0 too. */
-                       header->scan_part == XX_SCAN_PART_ARCHIVE    ? "Stream"
-                       : header->scan_part == XX_SCAN_PART_RESOURCE ? "Resource"
-                       : header->scan_part == XX_SCAN_PART_OVERLAY  ? "Overlay"
-                                                                    : "Header");
-        if (header->scan_part == XX_SCAN_PART_ARCHIVE) {
-            xx_buf_append_str(&buf, "            \"archive_member\": ");
-            json_string(&buf, header->archive_member);
-            xx_buf_appendf(&buf,
-                           ",\n            \"archive_offset\": \"%lld\",\n            \"archive_size\": \"%lld\",\n"
-                           "            \"archive_compressed\": %s,\n            \"offsetbasis\": \"%s\",\n",
-                           (long long)header->archive_offset, (long long)header->archive_size, header->archive_compressed ? "true" : "false",
-                           header->archive_compressed ? "member" : "input");
-        }
-        if (header->zip_not_aligned) xx_buf_append_str(&buf, "            \"zip_not_aligned\": true,\n");
-        xx_buf_appendf(&buf, "            \"size\": \"%lld\",\n            \"values\": [\n",
-                       (long long)(header->file_type == XX_FILE_TYPE_UNKNOWN ? pResult->nFileSize : header->size));
-        for (j = i; j < pResult->nCount; ++j) {
-            xx_scan_record *pRecord = &pResult->pRecords[j];
-            xx_buf_t line;
-            if (!same_record_group(header, pRecord)) continue;
-            if (pRecord->is_unknown && pOptions->hide_unknown) continue;
-            if (nWritten++) xx_buf_append_str(&buf, ",\n");
-            xx_buf_init(&line);
-            append_record(&line, pRecord, pOptions);
-            xx_buf_append_str(&buf, "                {\n                    \"info\": ");
-            json_string(&buf, pRecord->info);
-            xx_buf_append_str(&buf, ",\n                    \"name\": ");
-            json_string(&buf, pRecord->name);
-            xx_buf_append_str(&buf, ",\n                    \"string\": ");
-            json_string(&buf, line.data ? line.data : "");
-            xx_buf_append_str(&buf, ",\n                    \"type\": ");
-            /* ScanItemModel writes the raw signature type, including case
-             * and heuristic markers; only the rendered string translates. */
-            json_string(&buf, pRecord->type);
-            xx_buf_append_str(&buf, ",\n                    \"version\": ");
-            json_string(&buf, pRecord->version);
-            xx_buf_append_str(&buf, "\n                }");
-            xx_buf_free(&line);
-        }
-        xx_buf_append_str(&buf, "\n            ]\n        }");
+    if (pResult->nCount <= 0) json_group(&buf, &tree, -1, 2);
+    for (nItem = result_tree_next(&tree, -1, 0); nItem >= 0; nItem = result_tree_next(&tree, -1, nItem + 1)) {
+        if (!bFirst) xx_buf_append_str(&buf, ",\n");
+        bFirst = false;
+        json_group(&buf, &tree, nItem, 2);
     }
     xx_buf_append_str(&buf, "\n    ]\n}\n");
+    result_tree_free(&tree);
     return xx_buf_detach(&buf, NULL);
 }
 
-/* A file type is data, not an XML element name: values such as "Mach-O FAT"
- * and "DOS/16M" contain characters that XML names cannot contain. */
+static void xml_named_attribute(xx_buf_t *pBuf, const char *pName, const char *pValue)
+{
+    xx_buf_appendf(pBuf, " %s=\"", pName);
+    xml_attribute(pBuf, pValue);
+    xx_buf_append_char(pBuf, '"');
+}
+
+static void xml_leaf(xx_buf_t *pBuf, int nIndent, const xx_scan_record *pRecord, const char *pString, bool bNotAligned)
+{
+    append_indent(pBuf, nIndent);
+    xx_buf_append_str(pBuf, "<detect");
+    xml_named_attribute(pBuf, "type", pRecord ? pRecord->type : "");
+    xml_named_attribute(pBuf, "name", pRecord ? pRecord->name : "");
+    xml_named_attribute(pBuf, "version", pRecord ? pRecord->version : "");
+    xml_named_attribute(pBuf, "info", pRecord ? pRecord->info : "");
+    if (bNotAligned) xx_buf_append_str(pBuf, " zip_not_aligned=\"true\"");
+    xx_buf_append_char(pBuf, '>');
+    xml_text(pBuf, pString);
+    xx_buf_append_str(pBuf, "</detect>\n");
+}
+
+static void xml_group(xx_buf_t *pBuf, const result_tree *pTree, int nHead, int nIndent)
+{
+    const xx_scan_record *pHeader = nHead >= 0 ? &pTree->result->pRecords[nHead] : NULL;
+    bool bNotAligned = record_zip_not_aligned(pTree->result, pHeader);
+    int nItem = nHead >= 0 ? result_tree_next(pTree, nHead, nHead) : -1;
+    char *pTitle = group_title(pTree, pHeader);
+
+    if (nItem < 0) {
+        xml_leaf(pBuf, nIndent, NULL, pTitle, bNotAligned);
+        xx_rt_free(pTitle);
+        return;
+    }
+
+    append_indent(pBuf, nIndent);
+    xx_buf_append_str(pBuf, "<file-part");
+    xml_named_attribute(pBuf, "type", pTitle);
+    xml_named_attribute(pBuf, "parentfilepart", record_part_name(pHeader));
+    xml_named_attribute(pBuf, "filetype", record_file_type(pTree->result, pHeader));
+    xx_buf_appendf(pBuf, " info=\"\" offset=\"%lld\" size=\"%lld\"", (long long)record_part_offset(pHeader), (long long)record_part_size(pTree, pHeader));
+    if (bNotAligned) xx_buf_append_str(pBuf, " zip_not_aligned=\"true\"");
+    xx_buf_append_str(pBuf, ">\n");
+    xx_rt_free(pTitle);
+    for (; nItem >= 0; nItem = result_tree_next(pTree, nHead, nItem + 1)) {
+        if (pTree->heads[nItem] == nHead) {
+            char *pString = record_string(pTree, &pTree->result->pRecords[nItem]);
+            xml_leaf(pBuf, nIndent + 1, &pTree->result->pRecords[nItem], pString, false);
+            xx_rt_free(pString);
+        } else {
+            xml_group(pBuf, pTree, nItem, nIndent + 1);
+        }
+    }
+    append_indent(pBuf, nIndent);
+    xx_buf_append_str(pBuf, "</file-part>\n");
+}
+
+/* DiE uses the heading of a pass as its element name. It is data, not an XML
+ * name: "Mach-O FAT" and "Overlay: ZIP [...]" contain characters that XML
+ * names cannot contain, so it goes in the "type" attribute here. */
 char *xx_scan_format_xml(xx_scan_result *pResult, xx_scan_options *pOptions)
 {
+    result_tree tree;
     xx_buf_t buf;
-    int i = 0;
-    const char *pFileType = xx_scan_file_type_name(pResult->file_type);
+    int nItem;
 
+    if (!result_tree_init(&tree, pResult, pOptions)) return NULL;
     xx_buf_init(&buf);
-
-    xx_buf_append_str(&buf, "\n<Result>\n    <file-part type=\"");
-    xml_attribute(&buf, pFileType);
-    xx_buf_append_str(&buf, "\" parentfilepart=\"Header\" filetype=\"");
-    xml_attribute(&buf, pFileType);
-    xx_buf_appendf(&buf, "\" info=\"\" offset=\"0\" size=\"%lld\"", (long long)pResult->nFileSize);
-    if (pResult->zip_not_aligned) xx_buf_append_str(&buf, " zip_not_aligned=\"true\"");
-    xx_buf_append_str(&buf, ">\n");
-
-    if (visible_count(pResult, pOptions) == 0) {
-        xx_buf_append_str(&buf, "        <detect type=\"\" name=\"\" version=\"\" info=\"\">");
-        xml_text(&buf, pFileType);
-        xx_buf_append_str(&buf, "</detect>\n");
-    }
-
-    for (i = 0; i < pResult->nCount; i++) {
-        xx_scan_record *pRecord = &pResult->pRecords[i];
-        xx_buf_t line;
-        char *pType = NULL;
-
-        /* XML has no archive group nodes. Keep child flags visible even if
-         * their signature records are hidden. */
-        if (pRecord->zip_not_aligned && pRecord->parent_id && first_record_in_group(pResult, i)) {
-            xx_buf_append_str(&buf, "        <detect type=\"\" name=\"\" version=\"\" info=\"\" zip_not_aligned=\"true\"");
-            if (pRecord->archive_member) {
-                xx_buf_append_str(&buf, " archive_member=\"");
-                xml_attribute(&buf, pRecord->archive_member);
-                xx_buf_append_char(&buf, '"');
-            }
-            xx_buf_append_str(&buf, ">");
-            xml_text(&buf, zip_layout_warning);
-            xx_buf_append_str(&buf, "</detect>\n");
-        }
-        if (pRecord->is_unknown && pOptions->hide_unknown) {
-            continue;
-        }
-
-        pType = format_type_lower(pRecord->type);
-        xx_buf_init(&line);
-        append_record(&line, pRecord, pOptions);
-
-        xx_buf_append_str(&buf, "        <detect type=\"");
-        xml_attribute(&buf, pType);
-        xx_buf_append_str(&buf, "\" name=\"");
-        xml_attribute(&buf, pRecord->name);
-        xx_buf_append_str(&buf, "\" version=\"");
-        xml_attribute(&buf, pRecord->version);
-        xx_buf_append_str(&buf, "\" info=\"");
-        xml_attribute(&buf, pRecord->info);
-        xx_buf_append_str(&buf, "\">");
-        xml_text(&buf, line.data ? line.data : "");
-        xx_buf_append_str(&buf, "</detect>\n");
-
-        xx_buf_free(&line);
-        xx_rt_free(pType);
-    }
-
-    xx_buf_append_str(&buf, "    </file-part>\n</Result>\n");
-
+    xx_buf_append_str(&buf, "\n<Result>\n");
+    if (pResult->nCount <= 0) xml_group(&buf, &tree, -1, 1);
+    for (nItem = result_tree_next(&tree, -1, 0); nItem >= 0; nItem = result_tree_next(&tree, -1, nItem + 1)) xml_group(&buf, &tree, nItem, 1);
+    xx_buf_append_str(&buf, "</Result>\n");
+    result_tree_free(&tree);
     return xx_buf_detach(&buf, NULL);
 }
 
-/* A report-only row uses the same five fields as a signature row. */
-static void append_csv_report_row(xx_buf_t *buf, char separator, const char *text)
+/* Five fields, the last being the assembled result string. */
+static void csv_row(xx_buf_t *pBuf, char nSeparator, const xx_scan_record *pRecord, const char *pString)
 {
-    int i;
-    for (i = 0; i < 4; ++i) xx_buf_append_char(buf, separator);
-    xx_buf_append_str(buf, text);
-    xx_buf_append_char(buf, '\n');
+    xx_buf_append_str(pBuf, pRecord && pRecord->type ? pRecord->type : "");
+    xx_buf_append_char(pBuf, nSeparator);
+    xx_buf_append_str(pBuf, pRecord && pRecord->name ? pRecord->name : "");
+    xx_buf_append_char(pBuf, nSeparator);
+    xx_buf_append_str(pBuf, pRecord && pRecord->version ? pRecord->version : "");
+    xx_buf_append_char(pBuf, nSeparator);
+    xx_buf_append_str(pBuf, pRecord && pRecord->info ? pRecord->info : "");
+    xx_buf_append_char(pBuf, nSeparator);
+    xx_buf_append_str(pBuf, pString ? pString : "");
+    xx_buf_append_char(pBuf, '\n');
+}
+
+static void csv_group(xx_buf_t *pBuf, const result_tree *pTree, int nHead)
+{
+    const xx_scan_record *pHeader = nHead >= 0 ? &pTree->result->pRecords[nHead] : NULL;
+    int nItem = nHead >= 0 ? result_tree_next(pTree, nHead, nHead) : -1;
+
+    if (record_zip_not_aligned(pTree->result, pHeader)) csv_row(pBuf, pTree->separator, NULL, zip_layout_warning);
+    if (nItem < 0) {
+        char *pTitle = group_title(pTree, pHeader);
+        csv_row(pBuf, pTree->separator, NULL, pTitle);
+        xx_rt_free(pTitle);
+        return;
+    }
+    for (; nItem >= 0; nItem = result_tree_next(pTree, nHead, nItem + 1)) {
+        if (pTree->heads[nItem] == nHead) {
+            char *pString = record_string(pTree, &pTree->result->pRecords[nItem]);
+            csv_row(pBuf, pTree->separator, &pTree->result->pRecords[nItem], pString);
+            xx_rt_free(pString);
+        } else {
+            csv_group(pBuf, pTree, nItem);
+        }
+    }
 }
 
 char *xx_scan_format_csv(xx_scan_result *pResult, xx_scan_options *pOptions, char nSeparator)
 {
+    result_tree tree;
     xx_buf_t buf;
-    int i = 0;
+    int nItem;
 
+    if (!result_tree_init(&tree, pResult, pOptions)) return NULL;
+    tree.separator = nSeparator;
     xx_buf_init(&buf);
-    if (pResult->zip_not_aligned) append_csv_report_row(&buf, nSeparator, zip_layout_warning);
-
-    if (visible_count(pResult, pOptions) == 0) {
-        append_csv_report_row(&buf, nSeparator, xx_scan_file_type_name(pResult->file_type));
-    }
-
-    for (i = 0; i < pResult->nCount; i++) {
-        xx_scan_record *pRecord = &pResult->pRecords[i];
-        char *pType = NULL;
-
-        if (pRecord->zip_not_aligned && pRecord->parent_id && first_record_in_group(pResult, i)) {
-            append_csv_report_row(&buf, nSeparator, zip_layout_warning);
-        }
-        if (pRecord->is_unknown && pOptions->hide_unknown) {
-            continue;
-        }
-
-        {
-            xx_buf_t line;
-
-            pType = format_type_lower(pRecord->type);
-            xx_buf_init(&line);
-            append_record(&line, pRecord, pOptions);
-
-            /* Five fields, the last being the assembled result string. */
-            xx_buf_append_str(&buf, pType);
-            xx_buf_append_char(&buf, nSeparator);
-            xx_buf_append_str(&buf, pRecord->name ? pRecord->name : "");
-            xx_buf_append_char(&buf, nSeparator);
-            xx_buf_append_str(&buf, pRecord->version ? pRecord->version : "");
-            xx_buf_append_char(&buf, nSeparator);
-            xx_buf_append_str(&buf, pRecord->info ? pRecord->info : "");
-            xx_buf_append_char(&buf, nSeparator);
-            xx_buf_append_str(&buf, line.data ? line.data : "");
-            xx_buf_append_char(&buf, '\n');
-
-            xx_buf_free(&line);
-            xx_rt_free(pType);
-        }
-    }
-
+    if (pResult->nCount <= 0) csv_group(&buf, &tree, -1);
+    for (nItem = result_tree_next(&tree, -1, 0); nItem >= 0; nItem = result_tree_next(&tree, -1, nItem + 1)) csv_group(&buf, &tree, nItem);
+    result_tree_free(&tree);
     return xx_buf_detach(&buf, NULL);
 }

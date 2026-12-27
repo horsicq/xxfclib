@@ -168,7 +168,7 @@ static xx_list_t *xx_scan_detect_type_window(xx_io_device *device, const xx_scan
     if (type != XX_FILE_TYPE_UNKNOWN) return xx_scan_type_list(type, pd);
     if (xx_scan_type_is_macho_fat(device, head, head_size, size, pd)) return xx_scan_type_list(XX_FILE_TYPE_MACHOFAT, pd);
     if (xx_scan_type_is_java_class(head, head_size)) return xx_scan_type_list(XX_FILE_TYPE_JAVA_CLASS, pd);
-    type = xx_scan_type_detect_macho(head, head_size);
+    type = xx_scan_type_detect_macho(device, head, head_size, size, pd);
     if (type != XX_FILE_TYPE_UNKNOWN) return xx_scan_type_list(type, pd);
     /* Floppy disk images, where XFormats tests them: after the executables
      * with a magic and before everything else, so a FAT image whose boot
@@ -183,7 +183,7 @@ static xx_list_t *xx_scan_detect_type_window(xx_io_device *device, const xx_scan
     if (xx_scan_type_is_pdf(device, size, pd)) return xx_scan_type_list(XX_FILE_TYPE_PDF, pd);
     type = xx_scan_type_detect_zip(device, size, head, head_size, pd, zip_not_aligned);
     if (type != XX_FILE_TYPE_UNKNOWN) return xx_scan_type_list(type, pd);
-    type = xx_scan_type_detect_image(head, head_size);
+    type = xx_scan_type_detect_image(device, size, head, head_size, pd);
     if (type != XX_FILE_TYPE_UNKNOWN) return xx_scan_type_list(type, pd);
     type = xx_scan_type_detect_amiga_atarist(device, head, head_size);
     if (type != XX_FILE_TYPE_UNKNOWN) return xx_scan_type_list(type, pd);

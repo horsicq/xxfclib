@@ -10,8 +10,9 @@ static bool xx_scan_is_macho_magic(const uint8_t magic[4])
             !memcmp(magic, "\xCF\xFA\xED\xFE", 4));
 }
 
-/* A valid fat table, including every slice, distinguishes CAFEBABE from a
- * Java class header. Both 32-bit and 64-bit fat tables are supported. */
+/* XMACHOFat::isValid: a valid fat table with every slice inside the file
+ * distinguishes CAFEBABE from a Java class header. What a slice holds does
+ * not matter: a universal static library holds "!<arch>" archives. */
 bool xx_scan_type_is_macho_fat(xx_io_device *device, const uint8_t head[64], size_t head_size, int64_t file_size, xx_pd_struct *pd)
 {
     bool big_endian;
@@ -42,7 +43,6 @@ bool xx_scan_type_is_macho_fat(xx_io_device *device, const uint8_t head[64], siz
     table_end = 8U + (uint64_t)count * record_size;
     for (index = 0; index < count; ++index) {
         uint8_t record[32];
-        uint8_t slice_magic[4];
         uint64_t offset;
         uint64_t size;
         uint32_t align;
@@ -53,20 +53,44 @@ bool xx_scan_type_is_macho_fat(xx_io_device *device, const uint8_t head[64], siz
         size = is_64 ? xx_scan_type_u64(record + 16, big_endian) : xx_scan_type_u32(record + 12, big_endian);
         align = xx_scan_type_u32(record + (is_64 ? 24 : 16), big_endian);
         if (!xx_scan_type_u32(record, big_endian) || !size || align > 63U || offset < table_end || offset > (uint64_t)file_size || size > (uint64_t)file_size - offset ||
-            size < 4U)
+            (is_64 && xx_scan_type_u32(record + 28, big_endian) != 0U))
             return false;
         mask = align ? (UINT64_C(1) << align) - 1U : 0U;
-        if ((offset & mask) != 0U || !xx_scan_type_read_at(device, (int64_t)offset, slice_magic, 4U) || !xx_scan_is_macho_magic(slice_magic)) return false;
+        if ((offset & mask) != 0U) return false;
     }
     return true;
 }
 
-xx_file_type_t xx_scan_type_detect_macho(const uint8_t *head, size_t head_size)
+/* XMACH::isValid: a known file type and load commands that fill exactly the
+ * size the header gives; a file cut inside them is no Mach-O. */
+xx_file_type_t xx_scan_type_detect_macho(xx_io_device *device, const uint8_t *head, size_t head_size, int64_t file_size, xx_pd_struct *pd)
 {
+    bool big_endian;
+    bool is_64;
+    uint32_t header_size;
+    uint32_t type;
+    uint32_t count;
+    uint32_t commands_size;
+    uint32_t used = 0U;
+    uint32_t index;
     if (head_size < 28U || !xx_scan_is_macho_magic(head)) return XX_FILE_TYPE_UNKNOWN;
-    if (head[3] == 0xCEU || head[0] == 0xCEU) return XX_FILE_TYPE_MACHO32;
-    if (head_size < 32U) return XX_FILE_TYPE_UNKNOWN;
-    /* XMACH::getMode compares the little-endian read of the magic with
-     * MH_MAGIC_64 only, so a big-endian 64-bit file is typed Mach-O32. */
-    return head[0] == 0xCFU ? XX_FILE_TYPE_MACHO64 : XX_FILE_TYPE_MACHO32;
+    big_endian = head[0] == 0xFEU;
+    is_64 = (big_endian ? head[3] : head[0]) == 0xCFU;
+    header_size = is_64 ? 32U : 28U;
+    if (head_size < header_size || file_size < (int64_t)header_size) return XX_FILE_TYPE_UNKNOWN;
+    type = xx_scan_type_u32(head + 12, big_endian);
+    count = xx_scan_type_u32(head + 16, big_endian);
+    commands_size = xx_scan_type_u32(head + 20, big_endian);
+    if (type < 1U || type > 0xEU || count > 0xFFFFU || (int64_t)commands_size > file_size - (int64_t)header_size) return XX_FILE_TYPE_UNKNOWN;
+    for (index = 0U; index < count; ++index) {
+        uint8_t command[8];
+        uint32_t size;
+        if (pd && pd->is_stop) return XX_FILE_TYPE_UNKNOWN;
+        if (commands_size - used < 8U || !xx_scan_type_read_at(device, (int64_t)header_size + used, command, sizeof(command))) return XX_FILE_TYPE_UNKNOWN;
+        size = xx_scan_type_u32(command + 4, big_endian);
+        if (size < 8U || size > commands_size - used) return XX_FILE_TYPE_UNKNOWN;
+        used += size;
+    }
+    if (used != commands_size) return XX_FILE_TYPE_UNKNOWN;
+    return is_64 ? XX_FILE_TYPE_MACHO64 : XX_FILE_TYPE_MACHO32;
 }

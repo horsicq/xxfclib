@@ -199,10 +199,15 @@ bool xx_dex_item_string_present(const xx_dex *dex, const char *value)
 
 const char *xx_dex_android_version(const xx_dex *dex)
 {
+    return xx_dex_android_version_name(xx_dex_get_version(dex));
+}
+
+const char *xx_dex_android_version_name(const char *version)
+{
     static const char *versions[] = {"035", "037", "038", "039", "040"};
     static const char *android[] = {"4.0.1-4.0.2", "7.0", "8.0", "9.0", "10.0"};
     size_t i;
-    const char *version = xx_dex_get_version(dex);
+    if (!version) return "";
     for (i = 0; i < 5; ++i)
         if (!xx_rt_strcmp(version, versions[i])) return android[i];
     return version;

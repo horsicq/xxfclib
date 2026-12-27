@@ -111,15 +111,16 @@ static size_t xx_scan_build_plan(const xx_scan_options *options, xx_file_type_t 
             case XX_FILE_TYPE_LX: types[count++] = XX_FILE_TYPE_MSDOS; break;
             case XX_FILE_TYPE_APK:
             case XX_FILE_TYPE_IPA:
-                types[count++] = XX_FILE_TYPE_ZIP;
                 types[count++] = XX_FILE_TYPE_JAR;
+                types[count++] = XX_FILE_TYPE_ZIP;
                 break;
             case XX_FILE_TYPE_JAR: types[count++] = XX_FILE_TYPE_ZIP; break;
             case XX_FILE_TYPE_DOS4G: types[count++] = XX_FILE_TYPE_DOS16M; break;
             default: break;
         }
     }
-    types[count++] = options->file_type;
+    /* XScanEngine scans an IPA as Binary: there are no IPA signatures. */
+    types[count++] = options->file_type == XX_FILE_TYPE_IPA ? XX_FILE_TYPE_BINARY : options->file_type;
     return count;
 }
 
@@ -209,6 +210,7 @@ static xx_scan_result *xx_scan_run_plan(xx_scan_engine *engine, xx_io_device *de
             }
         }
     }
+    if (options->file_type == XX_FILE_TYPE_IPA) result->file_type = XX_FILE_TYPE_IPA;
     return result;
 failed:
     if (result) xx_scan_free_result(engine, result);
@@ -436,7 +438,6 @@ static bool xx_scan_run_resource(void *context, const xx_resource_record *resour
     child_options.recursive_scan = false;
     child_options.overlay_scan = false;
     child_options.resources_scan = false;
-    child_options.all_types_scan = false;
 
     if (!scan->options->aggressive_scan && !xx_scan_child_is_scanable(engine, child_device, &child_options, pd)) {
         xx_io_close(child_device);
@@ -532,7 +533,6 @@ static bool xx_scan_run_archive_member(void *context, const xx_scan_archive_memb
     child_options.overlay_scan = false;
     child_options.resources_scan = false;
     child_options.archives_scan = scan->options->archives_scan && scan->archive_depth + 1U < XX_SCAN_ARCHIVE_MAX_DEPTH;
-    child_options.all_types_scan = false;
 
     if (!scan->options->aggressive_scan && !xx_scan_child_is_scanable(engine, member->device, &child_options, pd))
         return !xx_pd_is_stopped(pd) && !(pd && pd->last_error);
@@ -661,7 +661,6 @@ static xx_scan_result *xx_scan_run_overlay(xx_scan_engine *engine, xx_io_device 
     overlay_options.recursive_scan = false;
     overlay_options.overlay_scan = false;
     overlay_options.resources_scan = false;
-    overlay_options.all_types_scan = false;
 
     /* Use the same detection, buffering and dispatch path as a normal scan.
        The borrowed outer result must not be returned or freed by the child. */

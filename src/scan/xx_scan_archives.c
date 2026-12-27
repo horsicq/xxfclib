@@ -697,7 +697,8 @@ static xx_scan_member_status xx_scan_archive_zip_decode(xx_scan_archive_sink *si
 #endif
             case 8:
                 complete = method == 12U ? xx_bzip2_unpack_device(source, offset, compressed, destination, pd)
-                                         : xx_deflate_unpack_device(source, offset, compressed, destination, method == 9U, pd);
+                                         : xx_deflate_unpack_device_flags(source, offset, compressed, destination, method == 9U, 0U, NULL, 0U, NULL,
+                                                                          XX_DEFLATE_UNPACK_ZLIB_STRICT, pd);
                 break;
             default: return XX_SCAN_MEMBER_SKIPPED;
         }
@@ -833,6 +834,7 @@ static bool xx_scan_archive_stream(Abstractformat *format, xx_file_type_t type, 
         goto done;
     }
 
+    if (xx_scan_archive_is_zip(type)) ((xx_zip *)format)->allow_nul_names = true;
     state = xx_format_create_archive_records_reading(format, &limits.list_meta, pd);
     if (!state) {
         /* Records that cannot be read: nothing is expanded (initUnpack

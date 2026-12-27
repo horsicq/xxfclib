@@ -2,6 +2,7 @@
  * SPDX-License-Identifier: MIT
  */
 
+#include "xx_scan_types_internal.h"
 #include "xxfclib/scan/xx_scan.h"
 #include "xxfclib/formats/executable/amigahunk/xx_amigahunk.h"
 #include "xxfclib/formats/executable/atarist/xx_atarist.h"
@@ -9,7 +10,6 @@
 #include "xxfclib/formats/executable/elf/xx_elf.h"
 #include "xxfclib/formats/filesystem/iso9660/xx_iso9660.h"
 #include "xxfclib/formats/executable/java_class/xx_java_class.h"
-#include "xxfclib/formats/image/jpeg/xx_jpeg.h"
 #include "xxfclib/formats/executable/le/xx_le.h"
 #include "xxfclib/formats/executable/lx/xx_lx.h"
 #include "xxfclib/formats/executable/macho/xx_macho.h"
@@ -249,7 +249,11 @@ static bool xx_scan_read_overlay(xx_io_device *device, xx_file_type_t type, int6
             break;
         }
         case XX_FILE_TYPE_JAVA_CLASS: XX_SCAN_READ_OVERLAY(java_class, format); break;
-        case XX_FILE_TYPE_JPEG: XX_SCAN_READ_OVERLAY(jpeg, format); break;
+        case XX_FILE_TYPE_JPEG: {
+            /* The reader takes only the leads it carves; this is the detection's own walk. */
+            int64_t end = xx_scan_jpeg_size(device, total, pd);
+            valid = end > 0 && xx_scan_ov_tail(end, total, offset, size);
+        } break;
         case XX_FILE_TYPE_PNG: XX_SCAN_READ_OVERLAY(png, format); break;
         case XX_FILE_TYPE_ISO9660: XX_SCAN_READ_OVERLAY(iso9660, format); break;
         case XX_FILE_TYPE_RAR: XX_SCAN_READ_OVERLAY(rar, format); break;

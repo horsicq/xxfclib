@@ -164,6 +164,7 @@ static void xx_scan_pe_build_map(xx_scan_pe_qt *pe)
                               : (uint64_t)xx_scan_pe_u32(pe, optional + 28);
     pe->resource_rva = xx_scan_pe_u32(pe, optional + (is64 ? 112 : 96) + 2 * 8);
     file_alignment = optional != -1 ? xx_scan_pe_u32(pe, optional + 36) : 0U;
+    if (file_alignment == 0U) file_alignment = 1U; /* XPE::getOptionalHeader_FileAlignment */
     if (file_alignment > 0x10000U) file_alignment = 0x200U;
     headers_size = xx_scan_pe_u32(pe, optional + 60);
     if (headers_size > pe->total) headers_size = pe->total;

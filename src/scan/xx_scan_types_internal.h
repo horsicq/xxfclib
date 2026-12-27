@@ -83,14 +83,15 @@ xx_file_type_t xx_scan_type_detect_msdos(xx_io_device *device);
 xx_file_type_t xx_scan_type_detect_ne_le_lx(xx_io_device *device);
 xx_file_type_t xx_scan_type_detect_elf(const uint8_t *head, size_t head_size);
 bool xx_scan_type_is_macho_fat(xx_io_device *device, const uint8_t head[64], size_t head_size, int64_t file_size, xx_pd_struct *pd);
-xx_file_type_t xx_scan_type_detect_macho(const uint8_t *head, size_t head_size);
+xx_file_type_t xx_scan_type_detect_macho(xx_io_device *device, const uint8_t *head, size_t head_size, int64_t file_size, xx_pd_struct *pd);
 xx_file_type_t xx_scan_type_detect_gzip(xx_io_device *device, const uint8_t *head, size_t head_size, xx_pd_struct *pd);
 xx_file_type_t xx_scan_type_detect_zip(xx_io_device *device, int64_t size, const uint8_t *head, size_t head_size, xx_pd_struct *pd, bool *zip_not_aligned);
 bool xx_scan_type_is_java_class(const uint8_t *head, size_t head_size);
 xx_file_type_t xx_scan_type_detect_dex(const uint8_t *head, size_t head_size);
 xx_file_type_t xx_scan_type_detect_pyc(const uint8_t *head, size_t head_size);
 bool xx_scan_type_is_pdf(xx_io_device *device, int64_t file_size, xx_pd_struct *pd);
-xx_file_type_t xx_scan_type_detect_image(const uint8_t *head, size_t head_size);
+int64_t xx_scan_jpeg_size(xx_io_device *device, int64_t size, xx_pd_struct *pd);
+xx_file_type_t xx_scan_type_detect_image(xx_io_device *device, int64_t size, const uint8_t *head, size_t head_size, xx_pd_struct *pd);
 xx_file_type_t xx_scan_type_detect_amiga_atarist(xx_io_device *device, const uint8_t *head, size_t head_size);
 bool xx_scan_type_is_iso9660(xx_io_device *device, int64_t size);
 

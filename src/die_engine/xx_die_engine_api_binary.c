@@ -82,8 +82,17 @@ done:
     return (char *)output;
 }
 
-static const char *machofat_cpu_to_arch(uint32_t cpu)
+/* XMACH::_getArch: the subtype names the CPU of MC680x0, ARM and ARM64. */
+static const char *machofat_cpu_to_arch(uint32_t cpu, uint32_t subtype)
 {
+    static const char *const mc680x0[] = {NULL, "MC68030", "MC68040", "MC68030_ONLY"};
+    static const char *const arm[] = {NULL,     "ARM_A500_ARCH", "ARM_A500", "ARM_A440", "ARM_M4",  "ARM_V4T",  "ARM_V6",  "ARM_V5TEJ", "ARM_XSCALE",
+                                      "ARM_V7", "ARM_V7F",       "ARM_V7S",  "ARM_V7K",  NULL,      "ARM_V6M",  "ARM_V7M", "ARM_V7EM"};
+    if (cpu == 6 && subtype < sizeof(mc680x0) / sizeof(mc680x0[0]) && mc680x0[subtype]) return mc680x0[subtype];
+    if (cpu == 0xC || cpu == 0x100000C) {
+        if (subtype == 0x80000002U) return "ARM64E";
+        if (subtype < sizeof(arm) / sizeof(arm[0]) && arm[subtype]) return arm[subtype];
+    }
     switch (cpu) {
         case 1: return "VAX";
         case 2: return "ROMP";
@@ -106,6 +115,42 @@ static const char *machofat_cpu_to_arch(uint32_t cpu)
         case 0x12: return "POWERPC";
         case 0x1000012: return "POWERPC64";
         case 255: return "VEO";
+        default: return "Unknown";
+    }
+}
+
+/* XLE: a field of the LE or LX header; the file may be too damaged for the reader. */
+static uint16_t linear_header_u16(xx_io_device *file, uint32_t field)
+{
+    uint8_t raw[4];
+    if (!xx_io_read_at(file, 0x3c, raw, 4)) return 0;
+    if (!xx_io_read_at(file, (int64_t)xx_data_get_u32(raw, 4, 0, false) + field, raw, 2)) return 0;
+    return (uint16_t)(raw[0] | (raw[1] << 8));
+}
+
+static const char *linear_os_name(uint16_t os)
+{
+    switch (os) {
+        case 1: return "OS/2";
+        case 2:
+        case 4: return "Windows";
+        case 3: return "MS-DOS";
+        default: return "Unknown";
+    }
+}
+
+static const char *linear_cpu_name(uint16_t cpu)
+{
+    switch (cpu) {
+        case 0x01: return "80286";
+        case 0x02: return "80386";
+        case 0x03: return "80486";
+        case 0x04: return "80586";
+        case 0x20: return "i860";
+        case 0x21: return "N11";
+        case 0x40: return "R2000";
+        case 0x41: return "R6000";
+        case 0x42: return "R4000";
         default: return "Unknown";
     }
 }
@@ -668,6 +713,32 @@ static bool zip_get_format_version(DieEngine *pEngine, char *sBuf, size_t nBufSi
     return false;
 }
 
+/* XZip::isEncrypted: any member with the encryption flag or the AES method. */
+static bool zip_is_encrypted(DieEngine *pEngine)
+{
+    xx_io_device *file = pEngine->device;
+    cd_i64 total = file ? xx_io_total_size(file) : 0;
+    cd_i64 offset = -1;
+    uint8_t raw[46];
+
+    if ((pEngine->bHasZip || pEngine->fileType == XFT_ZIP) && pEngine->zip.cd_offset >= 0) offset = pEngine->zip.cd_offset;
+    if (offset >= 0 && offset <= total - 46 && xx_io_read_at(file, offset, raw, 46) && xx_data_get_u32(raw, 46, 0, false) == 0x02014b50) {
+        while (offset <= total - 46 && xx_io_read_at(file, offset, raw, 46) && xx_data_get_u32(raw, 46, 0, false) == 0x02014b50) {
+            if ((raw[8] & 1U) || xx_data_get_u16(raw, 46, 10, false) == 99) return true;
+            offset += 46 + (cd_i64)xx_data_get_u16(raw, 46, 28, false) + xx_data_get_u16(raw, 46, 30, false) + xx_data_get_u16(raw, 46, 32, false);
+        }
+        return false;
+    }
+
+    offset = 0;
+    while (offset <= total - 30 && xx_io_read_at(file, offset, raw, 30) && xx_data_get_u32(raw, 30, 0, false) == 0x04034b50) {
+        if ((raw[6] & 1U) || xx_data_get_u16(raw, 30, 8, false) == 99) return true;
+        if (raw[6] & 8U) break;
+        offset += 30 + (cd_i64)xx_data_get_u16(raw, 30, 26, false) + xx_data_get_u16(raw, 30, 28, false) + xx_data_get_u32(raw, 30, 18, false);
+    }
+    return false;
+}
+
 static bool zip_get_format_options(DieEngine *pEngine, char *sBuf, size_t nBufSize)
 {
     cd_i64 cd_offset = -1;
@@ -677,9 +748,9 @@ static bool zip_get_format_options(DieEngine *pEngine, char *sBuf, size_t nBufSi
     if (!pEngine || !pEngine->device || !sBuf || nBufSize < 16) return false;
     sBuf[0] = '\0';
 
-    if (pEngine->bHasZip && pEngine->zip.cd_offset >= 0) {
+    if ((pEngine->bHasZip || pEngine->fileType == XFT_ZIP) && pEngine->zip.cd_offset >= 0) {
         cd_offset = pEngine->zip.cd_offset;
-    } else if (pEngine->bHasZip && pEngine->zip.eocd_offset >= 0) {
+    } else if ((pEngine->bHasZip || pEngine->fileType == XFT_ZIP) && pEngine->zip.eocd_offset >= 0) {
         cd_offset = (cd_i64)xx_io_get_u32(pEngine->device, pEngine->zip.eocd_offset + 16, false);
     }
 
@@ -1317,8 +1388,19 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
 
         case A_getString:
         case A_read_ansiString:
-            *pResult = str_take_native(pCtx, xx_str_read_ansi(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_i64(pCtx, nArgc, pArgv, 1, 50)));
+        case A_read_utf8String: {
+            /* As XBinary: at most 0x10000 bytes, and no text for a size of 0 or -1
+             * (a findSignature that found nothing). */
+            cd_i64 nMaxSize = arg_i64(pCtx, nArgc, pArgv, 1, 50);
+            if (nMaxSize <= 0) {
+                *pResult = js_str(pCtx, "");
+                return true;
+            }
+            if (nMaxSize > 0x10000) nMaxSize = 0x10000;
+            *pResult = str_take_native(pCtx, (id == A_read_utf8String) ? xx_str_read_utf8(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), nMaxSize)
+                                                                       : xx_str_read_ansi(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), nMaxSize));
             return true;
+        }
 
         case A_isJavaScriptMinified: {
             cd_i64 nStart = die_engine_profile_start(pEngine);
@@ -1328,13 +1410,12 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             return true;
         }
 
-        case A_read_unicodeString:
-            *pResult = str_take_native(pCtx, xx_str_read_unicode(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_i64(pCtx, nArgc, pArgv, 1, 50), 0));
+        case A_read_unicodeString: {
+            cd_i64 nMaxSize = arg_i64(pCtx, nArgc, pArgv, 1, 50);
+            *pResult = (nMaxSize > 0 && nMaxSize < 0x10000) ? str_take_native(pCtx, xx_str_read_unicode(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), nMaxSize, 0))
+                                                            : js_str(pCtx, "");
             return true;
-
-        case A_read_utf8String:
-            *pResult = str_take_native(pCtx, xx_str_read_utf8(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_i64(pCtx, nArgc, pArgv, 1, 50)));
-            return true;
+        }
 
         case A_read_codePageString: {
             char *pName = arg_string(pCtx, nArgc, pArgv, 2);
@@ -2071,6 +2152,12 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
 
+            if (pEngine->fileType == XFT_DEX) {
+                /* Too damaged for the reader, but still a DEX. */
+                *pResult = js_str(pCtx, "Android");
+                return true;
+            }
+
             if (pEngine->bHasMach) {
                 *pResult = js_str(pCtx, pEngine->mach.sOsName);
                 return true;
@@ -2108,8 +2195,13 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
 
-            if (pEngine->fileType == XFT_LX) {
-                *pResult = js_str(pCtx, "OS/2");
+            if (pEngine->fileType == XFT_LE || pEngine->fileType == XFT_LX) {
+                *pResult = js_str(pCtx, linear_os_name(linear_header_u16(pFile, 0x0A)));
+                return true;
+            }
+
+            if (pEngine->fileType == XFT_DOS16M || pEngine->fileType == XFT_DOS4G) {
+                *pResult = js_str(pCtx, "MS-DOS");
                 return true;
             }
 
@@ -2165,6 +2257,13 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
 
+            if (pEngine->fileType == XFT_DEX) {
+                char sVer[1024];
+                dex_get_magic_version(pFile, sVer, sizeof(sVer));
+                *pResult = js_str(pCtx, xx_dex_android_version_name(sVer));
+                return true;
+            }
+
             if (pEngine->bHasApk || pEngine->fileType == XFT_APK) {
                 char sVerBuf[64];
                 *pResult = js_str(pCtx, apk_get_os_version(&pEngine->apk, sVerBuf, sizeof(sVerBuf)));
@@ -2184,6 +2283,18 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             if (pEngine->fileType == XFT_JAR) {
                 /* XJAR: Java release read from the first *.class member. */
                 *pResult = js_str(pCtx, xx_zip_get_jvm_version(&pEngine->zip));
+                return true;
+            }
+
+            if (pEngine->fileType == XFT_LE || pEngine->fileType == XFT_LX) {
+                /* XLE::getOsVersion */
+                uint16_t nOS = linear_header_u16(pFile, 0x0A);
+                *pResult = js_str(pCtx, nOS == 3U ? "4.X" : nOS == 4U ? "386" : "");
+                return true;
+            }
+
+            if (pEngine->fileType == XFT_DOS16M || pEngine->fileType == XFT_DOS4G) {
+                *pResult = js_str(pCtx, "3.0");
                 return true;
             }
 
@@ -2224,7 +2335,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
 
-            if (pEngine->bHasDex) {
+            if (pEngine->bHasDex || pEngine->fileType == XFT_DEX) {
                 *pResult = js_str(pCtx, "Dalvik, 32-bit");
                 return true;
             }
@@ -2263,6 +2374,18 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
 
+            if (pEngine->fileType == XFT_LE || pEngine->fileType == XFT_LX) {
+                /* XLE: MODE_16SEG for LE, MODE_32 for LX. */
+                x_snprintf(sBuf, sizeof(sBuf), "%s, %s", linear_cpu_name(linear_header_u16(pFile, 0x08)), pEngine->fileType == XFT_LE ? "16SEG" : "32-bit");
+                *pResult = js_str(pCtx, sBuf);
+                return true;
+            }
+
+            if (pEngine->fileType == XFT_DOS16M || pEngine->fileType == XFT_DOS4G) {
+                *pResult = js_str(pCtx, "386, 16-bit");
+                return true;
+            }
+
             if (pEngine->fileType == XFT_AMIGAHUNK) {
                 xx_amigahunk amigahunk;
                 const char *sArch = "68K";
@@ -2297,10 +2420,10 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                         uint32_t stride = wide ? 32 : 20;
                         if (count > 64) count = 64;
                         for (uint32_t i = 0; i < count; i++) {
-                            uint8_t entry[4];
-                            if (xx_io_read_at(pEngine->device, 8 + (int64_t)i * stride, entry, 4)) {
+                            uint8_t entry[8];
+                            if (xx_io_read_at(pEngine->device, 8 + (int64_t)i * stride, entry, sizeof(entry))) {
                                 uint32_t cpu = xx_data_get_u32(entry, 4, 0, big);
-                                const char *arch = machofat_cpu_to_arch(cpu);
+                                const char *arch = machofat_cpu_to_arch(cpu, xx_data_get_u32(entry + 4, 4, 0, big));
                                 if (!arch_in_list(sArchs, arch)) {
                                     if (archs_len > 0 && archs_len < (int)sizeof(sArchs) - 3) {
                                         archs_len += x_snprintf(sArchs + archs_len, sizeof(sArchs) - archs_len, ", ");
@@ -2434,7 +2557,14 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
 
             if (pEngine->fileType == XFT_ZIP || pEngine->bHasZip) {
                 char sOpt[256];
-                if (zip_get_format_options(pEngine, sOpt, sizeof(sOpt)) && sOpt[0]) {
+                bool bOptions = zip_get_format_options(pEngine, sOpt, sizeof(sOpt)) && sOpt[0];
+                if (zip_is_encrypted(pEngine)) {
+                    char sFull[288];
+                    x_snprintf(sFull, sizeof(sFull), "Encrypted%s%s", bOptions ? ", " : "", bOptions ? sOpt : "");
+                    *pResult = js_str(pCtx, sFull);
+                    return true;
+                }
+                if (bOptions) {
                     *pResult = js_str(pCtx, sOpt);
                     return true;
                 }

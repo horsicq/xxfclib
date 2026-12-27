@@ -438,7 +438,8 @@ bool xx_jpeg_analyze(xx_jpeg *jpeg, xx_pd_struct *pd)
     int64_t total, pos = 0, saved;
     size_t comment_size = 0;
     uint32_t count = 0;
-    bool complete = false, first_app1 = false, ok = false;
+    bool complete = false, first_app1 = false, first_jfif = false, ok = false;
+    char jfif_version[sizeof(info->version)] = "";
     if (!jpeg || !jpeg->format.device || xx_pd_is_stopped(pd)) return false;
     if (jpeg->analysis) return true;
     xx_mem_zero(&cursor, sizeof(cursor));
@@ -495,12 +496,23 @@ bool xx_jpeg_analyze(xx_jpeg *jpeg, xx_pd_struct *pd)
                 remaining -= (int64_t)amount;
             }
         }
+        if (marker == 0xE0 && !first_jfif && size >= 18) {
+            /* XJpeg::getVersion: the first JFIF APP0, wherever it stands (an
+             * Exif or XMP segment may precede it), if XJFIF accepts it. */
+            uint8_t jfif[14];
+            if (!xx_jpeg_read_at(cursor.device, cursor.base + pos + 4, jfif, sizeof(jfif))) goto done;
+            if (xx_rt_memcmp(jfif, "JFIF\0", 5) == 0) {
+                first_jfif = true;
+                if (jfif[7] <= 2U && (int64_t)jfif[12] * jfif[13] * 3 <= size - 18)
+                    (void)xx_rt_snprintf(jfif_version, sizeof(jfif_version), "%u.%u", (unsigned)jfif[5], (unsigned)jfif[6]);
+            }
+        }
         if (marker == 0xE1 && !first_app1) {
             first_app1 = true;
             if (size > 10) {
-                uint8_t ident[5];
+                uint8_t ident[6];
                 if (!xx_jpeg_read_at(cursor.device, cursor.base + pos + 4, ident, sizeof(ident))) goto done;
-                if (xx_rt_memcmp(ident, "Exif\0", sizeof(ident)) == 0) {
+                if (xx_rt_memcmp(ident, "Exif\0\0", sizeof(ident)) == 0) {
                     info->exif_offset = cursor.base + pos + 10;
                     info->exif_size = size - 10;
                 }
@@ -541,7 +553,9 @@ bool xx_jpeg_analyze(xx_jpeg *jpeg, xx_pd_struct *pd)
             if (xx_pd_is_stopped(pd)) goto done;
         }
     }
-    if (!complete) {
+    if (complete) {
+        xx_rt_memcpy(info->version, jfif_version, sizeof(info->version));
+    } else {
         xx_mem_zero(info->markers, sizeof(info->markers));
         info->comment[0] = 0;
         comment_size = 0;

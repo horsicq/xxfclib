@@ -1034,6 +1034,7 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
     if ((pEngine->fileType == XFT_APK) || (pEngine->fileType == XFT_JAR) || (pEngine->fileType == XFT_ZIP) || (pEngine->fileType == XFT_NPM) ||
         (pEngine->fileType == XFT_IPA)) {
         xx_zip_init(&pEngine->zip, pEngine->device, 0);
+        pEngine->zip.allow_nul_names = true;
         pEngine->bHasZip = xx_zip_analyze(&pEngine->zip, NULL);
     }
 

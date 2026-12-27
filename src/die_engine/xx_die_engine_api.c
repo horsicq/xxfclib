@@ -441,13 +441,33 @@ static JSVal fn_music_fmt(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, v
     return nArgc > 1 ? js_dup(pArgv[1]) : js_undefined();
 }
 
+/* A NUL that a rule read from the file must not cut the rest of a result. */
+static char *result_arg(JSCtx *pCtx, int nArgc, JSVal *pArgv, int nIndex)
+{
+    JSVal str;
+    CDBuf buf;
+    const char *pData;
+    size_t i, nLength;
+
+    if (nIndex >= nArgc) return cd_strdup("");
+    str = js_to_string(pCtx, pArgv[nIndex]);
+    pData = js_str_data(str);
+    nLength = js_str_len(str);
+    cdbuf_init(&buf);
+    for (i = 0; i < nLength; i++) {
+        if (pData[i]) cdbuf_append_ch(&buf, pData[i]);
+    }
+    js_release(pCtx, str);
+    return cdbuf_detach(&buf, NULL);
+}
+
 static JSVal fn_set_result(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     DieEngine *pEngine = engine_of(pCtx);
     char *pType = arg_text(pCtx, nArgc, pArgv, 0);
-    char *pName = arg_text(pCtx, nArgc, pArgv, 1);
-    char *pVersion = arg_text(pCtx, nArgc, pArgv, 2);
-    char *pInfo = arg_text(pCtx, nArgc, pArgv, 3);
+    char *pName = result_arg(pCtx, nArgc, pArgv, 1);
+    char *pVersion = result_arg(pCtx, nArgc, pArgv, 2);
+    char *pInfo = result_arg(pCtx, nArgc, pArgv, 3);
 
     (void)thisVal;
     (void)pUser;
@@ -695,6 +715,37 @@ static JSVal fn_noop(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *
 
 /* ------------------------------------------------------- result handling */
 
+/* Script strings hold bytes: text read from a file is Latin-1 and may stand
+ * next to UTF-8 from the rules. A result is UTF-8 only, as in the reference:
+ * every byte that belongs to no UTF-8 character becomes its Latin-1 one. */
+static char *result_text(const char *pString)
+{
+    const unsigned char *p = (const unsigned char *)(pString ? pString : "");
+    CDBuf buf;
+
+    cdbuf_init(&buf);
+    while (*p) {
+        size_t nTail = 0, i;
+        if (*p >= 0xC2 && *p <= 0xDF) nTail = 1;
+        else if (*p >= 0xE0 && *p <= 0xEF) nTail = 2;
+        else if (*p >= 0xF0 && *p <= 0xF4) nTail = 3;
+        for (i = 1; i <= nTail && (p[i] & 0xC0) == 0x80; i++) {
+        }
+        if (nTail && i == nTail + 1 && !(*p == 0xE0 && p[1] < 0xA0) && !(*p == 0xED && p[1] > 0x9F) && !(*p == 0xF0 && p[1] < 0x90) &&
+            !(*p == 0xF4 && p[1] > 0x8F)) {
+            for (i = 0; i <= nTail; i++) cdbuf_append_ch(&buf, (char)*p++);
+        } else if (*p >= 0x80) {
+            cdbuf_append_ch(&buf, (char)(0xC0 | (*p >> 6)));
+            cdbuf_append_ch(&buf, (char)(0x80 | (*p & 0x3F)));
+            p++;
+        } else {
+            cdbuf_append_ch(&buf, (char)*p++);
+        }
+    }
+
+    return cdbuf_detach(&buf, NULL);
+}
+
 static void engine_add_result(DieEngine *pEngine, const char *pType, const char *pName, const char *pVersion, const char *pInfo, const char *pFormatId)
 {
     xx_scan_result *pResult = pEngine->pResult;
@@ -715,10 +766,10 @@ static void engine_add_result(DieEngine *pEngine, const char *pType, const char 
 
     pRecord = &pResult->pRecords[pResult->nCount++];
     die_engine_record_init(pEngine, pRecord);
-    pRecord->type = cd_strdup(pType);
-    pRecord->name = cd_strdup(pName);
-    pRecord->version = cd_strdup(pVersion);
-    pRecord->info = cd_strdup(pInfo);
+    pRecord->type = result_text(pType);
+    pRecord->name = result_text(pName);
+    pRecord->version = result_text(pVersion);
+    pRecord->info = result_text(pInfo);
     pRecord->format_id = pFormatId ? cd_strdup(pFormatId) : NULL;
     pRecord->source_ref = pEngine->pCurrentScriptPath ? cd_strdup(pEngine->pCurrentScriptPath) : NULL;
     pRecord->priority = xx_scan_type_to_prio(pType);
