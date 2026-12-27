@@ -337,9 +337,342 @@ static const ApiEntry g_pe_api_table[] = {{"getNumberOfSections", A_getNumberOfS
                                           {"getDebugDataSize", A_getDebugDataSize, 1},
                                           {NULL, A_NONE, 0}};
 
+/* ------------------------------------------ entry point flow of the heuristics
+ *
+ * Native versions of small helpers that __GenericHeuristicAnalysis_By_DosX
+ * defines for itself and calls for every instruction it walks over. The script
+ * keeps its own versions for engines without these; both must agree. A helper
+ * whose name starts with "quick" settles the common cases and returns undefined
+ * for the rest, which the script then works out. */
+
+static bool ep_is(JSVal value, const char *pText)
+{
+    size_t nSize = xx_rt_strlen(pText);
+    return value.tag == JT_STR && value.u.s->nSize == nSize && xx_rt_memcmp(value.u.s->pData, pText, nSize) == 0;
+}
+
+static bool ep_is_any(JSVal value, const char *const *ppTexts)
+{
+    for (; *ppTexts; ppTexts++) {
+        if (ep_is(value, *ppTexts)) return true;
+    }
+    return false;
+}
+
+static char ep_upper(char c)
+{
+    return (c >= 'a' && c <= 'z') ? (char)(c - 32) : c;
+}
+
+static bool ep_is_alnum(char c)
+{
+    c = ep_upper(c);
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
+}
+
+/* /^pText/i; the length matched, or 0 */
+static size_t ep_starts(const char *p, size_t n, const char *pText)
+{
+    size_t i;
+    for (i = 0; pText[i]; i++) {
+        if (i >= n || ep_upper(p[i]) != pText[i]) return 0;
+    }
+    return i;
+}
+
+/* /^(?:XOR|SUB|CMP) ([A-Z][A-Z0-9]*), \1$/i */
+static bool ep_is_self_operation(JSVal instruction)
+{
+    const char *p;
+    size_t n, i, nRegister;
+
+    if (instruction.tag != JT_STR) return false;
+    p = instruction.u.s->pData;
+    n = instruction.u.s->nSize;
+    if (!ep_starts(p, n, "XOR ") && !ep_starts(p, n, "SUB ") && !ep_starts(p, n, "CMP ")) return false;
+    p += 4;
+    n -= 4;
+    if (n < 4 || (n & 1)) return false;
+    nRegister = (n - 2) / 2;
+    if (p[nRegister] != ',' || p[nRegister + 1] != ' ' || ep_upper(p[0]) < 'A' || ep_upper(p[0]) > 'Z') return false;
+    for (i = 0; i < nRegister; i++) {
+        if (!ep_is_alnum(p[i]) || ep_upper(p[i]) != ep_upper(p[nRegister + 2 + i])) return false;
+    }
+    return true;
+}
+
+/* /^J[A-Z]+$/ */
+static bool ep_is_jump(JSVal opCode)
+{
+    size_t i;
+    if (opCode.tag != JT_STR || opCode.u.s->nSize < 2 || opCode.u.s->pData[0] != 'J') return false;
+    for (i = 1; i < opCode.u.s->nSize; i++) {
+        if (opCode.u.s->pData[i] < 'A' || opCode.u.s->pData[i] > 'Z') return false;
+    }
+    return true;
+}
+
+static const char *const g_ep_flags_kept[] = {"MOV",   "MOVABS",    "MOVSX",     "MOVSXD", "MOVZX", "LEA",    "PUSH",   "POP",   "NOP",
+                                              "FNOP",  "PAUSE",     "XCHG",      "NOT",    "BSWAP", "LOOP",   "LOOPE",  "LOOPNE", "LOOPNZ",
+                                              "LOOPZ", "ENDBR32",   "ENDBR64",   NULL};
+static const char *const g_ep_zero_kept[] = {"ROL", "ROR", "RCL", "RCR", "CLC", "STC", "CMC", NULL};
+static const char *const g_ep_carry_kept[] = {"INC", "DEC", NULL};
+static const char *const g_ep_stack_moves[] = {"CALL",  "CALLF", "PUSH",  "PUSHA", "PUSHAL", "PUSHAD", "PUSHF", "PUSHFD", "PUSHFQ", "POP",   "POPA", "POPAL",
+                                               "POPAD", "POPF",  "POPFD", "POPFQ", "RET",    "RETF",   "RETN",  "ENTER",  "LEAVE",  NULL};
+
+static JSVal ep_arg(int nArgc, JSVal *pArgv, int nIndex)
+{
+    return nIndex < nArgc ? pArgv[nIndex] : js_undefined();
+}
+
+/* 1 - flag, or -1 when it is unknown */
+static JSVal ep_inverted(JSVal flag)
+{
+    double n = flag.tag == JT_NUM ? flag.u.n : 0;
+    if (flag.tag != JT_NUM) return js_undefined();
+    return js_num(n == -1 ? -1 : 1 - n);
+}
+
+static JSVal ep_advance_zero_flag(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
+{
+    JSVal opCode = ep_arg(nArgc, pArgv, 1);
+    (void)pCtx;
+    (void)thisVal;
+    (void)pUser;
+    if (ep_is_self_operation(ep_arg(nArgc, pArgv, 0))) return js_num(1);
+    if (ep_is_jump(opCode) || ep_is_any(opCode, g_ep_flags_kept) || ep_is_any(opCode, g_ep_zero_kept)) return js_dup(ep_arg(nArgc, pArgv, 2));
+    return js_num(-1);
+}
+
+static JSVal ep_advance_carry_flag(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
+{
+    JSVal opCode = ep_arg(nArgc, pArgv, 1), flag = ep_arg(nArgc, pArgv, 2);
+    (void)pCtx;
+    (void)thisVal;
+    (void)pUser;
+    if (ep_is(opCode, "CLC")) return js_num(0);
+    if (ep_is(opCode, "STC")) return js_num(1);
+    if (ep_is(opCode, "CMC")) return ep_inverted(flag);
+    if (ep_is_self_operation(ep_arg(nArgc, pArgv, 0))) return js_num(0);
+    if (ep_is_jump(opCode) || ep_is_any(opCode, g_ep_flags_kept) || ep_is_any(opCode, g_ep_carry_kept)) return js_dup(flag);
+    return js_num(-1);
+}
+
+static JSVal ep_known_branch_result(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
+{
+    JSVal opCode = ep_arg(nArgc, pArgv, 0), zero = ep_arg(nArgc, pArgv, 1), carry = ep_arg(nArgc, pArgv, 2);
+    bool bZero = zero.tag == JT_NUM, bCarry = carry.tag == JT_NUM;
+    char c;
+    (void)pCtx;
+    (void)thisVal;
+    (void)pUser;
+
+    if (opCode.tag != JT_STR || !opCode.u.s->nSize) return js_num(-1);
+    c = opCode.u.s->pData[0];
+    if (c == 'J') {
+        if (ep_is(opCode, "JE") || ep_is(opCode, "JZ")) return js_dup(zero);
+        if (ep_is(opCode, "JNE") || ep_is(opCode, "JNZ")) return ep_inverted(zero);
+        if (ep_is(opCode, "JB") || ep_is(opCode, "JC") || ep_is(opCode, "JNAE")) return js_dup(carry);
+        if (ep_is(opCode, "JAE") || ep_is(opCode, "JNB") || ep_is(opCode, "JNC")) return ep_inverted(carry);
+        if (ep_is(opCode, "JA") || ep_is(opCode, "JNBE") || ep_is(opCode, "JBE") || ep_is(opCode, "JNA")) {
+            int bAbove = ep_is(opCode, "JA") || ep_is(opCode, "JNBE");
+            if ((bZero && zero.u.n == 1) || (bCarry && carry.u.n == 1)) return js_num(!bAbove);
+            return js_num(bZero && zero.u.n == 0 && bCarry && carry.u.n == 0 ? bAbove : -1);
+        }
+        if (bZero && zero.u.n == 1) {
+            if (ep_is(opCode, "JG") || ep_is(opCode, "JNLE")) return js_num(0);
+            if (ep_is(opCode, "JLE") || ep_is(opCode, "JNG")) return js_num(1);
+        }
+    } else if (c == 'L' && bZero) {
+        if (zero.u.n == 0 && (ep_is(opCode, "LOOPE") || ep_is(opCode, "LOOPZ"))) return js_num(0);
+        if (zero.u.n == 1 && (ep_is(opCode, "LOOPNE") || ep_is(opCode, "LOOPNZ"))) return js_num(0);
+    }
+    return js_num(-1);
+}
+
+static JSVal ep_asm_op_code(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
+{
+    JSVal instruction = ep_arg(nArgc, pArgv, 0);
+    const char *p;
+    size_t n = 0;
+    (void)thisVal;
+    (void)pUser;
+
+    if (instruction.tag != JT_STR) return js_undefined();
+    p = instruction.u.s->pData;
+    while (n < instruction.u.s->nSize && p[n] != ' ') n++;
+    if (n == 5 && xx_rt_memcmp(p, "LCALL", 5) == 0) return js_str(pCtx, "CALL");
+    if (n == 4 && xx_rt_memcmp(p, "LJMP", 4) == 0) return js_str(pCtx, "JMP");
+    if (n == 4 && xx_rt_memcmp(p, "LRET", 4) == 0) return js_str(pCtx, "RETF");
+    return n == instruction.u.s->nSize ? js_dup(instruction) : js_strn(pCtx, p, n);
+}
+
+static bool ep_range_file_backed(DieEngine *pEngine, double nAddress, double nSize, uint32_t nFlags)
+{
+    const xx_pe_inspection *pPE = &pEngine->pe;
+    double nBase = (double)pEngine->pMap->module_address, nRva = nAddress - nBase;
+    int i;
+
+    if (!pEngine->bHasPE || !(nAddress >= nBase) || !(nSize > 0) || !(nAddress + nSize > nAddress)) return false;
+    for (i = 0; i < pPE->nSectionCount; i++) {
+        double nInside = nRva - (double)pPE->pSections[i].nVirtualAddress;
+
+        if (nInside >= 0 && nInside + nSize <= (double)pPE->pSections[i].nSizeOfRawData && ((uint32_t)pPE->pSections[i].nCharacteristics & nFlags) == nFlags) {
+            double nOffset = (double)pPE->pSections[i].nPointerToRawData + nInside;
+
+            return nOffset + nSize <= (double)xx_io_total_size(pEngine->device) &&
+                   (double)xx_memory_map_address_to_offset_ex(pEngine->pMap, (cd_u64)(cd_i64)nAddress, XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) == nOffset &&
+                   (double)xx_memory_map_address_to_offset_ex(pEngine->pMap, (cd_u64)(cd_i64)(nAddress + nSize - 1), XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) == nOffset + nSize - 1;
+        }
+    }
+    return false;
+}
+
+static JSVal ep_is_range_file_backed(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
+{
+    cd_u32 nFlags = 0;
+    (void)thisVal;
+    (void)pUser;
+
+    if (nArgc < 2 || pArgv[0].tag != JT_NUM || pArgv[1].tag != JT_NUM) return js_bool(0);
+    if (nArgc > 2) nFlags = (cd_u32)arg_i64(pCtx, nArgc, pArgv, 2, 0);
+    return js_bool(ep_range_file_backed(engine_of(pCtx), pArgv[0].u.n, pArgv[1].u.n, nFlags));
+}
+
+static JSVal ep_is_native_near_transfer(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
+{
+    static const char *const aLoops[] = {"LOOP", "LOOPE", "LOOPNE", "LOOPNZ", "LOOPZ", NULL};
+    DieEngine *pEngine = engine_of(pCtx);
+    JSVal instruction = ep_arg(nArgc, pArgv, 1), opCode;
+    JSStr token;
+    bool bCall, bReturn, bWord = false;
+    cd_i64 nOffset;
+    int i, nLength;
+    size_t n = 0;
+    (void)thisVal;
+    (void)pUser;
+
+    if (nArgc < 3 || pArgv[0].tag != JT_NUM || instruction.tag != JT_STR || pArgv[2].tag != JT_NUM) return js_bool(0);
+    while (n < instruction.u.s->nSize && instruction.u.s->pData[n] != ' ') n++;
+    /* The first word only; far transfers start with L and are none of these. */
+    token = *instruction.u.s;
+    token.nSize = n;
+    opCode = instruction;
+    opCode.u.s = &token;
+    bCall = ep_is(opCode, "CALL");
+    bReturn = ep_is(opCode, "RET") || ep_is(opCode, "RETN");
+    if (!bCall && !bReturn && !ep_is_any(opCode, aLoops) && (!ep_is_jump(opCode) || ep_starts(token.pData, n, "JMPF"))) return js_bool(0);
+    if (!(pArgv[2].u.n >= 1 && pArgv[2].u.n <= 15) || !ep_range_file_backed(pEngine, pArgv[0].u.n, pArgv[2].u.n, 0x20000000u)) return js_bool(0);
+    if (pEngine->pe.nMachine != 0x14C) return js_bool(1);
+
+    nOffset = xx_memory_map_address_to_offset_ex(pEngine->pMap, (cd_u64)(cd_i64)pArgv[0].u.n, XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL);
+    nLength = (int)pArgv[2].u.n;
+    if ((double)nLength < pArgv[2].u.n) nLength++;
+    for (i = 0; i < nLength; i++) {
+        unsigned nByte = xx_io_get_u8(pEngine->device, nOffset + i);
+
+        if (nByte == 0x66) {
+            bWord = true;
+            continue;
+        }
+        if (nByte == 0xF2 || nByte == 0xF3 || nByte == 0x2E || nByte == 0x36 || nByte == 0x3E || nByte == 0x26 || (nByte >= 0x64 && nByte <= 0x65) || nByte == 0x67) continue;
+        if (bCall) return js_bool(!bWord && (nByte == 0xE8 || nByte == 0xFF));
+        if (bReturn) return js_bool(!bWord && (nByte == 0xC2 || nByte == 0xC3));
+        if (nByte == 0xEB || (nByte >= 0xE0 && nByte <= 0xE3) || (nByte >= 0x70 && nByte <= 0x7F) || nByte == 0xE9 || nByte == 0xFF) return js_bool(!bWord);
+        if (nByte == 0x0F && (double)(i + 1) < pArgv[2].u.n) {
+            nByte = xx_io_get_u8(pEngine->device, nOffset + i + 1);
+            return js_bool(!bWord && nByte >= 0x80 && nByte <= 0x8F);
+        }
+        return js_bool(0);
+    }
+    return js_bool(0);
+}
+
+/* Whether some [...] holds one name or number: the only operands the script's
+ * expressions for a null access accept. */
+static bool ep_has_plain_address(const char *p, size_t n)
+{
+    size_t i, j;
+    for (i = 0; i < n; i++) {
+        if (p[i] != '[') continue;
+        for (j = i + 1; j < n && ep_is_alnum(p[j]); j++) {
+        }
+        if (j < n && p[j] == ']') return true;
+    }
+    return false;
+}
+
+/* (instruction, opCode, isStackPointerZero, knownAddresses) */
+static JSVal ep_quick_proven_faulting(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
+{
+    JSVal instruction = ep_arg(nArgc, pArgv, 0), opCode = ep_arg(nArgc, pArgv, 1);
+    (void)pCtx;
+    (void)thisVal;
+    (void)pUser;
+
+    if (instruction.tag != JT_STR || opCode.tag != JT_STR || ep_has_plain_address(instruction.u.s->pData, instruction.u.s->nSize)) return js_undefined();
+    if ((jsv_to_bool(ep_arg(nArgc, pArgv, 2)) || jsv_to_bool(ep_arg(nArgc, pArgv, 3))) &&
+        (ep_is(opCode, "DIV") || ep_is(opCode, "IDIV") || ep_is_any(opCode, g_ep_stack_moves))) {
+        return js_undefined();
+    }
+    return js_bool(0);
+}
+
+/* An instruction that names the stack pointer and may make it zero. */
+static bool ep_may_zero_stack_pointer(const char *p, size_t n, bool bKnownValues)
+{
+    static const char *const aOperations[] = {"MOV ", "MOVABS ", "AND ", "XOR ", "SUB "};
+    size_t i, nStart = 0;
+
+    if (bKnownValues && (ep_starts(p, n, "MOV ") || ep_starts(p, n, "XCHG "))) return true;
+    for (i = 0; i < sizeof(aOperations) / sizeof(aOperations[0]) && !nStart; i++) nStart = ep_starts(p, n, aOperations[i]);
+    if (!nStart || (!ep_starts(p + nStart, n - nStart, "ESP, ") && !ep_starts(p + nStart, n - nStart, "RSP, "))) return false;
+    nStart += 5;
+    return nStart < n && (p[nStart] == '0' || ep_starts(p + nStart, n - nStart, "ESP") || ep_starts(p + nStart, n - nStart, "RSP"));
+}
+
+/* (instruction, opCode, isZero, knownAddresses) */
+static JSVal ep_quick_stack_pointer_zero(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
+{
+    JSVal instruction = ep_arg(nArgc, pArgv, 0), opCode = ep_arg(nArgc, pArgv, 1), zero = ep_arg(nArgc, pArgv, 2);
+    const char *p;
+    size_t i, n;
+    (void)pCtx;
+    (void)thisVal;
+    (void)pUser;
+
+    if (instruction.tag != JT_STR || zero.tag != JT_BOOL) return js_undefined();
+    p = instruction.u.s->pData;
+    n = instruction.u.s->nSize;
+    /* Nothing but these moves and an instruction that names it changes it. */
+    for (i = 0; i + 1 < n; i++) {
+        if (ep_upper(p[i]) == 'S' && ep_upper(p[i + 1]) == 'P') {
+            return zero.u.b || ep_may_zero_stack_pointer(p, n, jsv_to_bool(ep_arg(nArgc, pArgv, 3))) ? js_undefined() : js_bool(0);
+        }
+    }
+    return js_bool(zero.u.b && !ep_is_any(opCode, g_ep_stack_moves));
+}
+
+static const struct {
+    const char *pName;
+    JSNativeFn fn;
+    int nArgc;
+} g_pe_ep_table[] = {{"advanceEpZeroFlag", ep_advance_zero_flag, 3},
+                     {"advanceEpCarryFlag", ep_advance_carry_flag, 3},
+                     {"getEpKnownBranchResult", ep_known_branch_result, 3},
+                     {"getAsmOpCode", ep_asm_op_code, 1},
+                     {"isVirtualAddressRangeFileBacked", ep_is_range_file_backed, 3},
+                     {"isEpNativeNearTransfer", ep_is_native_near_transfer, 3},
+                     {"quickEpProvenFaulting", ep_quick_proven_faulting, 4},
+                     {"quickEpStackPointerZero", ep_quick_stack_pointer_zero, 4}};
+
 void die_engine_api_register_pe(JSCtx *pCtx, JSVal object)
 {
+    size_t i;
     die_engine_api_register_entries(pCtx, object, g_pe_api_table);
+    for (i = 0; i < sizeof(g_pe_ep_table) / sizeof(g_pe_ep_table[0]); i++) {
+        js_def_method(pCtx, object, g_pe_ep_table[i].pName, g_pe_ep_table[i].fn, g_pe_ep_table[i].nArgc, NULL);
+    }
 }
 bool die_engine_api_dispatch_pe(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int nArgc, JSVal *pArgv, JSVal *pResult)
 {

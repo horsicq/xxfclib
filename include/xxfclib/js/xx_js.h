@@ -90,6 +90,11 @@ XXFC_API void js_free(JSCtx *pCtx);
  * NULL disables caching. A context remains single-threaded. */
 XXFC_API JSProgramCache *js_program_cache_new(size_t nLimit);
 XXFC_API void js_program_cache_free(JSProgramCache *pCache);
+/** Whether this is the first call with this number (0 to 255) on the cache. */
+XXFC_API int js_program_cache_first(JSProgramCache *pCache, unsigned nNumber);
+/** Parses a program that js_eval_nested_static() is going to be given into the
+ * cache, on any thread. Errors are left for that call to report. */
+XXFC_API void js_program_cache_prepare(JSProgramCache *pCache, const void *pData, size_t nSize, const char *pName);
 XXFC_API void js_set_program_cache(JSCtx *pCtx, JSProgramCache *pCache);
 
 /* Parse a source span (no NULs) or decode xx_js bytecode without running

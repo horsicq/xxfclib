@@ -66,10 +66,15 @@ static inline bool xx_exec_read(xx_executable_input *input, int64_t offset, void
      * meanwhile: a window saves the device calls behind every field. */
     if (input->parsing && size <= sizeof(input->window) / 8U) {
         if (!input->window_size || offset < input->window_offset || (uint64_t)(offset - input->window_offset) + size > input->window_size) {
-            size_t count = (uint64_t)(input->size - offset) < sizeof(input->window) ? (size_t)(input->size - offset) : sizeof(input->window);
+            /* Names often come in descending order: a step back takes a window
+             * that ends behind the field. */
+            const int64_t back = (int64_t)(sizeof(input->window) / 4U * 3U);
+            const bool descending = input->window_size && offset < input->window_offset;
+            const int64_t start = !descending ? offset : offset > back ? offset - back : 0;
+            size_t count = (uint64_t)(input->size - start) < sizeof(input->window) ? (size_t)(input->size - start) : sizeof(input->window);
             input->window_size = 0;
-            if (xx_exec_read_direct(input, offset, input->window, count)) {
-                input->window_offset = offset;
+            if (xx_exec_read_direct(input, start, input->window, count)) {
+                input->window_offset = start;
                 input->window_size = count;
             }
         }

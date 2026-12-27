@@ -94,6 +94,8 @@ XXFC_API bool xx_js_begin_soft_oom(void);
 XXFC_API void xx_js_end_soft_oom(void);
 
 /** @brief True once an allocation has had to fall back on the reserve. */
+/** @brief True between xx_js_begin_soft_oom() and xx_js_end_soft_oom(). */
+XXFC_API bool xx_js_soft_oom(void);
 XXFC_API bool xx_js_oom_raised(void);
 
 /* --- allocation: these never return NULL --- */

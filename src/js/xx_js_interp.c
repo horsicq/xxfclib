@@ -714,7 +714,7 @@ static JS_NOINLINE JSVal make_function(JSCtx *pCtx, JSNode *pNode, JSFrame *pFra
     jsobj_put_shape(pCtx, prototype.u.o, JS_SHAPE_PROTOTYPE, values);
     values[0] = prototype;
     values[1] = js_num((double)(pNode->a ? pNode->a->nList : 0));
-    values[2] = js_str(pCtx, pFn->pFnName);
+    values[2] = js_str_literal(pCtx, pFn->pFnName, pNode->pStr ? pNode->nStrSize : 0);
     jsobj_put_shape(pCtx, pFn, JS_SHAPE_FUNCTION, values);
 
     return jsval_obj(pFn);
@@ -1986,7 +1986,7 @@ JS_FORCEINLINE JSVal eval_expr_node(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
 
     switch (pNode->type) {
         case N_NUM: return js_num(pNode->nNum);
-        case N_STR: return js_strn(pCtx, pNode->pStr, (size_t)pNode->nNum);
+        case N_STR: return js_str_literal(pCtx, pNode->pStr, (size_t)pNode->nNum);
         case N_NULL: return js_null();
         case N_BOOL: return js_bool(pNode->nNum != 0);
         case N_THIS: return js_dup(pFrame->thisVal);
@@ -3278,7 +3278,7 @@ next:
         }
         OP(STR) : {
             JSNode *pNode = NODE;
-            T[p->d] = js_strn(pCtx, pNode->pStr, (size_t)pNode->nNum);
+            T[p->d] = js_str_literal(pCtx, pNode->pStr, (size_t)pNode->nNum);
             NEXT;
         }
         OP(GETVAR) : {

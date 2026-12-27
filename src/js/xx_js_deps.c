@@ -82,6 +82,11 @@ void xx_js_end_soft_oom(void)
     g_oom_raised = false;
 }
 
+bool xx_js_soft_oom(void)
+{
+    return g_oom_soft;
+}
+
 bool xx_js_oom_raised(void)
 {
     return g_oom_raised;

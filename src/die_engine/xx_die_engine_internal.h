@@ -109,6 +109,9 @@ struct DieEngine {
      * It belongs to the image, not to its memory map, which is why it is
      * here rather than in xx_memory_map. */
     int nBits;
+    /* Rules walk the same code around the entry point one after another, and
+     * ask for the text and the next address of each instruction in turn. */
+    struct DieDisasmEntry *pDisasmCache;
     int bIsCliAssembly; /* a .NET PE — bind DOTNET, run PE/DOTNET scripts */
     xx_memory_map *pMap;
     /* How xx_data_signature_match resolves addresses and what it does with a

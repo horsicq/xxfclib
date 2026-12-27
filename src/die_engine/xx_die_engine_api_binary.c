@@ -1048,6 +1048,59 @@ void die_engine_api_register_binary(JSCtx *pCtx, JSVal object)
 {
     die_engine_api_register_entries(pCtx, object, g_binary_api_table);
 }
+/* Direct mapped by address: a loop body and the code around it fit. */
+#define DISASM_CACHE_SIZE 1024u
+#define DISASM_CACHE_TEXT 80u /* longer ones are decoded each time */
+
+typedef struct DieDisasmEntry {
+    cd_i64 nOffset;
+    cd_u64 nAddress;
+    int nBits; /* 0: free */
+    int nSize;
+    int bInvalid;
+    char sInstruction[DISASM_CACHE_TEXT];
+} DieDisasmEntry;
+
+typedef struct {
+    int nSize;
+    int bInvalid;
+    const char *pText;
+} DieInstruction;
+
+/* The instruction at an offset of the file being scanned. The text is in the
+ * cache or in *pLocal, and valid until the next call. */
+static DieInstruction engine_disasm(DieEngine *pEngine, cd_i64 nOffset, cd_u64 nAddress, XDisasmResult *pLocal)
+{
+    DieDisasmEntry *pEntry = NULL;
+    DieInstruction result;
+    size_t nText;
+
+    if (!pEngine->pDisasmCache) pEngine->pDisasmCache = (DieDisasmEntry *)cd_calloc(DISASM_CACHE_SIZE, sizeof(DieDisasmEntry));
+    if (pEngine->pDisasmCache) {
+        pEntry = &pEngine->pDisasmCache[(nAddress ^ (nAddress >> 10)) % DISASM_CACHE_SIZE];
+        if (pEntry->nBits && pEntry->nBits == pEngine->nBits && pEntry->nOffset == nOffset && pEntry->nAddress == nAddress) {
+            result.nSize = pEntry->nSize;
+            result.bInvalid = pEntry->bInvalid;
+            result.pText = pEntry->sInstruction;
+            return result;
+        }
+    }
+    *pLocal = xdisasm_at(pEngine->device, nOffset, pEngine->nBits, nAddress);
+    result.nSize = pLocal->nSize;
+    result.bInvalid = pLocal->bInvalid;
+    result.pText = pLocal->sInstruction;
+    nText = xx_rt_strlen(pLocal->sInstruction);
+    /* Nothing was read: ask again next time. */
+    if (!pEntry || pLocal->nSize <= 0 || nText >= DISASM_CACHE_TEXT) return result;
+    pEntry->nOffset = nOffset;
+    pEntry->nAddress = nAddress;
+    pEntry->nBits = pEngine->nBits;
+    pEntry->nSize = pLocal->nSize;
+    pEntry->bInvalid = pLocal->bInvalid;
+    xx_rt_memcpy(pEntry->sInstruction, pLocal->sInstruction, nText + 1);
+    return result;
+}
+
 bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int nArgc, JSVal *pArgv, JSVal *pResult)
 {
     xx_io_device *pFile = pEngine->device;
@@ -1932,15 +1985,16 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             cd_i64 nAddress = arg_i64(pCtx, nArgc, pArgv, 0, 0);
             cd_i64 nOffset = xx_memory_map_address_to_offset_ex(pMap, (cd_u64)nAddress, XX_MEMORY_MAP_LOOKUP_FIRST_MATCH);
             XDisasmResult disasm;
+            DieInstruction instruction;
 
             if (nOffset == -1) {
                 *pResult = js_num(0);
                 return true;
             }
 
-            disasm = xdisasm_at(pFile, nOffset, pEngine->nBits, (cd_u64)nAddress);
+            instruction = engine_disasm(pEngine, nOffset, (cd_u64)nAddress, &disasm);
 
-            *pResult = js_num((double)disasm.nSize);
+            *pResult = js_num((double)instruction.nSize);
             return true;
         }
 
@@ -1948,17 +2002,18 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             cd_i64 nAddress = arg_i64(pCtx, nArgc, pArgv, 0, 0);
             cd_i64 nOffset = xx_memory_map_address_to_offset_ex(pMap, (cd_u64)nAddress, XX_MEMORY_MAP_LOOKUP_FIRST_MATCH);
             XDisasmResult disasm;
+            DieInstruction instruction;
 
             if (nOffset == -1) {
                 *pResult = js_str(pCtx, "");
                 return true;
             }
 
-            disasm = xdisasm_at(pFile, nOffset, pEngine->nBits, (cd_u64)nAddress);
+            instruction = engine_disasm(pEngine, nOffset, (cd_u64)nAddress, &disasm);
 
             /* The decoder supplies complete uppercase Intel text, including
              * prefixes and the absolute target of a relative transfer. */
-            *pResult = js_str(pCtx, disasm.sInstruction);
+            *pResult = js_str(pCtx, instruction.pText);
             return true;
         }
 
@@ -1966,17 +2021,18 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             cd_i64 nAddress = arg_i64(pCtx, nArgc, pArgv, 0, 0);
             cd_i64 nOffset = xx_memory_map_address_to_offset_ex(pMap, (cd_u64)nAddress, XX_MEMORY_MAP_LOOKUP_FIRST_MATCH);
             XDisasmResult disasm;
+            DieInstruction instruction;
 
             if (nOffset == -1) {
                 *pResult = js_num(0);
                 return true;
             }
 
-            disasm = xdisasm_at(pFile, nOffset, pEngine->nBits, (cd_u64)nAddress);
+            instruction = engine_disasm(pEngine, nOffset, (cd_u64)nAddress, &disasm);
 
             /* The script API walks encoded instructions sequentially; branch
              * targets are already included in the formatted instruction. */
-            *pResult = js_num(disasm.nSize > 0 ? (double)xdisasm_next_address(&disasm, (cd_u64)nAddress) : 0);
+            *pResult = js_num(instruction.nSize > 0 && !instruction.bInvalid ? (double)((cd_u64)nAddress + (cd_u64)instruction.nSize) : 0);
             return true;
         }
 

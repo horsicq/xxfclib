@@ -140,8 +140,7 @@ static JSVal build_match_array(JSCtx *pCtx, JSRegExp *pRegExp, const char *pData
 
     result.u.o->nArrayLen = nGroups + 1;
 
-    jsobj_put_hidden(pCtx, result.u.o, "index", js_num((double)pCaps[0]));
-    jsobj_put_hidden(pCtx, result.u.o, "input", js_dup(input));
+    js_put_match_place(pCtx, result.u.o, pCaps[0], input);
 
     return result;
 }
@@ -174,6 +173,7 @@ JSVal js_regex_string_match(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
     JSRegExp *pRegExp;
     const char *pData = js_str_data(text);
     size_t nSize = js_str_len(text);
+    int32_t sCaps[32];
     int32_t *pCaps = NULL;
     JSVal result = js_null();
 
@@ -187,7 +187,7 @@ JSVal js_regex_string_match(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
         return js_null();
     }
 
-    pCaps = (int32_t *)xx_js_malloc((size_t)(xx_regex_ngroups(pRegExp) + 1) * 2 * sizeof(int32_t));
+    pCaps = xx_regex_ngroups(pRegExp) < 16 ? sCaps : (int32_t *)xx_js_malloc((size_t)(xx_regex_ngroups(pRegExp) + 1) * 2 * sizeof(int32_t));
 
     if (xx_regex_global(pRegExp)) {
         size_t nPos = 0;
@@ -210,7 +210,7 @@ JSVal js_regex_string_match(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
         result = build_match_array(pCtx, pRegExp, pData, pCaps, text);
     }
 
-    xx_js_free(pCaps);
+    if (pCaps != sCaps) xx_js_free(pCaps);
     js_release(pCtx, text);
     js_release(pCtx, owned);
 

@@ -30,15 +30,25 @@
 typedef struct JSDebugFrameState JSDebugFrameState;
 #include "xx_js_deps.h"
 
+/* Only where the instructions belong to the baseline of the target. */
+#if defined(__aarch64__) || defined(_M_ARM64)
+#include <arm_neon.h>
+#define JS_NEON 1
+#elif defined(__x86_64__) || defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#define JS_SSE2 1
+#endif
+
 /* --------------------------------------------------------------- strings  */
 
-/* Every string, object and scope is linked into an engine-wide list so that
+/* Every string with a buffer of its own, every object and scope is linked into an engine-wide list so that
  * js_free can reclaim whatever reference counting could not (see the note
  * above jsobj_unref). The lists are doubly linked so that an allocation
  * whose count drops to zero can unlink itself in constant time.           */
 struct JSStr {
     int32_t nRef;
-    uint8_t bInline;    /* pData points into this block (see jsstr_new) */
+    uint8_t bInline;    /* pData is not a buffer of this string's own: it points into
+                         * this block (see jsstr_new) or to a literal of a program */
     uint8_t nPoolClass; /* free list this header returns to */
     size_t nSize;
     size_t nCapacity;
@@ -50,6 +60,9 @@ struct JSStr {
 JSStr *jsstr_new(JSCtx *pCtx, const char *pData, size_t nSize);
 /* Takes a malloc-compatible buffer with room for a trailing zero. */
 JSVal js_str_take(JSCtx *pCtx, char *pData, size_t nSize, size_t nCapacity);
+/* A string literal, without a copy of its text: the program it belongs to
+ * stays pinned for the lifetime of the context. */
+JSVal js_str_literal(JSCtx *pCtx, const char *pText, size_t nSize);
 JSStr *jsstr_ref(JSStr *pStr);
 void jsstr_unref(JSCtx *pCtx, JSStr *pStr);
 
@@ -199,7 +212,18 @@ enum {
     JS_POOL_ARRAY,   /* JS_ARRAY_INITIAL JSVal */
     JS_POOL_COUNT
 };
+/* Pool blocks are cut from slabs that live as long as the context: no
+ * allocator call per block, neighbours in memory, and js_free drops whole
+ * slabs. A checked build allocates every block on its own instead, so that
+ * the memory checkers see each one. */
+#ifdef XX_JS_CODE_CHECK
+#define JS_POOL_SLABS 0
 #define JS_POOL_LIMIT 256u
+#else
+#define JS_POOL_SLABS 1
+#define JS_POOL_LIMIT UINT32_MAX
+#define JS_POOL_SLAB_SIZE 32000u
+#endif
 #define JS_STR_INLINE0 15u
 #define JS_STR_INLINE1 47u
 #define JS_STR_INLINE2 111u
@@ -221,6 +245,7 @@ enum {
     JS_SHAPE_FUNCTION,   /* prototype, length, name */
     JS_SHAPE_NATIVE,     /* length, name */
     JS_SHAPE_PROTOTYPE,  /* constructor */
+    JS_SHAPE_MATCH,      /* index, input */
     JS_SHAPE_COUNT
 };
 #define JS_SHAPE_MAX 6u
@@ -229,6 +254,15 @@ typedef struct {
     JSProp entries[JS_SHAPE_MAX];
     int32_t index[JS_PROPS_INITIAL_INDEX];
 } JSShape;
+
+#define JS_LITERAL_CACHE_SIZE 1024u /* powers of two */
+#define JS_REGEXP_OBJECTS 128u
+
+typedef struct {
+    JSObj *pObj;
+    JSStr *pSource;
+    JSStr *pFlags;
+} JSRegExpCacheEntry;
 
 struct JSCtx {
     JSObj *pGlobal;
@@ -286,6 +320,11 @@ struct JSCtx {
      * blocks per class, until the next allocation of that class or js_free. */
     void *pPool[JS_POOL_COUNT];
     uint32_t nPool[JS_POOL_COUNT];
+#if JS_POOL_SLABS
+    void *pSlabs; /* newest first, linked through their first word */
+    char *pSlabAt;
+    size_t nSlabLeft;
+#endif
 
     /* Global bindings by AST spelling: the entry index a spelling resolved to
      * on the global object, valid while nGlobalEpoch is unchanged (see
@@ -293,6 +332,14 @@ struct JSCtx {
     uint32_t nGlobalEpoch;
     JSGlobalCacheEntry globalCache[JS_GLOBAL_CACHE_SIZE];
     JSShape shapes[JS_SHAPE_COUNT];
+
+    /* Strings of literals evaluated lately, by the address of their text, and
+     * RegExp objects made lately, by their expression. Each entry holds
+     * references of its own. A string never changes, so it is handed out as it
+     * is; an object only when nothing else refers to it and it still is as it
+     * was made, which no script can tell from a new one. */
+    JSStr *literalCache[JS_LITERAL_CACHE_SIZE];
+    JSRegExpCacheEntry regexpObjects[JS_REGEXP_OBJECTS];
 };
 
 void jspool_release(JSCtx *pCtx);
@@ -301,6 +348,9 @@ void jspool_release(JSCtx *pCtx);
 
 JSObj *jsobj_new(JSCtx *pCtx, JSClass cls, JSObj *pProto);
 JSObj *jsobj_ref(JSObj *pObj);
+/* For the sweeps that release a block without returning it to its pool. */
+void jspool_drop(void *pBlock);
+void jsobj_drop_array(JSObj *pObj);
 /* Gives an object without properties those of a shape, not enumerable; takes
  * over one reference per value. */
 void jsobj_put_shape(JSCtx *pCtx, JSObj *pObj, int nShape, const JSVal *pValues);
@@ -561,10 +611,38 @@ static inline int jsv_int32_fast(double nValue, int32_t *pnResult)
     return 0;
 }
 
-/* Property keys are short: a byte loop beats the dispatching xx_rt_memcmp. */
+/* Property keys are short: this beats the dispatching xx_rt_memcmp. Two loads
+ * that may overlap cover 8 to 32 bytes; a few bytes and long keys take the
+ * loop. */
 static inline int jskey_equal(const char *pLeft, const char *pRight, size_t nSize)
 {
     size_t i;
+    if (pLeft == pRight) return 1;
+#if defined(JS_NEON)
+    if (nSize >= 8 && nSize <= 32) {
+        const uint8_t *a = (const uint8_t *)pLeft, *b = (const uint8_t *)pRight;
+        if (nSize < 16) {
+            uint8x8_t diff = vorr_u8(veor_u8(vld1_u8(a), vld1_u8(b)), veor_u8(vld1_u8(a + nSize - 8), vld1_u8(b + nSize - 8)));
+            return vget_lane_u64(vreinterpret_u64_u8(diff), 0) == 0;
+        } else {
+            uint8x16_t diff = vorrq_u8(veorq_u8(vld1q_u8(a), vld1q_u8(b)), veorq_u8(vld1q_u8(a + nSize - 16), vld1q_u8(b + nSize - 16)));
+            return vget_lane_u64(vreinterpret_u64_u8(vorr_u8(vget_low_u8(diff), vget_high_u8(diff))), 0) == 0;
+        }
+    }
+#elif defined(JS_SSE2)
+    if (nSize >= 8 && nSize <= 32) {
+        const char *a = pLeft, *b = pRight;
+        __m128i head, tail;
+        if (nSize < 16) {
+            head = _mm_cmpeq_epi8(_mm_loadl_epi64((const __m128i *)(const void *)a), _mm_loadl_epi64((const __m128i *)(const void *)b));
+            tail = _mm_cmpeq_epi8(_mm_loadl_epi64((const __m128i *)(const void *)(a + nSize - 8)), _mm_loadl_epi64((const __m128i *)(const void *)(b + nSize - 8)));
+        } else {
+            head = _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(const void *)a), _mm_loadu_si128((const __m128i *)(const void *)b));
+            tail = _mm_cmpeq_epi8(_mm_loadu_si128((const __m128i *)(const void *)(a + nSize - 16)), _mm_loadu_si128((const __m128i *)(const void *)(b + nSize - 16)));
+        }
+        return _mm_movemask_epi8(_mm_and_si128(head, tail)) == 0xffff;
+    }
+#endif
     for (i = 0; i < nSize; i++) {
         if (pLeft[i] != pRight[i]) return 0;
     }
@@ -572,5 +650,6 @@ static inline int jskey_equal(const char *pLeft, const char *pRight, size_t nSiz
 }
 JSNode *js_parse_bytecode(const void *pData, size_t nSize);
 JSVal js_new_regexp_shared_val(JSCtx *pCtx, JSRegExp *pRegExp);
+void js_put_match_place(JSCtx *pCtx, JSObj *pArray, int32_t nIndex, JSVal input);
 
 #endif /* JS_INTERNAL_H */

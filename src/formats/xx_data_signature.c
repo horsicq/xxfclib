@@ -865,7 +865,8 @@ static xx_data_sig_record *sig_add(xx_data_signature *signature)
     }
     {
         xx_data_sig_record *record = (xx_data_sig_record *)&signature->records[count];
-        xx_mem_zero(record, sizeof(*record));
+        static const xx_data_sig_record empty;
+        *record = empty;
         signature->count = (int)count + 1;
         return record;
     }

@@ -38,6 +38,18 @@ static const size_t g_jspool_size[JS_POOL_COUNT] = {
     JS_ARRAY_INITIAL * sizeof(JSVal),
 };
 
+#if JS_POOL_SLABS
+static JS_NOINLINE void *jspool_get_slab(JSCtx *pCtx, size_t nSize)
+{
+    char *pSlab = (char *)xx_js_malloc(JS_POOL_SLAB_SIZE);
+    *(void **)(void *)pSlab = pCtx->pSlabs;
+    pCtx->pSlabs = pSlab;
+    pCtx->pSlabAt = pSlab + 16 + nSize;
+    pCtx->nSlabLeft = JS_POOL_SLAB_SIZE - 16 - nSize;
+    return pSlab + 16;
+}
+#endif
+
 static void *jspool_get(JSCtx *pCtx, int nClass)
 {
     void *pBlock = pCtx->pPool[nClass];
@@ -46,7 +58,27 @@ static void *jspool_get(JSCtx *pCtx, int nClass)
         pCtx->nPool[nClass]--;
         return pBlock;
     }
+#if JS_POOL_SLABS
+    {
+        size_t nSize = (g_jspool_size[nClass] + 15u) & ~(size_t)15u;
+        if (pCtx->nSlabLeft < nSize) return jspool_get_slab(pCtx, nSize);
+        pBlock = pCtx->pSlabAt;
+        pCtx->pSlabAt += nSize;
+        pCtx->nSlabLeft -= nSize;
+        return pBlock;
+    }
+#else
     return xx_js_malloc(g_jspool_size[nClass]);
+#endif
+}
+
+void jspool_drop(void *pBlock)
+{
+#if JS_POOL_SLABS
+    (void)pBlock;
+#else
+    xx_js_free(pBlock);
+#endif
 }
 
 static void jspool_put(JSCtx *pCtx, int nClass, void *pBlock)
@@ -63,6 +95,15 @@ static void jspool_put(JSCtx *pCtx, int nClass, void *pBlock)
 void jspool_release(JSCtx *pCtx)
 {
     int nClass;
+#if JS_POOL_SLABS
+    while (pCtx->pSlabs) {
+        void *pNext = *(void **)pCtx->pSlabs;
+        xx_js_free(pCtx->pSlabs);
+        pCtx->pSlabs = pNext;
+    }
+    pCtx->nSlabLeft = 0;
+    for (nClass = 0; nClass < JS_POOL_COUNT; nClass++) pCtx->pPool[nClass] = NULL;
+#endif
     for (nClass = 0; nClass < JS_POOL_COUNT; nClass++) {
         void *pBlock = pCtx->pPool[nClass];
         while (pBlock) {
@@ -75,8 +116,51 @@ void jspool_release(JSCtx *pCtx)
     }
 }
 
+/* An array block of the initial capacity comes from the pool, and only such. */
+static void jsarray_free_data(JSCtx *pCtx, JSObj *pObj)
+{
+    if (!pObj->pArrayData) return;
+    if (pObj->nArrayCapacity == JS_ARRAY_INITIAL) jspool_put(pCtx, JS_POOL_ARRAY, pObj->pArrayData);
+    else xx_js_free(pObj->pArrayData);
+}
+
+void jsobj_drop_array(JSObj *pObj)
+{
+    if (pObj->nArrayCapacity == JS_ARRAY_INITIAL) jspool_drop(pObj->pArrayData);
+    else xx_js_free(pObj->pArrayData);
+}
+
+/* Most strings are shorter than 32 bytes. From 8 bytes on two loads that may
+ * overlap cover the whole range without a loop. */
 static inline void js_copy_bytes(char *pTo, const char *pFrom, size_t nSize)
 {
+#if defined(JS_NEON)
+    if (nSize >= 16 && nSize <= 32) {
+        uint8x16_t head = vld1q_u8((const uint8_t *)pFrom), tail = vld1q_u8((const uint8_t *)pFrom + nSize - 16);
+        vst1q_u8((uint8_t *)pTo, head);
+        vst1q_u8((uint8_t *)pTo + nSize - 16, tail);
+        return;
+    }
+    if (nSize >= 8 && nSize < 16) {
+        uint8x8_t head = vld1_u8((const uint8_t *)pFrom), tail = vld1_u8((const uint8_t *)pFrom + nSize - 8);
+        vst1_u8((uint8_t *)pTo, head);
+        vst1_u8((uint8_t *)pTo + nSize - 8, tail);
+        return;
+    }
+#elif defined(JS_SSE2)
+    if (nSize >= 16 && nSize <= 32) {
+        __m128i head = _mm_loadu_si128((const __m128i *)(const void *)pFrom), tail = _mm_loadu_si128((const __m128i *)(const void *)(pFrom + nSize - 16));
+        _mm_storeu_si128((__m128i *)(void *)pTo, head);
+        _mm_storeu_si128((__m128i *)(void *)(pTo + nSize - 16), tail);
+        return;
+    }
+    if (nSize >= 8 && nSize < 16) {
+        __m128i head = _mm_loadl_epi64((const __m128i *)(const void *)pFrom), tail = _mm_loadl_epi64((const __m128i *)(const void *)(pFrom + nSize - 8));
+        _mm_storel_epi64((__m128i *)(void *)pTo, head);
+        _mm_storel_epi64((__m128i *)(void *)(pTo + nSize - 8), tail);
+        return;
+    }
+#endif
     if (nSize < 32) {
         size_t i;
         for (i = 0; i < nSize; i++) pTo[i] = pFrom[i];
@@ -86,6 +170,22 @@ static inline void js_copy_bytes(char *pTo, const char *pFrom, size_t nSize)
 }
 
 /* --------------------------------------------------------------- strings  */
+
+/* js_free needs the list to release what a string owns outside its pool
+ * block. Only a string with a separate buffer owns anything. */
+#if JS_POOL_SLABS
+#define JS_STR_LISTED(pStr) (!(pStr)->bInline)
+#else
+#define JS_STR_LISTED(pStr) 1
+#endif
+
+static void jsstr_link(JSCtx *pCtx, JSStr *pStr)
+{
+    pStr->pPrevAll = NULL;
+    pStr->pNextAll = pCtx->pAllStrings;
+    if (pCtx->pAllStrings) pCtx->pAllStrings->pPrevAll = pStr;
+    pCtx->pAllStrings = pStr;
+}
 
 /* Short strings keep their bytes in the header's block. A string that later
  * outgrows it (js_concat_str_assign) moves to a separate buffer; pData is
@@ -118,14 +218,7 @@ JSStr *jsstr_new(JSCtx *pCtx, const char *pData, size_t nSize)
 
     pStr->pData[nSize] = 0;
 
-    pStr->pPrevAll = NULL;
-    pStr->pNextAll = pCtx->pAllStrings;
-
-    if (pCtx->pAllStrings) {
-        pCtx->pAllStrings->pPrevAll = pStr;
-    }
-
-    pCtx->pAllStrings = pStr;
+    if (JS_STR_LISTED(pStr)) jsstr_link(pCtx, pStr);
     /* A context-owned reference keeps the shared empty string immutable:
      * in-place append's nRef==2 guard cannot mutate this cached value. */
     if (!nSize) pCtx->pEmptyStr = jsstr_ref(pStr);
@@ -153,10 +246,30 @@ JSVal js_str_take(JSCtx *pCtx, char *pData, size_t nSize, size_t nCapacity)
     pStr->nCapacity = nCapacity - 1;
     pStr->pData = pData;
     pData[nSize] = 0;
-    pStr->pPrevAll = NULL;
-    pStr->pNextAll = pCtx->pAllStrings;
-    if (pCtx->pAllStrings) pCtx->pAllStrings->pPrevAll = pStr;
-    pCtx->pAllStrings = pStr;
+    jsstr_link(pCtx, pStr);
+    return jsval_str(pStr);
+}
+
+JSVal js_str_literal(JSCtx *pCtx, const char *pText, size_t nSize)
+{
+    JSStr *pStr, **ppCached = &pCtx->literalCache[(((uintptr_t)pText >> 3) ^ ((uintptr_t)pText >> 13)) & (JS_LITERAL_CACHE_SIZE - 1)];
+    if (!nSize) return js_strn(pCtx, "", 0);
+    pStr = *ppCached;
+    if (pStr && pStr->pData == pText && pStr->nSize == nSize) {
+        pStr->nRef++;
+        return jsval_str(pStr);
+    }
+    jsstr_unref(pCtx, pStr);
+    pStr = (JSStr *)jspool_get(pCtx, JS_POOL_STRHDR);
+    pStr->nRef = 1;
+    pStr->bInline = 1;
+    pStr->nPoolClass = JS_POOL_STRHDR;
+    pStr->nSize = nSize;
+    pStr->nCapacity = nSize;
+    pStr->pData = (char *)pText;
+    if (JS_STR_LISTED(pStr)) jsstr_link(pCtx, pStr);
+    pStr->nRef = 2;
+    *ppCached = pStr;
     return jsval_str(pStr);
 }
 
@@ -181,14 +294,10 @@ void jsstr_unref(JSCtx *pCtx, JSStr *pStr)
         return;
     }
 
-    if (pStr->pPrevAll) {
-        pStr->pPrevAll->pNextAll = pStr->pNextAll;
-    } else {
-        pCtx->pAllStrings = pStr->pNextAll;
-    }
-
-    if (pStr->pNextAll) {
-        pStr->pNextAll->pPrevAll = pStr->pPrevAll;
+    if (JS_STR_LISTED(pStr)) {
+        if (pStr->pPrevAll) pStr->pPrevAll->pNextAll = pStr->pNextAll;
+        else pCtx->pAllStrings = pStr->pNextAll;
+        if (pStr->pNextAll) pStr->pNextAll->pPrevAll = pStr->pPrevAll;
     }
 
     if (!pStr->bInline) xx_js_free(pStr->pData);
@@ -474,7 +583,7 @@ static void jsarray_to_sparse(JSCtx *pCtx, JSObj *pObj)
         pNew->bDontEnum = pOld->bDontEnum;
     }
     jsprops_free(pCtx, &old);
-    xx_js_free(pObj->pArrayData);
+    jsarray_free_data(pCtx, pObj);
     pObj->pArrayData = NULL;
     pObj->nArrayCapacity = pObj->nArrayUsed = 0;
     pObj->nArrayStart = pObj->nArrayHoles = 0;
@@ -508,10 +617,15 @@ static void jsarray_reserve(JSCtx *pCtx, JSObj *pObj, size_t nNeeded)
         xx_rt_memmove(pObj->pArrayData, pObj->pArrayData + pObj->nArrayStart, pObj->nArrayUsed * sizeof(JSVal));
         pObj->nArrayStart = 0;
     }
-    /* Short-lived literals often fit in the initial allocation. Pool
-     * only that size; a recycled block is still safe to realloc. */
+    /* Short-lived literals often fit in the initial allocation: only that
+     * size comes from the pool. */
     if (!pObj->pArrayData && nNew == JS_ARRAY_INITIAL) pObj->pArrayData = (JSVal *)jspool_get(pCtx, JS_POOL_ARRAY);
-    else pObj->pArrayData = (JSVal *)xx_js_realloc(pObj->pArrayData, nNew * sizeof(JSVal));
+    else if (pObj->nArrayCapacity == JS_ARRAY_INITIAL) {
+        JSVal *pData = (JSVal *)xx_js_malloc(nNew * sizeof(JSVal));
+        xx_rt_memcpy(pData, pObj->pArrayData, pObj->nArrayUsed * sizeof(JSVal));
+        jspool_put(pCtx, JS_POOL_ARRAY, pObj->pArrayData);
+        pObj->pArrayData = pData;
+    } else pObj->pArrayData = (JSVal *)xx_js_realloc(pObj->pArrayData, nNew * sizeof(JSVal));
     /* Both growing writes and unshift initialize every slot they expose. */
     pObj->nArrayCapacity = nNew;
 }
@@ -721,8 +835,7 @@ void jsobj_unref(JSCtx *pCtx, JSObj *pObj)
             if (item.tag == JT_OBJ) item.u.o->nMapRefs--;
             jsv_release(pCtx, item);
         }
-        if (pObj->nArrayCapacity == JS_ARRAY_INITIAL) jspool_put(pCtx, JS_POOL_ARRAY, pObj->pArrayData);
-        else xx_js_free(pObj->pArrayData);
+        jsarray_free_data(pCtx, pObj);
     }
     if (pObj->pProto) jsv_release(pCtx, jsval_obj(pObj->pProto));
     if (pObj->pBoundTarget) jsobj_unref(pCtx, pObj->pBoundTarget);
@@ -1050,18 +1163,18 @@ static void jsscope_collect_cycle(JSCtx *pCtx, JSScope *pScope)
         if (node.bScope) {
             JSScope *p = (JSScope *)node.pNode;
             if (!(p->bGCState & JS_GC_MARKED)) {
-                xx_js_free(p);
+                jspool_put(pCtx, JS_POOL_SCOPE, p);
                 trial.pNodes[i].bScope = -1;
             } else trial.pNodes[i].bScope = 2;
         } else {
             JSObj *p = (JSObj *)node.pNode;
             if (!(p->bGCState & JS_GC_MARKED)) {
-                xx_js_free(p->pArrayData);
+                jsarray_free_data(pCtx, p);
                 xx_js_free(p->pUint32Data);
                 xx_js_free(p->pBoundArgs);
                 if (!p->bBorrowedFnName) xx_js_free(p->pFnName);
                 if (p->pRegExp) xx_regex_free(p->pRegExp);
-                xx_js_free(p);
+                jspool_put(pCtx, JS_POOL_OBJ, p);
                 trial.pNodes[i].bScope = -1;
             } else trial.pNodes[i].bScope = 3;
         }
@@ -1651,15 +1764,19 @@ JSVal js_concat_str_assign(JSCtx *pCtx, JSVal left, JSVal right)
             char *pData = (char *)xx_js_malloc(nCapacity + 1);
             js_copy_bytes(pData, pStr->pData, pStr->nSize);
             pStr->pData = pData;
+            if (!JS_STR_LISTED(pStr)) jsstr_link(pCtx, pStr);
             pStr->bInline = 0;
         } else {
             pStr->pData = (char *)xx_js_realloc(pStr->pData, nCapacity + 1);
         }
         pStr->nCapacity = nCapacity;
     }
-    if (right.u.s->nSize) js_copy_bytes(pStr->pData + pStr->nSize, right.u.s->pData, right.u.s->nSize);
-    pStr->nSize = nNeeded;
-    pStr->pData[nNeeded] = 0;
+    /* Appending nothing must not write: the text may be a literal's. */
+    if (right.u.s->nSize) {
+        js_copy_bytes(pStr->pData + pStr->nSize, right.u.s->pData, right.u.s->nSize);
+        pStr->nSize = nNeeded;
+        pStr->pData[nNeeded] = 0;
+    }
     return js_dup(left);
 }
 
@@ -1936,7 +2053,7 @@ static void jsobj_put_impl(JSCtx *pCtx, JSObj *pObj, const char *pKey, size_t nK
                 }
                 if ((uint64_t)nNewLen < pObj->nArrayUsed) pObj->nArrayUsed = (size_t)nNewLen;
                 if (!pObj->nArrayUsed) {
-                    xx_js_free(pObj->pArrayData);
+                    jsarray_free_data(pCtx, pObj);
                     pObj->pArrayData = NULL;
                     pObj->nArrayCapacity = pObj->nArrayStart = pObj->nArrayHoles = 0;
                 }
@@ -2016,7 +2133,7 @@ void jsobj_put_hidden_static(JSCtx *pCtx, JSObj *pObj, const char *pKey, JSVal v
 void jsobj_put_shape(JSCtx *pCtx, JSObj *pObj, int nShape, const JSVal *pValues)
 {
     static const char *const names[JS_SHAPE_COUNT][JS_SHAPE_MAX] = {
-        {"source", "flags", "global", "ignoreCase", "multiline", "lastIndex"}, {"prototype", "length", "name"}, {"length", "name"}, {"constructor"}};
+        {"source", "flags", "global", "ignoreCase", "multiline", "lastIndex"}, {"prototype", "length", "name"}, {"length", "name"}, {"constructor"}, {"index", "input"}};
     JSShape *pShape = &pCtx->shapes[nShape];
     JSProp *pEntries;
     int32_t *pIndex;
