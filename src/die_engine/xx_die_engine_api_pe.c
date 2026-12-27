@@ -674,6 +674,80 @@ void die_engine_api_register_pe(JSCtx *pCtx, JSVal object)
         js_def_method(pCtx, object, g_pe_ep_table[i].pName, g_pe_ep_table[i].fn, g_pe_ep_table[i].nArgc, NULL);
     }
 }
+/* XPE::checkFileFormat() stops at the first error, so one code is the whole
+ * answer. It also reports a wrong checksum and a few odd values, but as
+ * warnings, which the is...Correct() functions do not look at. */
+typedef enum {
+    PEFORMAT_UNCHECKED = 0,
+    PEFORMAT_OK,
+    PEFORMAT_ENTRYPOINT,
+    PEFORMAT_SECTIONS,
+    PEFORMAT_IMPORT,
+    PEFORMAT_EXPORT
+} PEFormatError;
+
+static int64_t pe_align_up(uint32_t nValue, uint32_t nAlignment)
+{
+    return ((int64_t)nValue + nAlignment - 1) / nAlignment * nAlignment;
+}
+
+static PEFormatError pe_check_format(DieEngine *pEngine)
+{
+    xx_pe_inspection *pPE = &pEngine->pe;
+    const xx_memory_map *pMap = &pPE->map;
+    int64_t nOffset;
+    int i;
+
+    if (!xx_memory_map_is_relative_address_valid(pMap, pPE->nAddressOfEntryPoint)) return PEFORMAT_ENTRYPOINT;
+    if ((pPE->nFileAlignment & (pPE->nFileAlignment - 1)) || pPE->nFileAlignment < 0x200) return PEFORMAT_SECTIONS;
+    if ((pPE->nSectionAlignment & (pPE->nSectionAlignment - 1)) || pPE->nSectionAlignment < 0x1000) return PEFORMAT_SECTIONS;
+
+    for (i = 0; i < pPE->nSectionCount; i++) {
+        const xx_pe_inspect_section *pSection = &pPE->pSections[i];
+        /* The sums wrap at 32 bits in the reference too */
+        uint32_t nRawEnd = pSection->nPointerToRawData + pSection->nSizeOfRawData;
+        uint32_t nVirtualEnd = pSection->nVirtualAddress + pSection->nVirtualSize;
+
+        if ((int64_t)pSection->nPointerToRawData > pMap->binary_size || (int64_t)pSection->nVirtualAddress > pMap->image_size ||
+            (int64_t)nRawEnd > pMap->binary_size || (int64_t)nVirtualEnd > pMap->image_size ||
+            pe_align_up(pSection->nSizeOfRawData, pPE->nFileAlignment) > pe_align_up(pSection->nVirtualSize, pPE->nSectionAlignment)) {
+            return PEFORMAT_SECTIONS;
+        }
+    }
+
+    nOffset = pPE->pDirRVA[XX_PE_INSPECT_DIR_IMPORT] ? xx_memory_map_relative_address_to_offset(pMap, pPE->pDirRVA[XX_PE_INSPECT_DIR_IMPORT]) : -1;
+    for (; nOffset >= 0 && nOffset < pPE->pInput->size && !xx_pd_is_stopped(pEngine->pd); nOffset += 20) {
+        uint32_t nName = xx_exec_u32(pPE->pInput, nOffset + 12, false);
+        uint32_t nFirstThunk = xx_exec_u32(pPE->pInput, nOffset + 16, false);
+        int64_t nNameOffset;
+        uint8_t nChar = 0;
+
+        if (nName == 0 && xx_exec_u32(pPE->pInput, nOffset, false) == 0) break;
+        nNameOffset = xx_memory_map_relative_address_to_offset(pMap, nName);
+        if (nNameOffset < 0 || !xx_exec_read(pPE->pInput, nNameOffset, &nChar, 1) || nChar == 0) break; /* the list ends here */
+        if (nName == 0 || nFirstThunk == 0 || !xx_memory_map_is_relative_address_valid(pMap, nFirstThunk) ||
+            !xx_memory_map_is_relative_address_valid(pMap, nName)) {
+            return PEFORMAT_IMPORT;
+        }
+    }
+
+    if (pPE->pDirRVA[XX_PE_INSPECT_DIR_EXPORT]) {
+        uint32_t nFunctions = 0;
+        nOffset = xx_memory_map_relative_address_to_offset(pMap, pPE->pDirRVA[XX_PE_INSPECT_DIR_EXPORT]);
+        if (nOffset >= 0) nFunctions = xx_exec_u32(pPE->pInput, nOffset + 28, false);
+        if (nFunctions == 0 || !xx_memory_map_is_relative_address_valid(pMap, nFunctions)) return PEFORMAT_EXPORT;
+    }
+
+    return PEFORMAT_OK;
+}
+
+static JSVal pe_format_correct(DieEngine *pEngine, PEFormatError error)
+{
+    if (!pEngine->bHasPE) return js_bool(1);
+    if (pEngine->nPEFormatError == PEFORMAT_UNCHECKED) pEngine->nPEFormatError = pe_check_format(pEngine);
+    return js_bool(pEngine->nPEFormatError != (int)error);
+}
+
 bool die_engine_api_dispatch_pe(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int nArgc, JSVal *pArgv, JSVal *pResult)
 {
     xx_pe_inspection *pPE = &pEngine->pe;
@@ -1036,6 +1110,11 @@ bool die_engine_api_dispatch_pe(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int n
             *pResult = js_bool(bResult);
             return true;
         }
+
+        case A_isEntryPointCorrect: *pResult = pe_format_correct(pEngine, PEFORMAT_ENTRYPOINT); return true;
+        case A_isSectionsTableCorrect: *pResult = pe_format_correct(pEngine, PEFORMAT_SECTIONS); return true;
+        case A_isImportTableCorrect: *pResult = pe_format_correct(pEngine, PEFORMAT_IMPORT); return true;
+        case A_isExportTableCorrect: *pResult = pe_format_correct(pEngine, PEFORMAT_EXPORT); return true;
 
         case A_getImportSection: *pResult = js_num((double)pe_directory_section(pEngine, XX_PE_INSPECT_DIR_IMPORT)); return true;
         case A_getExportSection: *pResult = js_num((double)pe_directory_section(pEngine, XX_PE_INSPECT_DIR_EXPORT)); return true;

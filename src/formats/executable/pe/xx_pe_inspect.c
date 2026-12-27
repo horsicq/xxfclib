@@ -82,7 +82,7 @@ int64_t xx_pe_inspect_rva_to_offset(xx_pe_inspection *pPE, uint32_t nRVA)
         return -1;
     }
 
-    return xx_memory_map_address_to_offset_ex(&pPE->map, inspect_rva_address(pPE, nRVA), XX_MEMORY_MAP_LOOKUP_FIRST_MATCH);
+    return xx_memory_map_address_to_offset_ex(&pPE->map, inspect_rva_address(pPE, nRVA), XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL);
 }
 
 /* ------------------------------------------------------------- sections  */

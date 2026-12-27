@@ -109,9 +109,26 @@ void die_engine_profile_free(DieEngine *pEngine)
 
 /* -------------------------------------------------------------- helpers  */
 
+/* A string argument of a global function: includeScript, _setResult and the like
+ * take the text of any value. */
+static char *arg_text(JSCtx *pCtx, int nArgc, JSVal *pArgv, int nIndex)
+{
+    if (nIndex >= nArgc) {
+        return cd_strdup("");
+    }
+
+    return js_to_cstr(pCtx, pArgv[nIndex]);
+}
+
+/* A string argument of a class method. Qt gives a slot an empty QString for null
+ * and undefined, so a failed String.match() does not become the text "null". */
 char *die_engine_api_arg_string(JSCtx *pCtx, int nArgc, JSVal *pArgv, int nIndex)
 {
     if (nIndex >= nArgc) {
+        return cd_strdup("");
+    }
+
+    if ((pArgv[nIndex].tag == JT_UNDEF) || (pArgv[nIndex].tag == JT_NULL)) {
         return cd_strdup("");
     }
 
@@ -408,8 +425,8 @@ static void engine_add_result(DieEngine *pEngine, const char *pType, const char 
 static JSVal fn_music_fmt(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     DieEngine *pEngine = engine_of(pCtx);
-    char *pId = arg_string(pCtx, nArgc, pArgv, 0);
-    char *pName = arg_string(pCtx, nArgc, pArgv, 1);
+    char *pId = arg_text(pCtx, nArgc, pArgv, 0);
+    char *pName = arg_text(pCtx, nArgc, pArgv, 1);
     (void)thisVal;
     (void)pUser;
     if (pEngine && pEngine->pCurrentScript && x_strcmp(pEngine->pCurrentScript, "audio.1.sg") == 0) {
@@ -427,10 +444,10 @@ static JSVal fn_music_fmt(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, v
 static JSVal fn_set_result(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     DieEngine *pEngine = engine_of(pCtx);
-    char *pType = arg_string(pCtx, nArgc, pArgv, 0);
-    char *pName = arg_string(pCtx, nArgc, pArgv, 1);
-    char *pVersion = arg_string(pCtx, nArgc, pArgv, 2);
-    char *pInfo = arg_string(pCtx, nArgc, pArgv, 3);
+    char *pType = arg_text(pCtx, nArgc, pArgv, 0);
+    char *pName = arg_text(pCtx, nArgc, pArgv, 1);
+    char *pVersion = arg_text(pCtx, nArgc, pArgv, 2);
+    char *pInfo = arg_text(pCtx, nArgc, pArgv, 3);
 
     (void)thisVal;
     (void)pUser;
@@ -456,8 +473,8 @@ static JSVal fn_set_result(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, 
 static JSVal fn_is_result_present(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     DieEngine *pEngine = engine_of(pCtx);
-    char *pType = arg_string(pCtx, nArgc, pArgv, 0);
-    char *pName = arg_string(pCtx, nArgc, pArgv, 1);
+    char *pType = arg_text(pCtx, nArgc, pArgv, 0);
+    char *pName = arg_text(pCtx, nArgc, pArgv, 1);
     int i = 0;
     int bResult = 0;
 
@@ -482,7 +499,7 @@ static JSVal fn_is_result_present(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *
 static JSVal fn_get_number_of_results(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     DieEngine *pEngine = engine_of(pCtx);
-    char *pType = arg_string(pCtx, nArgc, pArgv, 0);
+    char *pType = arg_text(pCtx, nArgc, pArgv, 0);
     int i = 0;
     int nResult = 0;
 
@@ -503,8 +520,8 @@ static JSVal fn_get_number_of_results(JSCtx *pCtx, JSVal thisVal, int nArgc, JSV
 static JSVal fn_remove_result(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     DieEngine *pEngine = engine_of(pCtx);
-    char *pType = arg_string(pCtx, nArgc, pArgv, 0);
-    char *pName = arg_string(pCtx, nArgc, pArgv, 1);
+    char *pType = arg_text(pCtx, nArgc, pArgv, 0);
+    char *pName = arg_text(pCtx, nArgc, pArgv, 1);
     int i = 0;
 
     (void)thisVal;
@@ -545,7 +562,7 @@ static JSVal fn_remove_result(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
 static JSVal fn_include_script(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     DieEngine *pEngine = engine_of(pCtx);
-    char *pScript = arg_string(pCtx, nArgc, pArgv, 0);
+    char *pScript = arg_text(pCtx, nArgc, pArgv, 0);
     int i = 0;
     int bFound = 0;
 
@@ -581,7 +598,7 @@ static JSVal fn_include_script(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pAr
 static JSVal fn_log(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     DieEngine *pEngine = engine_of(pCtx);
-    char *pText = arg_string(pCtx, nArgc, pArgv, 0);
+    char *pText = arg_text(pCtx, nArgc, pArgv, 0);
 
     (void)thisVal;
     (void)pUser;

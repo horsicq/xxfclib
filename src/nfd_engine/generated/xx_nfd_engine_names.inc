@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  * Generated from XScanEngine canonical record tables. DO NOT EDIT.
  * Source: XScanEngine/xscanengine.cpp; command: python tools/nfd/generate_nfd_tables.py
- * Generator: 1; source SHA-256: 4ddabe7c9241de8b2a13de2171e5ebbede51868038704ce9a0fd1c22465c3fa0
+ * Generator: 1; source SHA-256: 01c86879f48623b5c47c7046417e346742184304582aa9f9913b49598f034562
  */
 
 static const xx_nfd_name_entry xx_nfd_record_types[] = {

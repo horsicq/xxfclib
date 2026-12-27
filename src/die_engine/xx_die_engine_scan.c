@@ -1098,13 +1098,13 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
         pEngine->pMap = &binaryMap;
     }
 
-    /* NE and LE/LX branch/pointer signatures use the same reverse physical
+    /* PE, NE and LE/LX branch/pointer signatures use the same reverse physical
      * lookup as XBinary's address conversions, including segments/objects
      * overlapping headers (both script maps copy XNE/XLE file parts).
      * Other formats retain their existing signature lookup policy. */
     xx_data_sig_context_from_memory_map_ex(
         &pEngine->sigContext, pEngine->pMap,
-        (pEngine->pMap->file_type == XX_FILE_TYPE_NE || pEngine->pMap->file_type == XX_FILE_TYPE_LE || pEngine->pMap->file_type == XX_FILE_TYPE_LX)
+        (pEngine->bHasPE || pEngine->pMap->file_type == XX_FILE_TYPE_NE || pEngine->pMap->file_type == XX_FILE_TYPE_LE || pEngine->pMap->file_type == XX_FILE_TYPE_LX)
             ? XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL
             : XX_MEMORY_MAP_LOOKUP_FIRST_MATCH,
         true);
@@ -1202,6 +1202,28 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
         pRecord->priority = xx_scan_type_to_prio("Unknown");
         pRecord->is_unknown = 1;
         pResult->nCount = 1;
+    }
+
+    /* The scripts can see a result with no name, but DiE never shows one */
+    {
+        int nKept = 0;
+
+        for (i = 0; i < pResult->nCount; i++) {
+            xx_scan_record *pRecord = &pResult->pRecords[i];
+
+            if (pRecord->name && pRecord->name[0]) {
+                pResult->pRecords[nKept++] = *pRecord;
+            } else {
+                cd_free((void *)pRecord->type);
+                cd_free((void *)pRecord->name);
+                cd_free((void *)pRecord->version);
+                cd_free((void *)pRecord->info);
+                cd_free((void *)pRecord->format_id);
+                cd_free((void *)pRecord->archive_member);
+                cd_free((void *)pRecord->source_ref);
+            }
+        }
+        pResult->nCount = nKept;
     }
 
     /* DiE sorts each pass before merging independent interpretations. */

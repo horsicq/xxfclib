@@ -1983,7 +1983,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
 
         case A_getDisasmLength: {
             cd_i64 nAddress = arg_i64(pCtx, nArgc, pArgv, 0, 0);
-            cd_i64 nOffset = xx_memory_map_address_to_offset_ex(pMap, (cd_u64)nAddress, XX_MEMORY_MAP_LOOKUP_FIRST_MATCH);
+            cd_i64 nOffset = xx_memory_map_address_to_offset_ex(pMap, (cd_u64)nAddress, addressLookup);
             XDisasmResult disasm;
             DieInstruction instruction;
 
@@ -2000,7 +2000,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
 
         case A_getDisasmString: {
             cd_i64 nAddress = arg_i64(pCtx, nArgc, pArgv, 0, 0);
-            cd_i64 nOffset = xx_memory_map_address_to_offset_ex(pMap, (cd_u64)nAddress, XX_MEMORY_MAP_LOOKUP_FIRST_MATCH);
+            cd_i64 nOffset = xx_memory_map_address_to_offset_ex(pMap, (cd_u64)nAddress, addressLookup);
             XDisasmResult disasm;
             DieInstruction instruction;
 
@@ -2019,7 +2019,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
 
         case A_getDisasmNextAddress: {
             cd_i64 nAddress = arg_i64(pCtx, nArgc, pArgv, 0, 0);
-            cd_i64 nOffset = xx_memory_map_address_to_offset_ex(pMap, (cd_u64)nAddress, XX_MEMORY_MAP_LOOKUP_FIRST_MATCH);
+            cd_i64 nOffset = xx_memory_map_address_to_offset_ex(pMap, (cd_u64)nAddress, addressLookup);
             XDisasmResult disasm;
             DieInstruction instruction;
 
@@ -2534,16 +2534,20 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
         case A_isReleaseBuild: *pResult = js_bool(1); return true;
         case A_isDebugBuild: *pResult = js_bool(0); return true;
 
-        case A_isChecksumCorrect:
         case A_isEntryPointCorrect:
+        case A_isImportTableCorrect:
+        case A_isExportTableCorrect:
+        case A_isSectionsTableCorrect:
+            if (pEngine->bHasPE) return false; /* xx_die_engine_api_pe.c checks these */
+            *pResult = js_bool(1);
+            return true;
+
+        case A_isChecksumCorrect:
         case A_isSectionAlignmentCorrect:
         case A_isFileAlignmentCorrect:
         case A_isHeaderCorrect:
         case A_isRelocsTableCorrect:
-        case A_isImportTableCorrect:
-        case A_isExportTableCorrect:
-        case A_isResourcesTableCorrect:
-        case A_isSectionsTableCorrect: *pResult = js_bool(1); return true;
+        case A_isResourcesTableCorrect: *pResult = js_bool(1); return true;
 
         case A_getFormatMessages: *pResult = js_new_array(pCtx); return true;
         case A_getListOfCompressionMethods: *pResult = js_new_array(pCtx); return true;

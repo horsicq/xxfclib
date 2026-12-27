@@ -551,7 +551,8 @@ static bool xx_pe_get_section_memory_map(Abstractformat *format, xx_memory_map *
             uint64_t alignment_delta;
             if (raw_offset > (uint64_t)binary_size) raw_offset = 0U;
             if (raw_size > (uint64_t)binary_size - raw_offset) raw_size = (uint64_t)binary_size - raw_offset;
-            relative_offset = raw_offset - raw_offset % file_alignment;
+            /* A mask, as in XPE: it differs from % only when the alignment is no power of two */
+            relative_offset = raw_offset & ~((uint64_t)file_alignment - 1U);
             alignment_delta = raw_offset - relative_offset;
             if (raw_size > UINT64_MAX - alignment_delta) goto invalid_section;
             physical_size = raw_size + alignment_delta;

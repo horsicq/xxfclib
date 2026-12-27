@@ -79,6 +79,7 @@ struct DieEngine {
     const char *file_name; /* Borrowed scan-option/source name. */
     xx_pe_inspection pe;
     int bHasPE;
+    int nPEFormatError; /* PEFormatError, found on first use; 0 = not checked */
     xx_dotnet_inspection dotnet;
     int bHasDotNet;
     xx_jpeg jpeg;
