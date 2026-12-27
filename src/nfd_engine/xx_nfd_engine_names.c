@@ -11,10 +11,16 @@
 
 static const xx_nfd_name_entry *find_name(const xx_nfd_name_entry *entries, size_t count, const char *token)
 {
-    size_t i;
+    size_t first = 0;
     if (!token) return NULL;
-    for (i = 0; i < count; ++i) {
-        if (xx_rt_strcmp(entries[i].token, token) == 0) return &entries[i];
+    while (first < count) {
+        size_t mid = first + (count - first) / 2;
+        int order = xx_rt_strcmp(entries[mid].token, token);
+        if (!order) return &entries[mid];
+        if (order < 0)
+            first = mid + 1;
+        else
+            count = mid;
     }
     return NULL;
 }
@@ -22,6 +28,9 @@ static const xx_nfd_name_entry *find_name(const xx_nfd_name_entry *entries, size
 const char *xx_nfd_record_type_name(const char *token)
 {
     const xx_nfd_name_entry *entry = find_name(xx_nfd_record_types, XX_NFD_RECORD_TYPE_COUNT, token);
+    /* XScanEngine title-cases these labels for its public scan output. */
+    if (entry && xx_rt_strcmp(token, "NETOBFUSCATOR") == 0) return ".NET Obfuscator";
+    if (entry && xx_rt_strcmp(token, "NETCOMPRESSOR") == 0) return ".NET Compressor";
     return entry ? entry->display : "Unknown";
 }
 

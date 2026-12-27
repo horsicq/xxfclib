@@ -124,6 +124,31 @@ static size_t xx_scan_build_plan(const xx_scan_options *options, xx_file_type_t 
     return count;
 }
 
+/* Keep one ZIP container when NFD reports it in several derived passes.
+ * Keep all strings owned by the original result until the caller frees it. */
+static bool xx_scan_append_pass(xx_scan_engine *engine, xx_scan_result *result, xx_scan_result *part, xx_pd_struct *pd)
+{
+    int i, j;
+    if (engine->ops->id == XX_SCAN_ENGINE_NFD && (part->file_type == XX_FILE_TYPE_ZIP || part->file_type == XX_FILE_TYPE_JAR ||
+                                                  part->file_type == XX_FILE_TYPE_APK || part->file_type == XX_FILE_TYPE_IPA)) {
+        for (i = 0; i < part->nCount; ++i) {
+            xx_scan_record *record = &part->pRecords[i];
+            if (!record->name || xx_rt_strcmp(record->name, "ZIP")) continue;
+            for (j = 0; j < result->nCount; ++j) {
+                if (result->pRecords[j].name && !xx_rt_strcmp(result->pRecords[j].name, "ZIP")) {
+                    xx_scan_result view = *part;
+                    xx_scan_record container = *record;
+                    --view.nCount;
+                    xx_rt_memmove(record, record + 1, (size_t)(view.nCount - i) * sizeof(*record));
+                    part->pRecords[view.nCount] = container;
+                    return xx_scan_append_result(engine, result, &view, 0, pd);
+                }
+            }
+        }
+    }
+    return xx_scan_append_result(engine, result, part, 0, pd);
+}
+
 static xx_scan_result *xx_scan_run_plan(xx_scan_engine *engine, xx_io_device *device, const xx_scan_options *options, const xx_scan_result *forbidden_result,
                                         unsigned int archive_depth, bool zip_not_aligned, xx_pd_struct *pd)
 {
@@ -131,6 +156,10 @@ static xx_scan_result *xx_scan_run_plan(xx_scan_engine *engine, xx_io_device *de
     size_t count = xx_scan_build_plan(options, types);
     size_t index;
     xx_scan_result *result = NULL;
+
+    /* NFD has a ZIP-backed IPA detector. Other engines retain the binary pass. */
+    if (engine->ops->id == XX_SCAN_ENGINE_NFD && options->file_type == XX_FILE_TYPE_IPA)
+        types[count - 1] = XX_FILE_TYPE_IPA;
 
     /* Validate the whole plan before running the one concrete region op. */
     for (index = 0; index < count; ++index) {
@@ -202,7 +231,7 @@ static xx_scan_result *xx_scan_run_plan(xx_scan_engine *engine, xx_io_device *de
         if (!result) {
             result = part;
         } else {
-            bool appended = xx_scan_append_result(engine, result, part, 0, pd);
+            bool appended = xx_scan_append_pass(engine, result, part, pd);
             xx_scan_free_result(engine, part);
             if (!appended || (pd && pd->is_stop)) {
                 if (pd && !pd->last_error && !pd->is_stop) xx_pd_set_error(pd, XXFC_ERR_GENERIC, "Cannot append scan result");
@@ -391,6 +420,7 @@ static bool xx_scan_child_is_scanable(xx_scan_engine *engine, xx_io_device *devi
     bool zip_not_aligned;
     xx_list_t *types = xx_scan_detect_type_ex(device, options, pd, &zip_not_aligned);
     bool scanable = xx_scan_is_scanable_types(types);
+    (void)engine;
     if (types) xx_list_destroy(types);
     if (!scanable && !xx_pd_is_stopped(pd) && !(pd && pd->last_error)) scanable = xx_scan_archive_is_tar(device);
     return scanable;
@@ -828,8 +858,17 @@ done:
 xx_scan_result *xx_scan(xx_scan_engine *engine, xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd)
 {
     xx_scan_shared shared;
+    xx_scan_result *result;
+    int64_t saved = device && engine && engine->ops && engine->ops->id == XX_SCAN_ENGINE_NFD ? xx_io_tell(device) : -1;
     xx_mem_zero(&shared, sizeof(shared));
-    return xx_scan_internal(engine, device, options, NULL, 0, XX_SCAN_PART_INPUT, 0U, &shared, pd);
+    result = xx_scan_internal(engine, device, options, NULL, 0, XX_SCAN_PART_INPUT, 0U, &shared, pd);
+    /* Reads through a subdevice can also advance its borrowed parent. */
+    if (saved >= 0 && xx_io_tell(device) != saved && xx_io_seek64(device, saved, SEEK_SET) != 0 && result) {
+        xx_scan_free_result(engine, result);
+        xx_pd_set_error(pd, XXFC_ERR_IO, "Cannot restore scan input position");
+        return NULL;
+    }
+    return result;
 }
 
 xx_scan_result *xx_scan_device(xx_scan_engine *engine, xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd)

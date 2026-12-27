@@ -19,11 +19,23 @@ list(FILTER XXFC_NFD_ENGINE_SOURCES EXCLUDE REGEX "/src/js/")
 # The DataStructs script host needs the JS engine removed above.
 list(FILTER XXFC_NFD_ENGINE_SOURCES EXCLUDE REGEX "/src/datastructs/")
 list(FILTER XXFC_NFD_ENGINE_SOURCES EXCLUDE REGEX "/src/regex/xx_regex_(die|js)")
-list(FILTER XXFC_NFD_ENGINE_SOURCES EXCLUDE REGEX "/src/sort/xx_sort_scan\\.c$")
 list(APPEND XXFC_NFD_ENGINE_SOURCES
+    ${CMAKE_CURRENT_LIST_DIR}/src/formats/archive/rnc/xx_rnc.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/formats/archive/tpwm/xx_tpwm.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/algo/unixpack/xx_unixpack.c
     ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_engine.c
     ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_tables.c
     ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_names.c
     ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_binary.c
-    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_text.c)
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_text.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_results.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_formats.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_dex.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_legacy.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_elf.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_mach.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_archive.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_zip.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_pe.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_dotnet.c)
 list(REMOVE_DUPLICATES XXFC_NFD_ENGINE_SOURCES)

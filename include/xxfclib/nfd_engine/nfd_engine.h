@@ -20,7 +20,7 @@ extern "C" {
 
 #define NFD_ENGINE_ABI_VERSION UINT32_C(1)
 
-/** Versioned configuration. Phase 1 currently has no private resource knobs. */
+/** Versioned configuration. Scan options and traversal limits belong to xx_scan_options. */
 typedef struct nfd_engine_config {
     uint32_t abi_version;
     size_t struct_size;

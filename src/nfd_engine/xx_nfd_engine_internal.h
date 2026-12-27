@@ -34,6 +34,8 @@ typedef enum xx_nfd_result_group_e {
     XX_NFD_GROUP_SFX,
     XX_NFD_GROUP_PROTECTOR,
     XX_NFD_GROUP_APK_PROTECTOR,
+    XX_NFD_GROUP_NET_OBFUSCATOR,
+    XX_NFD_GROUP_NET_COMPRESSOR,
     XX_NFD_GROUP_DONGLE,
     XX_NFD_GROUP_SIGN_TOOL,
     XX_NFD_GROUP_INSTALLER,
@@ -53,6 +55,7 @@ typedef enum xx_nfd_result_group_e {
 } xx_nfd_result_group;
 
 typedef struct xx_nfd_pending_record_s {
+    xx_file_type_t file_type;
     xx_nfd_result_group group;
     uint32_t name_order;
     char *name_token;
@@ -68,6 +71,7 @@ typedef struct xx_nfd_pending_record_s {
 typedef struct xx_nfd_binary_state_s {
     xx_io_device *device;
     const xx_scan_region *region;
+    xx_file_type_t file_type;
     const xx_scan_options *options;
     const xx_nfd_signature_row **headers;
     size_t header_count;
@@ -81,7 +85,22 @@ typedef struct xx_nfd_binary_state_s {
     char *header_text;
 } xx_nfd_binary_state;
 
-bool xx_nfd_binary_scan(xx_nfd_binary_state *state, xx_scan_result *result, xx_pd_struct *pd);
+const xx_nfd_signature_row *xx_nfd_header_get(const xx_nfd_binary_state *state, const char *name);
+bool xx_nfd_put_basic(xx_nfd_binary_state *state, xx_nfd_result_group group, const xx_nfd_basic_info *basic, const char *version, const char *info,
+                      xx_pd_struct *pd);
+bool xx_nfd_put_header(xx_nfd_binary_state *state, xx_nfd_result_group group, const char *name, const char *version, const char *info, xx_pd_struct *pd);
+bool xx_nfd_pe_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
+bool xx_nfd_elf_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
+bool xx_nfd_mach_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
+bool xx_nfd_legacy_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
+bool xx_nfd_archive_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
+bool xx_nfd_zip_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
+bool xx_nfd_dex_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
+bool xx_nfd_formats_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
+bool xx_nfd_binary_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
+bool xx_nfd_scan(xx_nfd_binary_state *state, xx_scan_result *result, xx_pd_struct *pd);
+bool xx_nfd_java_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
+bool xx_nfd_cfbf_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
 bool xx_nfd_text_scan(xx_nfd_binary_state *state, xx_pd_struct *pd);
 bool xx_nfd_pending_put(xx_nfd_binary_state *state, xx_nfd_result_group group, const char *name_token, const char *type, const char *name, const char *version,
                         const char *info, bool heuristic, bool aggressive, bool unknown, xx_pd_struct *pd);

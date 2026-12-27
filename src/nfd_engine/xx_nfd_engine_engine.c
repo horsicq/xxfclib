@@ -2,7 +2,6 @@
  * SPDX-License-Identifier: MIT
  *
  * Derived from SpecAbstract/specabstract.cpp and specabstract.h.
- * Source snapshot: F:/ownCloud/prepare/qt5/_mylibs/SpecAbstract (2026-11-05).
  */
 
 #include "xxfclib/nfd_engine/nfd_engine.h"
@@ -41,7 +40,8 @@ static void nfd_engine_destroy(xx_scan_engine *engine)
 static bool nfd_engine_supports_type(const xx_scan_engine *engine, xx_file_type_t file_type)
 {
     (void)engine;
-    return file_type == XX_FILE_TYPE_BINARY;
+    /* The binary probe is also the fallback for formats without their own module. */
+    return file_type > XX_FILE_TYPE_UNKNOWN && file_type <= XX_FILE_TYPE_MSI_PACKAGE;
 }
 
 static xx_scan_result *nfd_engine_scan_region(xx_scan_engine *engine, const xx_scan_region *region, const xx_scan_options *options, xx_pd_struct *pd)
@@ -54,8 +54,10 @@ static xx_scan_result *nfd_engine_scan_region(xx_scan_engine *engine, const xx_s
         return NULL;
     }
     if (xx_pd_is_stopped(pd)) return NULL;
-    if (options) local = *options;
-    else xx_scan_options_init(&local);
+    if (options)
+        local = *options;
+    else
+        xx_scan_options_init(&local);
     if (local.recursive_scan || local.first_wrapper_only || local.all_types_scan || local.overlay_scan || local.resources_scan || local.archives_scan) {
         xx_pd_set_error(pd, XXFC_ERR_INVALID_ARG, "NFD region received traversal options");
         return NULL;
@@ -76,12 +78,13 @@ static xx_scan_result *nfd_engine_scan_region(xx_scan_engine *engine, const xx_s
     xx_rt_memset(&state, 0, sizeof(state));
     state.device = region->device;
     state.region = region;
+    state.file_type = region->file_type;
     state.options = &local;
-    if (!xx_nfd_binary_scan(&state, result, pd) || xx_pd_is_stopped(pd) || (pd && pd->last_error)) {
+    if (!xx_nfd_scan(&state, result, pd) || xx_pd_is_stopped(pd) || (pd && pd->last_error)) {
         xx_scan_result_free(result);
         xx_rt_free(result);
         if (!xx_pd_is_stopped(pd) && (!pd || !pd->last_error)) {
-            xx_pd_set_error(pd, XXFC_ERR_IO, "NFD binary scan failed");
+            xx_pd_set_error(pd, XXFC_ERR_IO, "NFD scan failed");
         }
         return NULL;
     }
@@ -93,8 +96,8 @@ static const xx_scan_engine_ops nfd_ops = {XX_SCAN_ENGINE_ABI_VERSION,
                                            XX_SCAN_ENGINE_NFD,
                                            "nfd",
                                            "Nauz File Detector",
-                                           XX_SCAN_CAP_BUILTIN_SIGNATURES | XX_SCAN_CAP_DEEP | XX_SCAN_CAP_HEURISTIC | XX_SCAN_CAP_AGGRESSIVE | XX_SCAN_CAP_VERBOSE |
-                                               XX_SCAN_CAP_TYPE_QUERY | XX_SCAN_CAP_THREAD_SAFE | XX_SCAN_CAP_REENTRANT,
+                                           XX_SCAN_CAP_BUILTIN_SIGNATURES | XX_SCAN_CAP_DEEP | XX_SCAN_CAP_HEURISTIC | XX_SCAN_CAP_AGGRESSIVE |
+                                               XX_SCAN_CAP_VERBOSE | XX_SCAN_CAP_TYPE_QUERY | XX_SCAN_CAP_THREAD_SAFE | XX_SCAN_CAP_REENTRANT,
                                            nfd_engine_create,
                                            nfd_engine_destroy,
                                            NULL,
@@ -110,20 +113,11 @@ void nfd_engine_config_init(nfd_engine_config *config)
     config->struct_size = sizeof(*config);
 }
 
-uint32_t nfd_engine_get_abi_version(void)
-{
-    return NFD_ENGINE_ABI_VERSION;
-}
+uint32_t nfd_engine_get_abi_version(void) { return NFD_ENGINE_ABI_VERSION; }
 
-const char *nfd_engine_get_data_version(void)
-{
-    return xx_nfd_tables_data_version();
-}
+const char *nfd_engine_get_data_version(void) { return xx_nfd_tables_data_version(); }
 
-const xx_scan_engine_ops *nfd_engine_get_ops(void)
-{
-    return &nfd_ops;
-}
+const xx_scan_engine_ops *nfd_engine_get_ops(void) { return &nfd_ops; }
 
 bool nfd_engine_init(xx_scan_engine *engine, const nfd_engine_config *config, xx_pd_struct *pd)
 {

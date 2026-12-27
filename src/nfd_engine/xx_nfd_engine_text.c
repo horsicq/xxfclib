@@ -2,17 +2,16 @@
  * SPDX-License-Identifier: MIT
  *
  * Derived from SpecAbstract/modules/nfd_text.cpp and the active text rules in
- * modules/nfd_binary.cpp. Source snapshot: 2026-11-06.
+ * modules/nfd_binary.cpp.
  */
 
 #include "xx_nfd_engine_internal.h"
 #include "xxfclib/regex/xx_regex.h"
+#include "xxfclib/strings/xx_string.h"
+#include "xxfclib/data/xx_data.h"
 #include "xxfclib/rt/xx_rt.h"
 
-static bool regex_abort(void *user)
-{
-    return xx_pd_is_stopped((xx_pd_struct *)user);
-}
+static bool regex_abort(void *user) { return xx_pd_is_stopped((xx_pd_struct *)user); }
 
 static int regex_find(const char *pattern, const char *flags, const char *text, int32_t **captures, int *groups, xx_pd_struct *pd)
 {
@@ -76,17 +75,6 @@ static char *capture_copy(const char *text, const int32_t *captures, int group)
     return result;
 }
 
-static bool contains(const char *text, const char *part)
-{
-    size_t size = xx_rt_strlen(part);
-    if (!size) return true;
-    while (*text) {
-        if (xx_rt_memcmp(text, part, size) == 0) return true;
-        ++text;
-    }
-    return false;
-}
-
 static bool add_text(xx_nfd_binary_state *state, const char *token, const char *type, const char *name, const char *version, const char *info, xx_pd_struct *pd)
 {
     return xx_nfd_pending_put(state, XX_NFD_GROUP_TEXT, token, type, name, version, info, false, false, false, pd);
@@ -126,10 +114,13 @@ static bool add_text_format(xx_nfd_binary_state *state, xx_pd_struct *pd)
 static bool scan_c_source(xx_nfd_binary_state *state, xx_pd_struct *pd)
 {
     const char *text = state->header_text;
-    int header_guard = regex_test("^#ifndef\\s+(\\w+)[^\\r\\n]*\\s+^#define\\s+\\1\\b", "m", text, pd);
-    int pragma = regex_test("#\\s*pragma\\s+(?:once|hdrstop)", "", text, pd);
-    int cpp = regex_test("^(?:class\\b|virtual\\b|public:|private:|template\\b)", "m", text, pd);
-    int def = regex_test("\\sdef\\s", "", text, pd);
+    /* Only compile an expression after its mandatory literal is present. */
+    bool cpp_marker = xx_rt_strstr(text, "class") || xx_rt_strstr(text, "virtual") || xx_rt_strstr(text, "public:") || xx_rt_strstr(text, "private:") ||
+                      xx_rt_strstr(text, "template");
+    int header_guard = xx_rt_strstr(text, "#ifndef") ? regex_test("^#ifndef\\s+(\\w+)[^\\r\\n]*\\s+^#define\\s+\\1\\b", "m", text, pd) : 0;
+    int pragma = xx_rt_strstr(text, "pragma") ? regex_test("#\\s*pragma\\s+(?:once|hdrstop)", "", text, pd) : 0;
+    int cpp = cpp_marker ? regex_test("^(?:class\\b|virtual\\b|public:|private:|template\\b)", "m", text, pd) : 0;
+    int def = cpp > 0 && xx_rt_strstr(text, "def") ? regex_test("\\sdef\\s", "", text, pd) : 0;
     int include;
     int define;
     bool is_header;
@@ -138,7 +129,7 @@ static bool scan_c_source(xx_nfd_binary_state *state, xx_pd_struct *pd)
     if (header_guard < 0 || pragma < 0 || cpp < 0 || def < 0) return false;
     is_header = header_guard || pragma;
     is_cpp = cpp && !def;
-    include = regex_test("^#include\\s+[\"<].*?[>\"]", "m", text, pd);
+    include = xx_rt_strstr(text, "#include") ? regex_test("^#include\\s+[\"<].*?[>\"]", "m", text, pd) : 0;
     if (include < 0) return false;
     is_c = is_header || is_cpp || include;
     if (include) {
@@ -146,7 +137,8 @@ static bool scan_c_source(xx_nfd_binary_state *state, xx_pd_struct *pd)
         while (*cursor) {
             const char *end = cursor;
             const char *dot;
-            while (*end && *end != '\n' && *end != '\r') ++end;
+            while (*end && *end != '\n' && *end != '\r')
+                ++end;
             if ((size_t)(end - cursor) >= 9 && xx_rt_memcmp(cursor, "#include", 8) == 0 && (cursor[8] == ' ' || cursor[8] == '\t')) {
                 dot = (const char *)xx_rt_memchr(cursor, '.', (size_t)(end - cursor));
                 if (!dot) is_cpp = true;
@@ -156,7 +148,7 @@ static bool scan_c_source(xx_nfd_binary_state *state, xx_pd_struct *pd)
             if (!*cursor) break;
         }
     }
-    if (!is_c) {
+    if (!is_c && xx_rt_strstr(text, "#define")) {
         define = regex_test("^#define\\b", "m", text, pd);
         if (define < 0) return false;
         is_c = define != 0;
@@ -176,13 +168,15 @@ static bool scan_sources(xx_nfd_binary_state *state, xx_pd_struct *pd)
     int match;
     char *version = NULL;
     if (!scan_c_source(state, pd)) return false;
-    html = regex_test("^<\\s*(?:!DOCTYPE\\s+)?html\\b[^>]*>", "mi", text, pd);
+    html = xx_rt_strstr(text, "<") ? regex_test("^<\\s*(?:!DOCTYPE\\s+)?html\\b[^>]*>", "mi", text, pd) : 0;
     if (html < 0 || (html && !add_text(state, "HTML", "source", "HTML", "", "", pd))) return false;
-    import_record = regex_test("import\\s", "", text, pd);
-    class_record = regex_test("class\\s", "", text, pd);
-    def_record = regex_test("\\sdef\\s", "", text, pd);
-    if (import_record < 0 || class_record < 0 || def_record < 0) return false;
-    if (import_record && class_record && def_record && contains(text, "self") && !add_text(state, "PYTHON", "source", "Python", "", "", pd)) return false;
+    if (xx_rt_strstr(text, "self") && xx_rt_strstr(text, "import") && xx_rt_strstr(text, "class") && xx_rt_strstr(text, "def")) {
+        import_record = regex_test("import\\s", "", text, pd);
+        class_record = regex_test("class\\s", "", text, pd);
+        def_record = regex_test("\\sdef\\s", "", text, pd);
+        if (import_record < 0 || class_record < 0 || def_record < 0) return false;
+        if (import_record && class_record && def_record && !add_text(state, "PYTHON", "source", "Python", "", "", pd)) return false;
+    }
     if (xx_rt_strncmp(text, "<?xml", 5) == 0) {
         match = regex_find("version=\"(.*?)\"", "", text, &captures, &groups, pd);
         if (match < 0) return false;
@@ -222,7 +216,6 @@ static bool scan_shebang(xx_nfd_binary_state *state, xx_pd_struct *pd)
     const char *text = state->header_text;
     size_t length = 0;
     char *line;
-    char *trimmed;
     int32_t *captures = NULL;
     int groups = 0;
     int match;
@@ -230,7 +223,11 @@ static bool scan_shebang(xx_nfd_binary_state *state, xx_pd_struct *pd)
     char *name;
     size_t i;
     size_t size;
-    while (text[length] && text[length] != '\n') ++length;
+    while (*text == ' ' || *text == '\t' || *text == '\r')
+        ++text;
+    if (text[0] != '#' || text[1] != '!') return true;
+    while (text[length] && text[length] != '\n')
+        ++length;
     line = (char *)xx_rt_malloc(length + 1);
     if (!line) {
         xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate NFD script line");
@@ -238,11 +235,7 @@ static bool scan_shebang(xx_nfd_binary_state *state, xx_pd_struct *pd)
     }
     if (length) xx_rt_memcpy(line, text, length);
     line[length] = 0;
-    trimmed = line;
-    while (*trimmed == ' ' || *trimmed == '\t' || *trimmed == '\r') ++trimmed;
-    size = xx_rt_strlen(trimmed);
-    while (size && (trimmed[size - 1] == ' ' || trimmed[size - 1] == '\t' || trimmed[size - 1] == '\r')) trimmed[--size] = 0;
-    match = regex_find("^#!\\s*(?:.*/)?(?:env\\s+)?([^\\s]+)", "", trimmed, &captures, &groups, pd);
+    match = regex_find("^#!\\s*(?:.*/)?(?:env\\s+)?([^\\s]+)", "", line, &captures, &groups, pd);
     if (match < 0) {
         xx_rt_free(line);
         return false;
@@ -252,7 +245,7 @@ static bool scan_shebang(xx_nfd_binary_state *state, xx_pd_struct *pd)
         xx_rt_free(line);
         return true;
     }
-    interpreter = capture_copy(trimmed, captures, 1);
+    interpreter = capture_copy(line, captures, 1);
     xx_rt_free(captures);
     if (!interpreter) {
         xx_rt_free(line);
@@ -295,6 +288,32 @@ static bool scan_shebang(xx_nfd_binary_state *state, xx_pd_struct *pd)
     return true;
 }
 
+static bool scan_makeself(xx_nfd_binary_state *state, xx_pd_struct *pd)
+{
+    int32_t *captures = NULL;
+    int groups, match;
+    char *version = NULL, *header;
+    bool ok = true;
+    if (state->region->size < 64 || xx_io_get_u8(state->device, 0) != '#' || xx_io_get_u8(state->device, 1) != '!') return true;
+    header = xx_str_read_ansi(state->device, 0, state->region->size < 16384 ? state->region->size : 16384);
+    if (!header) {
+        xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot read NFD script header");
+        return false;
+    }
+    match = regex_find("(?:ms_version\\s*=\\s*\"?|makeself version\\s+)([0-9.]+)|ms_version=", "i", header, &captures, &groups, pd);
+    if (match > 0) {
+        if (groups && captures[2] >= 0 && !(version = capture_copy(header, captures, 1))) {
+            xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate Makeself version");
+            ok = false;
+        }
+        if (ok) ok = xx_nfd_pending_put(state, XX_NFD_GROUP_SFX, "UNKNOWN", "sfx", "Makeself SFX archive", version, "", false, false, false, pd);
+    }
+    xx_rt_free(captures);
+    xx_rt_free(version);
+    xx_rt_free(header);
+    return ok && match >= 0;
+}
+
 bool xx_nfd_text_scan(xx_nfd_binary_state *state, xx_pd_struct *pd)
 {
     bool text;
@@ -304,5 +323,5 @@ bool xx_nfd_text_scan(xx_nfd_binary_state *state, xx_pd_struct *pd)
     }
     text = state->is_plain_text || state->is_utf8 || state->unicode_type != 0;
     if (text && (!add_text_format(state, pd) || !scan_sources(state, pd))) return false;
-    return scan_shebang(state, pd);
+    return scan_shebang(state, pd) && scan_makeself(state, pd);
 }
