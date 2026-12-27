@@ -152,6 +152,12 @@ typedef enum xx_fs_sort_e {
 XXFC_API bool xx_fs_list_dir_sorted(const char *path, xx_list_t *list, xx_fs_sort_t order);
 
 /**
+ * @brief As @ref xx_fs_list_dir_sorted, skipping links, junctions and special files.
+ * The directory argument itself may still be a link.
+ */
+XXFC_API bool xx_fs_list_dir_nofollow(const char *path, xx_list_t *list, xx_fs_sort_t order);
+
+/**
  * @brief Append the path of every file under @p path to @p list.
  *
  * @param path      Directory to walk, or a single file.

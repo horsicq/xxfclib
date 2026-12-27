@@ -76,7 +76,7 @@ bool xx_bzip2_unpack_device_to_file(xx_io_device *src_dev, int64_t src_offset, i
     xx_io_device *out = xx_io_file_open(dst_file_path, "wb");
     if (!out) return false;
     bool ok = xx_bzip2_unpack_device(src_dev, src_offset, comp_size, out, pd);
-    xx_io_close(out);
+    if (xx_io_close(out) != 0) ok = false;
     if (!ok) xx_io_file_remove_a(dst_file_path);
     return ok;
 }
@@ -123,7 +123,7 @@ bool xx_bzip2_unpack_memory_to_device_ex(const void *src_buf, size_t comp_size, 
     bz2_bit_reader br;
     bz2_br_init(&br, NULL, (const uint8_t *)src_buf, comp_size, (int64_t)comp_size);
     bool ok = xx_bzip2_decompress_stream(&br, dst_dev, NULL, 0, NULL, pd);
-    if (ok && consumed) *consumed = br.mem_pos - (br.ibuf_len - br.ibuf_pos);
+    if (ok && consumed) *consumed = br.mem_pos - (br.ibuf_len - br.ibuf_pos) - (size_t)br.n_bits / 8U;
     bz2_br_free(&br);
     return ok;
 }
@@ -199,7 +199,12 @@ bool xx_bzip2_pack_source(xx_io_device *src_dev, const char *src_file_path, int6
     bool read_ok = true;
     while (rem > 0) {
         size_t want = rem > (int64_t)buf_size ? buf_size : (size_t)rem;
-        ssize_t got = xx_io_read(target, buf, want);
+        ssize_t got;
+        if (pd && xx_pd_is_stopped(pd)) {
+            read_ok = false;
+            break;
+        }
+        got = xx_io_read(target, buf, want);
         if (got <= 0) {
             read_ok = false;
             break;

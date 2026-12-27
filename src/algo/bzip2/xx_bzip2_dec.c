@@ -1240,11 +1240,15 @@ bool xx_bzip2_decompress_stream(bz2_bit_reader *br, xx_io_device *dst_dev, uint8
     }
 
 #if XX_BZIP2_MT
-    /* Blocks decoded one by one before (the next attempt at) the parallel
-     * decoder: short streams never pay for threads. */
+    /* At least two blocks and mt_wait bytes, counted before the final
+     * run-length stage, are decoded one by one before (the next attempt at)
+     * the parallel decoder: short streams and tiny blocks never pay for
+     * reading ahead and for threads. The blocks of a compressor are full,
+     * so for them two blocks are enough. */
     int mt_threads = dst_dev ? bz2_mt_thread_count() : 0;
-    uint64_t mt_wait = 2;
-    uint64_t seq_blocks = 0;
+    uint64_t mt_wait = (uint64_t)block_bytes;
+    uint64_t seq_bytes = 0;
+    int seq_blocks = 0;
 #endif
 
     bool ok = true;
@@ -1258,12 +1262,14 @@ bool xx_bzip2_decompress_stream(bz2_bit_reader *br, xx_io_device *dst_dev, uint8
             break;
         }
 #if XX_BZIP2_MT
-        if (mt_threads > 1 && seq_blocks >= mt_wait) {
+        if (mt_threads > 1 && seq_blocks >= 2 && seq_bytes >= mt_wait) {
             uint64_t done = 0;
             int rc = bz2_mt_run(br, dst_dev, block_bytes, &combined_crc, pd, mt_threads, &done);
+            seq_bytes = 0;
             seq_blocks = 0;
             /* An attempt that decoded nothing makes the next one rarer. */
             if (done == 0 && mt_wait < ((uint64_t)1 << 40)) mt_wait *= 2;
+            if (rc == BZ2_MT_SEQUENTIAL) mt_threads = 0;
             if (rc == BZ2_MT_FAILED) {
                 out.error = true;
                 ok = false;
@@ -1291,7 +1297,8 @@ bool xx_bzip2_decompress_stream(bz2_bit_reader *br, xx_io_device *dst_dev, uint8
                 combined_crc = (combined_crc << 1) | (combined_crc >> 31);
                 combined_crc ^= block_crc;
 #if XX_BZIP2_MT
-                seq_blocks++;
+                seq_bytes += work->n;
+                if (seq_blocks < 2) seq_blocks++;
 #endif
             }
         } else if (hi == 0x17724538UL && lo == 0x5090U) {

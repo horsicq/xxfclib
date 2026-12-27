@@ -28,6 +28,10 @@ extern "C" {
  * record headers, so no measuring entry point is provided: @p output_size is
  * that stored length and the stream must decode to exactly that many bytes.
  *
+ * RTPatch starts with 64 symbols between two rebuilds of a model.  A stream that
+ * has a model rebuilt more often than 16 times plus once for every 16 symbols is
+ * refused, because it only wastes time.
+ *
  * @param input       Compressed bytes, header included.
  * @param input_size  Length of @p input.
  * @param output      Destination buffer.

@@ -161,7 +161,7 @@ bool xx_fs_list_dir(const char *path, xx_list_t *list)
     return xx_fs_list_dir_sorted(path, list, XX_FS_SORT_DIRS_FIRST);
 }
 
-bool xx_fs_list_dir_sorted(const char *path, xx_list_t *list, xx_fs_sort_t order)
+static bool xx_fs_list_dir_impl(const char *path, xx_list_t *list, xx_fs_sort_t order, bool follow_links)
 {
     xx_fs_collector collector;
     size_t first;
@@ -174,7 +174,7 @@ bool xx_fs_list_dir_sorted(const char *path, xx_list_t *list, xx_fs_sort_t order
     collector.list = list;
     collector.ok = true;
 
-    if (!xx_fs_platform_enumerate(path, xx_fs_collect_entry, &collector) || !collector.ok) {
+    if (!xx_fs_platform_enumerate_ex(path, xx_fs_collect_entry, &collector, follow_links) || !collector.ok) {
         return false;
     }
 
@@ -185,6 +185,16 @@ bool xx_fs_list_dir_sorted(const char *path, xx_list_t *list, xx_fs_sort_t order
         }
     }
     return true;
+}
+
+bool xx_fs_list_dir_sorted(const char *path, xx_list_t *list, xx_fs_sort_t order)
+{
+    return xx_fs_list_dir_impl(path, list, order, true);
+}
+
+bool xx_fs_list_dir_nofollow(const char *path, xx_list_t *list, xx_fs_sort_t order)
+{
+    return xx_fs_list_dir_impl(path, list, order, false);
 }
 
 bool xx_fs_find_files(const char *path, xx_list_t *list, bool recursive)

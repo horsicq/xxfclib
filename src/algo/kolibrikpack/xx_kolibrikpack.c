@@ -14,12 +14,11 @@
  *
  *  - THERE IS NO LZMA PROPERTIES BYTE.  lc=3 lp=0 pb=2 are hard-wired.
  *
- *  - READING PAST THE END OF THE STREAM IS TOLERATED.  The reference feeds
- *    zeroes once the input is exhausted and records the fact in a flag it then
- *    never tests, so a stream that normalises a few bytes past its end still
- *    decodes.  Kept, because the only acceptance test that matters is "the
- *    full declared plaintext was produced"; a stream that is genuinely short
- *    stops producing bytes and the final length comparison rejects it.
+ *  - READING PAST THE END OF THE STREAM IS TOLERATED FOR FOUR BYTES.  They
+ *    read as zero, so a packer may leave them out of its final flush.  With
+ *    more than that a bit would be decoded from a code register that holds no
+ *    byte of the stream: zeroes go on decoding to symbols, so a truncated
+ *    stream reaches the declared length too, and only this limit refuses it.
  *
  *  - THE LAST MATCH IS CLAMPED, NOT REJECTED.  A match that would run past the
  *    declared plaintext length is copied only as far as the buffer goes and
@@ -31,9 +30,10 @@
  *    the trailer, and the pass stops after exactly that many conversions; a
  *    buffer that ends before the count is reached is a failure.
  *
- * DEVIATION: none.  The state lives in one caller-owned heap block instead of
- * C++ std::vector members; the probability array layout, the indexing and the
- * order of every range-coder operation are unchanged.
+ * DEVIATION: the limit above; the reference only records an overrun.  The state
+ * lives in one caller-owned heap block instead of C++ std::vector members; the
+ * probability array layout, the indexing and the order of every range-coder
+ * operation are unchanged.
  */
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/algo/kolibrikpack/xx_kolibrikpack.h"
@@ -42,6 +42,7 @@
 #define KPACK_NUM_MOVE_BITS 5
 #define KPACK_PROB_INIT ((uint16_t)((1U << KPACK_NUM_BIT_MODEL_TOTAL_BITS) / 2))
 #define KPACK_TOP_VALUE (1U << 24)
+#define KPACK_CODE_SIZE 4U /* bytes in the code register */
 
 #define KPACK_LC 3
 #define KPACK_PB_MASK 3 /* pb == 2 */
@@ -95,9 +96,7 @@ static uint32_t kpack_next_byte(kpack_rc *rc)
         return result;
     }
 
-    /* A well formed LZMA stream may be normalised a few bytes past its own
-     * end; keep feeding zeroes.  The reference records this and never tests
-     * it, so neither does this port -- see the header comment. */
+    /* Zeroes past the end; kpack_decode_lzma() limits how many. */
     ++rc->position;
 
     return 0U;
@@ -226,6 +225,7 @@ static bool kpack_decode_lzma(const uint8_t *input, uint64_t input_size, uint64_
 {
     kpack_rc rc;
     kpack_probs *probs;
+    const uint64_t read_limit = input_size + KPACK_CODE_SIZE;
     uint64_t out_pos = 0U;
     uint32_t state = 0U;
     uint32_t rep0 = 0U;
@@ -242,7 +242,7 @@ static bool kpack_decode_lzma(const uint8_t *input, uint64_t input_size, uint64_
     kpack_probs_init(probs);
     kpack_rc_init(&rc, input, input_size, stream_offset);
 
-    while (out_pos < output_size) {
+    while (out_pos < output_size && rc.position <= read_limit) {
         const uint32_t pos_state = (uint32_t)(out_pos & (uint64_t)KPACK_PB_MASK);
         uint32_t length = 0U;
         uint32_t i;
@@ -383,7 +383,7 @@ static bool kpack_decode_lzma(const uint8_t *input, uint64_t input_size, uint64_
 
     xx_mem_free(probs);
 
-    return ok && (out_pos == output_size);
+    return ok && (out_pos == output_size) && (rc.position <= read_limit);
 }
 
 /* Undo kpack's x86 "call trick": absolute 32-bit targets stored big-endian

@@ -47,9 +47,17 @@ XXFC_API bool xx_pki_hash_memoryv(xx_pki_hash alg, const xx_pki_hash_part *parts
 XXFC_API bool xx_pki_hash_memory(xx_pki_hash alg, const void *data, size_t size, uint8_t *out);
 XXFC_API xx_pki_hash xx_pki_hash_from_oid(const char *dotted_oid);
 /* Strict DER SPKI and signature parameters. PSS requires explicit DER parameters.
+ * An id-RSASSA-PSS key without parameters is good for every RSA signature OID.
+ * RSA keys <=8192 bits; DSA p 1024..3072/q 160,224,256; EC P-256/P-384.
+ * PKCS#1 v1.5 signatures of the bare digest, without a DigestInfo, are accepted
+ * for every OID, as YARA-X does.
  * NULL or empty sig_alg_oid selects the SPKI key's operation with PKCS#1 v1.5
  * for RSA, ignoring signature parameters and OID/hash consistency (CMS mode).
- * RSA keys <=8192 bits; DSA p 1024..3072/q 160,224,256; EC P-256/P-384.
+ * This mode reads the SPKI as YARA-X does: it ignores elements behind the known
+ * fields, takes padded lengths and padded DSA integers and does not check the
+ * order of g. Of DSA keys it takes p of 961..1024 bits with q of 129..192, and p
+ * of 1985..2048 or 3009..3072 bits with q of 193..256; y may exceed p, but not
+ * have more words of 64 bits.
  * False includes unsupported algorithms/keys, malformed input and bad signatures.
  * Verification only: timing is not constant; no private keys are supported. */
 XXFC_API bool xx_pki_verify_digest(const uint8_t *spki_der, size_t spki_size, const char *sig_alg_oid, const uint8_t *sig_alg_params_der, size_t sig_alg_params_size,

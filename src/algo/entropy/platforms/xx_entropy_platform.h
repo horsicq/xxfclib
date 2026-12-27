@@ -27,6 +27,8 @@
 #ifndef XX_ENTROPY_PLATFORM_H
 #define XX_ENTROPY_PLATFORM_H
 
+#include "xxfclib/rt/xx_rt.h"
+
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -38,6 +40,15 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/** Shannon entropy of size bytes from sum, the total of c * ln(c) over their
+ * byte counts c. Rounding can put the difference just outside the range of
+ * 0.0 to 8.0, so it is limited to it. */
+static inline double xx_entropy_from_sum(double sum, double size)
+{
+    const double entropy = (xx_rt_log(size) - sum / size) * 1.44269504088896340736; /* 1 / ln(2) */
+    return entropy > 0.0 ? (entropy < 8.0 ? entropy : 8.0) : 0.0;
+}
 
 /**
  * @brief Calculate Shannon entropy using SSE2 128-bit SIMD instructions.

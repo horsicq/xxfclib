@@ -23,10 +23,11 @@ typedef struct lzw15v_bits {
     int bits_left;
 } lzw15v_bits;
 
-/* The dictionary is 128 KiB of tables; it is heap-allocated per call and owned
+/* The dictionary is 192 KiB of tables; it is heap-allocated per call and owned
  * by the caller of lzw15v_run, never module-level state. */
 typedef struct lzw15v_tables {
     uint16_t prefix[XX_LZW15V_MAX_CODES];
+    uint16_t length[XX_LZW15V_MAX_CODES]; /* of the string, for measuring only */
     uint8_t append[XX_LZW15V_MAX_CODES];
     uint8_t stack[XX_LZW15V_MAX_CODES];
 } lzw15v_tables;
@@ -53,15 +54,15 @@ static bool lzw15v_read(lzw15v_bits *reader, int need, uint32_t *value)
 }
 
 /* The single implementation behind both entry points.  `output` NULL means
- * measure only: LZW rebuilds every string from the dictionary rather than from
- * already-emitted output, so discarding the bytes cannot change the decode -
- * no sliding window is needed for the measuring path to agree with the real
- * one.  `strict` adds the grammar checks detection needs and that the original
- * decoder deliberately does not perform. */
-static bool lzw15v_run(const uint8_t *input, size_t input_size, bool strict, uint8_t *output, size_t limit, lzw15v_tables *tables, size_t *produced_out,
-                       size_t *consumed_out)
+ * measure only, and also turns on the grammar checks that detection needs and
+ * the original decoder deliberately does not perform.  They keep every code
+ * within the entries made since the last CLEAR, so the size of its string is
+ * known from the length table: one short code can stand for 32 KiB, and
+ * expanding each of them would make measuring cost as much as the output. */
+static bool lzw15v_run(const uint8_t *input, size_t input_size, uint8_t *output, size_t limit, lzw15v_tables *tables, size_t *produced_out, size_t *consumed_out)
 {
     lzw15v_bits reader;
+    const bool strict = (output == NULL);
     size_t produced = 0U;
     bool end_seen = false;
     uint32_t i;
@@ -78,6 +79,7 @@ static bool lzw15v_run(const uint8_t *input, size_t input_size, bool strict, uin
     xx_rt_memset(tables->append, 0, sizeof(tables->append));
     for (i = 0U; i < 256U; ++i) {
         tables->append[i] = (uint8_t)i;
+        tables->length[i] = 1U;
     }
 
     while (!end_seen) {
@@ -142,6 +144,17 @@ static bool lzw15v_run(const uint8_t *input, size_t input_size, bool strict, uin
                  * legal because the encoder emits BUMP before the code that
                  * would need the extra bit.  Deliberate. */
                 if (next_code > (1U << code_bits)) return false;
+
+                /* A code equal to next_code is the KwKwK case. */
+                stack_size = (new_code == next_code) ? (size_t)tables->length[previous_code] + 1U : (size_t)tables->length[new_code];
+                if (stack_size > (limit - produced)) return false;
+                produced += stack_size;
+                if (next_code < XX_LZW15V_MAX_CODES) {
+                    tables->length[next_code] = (uint16_t)(tables->length[previous_code] + 1U);
+                    ++next_code;
+                }
+                previous_code = new_code;
+                continue;
             }
 
             stack_size = 0U;
@@ -174,7 +187,7 @@ static bool lzw15v_run(const uint8_t *input, size_t input_size, bool strict, uin
 
             while (stack_size > 0U) {
                 --stack_size;
-                if (output) output[produced] = tables->stack[stack_size];
+                output[produced] = tables->stack[stack_size];
                 ++produced;
             }
 
@@ -207,7 +220,7 @@ bool xx_lzw15v_decode_memory(const uint8_t *input, size_t input_size, uint8_t *o
     tables = (lzw15v_tables *)xx_mem_alloc(sizeof(lzw15v_tables));
     if (!tables) return false;
 
-    result = lzw15v_run(input, input_size, false, output, output_size, tables, &produced, NULL);
+    result = lzw15v_run(input, input_size, output, output_size, tables, &produced, NULL);
     xx_mem_free(tables);
 
     if (!result) return false;
@@ -233,7 +246,7 @@ bool xx_lzw15v_scan_memory(const uint8_t *input, size_t input_size, size_t max_o
     tables = (lzw15v_tables *)xx_mem_alloc(sizeof(lzw15v_tables));
     if (!tables) return false;
 
-    result = lzw15v_run(input, input_size, true, NULL, max_output, tables, &produced_local, &consumed_local);
+    result = lzw15v_run(input, input_size, NULL, max_output, tables, &produced_local, &consumed_local);
     xx_mem_free(tables);
 
     if (!result) return false;

@@ -150,14 +150,15 @@ static bool ec_decode(xx_ec_point *out, const uint8_t *encoded, size_t size, con
     if (out == NULL || encoded == NULL || size == 0U) return false;
     if (encoded[0] == 4U) {
         if (size != 1U + c->size * 2U || !xx_bignum_from_be(&x, encoded + 1, c->size) || !xx_bignum_from_be(&y, encoded + 1U + c->size, c->size)) return false;
-    } else if (encoded[0] == 2U || encoded[0] == 3U) {
+    } else if (encoded[0] == 2U || encoded[0] == 3U || encoded[0] == 5U) {
         if (size != 1U + c->size || !xx_bignum_from_be(&x, encoded + 1, c->size) || xx_bignum_cmp(&x, &c->p) >= 0 || !xx_bignum_modmul(&rhs, &x, &x, &c->p) ||
             !xx_bignum_modmul(&rhs, &rhs, &x, &c->p) || !xx_bignum_modadd(&t, &x, &x, &c->p) || !xx_bignum_modadd(&t, &t, &x, &c->p) ||
             !xx_bignum_modsub(&rhs, &rhs, &t, &c->p) || !xx_bignum_modadd(&rhs, &rhs, &c->b, &c->p) || !xx_bignum_from_u32(&one, 1U) || !xx_bignum_from_u32(&four, 4U) ||
             !xx_bignum_add(&exponent, &c->p, &one) || !xx_bignum_divmod(&exponent, NULL, &exponent, &four) || !xx_bignum_modexp(&y, &rhs, &exponent, &c->p) ||
-            !xx_bignum_modmul(&t, &y, &y, &c->p) || xx_bignum_cmp(&t, &rhs) != 0)
+            !xx_bignum_modmul(&t, &y, &y, &c->p) || xx_bignum_cmp(&t, &rhs) != 0 || !xx_bignum_sub(&t, &c->p, &y))
             return false;
-        if ((y.limbs[0] & 1U) != (encoded[0] & 1U) && !xx_bignum_sub(&y, &c->p, &y)) return false;
+        /* 02 and 03 name the parity of y, 05 means the smaller of the two. */
+        if (encoded[0] == 5U ? xx_bignum_cmp(&t, &y) < 0 : (y.limbs[0] & 1U) != (encoded[0] & 1U)) y = t;
     } else return false;
     return ec_on_curve(&x, &y, c) && ec_write_point(out, &x, &y, false, c);
 }
@@ -267,6 +268,37 @@ static bool ec_scalar_mul(ec_jacobian *out, const xx_bignum *x, const xx_bignum 
     return true;
 }
 
+/* out = u1 * G + u2 * Q in one run over the bits of both scalars. */
+static bool ec_joint_mul(ec_jacobian *out, const xx_bignum *u1, const xx_ec_point *q, const xx_bignum *u2, const ec_context *c)
+{
+    ec_jacobian r;
+    xx_ec_point sum;
+    xx_bignum x[3], y[3]; /* G, Q, G + Q */
+    size_t bit = xx_bignum_bit_length(u1), n = xx_bignum_bit_length(u2);
+    unsigned i;
+    if (bit < n) bit = n;
+    if (!ec_jac_init(&r, &c->gx, &c->gy, false, c) || !xx_bignum_from_be(&x[1], q->x, c->size) || !xx_bignum_from_be(&y[1], q->y, c->size) ||
+        !xx_bignum_mont_import(&x[1], &x[1], &c->field) || !xx_bignum_mont_import(&y[1], &y[1], &c->field))
+        return false;
+    x[0] = r.x;
+    y[0] = r.y;
+    if (!ec_mixed_add(&r, &r, &x[1], &y[1], c) || !ec_affine(&sum, &r, c)) return false;
+    if (!sum.infinity && (!xx_bignum_from_be(&x[2], sum.x, c->size) || !xx_bignum_from_be(&y[2], sum.y, c->size) || !xx_bignum_mont_import(&x[2], &x[2], &c->field) ||
+                          !xx_bignum_mont_import(&y[2], &y[2], &c->field)))
+        return false;
+    if (!ec_jac_init(&r, NULL, NULL, true, c)) return false;
+    while (bit-- != 0U) {
+        i = 0U;
+        if (bit / 32U < u1->used) i |= (u1->limbs[bit / 32U] >> (bit % 32U)) & 1U;
+        if (bit / 32U < u2->used) i |= ((u2->limbs[bit / 32U] >> (bit % 32U)) & 1U) << 1U;
+        if (!ec_double(&r, &r, c)) return false;
+        if (i == 0U || (i == 3U && sum.infinity)) continue; /* Q = -G adds nothing to G */
+        if (!ec_mixed_add(&r, &r, &x[i - 1U], &y[i - 1U], c)) return false;
+    }
+    *out = r;
+    return true;
+}
+
 bool xx_ec_point_add(xx_ec_curve curve, xx_ec_point *out, const xx_ec_point *a, const xx_ec_point *b)
 {
     ec_context c;
@@ -314,13 +346,12 @@ bool xx_ecdsa_verify_digest(xx_ec_curve curve, const uint8_t *public_key, size_t
                             size_t signature_size, bool signature_is_der)
 {
     ec_context c;
-    xx_ec_point q, sum;
-    xx_bignum qx, qy, r, s, e, inverse, u1, u2, x, y;
-    ec_jacobian a, b;
+    xx_ec_point q;
+    xx_bignum r, s, e, inverse, u1, u2, x, zz;
+    ec_jacobian a;
     const uint8_t *cursor;
     size_t remaining;
-    if (public_key == NULL || digest == NULL || digest_size == 0U || signature == NULL || !ec_init(&c, curve) || !ec_decode(&q, public_key, public_key_size, &c) ||
-        !ec_read_point(&q, &qx, &qy, &c))
+    if (public_key == NULL || digest == NULL || digest_size == 0U || signature == NULL || !ec_init(&c, curve) || !ec_decode(&q, public_key, public_key_size, &c))
         return false;
     if (signature_is_der) {
         if (signature_size < 8U || signature_size > c.size * 2U + 8U || signature[0] != 0x30U || signature[1] != signature_size - 2U) return false;
@@ -331,15 +362,14 @@ bool xx_ecdsa_verify_digest(xx_ec_curve curve, const uint8_t *public_key, size_t
         if (signature_size != c.size * 2U || !xx_bignum_from_be(&r, signature, c.size) || !xx_bignum_from_be(&s, signature + c.size, c.size)) return false;
     }
     if (ec_zero(&r) || ec_zero(&s) || xx_bignum_cmp(&r, &c.n) >= 0 || xx_bignum_cmp(&s, &c.n) >= 0 ||
-        !xx_bignum_from_be(&e, digest, digest_size < c.size ? digest_size : c.size) || !ec_scalar_mul(&a, &qx, &qy, &c.n, &c) || !ec_zero(&a.z) ||
-        !xx_bignum_modinv(&inverse, &s, &c.n) || !xx_bignum_modmul(&u1, &e, &inverse, &c.n) || !xx_bignum_modmul(&u2, &r, &inverse, &c.n) ||
-        !ec_scalar_mul(&a, &c.gx, &c.gy, &u1, &c) || !ec_scalar_mul(&b, &qx, &qy, &u2, &c) || !ec_affine(&sum, &b, &c))
+        !xx_bignum_from_be(&e, digest, digest_size < c.size ? digest_size : c.size) || !xx_bignum_modinv(&inverse, &s, &c.n) ||
+        !xx_bignum_modmul(&u1, &e, &inverse, &c.n) || !xx_bignum_modmul(&u2, &r, &inverse, &c.n) || !ec_joint_mul(&a, &u1, &q, &u2, &c) || ec_zero(&a.z) ||
+        !ec_fmul(&zz, &a.z, &a.z, &c))
         return false;
-    if (!sum.infinity) {
-        if (!xx_bignum_from_be(&x, sum.x, c.size) || !xx_bignum_from_be(&y, sum.y, c.size) || !xx_bignum_mont_import(&x, &x, &c.field) ||
-            !xx_bignum_mont_import(&y, &y, &c.field) || !ec_mixed_add(&a, &a, &x, &y, &c))
-            return false;
-    }
-    if (ec_zero(&a.z) || !ec_affine(&sum, &a, &c) || !xx_bignum_from_be(&x, sum.x, c.size) || !xx_bignum_mod(&x, &x, &c.n)) return false;
-    return xx_bignum_cmp(&x, &r) == 0;
+    /* The affine x is a.x / zz. It must be r modulo n, so r or r + n, which can still be below p. */
+    do {
+        if (!xx_bignum_mont_import(&x, &r, &c.field) || !ec_fmul(&x, &x, &zz, &c)) return false;
+        if (xx_bignum_cmp(&x, &a.x) == 0) return true;
+    } while (xx_bignum_add(&r, &r, &c.n) && xx_bignum_cmp(&r, &c.p) < 0);
+    return false;
 }

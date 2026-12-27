@@ -147,40 +147,65 @@ xx_crc_type_t xx_crc_string_to_type(const char *name)
     return XX_CRC_TYPE_UNKNOWN;
 }
 
-/* Build 256-entry lookup table for a given model */
+/* Build 256-entry lookup table for a given model: the register after one byte
+ * from a zero register. It is linear in the byte, so the entries of the eight
+ * single bits, each one step apart, give all others. */
 static void xx_crc_build_table(const xx_crc_model *model, uint64_t table[256])
 {
     uint8_t width = model->width;
     uint64_t mask = xx_crc_mask(width);
 
+    table[0] = 0;
     if (model->refin) {
         uint64_t rpoly = xx_crc_reflect(model->poly, width);
-        for (int i = 0; i < 256; ++i) {
-            uint64_t reg = (uint64_t)i;
-            for (int bit = 0; bit < 8; ++bit) {
-                if (reg & 1ULL) {
-                    reg = (reg >> 1) ^ rpoly;
-                } else {
-                    reg >>= 1;
-                }
-            }
-            table[i] = reg & mask;
+        uint64_t reg = rpoly;
+        for (unsigned bit = 128; bit != 0; bit >>= 1) {
+            for (unsigned i = 0; i < 256; i += 2 * bit) table[i + bit] = table[i] ^ reg;
+            reg = (reg >> 1) ^ ((reg & 1ULL) ? rpoly : 0);
         }
     } else {
         uint64_t topbit = 1ULL << (width - 1);
-        int shift = (int)width - 8;
-        for (int i = 0; i < 256; ++i) {
-            uint64_t reg = (shift >= 0) ? (((uint64_t)i << shift) & mask) : (((uint64_t)i >> -shift) & mask);
-            for (int bit = 0; bit < 8; ++bit) {
-                if (reg & topbit) {
-                    reg = ((reg << 1) ^ model->poly) & mask;
-                } else {
-                    reg = (reg << 1) & mask;
-                }
-            }
-            table[i] = reg & mask;
+        uint64_t reg = model->poly & mask;
+        for (unsigned bit = 1; bit < 256; bit <<= 1) {
+            for (unsigned i = 0; i < bit; ++i) table[i + bit] = table[i] ^ reg;
+            reg = ((reg << 1) ^ ((reg & topbit) ? model->poly : 0)) & mask;
         }
     }
+}
+
+/* Feed the register of a model that has an optimised routine. Returns false
+ * for every other model. */
+static bool xx_crc_update_fast(const xx_crc_model *model, uint64_t *state, const void *data, size_t size)
+{
+    uint64_t poly = model->poly;
+    uint64_t reg = *state;
+
+    switch (model->width) {
+        case 8:
+            if (poly == 0x07U && !model->refin) reg = xx_crc8_calc((uint8_t)reg, data, size);
+            else if (poly == 0x31U && model->refin) reg = xx_crc8_maxim_calc((uint8_t)reg, data, size);
+            else return false;
+            break;
+        case 16:
+            if (poly == 0x8005U && model->refin) reg = xx_crc16_arc_calc((uint16_t)reg, data, size);
+            else if (poly == 0x1021U && !model->refin) reg = xx_crc16_ccitt_calc((uint16_t)reg, data, size);
+            else return false;
+            break;
+        case 32:
+            /* The reflected routines take and return the inverted register. */
+            if (poly == 0x04C11DB7U && !model->refin) reg = xx_crc32_mpeg2_raw((uint32_t)reg, data, size);
+            else if (poly == 0x04C11DB7U) reg = (uint32_t)~xx_crc32_calc((uint32_t)~reg, data, size);
+            else if (poly == 0x1EDC6F41U && model->refin) reg = (uint32_t)~xx_crc32c_calc((uint32_t)~reg, data, size);
+            else return false;
+            break;
+        case 64:
+            if (poly != 0x42F0E1EBA9EA3693ULL) return false;
+            reg = model->refin ? ~xx_crc64_xz_calc(~reg, data, size) : xx_crc64_ecma_calc(reg, data, size);
+            break;
+        default: return false;
+    }
+    *state = reg;
+    return true;
 }
 
 /* ========================================================================= */
@@ -225,6 +250,10 @@ void xx_crc_context_update(xx_crc_context *ctx, const void *data, size_t size)
     if (!ctx || !ctx->initialized || !data || size == 0) {
         return;
     }
+    /* A few bytes are done sooner by the table. */
+    if (size >= 8U && xx_crc_update_fast(&ctx->model, &ctx->state, data, size)) {
+        return;
+    }
     const uint8_t *p = (const uint8_t *)data;
     uint8_t width = ctx->model.width;
     uint64_t mask = xx_crc_mask(width);
@@ -234,6 +263,12 @@ void xx_crc_context_update(xx_crc_context *ctx, const void *data, size_t size)
         for (size_t i = 0; i < size; ++i) {
             uint8_t idx = (uint8_t)((reg ^ p[i]) & 0xFF);
             reg = ((reg >> 8) ^ ctx->table[idx]) & mask;
+        }
+    } else if (width < 8) {
+        /* One byte of input replaces the whole register. */
+        int shift = 8 - (int)width;
+        for (size_t i = 0; i < size; ++i) {
+            reg = ctx->table[((reg << shift) ^ p[i]) & 0xFF];
         }
     } else {
         int shift = (int)width - 8;
@@ -356,10 +391,10 @@ bool xx_crc_calculate_device(xx_io_device *dev, int64_t offset, int64_t size, co
     }
 
     int64_t dev_size = xx_io_total_size(dev);
-    if (offset < 0) {
-        offset = 0;
+    if (offset == -1) {
+        offset = xx_io_tell(dev);
     }
-    if (offset > dev_size && dev_size >= 0) {
+    if (offset < 0 || (offset > dev_size && dev_size >= 0)) {
         return false;
     }
 
@@ -456,8 +491,13 @@ bool xx_crc_copy_device_verify(xx_io_device *src_dev, int64_t src_offset, int64_
     if (!src_dev || !dst_dev || size < 0) {
         return false;
     }
+
+    xx_crc_context ctx;
+    if (!xx_crc_context_init_type(&ctx, type)) {
+        return false;
+    }
     if (size == 0) {
-        bool match = (expected_crc == 0);
+        bool match = (xx_crc_context_final(&ctx) == expected_crc);
         if (out_match) *out_match = match;
         return match;
     }
@@ -466,11 +506,6 @@ bool xx_crc_copy_device_verify(xx_io_device *src_dev, int64_t src_offset, int64_
         if (xx_io_seek64(src_dev, src_offset, SEEK_SET) != 0) {
             return false;
         }
-    }
-
-    xx_crc_context ctx;
-    if (!xx_crc_context_init_type(&ctx, type)) {
-        return false;
     }
 
     uint8_t *buffer = (uint8_t *)xx_read_buffer_alloc((uint64_t)size, &capacity);
@@ -517,11 +552,10 @@ bool xx_crc_copy_device_verify(xx_io_device *src_dev, int64_t src_offset, int64_
     }
 
     xx_mem_free(buffer);
-    uint64_t actual_crc = xx_crc_context_final(&ctx);
-    bool matched = (actual_crc == expected_crc);
+    bool matched = success && (xx_crc_context_final(&ctx) == expected_crc);
     if (out_match) {
         *out_match = matched;
     }
 
-    return success && (remaining == 0) && matched;
+    return matched;
 }

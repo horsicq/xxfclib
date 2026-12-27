@@ -99,6 +99,12 @@ static uint32_t q_get_bits(q_bits *b, unsigned count)
     return value;
 }
 
+/* Bits behind the end of the input read as zeros and decode to any amount of output. */
+static bool q_overrun(const q_bits *b)
+{
+    return b->bit > b->size * 8U;
+}
+
 static void q_range_init(q_range *r, const uint8_t *data, size_t size)
 {
     r->bits.data = data;
@@ -167,7 +173,7 @@ static bool q_decode_run(q_state *s, q_range *r, size_t plain_size, uint8_t *out
         if (selector < 0 || selector > 6) return false;
         if (selector < 4) {
             int literal = q_decode_symbol(r, &s->literal[selector]);
-            if (literal < 0) return false;
+            if (literal < 0 || q_overrun(&r->bits)) return false;
             output[(*out_pos)++] = (uint8_t)literal;
         } else {
             size_t length;
@@ -188,7 +194,7 @@ static bool q_decode_run(q_state *s, q_range *r, size_t plain_size, uint8_t *out
             pos_slot = q_decode_symbol(r, &s->position[pm]);
             if (pos_slot < 0 || pos_slot >= 42) return false;
             offset = (uint64_t)q_pos_base[pos_slot] + q_get_bits(&r->bits, q_pos_extra[pos_slot]) + 1U;
-            if ((!zero_history && offset > *out_pos) || length > plain_size - (*out_pos - start)) return false;
+            if ((!zero_history && offset > *out_pos) || length > plain_size - (*out_pos - start) || q_overrun(&r->bits)) return false;
             while (length--) {
                 output[*out_pos] = offset > *out_pos ? 0U : output[*out_pos - (size_t)offset];
                 ++*out_pos;
@@ -224,7 +230,7 @@ bool xx_quantum_archive_decode(const uint8_t *data, size_t data_size, const size
             checksum = (uint16_t)((((uint16_t)(checksum ^ output[cursor])) << 1U) | (checksum >> 15U));
         }
         stored = q_get_bits(&range.bits, 16U);
-        if (range.bits.bit > data_size * 8U || stored != checksum) return false;
+        if (q_overrun(&range.bits) || stored != checksum) return false;
     }
     if (pos != output_size) return false;
     if (written) *written = pos;
@@ -278,7 +284,7 @@ static bool q_decode_old_run(q_state *s, q_range *r, size_t plain_size, uint8_t 
         selector = 4 - raw;
         if (selector < 4) {
             int literal = q_decode_symbol(r, &s->literal[selector]);
-            if (literal < 0) return false;
+            if (literal < 0 || q_overrun(&r->bits)) return false;
             output[(*out_pos)++] = (uint8_t)(63 + 128 * selector - literal);
         } else {
             int raw_length = q_decode_symbol(r, &s->length);
@@ -297,7 +303,7 @@ static bool q_decode_old_run(q_state *s, q_range *r, size_t plain_size, uint8_t 
             position_slot = s->position[pm].count - 1U - (unsigned)raw_position;
             if (position_slot >= 42U || !q_decode_uniform(r, q_pos_extra[position_slot], &extra)) return false;
             offset = (uint64_t)q_pos_base[position_slot] + extra + 1U;
-            if (length > plain_size - (*out_pos - start)) return false;
+            if (length > plain_size - (*out_pos - start) || q_overrun(&r->bits)) return false;
             while (length--) {
                 output[*out_pos] = offset > *out_pos ? 0U : output[*out_pos - (size_t)offset];
                 ++*out_pos;
@@ -326,7 +332,7 @@ bool xx_quantum_archive_decode_old(const uint8_t *data, size_t data_size, const 
             checksum = (uint16_t)(checksum + 1U);
             checksum = (uint16_t)((((uint16_t)checksum << 1U) | (checksum >> 15U)) ^ output[cursor]);
         }
-        if (range.bits.bit > data_size * 8U || checksum != checksums[member]) return false;
+        if (checksum != checksums[member]) return false;
     }
     if (pos != output_size) return false;
     if (written) *written = pos;
@@ -342,7 +348,7 @@ bool xx_quantum_cab_decode(const uint8_t *const *blocks, const size_t *block_siz
     if (!blocks || !block_sizes || !plain_sizes || !block_count || !output || window_bits < 10U || window_bits > 21U) return false;
     q_state_init(&state, window_bits);
     for (i = 0; i < block_count; ++i) {
-        if (!blocks[i] || !block_sizes[i] || !plain_sizes[i] || plain_sizes[i] > output_size - pos ||
+        if (!blocks[i] || !block_sizes[i] || block_sizes[i] > SIZE_MAX / 8U || !plain_sizes[i] || plain_sizes[i] > output_size - pos ||
             !q_decode_block(&state, blocks[i], block_sizes[i], plain_sizes[i], output, &pos))
             return false;
     }

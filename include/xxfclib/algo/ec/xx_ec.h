@@ -32,8 +32,9 @@ XXFC_API bool xx_ec_field_mul(xx_ec_curve curve, uint8_t *out, const uint8_t *a,
 XXFC_API bool xx_ec_field_inv(xx_ec_curve curve, uint8_t *out, const uint8_t *a);
 
 XXFC_API bool xx_ec_generator(xx_ec_curve curve, xx_ec_point *out);
-/* Only canonical, finite compressed (02/03) and uncompressed (04) SEC1
- * encodings are accepted. Hybrid and infinity encodings are rejected. */
+/* Only canonical, finite compressed (02/03), compact (05, the smaller y) and
+ * uncompressed (04) SEC1 encodings are accepted. Hybrid and infinity
+ * encodings are rejected. */
 XXFC_API bool xx_ec_point_decode(xx_ec_curve curve, xx_ec_point *out, const uint8_t *encoded, size_t size);
 /* out_size must be exactly 1 for infinity, 1+field_size for compressed,
  * or 1+2*field_size for uncompressed. */
@@ -46,7 +47,8 @@ XXFC_API bool xx_ec_point_mul(xx_ec_curve curve, xx_ec_point *out, const xx_ec_p
 /* Verification only: variable-time arithmetic, no private-key operations.
  * Raw signature is fixed-width r || s; DER must be minimal positive INTEGERs.
  * The digest is truncated to the leftmost order bits as specified by SEC1.
- * Finite public keys are validated on-curve and in the prime-order subgroup. */
+ * Public keys are finite points checked to be on the curve. Both curves have
+ * prime order, so every such point generates the whole group. */
 XXFC_API bool xx_ecdsa_verify_digest(xx_ec_curve curve, const uint8_t *public_key, size_t public_key_size, const uint8_t *digest, size_t digest_size,
                                      const uint8_t *signature, size_t signature_size, bool signature_is_der);
 

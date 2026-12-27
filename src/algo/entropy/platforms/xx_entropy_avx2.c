@@ -75,7 +75,7 @@ static double xx_entropy_avx2_finish(const uint32_t total_counts[256], size_t si
             sum += count * xx_rt_log(count);
         }
     }
-    return (xx_rt_log((double)size) - sum / (double)size) * 1.44269504088896340736;
+    return xx_entropy_from_sum(sum, (double)size);
 }
 
 #define XX_ENTROPY_AVX2_COUNT8(q, offset, counts) \

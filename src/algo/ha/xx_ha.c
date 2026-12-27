@@ -47,9 +47,9 @@ static void ha_arith_init(ha_arith *a, const uint8_t *data, size_t size)
     a->pos = 0U;
     a->high = 0xffffU;
     a->low = 0U;
-    a->code = 0U;
     a->buffer = 0U;
-    a->code = (uint16_t)((ha_arith_next_byte(a) << 8) | ha_arith_next_byte(a));
+    a->code = (uint16_t)(ha_arith_next_byte(a) << 8);
+    a->code = (uint16_t)(a->code | ha_arith_next_byte(a));
 }
 
 static void ha_arith_shift_in(ha_arith *a)

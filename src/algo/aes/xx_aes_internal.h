@@ -37,8 +37,8 @@
 
 typedef struct xx_aes_context {
     uint8_t round_keys[XX_AES_MAX_ROUND_KEY_SIZE];
-    uint8_t sbox[256];
-    uint8_t inverse_sbox[256];
+    const uint8_t *sbox;
+    const uint8_t *inverse_sbox;
     unsigned int rounds;
 } xx_aes_context;
 
@@ -48,6 +48,8 @@ extern "C" {
 
 bool xx_aes_internal_set_key(xx_aes_context *context, const uint8_t *key, size_t key_size);
 void xx_aes_internal_encrypt_block(const xx_aes_context *context, const uint8_t input[XX_AES_BLOCK_SIZE], uint8_t output[XX_AES_BLOCK_SIZE]);
+/** Encrypt @p count independent blocks; input and output may be the same buffer. */
+void xx_aes_internal_encrypt_blocks(const xx_aes_context *context, const uint8_t *input, uint8_t *output, size_t count);
 void xx_aes_internal_decrypt_block(const xx_aes_context *context, const uint8_t input[XX_AES_BLOCK_SIZE], uint8_t output[XX_AES_BLOCK_SIZE]);
 
 #ifdef __cplusplus

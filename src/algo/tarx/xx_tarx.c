@@ -14,9 +14,11 @@
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/data/xx_data.h"
 
-#define XX_TARX1_KEY_WINDOW_SIZE 100U
 #define XX_TARX1_ANCHOR_OFFSET 95U
 #define XX_TARX1_CHECK_OFFSET 99U
+#define XX_TARX1_TAR_HEADER_SIZE 512U
+#define XX_TARX1_CHECKSUM_OFFSET 148U
+#define XX_TARX1_CHECKSUM_END 156U
 
 typedef struct xx_tarx1_tables_s {
     uint32_t transform[256];
@@ -54,16 +56,49 @@ static uint8_t xx_tarx1_reverse_fold(uint32_t candidate_low, uint32_t table_inde
     return (uint8_t)value;
 }
 
-static bool xx_tarx1_recover_seed(const uint8_t *window, uint32_t *seed)
+static uint32_t xx_tarx1_decrypt(const xx_tarx1_tables *tables, uint32_t seed, uint32_t state, const uint8_t *input, uint8_t *output, size_t size)
 {
-    xx_tarx1_tables tables;
+    size_t index;
+    for (index = 0U; index < size; ++index) {
+        uint32_t plain = input[index] ^ (state & 255U);
+        uint32_t table_index = ((state + seed + plain) ^ state) & 255U;
+        output[index] = (uint8_t)plain;
+        state = (state >> 8U) ^ tables->transform[table_index];
+    }
+    return state;
+}
+
+/* The checksum field counts as eight spaces in the sum it holds. Some old
+ * archivers added the bytes as signed numbers. */
+static bool xx_tarx1_is_tar_header(const uint8_t *header)
+{
+    uint32_t sum = 8U * (uint32_t)' ';
+    uint32_t negative = 0U; /* bytes below zero in a signed sum */
+    uint32_t stored = 0U;
+    size_t index;
+    for (index = 0U; index < XX_TARX1_TAR_HEADER_SIZE; ++index) {
+        uint8_t value = header[index];
+        if (index < XX_TARX1_CHECKSUM_OFFSET || index >= XX_TARX1_CHECKSUM_END) {
+            sum += value;
+            negative += value >> 7U;
+        } else if (value >= (uint8_t)'0' && value <= (uint8_t)'7') {
+            stored = stored * 8U + (uint32_t)(value - (uint8_t)'0');
+        } else if (value != (uint8_t)' ' && value != 0U) {
+            return false;
+        }
+    }
+    return stored == sum || stored == sum - negative * 256U;
+}
+
+/* header is the encrypted first TAR header. */
+static bool xx_tarx1_recover_seed(const xx_tarx1_tables *tables, const uint8_t *header, uint32_t *seed)
+{
+    uint32_t seeds[256];
     uint32_t anchor;
-    uint32_t found_seed = 0U;
     unsigned matches = 0U;
     unsigned candidate;
-    if (!window || !seed) return false;
-    xx_tarx1_make_tables(&tables);
-    anchor = xx_data_get_u32(window + XX_TARX1_ANCHOR_OFFSET, 4, 0, false);
+    if (!tables || !header || !seed) return false;
+    anchor = xx_data_get_u32(header + XX_TARX1_ANCHOR_OFFSET, 4, 0, false);
     for (candidate = 0U; candidate < 256U; ++candidate) {
         uint32_t state_words[4];
         uint32_t signature;
@@ -72,23 +107,32 @@ static bool xx_tarx1_recover_seed(const uint8_t *window, uint32_t *seed)
         unsigned index;
         for (index = 0U; index < 4U; ++index) {
             uint32_t value = (anchor >> (index * 8U)) & 255U;
-            state_words[index] = tables.transform[((value + candidate) ^ value) & 255U];
+            state_words[index] = tables->transform[((value + candidate) ^ value) & 255U];
         }
         signature = ((state_words[0] >> 24U) ^ (state_words[1] >> 16U) ^ (state_words[2] >> 8U) ^ state_words[3]) & 255U;
-        if (signature != window[XX_TARX1_CHECK_OFFSET]) continue;
+        if (signature != header[XX_TARX1_CHECK_OFFSET]) continue;
         state = (state_words[0] << 8U) ^ (state_words[1] << 16U) ^ (state_words[2] << 24U) ^ anchor;
         for (position = (int)XX_TARX1_ANCHOR_OFFSET - 1; position >= 0; --position) {
-            uint8_t index_byte = tables.inverse_top_byte[state >> 24U];
-            uint8_t folded = xx_tarx1_reverse_fold(candidate, index_byte, window[position]);
-            state = ((state ^ tables.transform[index_byte]) << 8U) + folded;
+            uint8_t index_byte = tables->inverse_top_byte[state >> 24U];
+            uint8_t folded = xx_tarx1_reverse_fold(candidate, index_byte, header[position]);
+            state = ((state ^ tables->transform[index_byte]) << 8U) + folded;
         }
-        if ((state & 255U) == candidate) {
-            found_seed = state;
-            ++matches;
+        if ((state & 255U) == candidate) seeds[matches++] = state;
+    }
+    if (matches > 1U) {
+        /* Both tests above have eight bits, so in about one of 260 archives a
+         * wrong candidate passes them too. It does not give a TAR header. */
+        uint8_t plain[XX_TARX1_TAR_HEADER_SIZE];
+        unsigned kept = 0U;
+        unsigned index;
+        for (index = 0U; index < matches; ++index) {
+            (void)xx_tarx1_decrypt(tables, seeds[index], seeds[index], header, plain, sizeof(plain));
+            if (xx_tarx1_is_tar_header(plain)) seeds[kept++] = seeds[index];
         }
+        matches = kept;
     }
     if (matches != 1U) return false;
-    *seed = found_seed;
+    *seed = seeds[0];
     return true;
 }
 
@@ -130,7 +174,7 @@ bool xx_tarx1_has_header(const uint8_t *data, size_t size)
 bool xx_tarx1_decode_device(xx_io_device *source, int64_t source_offset, int64_t source_size, xx_io_device *destination, int64_t *output_size, xx_pd_struct *pd)
 {
     uint8_t magic[XX_TARX1_MAGIC_SIZE];
-    uint8_t key_window[XX_TARX1_KEY_WINDOW_SIZE];
+    uint8_t header[XX_TARX1_TAR_HEADER_SIZE];
     uint8_t *input = NULL, *output = NULL;
     size_t capacity = xx_get_file_buffer_size();
     bool result = false;
@@ -144,7 +188,7 @@ bool xx_tarx1_decode_device(xx_io_device *source, int64_t source_offset, int64_t
 
     if (capacity > (SIZE_MAX >> 1)) capacity = SIZE_MAX >> 1;
     if (output_size) *output_size = -1;
-    if (!source || !destination || source_offset < 0 || source_size < (int64_t)(XX_TARX1_MAGIC_SIZE + XX_TARX1_KEY_WINDOW_SIZE) ||
+    if (!source || !destination || source_offset < 0 || source_size < (int64_t)(XX_TARX1_MAGIC_SIZE + XX_TARX1_TAR_HEADER_SIZE) ||
         (source_size & 511) != (int64_t)XX_TARX1_MAGIC_SIZE || (pd && xx_pd_is_stopped(pd))) {
         return false;
     }
@@ -155,7 +199,8 @@ bool xx_tarx1_decode_device(xx_io_device *source, int64_t source_offset, int64_t
     }
     cipher_offset = source_offset + (int64_t)sizeof(magic);
     cipher_size = source_size - (int64_t)sizeof(magic);
-    if (cipher_size <= 0 || !xx_tarx1_read_exact_at(source, cipher_offset, key_window, sizeof(key_window), capacity) || !xx_tarx1_recover_seed(key_window, &seed) ||
+    xx_tarx1_make_tables(&tables);
+    if (!xx_tarx1_read_exact_at(source, cipher_offset, header, sizeof(header), capacity) || !xx_tarx1_recover_seed(&tables, header, &seed) ||
         xx_io_seek64(source, cipher_offset, SEEK_SET) != 0) {
         return false;
     }
@@ -163,22 +208,15 @@ bool xx_tarx1_decode_device(xx_io_device *source, int64_t source_offset, int64_t
     input = (uint8_t *)xx_mem_alloc(capacity);
     output = (uint8_t *)xx_mem_alloc(capacity);
     if (!input || !output) goto done;
-    xx_tarx1_make_tables(&tables);
     state = seed;
     remaining = cipher_size;
     while (remaining != 0) {
         size_t requested = (uint64_t)remaining > capacity ? capacity : (size_t)remaining;
         ssize_t amount = xx_io_read(source, input, requested);
-        size_t index;
         if ((pd && xx_pd_is_stopped(pd)) || amount <= 0 || (size_t)amount > requested) {
             goto done;
         }
-        for (index = 0U; index < (size_t)amount; ++index) {
-            uint32_t plain = input[index] ^ (state & 255U);
-            uint32_t table_index = ((state + seed + plain) ^ state) & 255U;
-            output[index] = (uint8_t)plain;
-            state = (state >> 8U) ^ tables.transform[table_index];
-        }
+        state = xx_tarx1_decrypt(&tables, seed, state, input, output, (size_t)amount);
         if (!xx_tarx1_write_all(destination, output, (size_t)amount, capacity)) {
             goto done;
         }

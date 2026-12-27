@@ -84,6 +84,8 @@ static bool xx_implode_cancelled(xx_implode_context *ctx)
 {
     if (ctx->pd && xx_pd_is_stopped(ctx->pd)) {
         xx_implode_set_error(ctx, 1, "Implode decompression cancelled");
+        /* Nothing is written after a stop; a second poll need not report it. */
+        ctx->output_size = 0;
         return true;
     }
     return false;
@@ -91,14 +93,16 @@ static bool xx_implode_cancelled(xx_implode_context *ctx)
 
 static bool xx_implode_flush(xx_implode_context *ctx)
 {
-    if (ctx->output_size == 0) {
+    size_t size = ctx->output_size;
+
+    if (size == 0) {
         return true;
     }
-    if (xx_io_write(ctx->dst, ctx->output, ctx->output_size) != (ssize_t)ctx->output_size) {
+    ctx->output_size = 0;
+    if (xx_io_write(ctx->dst, ctx->output, size) != (ssize_t)size) {
         xx_implode_set_error(ctx, 2, "Cannot write Implode output");
         return false;
     }
-    ctx->output_size = 0;
     if (ctx->pd && ctx->pd_level >= 0) {
         xx_pd_set_current(ctx->pd, ctx->pd_level, (uint64_t)ctx->produced);
     }
@@ -132,7 +136,7 @@ static bool xx_implode_read_byte(xx_implode_context *ctx, uint8_t *value)
         }
         request = ((uint64_t)ctx->input_left > ctx->io_capacity) ? ctx->io_capacity : (size_t)ctx->input_left;
         count = xx_io_read(ctx->src, ctx->input, request);
-        if (count <= 0 || (size_t)count != request) {
+        if (count <= 0 || (size_t)count > request) {
             xx_implode_set_error(ctx, 4, "Cannot read Implode stream");
             return false;
         }
@@ -398,7 +402,7 @@ static bool xx_implode_decode(xx_implode_context *ctx)
         }
     }
 
-    return xx_implode_flush(ctx);
+    return true;
 }
 
 bool xx_implode_unpack_device(xx_io_device *src_dev, int64_t src_offset, int64_t comp_size, xx_io_device *dst_dev, int64_t expected_size, bool use_8k_dictionary,
@@ -450,6 +454,10 @@ bool xx_implode_unpack_device(xx_io_device *src_dev, int64_t src_offset, int64_t
     }
 
     result = xx_implode_decode(ctx) && ctx->produced == expected_size;
+    /* What was decoded before an error is delivered all the same. */
+    if ((result || !xx_pd_is_stopped(pd)) && !xx_implode_flush(ctx)) {
+        result = false;
+    }
     if (!result && pd && pd->last_error == 0) {
         xx_pd_set_error(pd, 5, "Invalid Implode compressed data");
     }
@@ -476,7 +484,9 @@ bool xx_implode_unpack_device_to_file(xx_io_device *src_dev, int64_t src_offset,
         return false;
     }
     result = xx_implode_unpack_device(src_dev, src_offset, comp_size, dst_dev, expected_size, use_8k_dictionary, use_literal_tree, pd);
-    xx_io_close(dst_dev);
+    if (xx_io_close(dst_dev) != 0) {
+        result = false;
+    }
     if (!result) {
         xx_io_file_remove_a(dst_file_path);
     }

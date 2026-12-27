@@ -367,13 +367,18 @@ bool xx_lzma2_compress_memory(const void *src_buf, size_t src_size, void *dst_bu
 bool xx_lzma_pack_device(xx_io_device *src_dev, int64_t src_offset, int64_t uncomp_size, xx_io_device *dst_dev, int level, uint8_t *out_props, size_t *out_props_size,
                          xx_pd_struct *pd)
 {
-    if (!src_dev || !dst_dev || uncomp_size < 0) return false;
+    if (!src_dev || !dst_dev || uncomp_size < 0) {
+        if (out_props_size) *out_props_size = 0;
+        return false;
+    }
     return xx_lzma_compress_stream(src_dev, NULL, 0, src_offset, uncomp_size, dst_dev, NULL, 0, NULL, level, out_props, out_props_size, pd, true);
 }
 
 bool xx_lzma_pack_source(xx_io_device *src_dev, const char *src_file_path, int64_t *out_uncomp_size, int64_t *out_comp_size, uint32_t *out_crc32, xx_io_device *dst_dev,
                          int level, uint8_t *out_props, size_t *out_props_size, xx_pd_struct *pd)
 {
+    const bool props_fit = out_props && out_props_size && *out_props_size >= XX_LZMA_PROPS_SIZE;
+    if (out_props_size) *out_props_size = 0;
     if (!dst_dev || !out_uncomp_size || !out_comp_size || !out_crc32) return false;
     *out_uncomp_size = 0;
     *out_comp_size = 0;
@@ -393,7 +398,6 @@ bool xx_lzma_pack_source(xx_io_device *src_dev, const char *src_file_path, int64
         if (owned) xx_io_close(owned);
         return false;
     }
-    *out_uncomp_size = total;
     if (xx_io_seek(target, 0, SEEK_SET) != 0) {
         if (owned) xx_io_close(owned);
         return false;
@@ -412,7 +416,7 @@ bool xx_lzma_pack_source(xx_io_device *src_dev, const char *src_file_path, int64
     bool rd_ok = true;
     while (rem > 0) {
         size_t want = rem > (int64_t)buf_size ? buf_size : (size_t)rem;
-        ssize_t got = xx_io_read(target, buf, want);
+        ssize_t got = pd && xx_pd_is_stopped(pd) ? -1 : xx_io_read(target, buf, want);
         if (got <= 0) {
             rd_ok = false;
             break;
@@ -425,7 +429,6 @@ bool xx_lzma_pack_source(xx_io_device *src_dev, const char *src_file_path, int64
         if (owned) xx_io_close(owned);
         return false;
     }
-    *out_crc32 = crc;
 
     if (xx_io_seek(target, 0, SEEK_SET) != 0) {
         if (owned) xx_io_close(owned);
@@ -438,11 +441,13 @@ bool xx_lzma_pack_source(xx_io_device *src_dev, const char *src_file_path, int64
     bool ok = xx_lzma_compress_stream(target, NULL, 0, 0, total, dst_dev, NULL, 0, &comp_sz, level, props_local, &props_size_local, pd, true);
 
     if (ok) {
-        if (out_props && out_props_size && *out_props_size >= props_size_local) {
+        if (props_fit) {
             xx_rt_memcpy(out_props, props_local, props_size_local);
             *out_props_size = props_size_local;
         }
+        *out_uncomp_size = total;
         *out_comp_size = (int64_t)comp_sz;
+        *out_crc32 = crc;
     }
 
     if (owned) xx_io_close(owned);
@@ -453,7 +458,10 @@ bool xx_lzma_compress_memory(const void *src_buf, size_t src_size, void *dst_buf
                              size_t *out_props_size)
 {
     if (out_written) *out_written = 0;
-    if ((!src_buf && src_size != 0) || !dst_buf || (uint64_t)src_size > (uint64_t)INT64_MAX) return false;
+    if ((!src_buf && src_size != 0) || !dst_buf || (uint64_t)src_size > (uint64_t)INT64_MAX) {
+        if (out_props_size) *out_props_size = 0;
+        return false;
+    }
 
     size_t props_sz = out_props_size ? *out_props_size : 0;
     bool ok = xx_lzma_compress_stream(NULL, (const uint8_t *)src_buf, src_size, 0, (int64_t)src_size, NULL, (uint8_t *)dst_buf, dst_buf_size, out_written, level,

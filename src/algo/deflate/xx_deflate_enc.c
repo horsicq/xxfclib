@@ -948,7 +948,7 @@ static size_t xx_l1_parse(const uint8_t *win, size_t *head_io, size_t tail, uint
                 best_len = xx_l1_extend(cur, cur - d0, limit, match_long);
                 best_dist = d0;
             }
-            if (hit1 && best_len < limit && cur[best_len] == cur[best_len - d1]) {
+            if (hit1 && best_len < limit && cur[best_len] == (cur - d1)[best_len]) {
                 size_t len = xx_l1_extend(cur, cur - d1, limit, match_long);
                 if (len > best_len) {
                     best_len = len;
@@ -1477,6 +1477,14 @@ bool xx_deflate_compress_stream_with_options_ex(xx_io_device *src_dev, const uin
      * when it runs short, so it reads in larger chunks. */
     if (lazy_path && in_buf_cap < XX_LAZY_BUF_MIN) in_buf_cap = XX_LAZY_BUF_MIN;
     if (lazy_path && in_buf_cap < win_size * 4) in_buf_cap = win_size * 4;
+    /* An input known to be smaller is parsed as a whole, so buffers of its
+     * size are enough. For a few kilobytes, getting the full ones takes longer
+     * than the parse. */
+    size_t max_tokens = XX_ENC_MAX_TOKENS;
+    if (lazy_path && uncomp_size > 0 && (uint64_t)uncomp_size < (uint64_t)in_buf_cap) {
+        in_buf_cap = (size_t)uncomp_size;
+        if (in_buf_cap < max_tokens) max_tokens = in_buf_cap;
+    }
     const size_t fill_target = lazy_path ? in_buf_cap : win_size;
 
     uint8_t *in_window = (uint8_t *)xx_mem_alloc(in_buf_cap + win_size);
@@ -1509,10 +1517,10 @@ bool xx_deflate_compress_stream_with_options_ex(xx_io_device *src_dev, const uin
             hash_head = (uint32_t *)xx_mem_alloc(head_entries * sizeof(uint32_t));
             hash_prev = (uint32_t *)xx_mem_alloc(win_size * sizeof(uint32_t));
         }
-        tokens = (xx_token *)xx_mem_alloc(XX_ENC_MAX_TOKENS * sizeof(xx_token));
+        tokens = (xx_token *)xx_mem_alloc(max_tokens * sizeof(xx_token));
         if (lazy_path && lazy_params.split) {
             /* Splitter work area; without it blocks are just not split. */
-            split_hist = (uint32_t *)xx_mem_alloc(XX_SPLIT_MAX_SEGS * XX_SPLIT_HIST * sizeof(uint32_t));
+            split_hist = (uint32_t *)xx_mem_alloc((max_tokens / XX_SPLIT_SEGMENT + 2U) * XX_SPLIT_HIST * sizeof(uint32_t));
         }
         if ((l1_fast ? !l1_table : (!hash_head || !hash_prev)) || !tokens) {
             xx_mem_free(in_window);
@@ -1520,6 +1528,7 @@ bool xx_deflate_compress_stream_with_options_ex(xx_io_device *src_dev, const uin
             if (hash_prev) xx_mem_free(hash_prev);
             if (l1_table) xx_mem_free(l1_table);
             if (tokens) xx_mem_free(tokens);
+            if (split_hist) xx_mem_free(split_hist);
             return false;
         }
         if (hash_head)
@@ -1533,6 +1542,7 @@ bool xx_deflate_compress_stream_with_options_ex(xx_io_device *src_dev, const uin
             if (hash_prev) xx_mem_free(hash_prev);
             if (l1_table) xx_mem_free(l1_table);
             if (tokens) xx_mem_free(tokens);
+            if (split_hist) xx_mem_free(split_hist);
             return false;
         }
     }

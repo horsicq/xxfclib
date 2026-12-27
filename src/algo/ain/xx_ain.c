@@ -202,7 +202,7 @@ bool xx_ain_decode_memory(const uint8_t *input, size_t input_size, size_t skip_s
     if (ain_get(&b, 1) < 0 || !ain_table(&b, AIN_MAIN, &main_tree) || !ain_table(&b, AIN_LENGTH, &length_tree)) return false;
     while (produced < skip_size + output_size) {
         int sym = ain_symbol(&b, &main_tree);
-        if (sym < 0) return false;
+        if (sym < 0) break;
         if (sym < 256) {
             window[wp] = (uint8_t)sym;
             wp = (wp + 1) & (AIN_WINDOW - 1U);
@@ -214,18 +214,18 @@ bool xx_ain_decode_memory(const uint8_t *input, size_t input_size, size_t skip_s
             int ls;
             if (distance > 1) {
                 int64_t extra = ain_get(&b, distance - 1U);
-                if (extra < 0) return false;
+                if (extra < 0) break;
                 if (extra == 0x3fff) {
                     int64_t more = ain_get(&b, 1);
-                    if (more != 0) return false;
-                    if (!ain_table(&b, AIN_MAIN, &main_tree) || !ain_table(&b, AIN_LENGTH, &length_tree)) return false;
+                    if (more != 0) break;
+                    if (!ain_table(&b, AIN_MAIN, &main_tree) || !ain_table(&b, AIN_LENGTH, &length_tree)) break;
                     continue;
                 }
                 distance = (unsigned)extra | (1U << (distance - 1U));
             }
             rp = (wp - (distance + 1U)) & (AIN_WINDOW - 1U);
             ls = ain_symbol(&b, &length_tree);
-            if (ls < 0) return false;
+            if (ls < 0) break;
             length = (unsigned)ls + 3U;
             while (length-- && produced < skip_size + output_size) {
                 uint8_t c = window[rp];
@@ -238,5 +238,5 @@ bool xx_ain_decode_memory(const uint8_t *input, size_t input_size, size_t skip_s
         }
     }
     if (written) *written = out;
-    return out == output_size;
+    return produced == skip_size + output_size;
 }

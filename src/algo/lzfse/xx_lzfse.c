@@ -7,9 +7,9 @@
  * opcode map all follow that source.  The decoder here is one-shot rather
  * than resumable - the whole destination is supplied up front, so none of
  * the reference's "destination buffer is full" bookkeeping is needed - and
- * every wide load and store of the original has been replaced by a bounded
- * byte copy, because the reference's fast paths deliberately read and write
- * past the ranges they are copying and rely on slack the caller cannot see.
+ * wide loads and stores are used only where both buffers have the room,
+ * because the reference's fast paths deliberately read and write past the
+ * ranges they are copying and rely on slack the caller cannot see.
  */
 
 #include "xxfclib/rt/xx_rt.h"
@@ -92,12 +92,26 @@ static int xx_lzfse_clz32(uint32_t value)
     return count;
 }
 
-/* Keep only the low nbits of value; nbits is always in [0, 64]. */
+/* Keep only the low nbits of value; nbits is always in [0, 63]. */
 static uint64_t xx_lzfse_mask_lsb64(uint64_t value, int nbits)
 {
-    if (nbits <= 0) return 0U;
-    if (nbits >= 64) return value;
     return value & ((UINT64_C(1) << nbits) - 1U);
+}
+
+/* Copy length bytes forwards.  A wide copy goes in steps of 8: from must lie at least 8 bytes in front of to when the two
+ * overlap, and up to 7 bytes behind the end (8 if length is 0) are read and written as well. */
+static void xx_lzfse_copy(uint8_t *to, const uint8_t *from, size_t length, bool wide)
+{
+    const uint8_t *end = to + length;
+    if (wide) {
+        do {
+            xx_data_set_le64(to, xx_data_get_le64(from));
+            to += 8;
+            from += 8;
+        } while (to < end);
+    } else {
+        while (to != end) *to++ = *from++;
+    }
 }
 
 /* ------------------------------------------------------------------------ */
@@ -121,7 +135,7 @@ static bool xx_lzfse_in_init(xx_lzfse_in_stream *stream, int nbits, const uint8_
     if (nbits != 0) {
         if (position < buffer_start + 8U) return false;
         position -= 8U;
-        stream->accum = xx_lzfse_load_n(buffer + position, 8U);
+        stream->accum = xx_data_get_le64(buffer + position);
         stream->accum_nbits = nbits + 64;
     } else {
         if (position < buffer_start + 7U) return false;
@@ -154,7 +168,7 @@ static bool xx_lzfse_in_flush(xx_lzfse_in_stream *stream, const uint8_t *buffer,
      * only ever have moved down from the payload end, so eight bytes are
      * always in range, but the bound is checked rather than assumed. */
     if (position > buffer_size || buffer_size - position < 8U) return false;
-    incoming = xx_lzfse_load_n(buffer + position, 8U);
+    incoming = xx_data_get_le64(buffer + position);
     stream->accum = (stream->accum << nbits) | xx_lzfse_mask_lsb64(incoming, nbits);
     stream->accum_nbits += nbits;
     *cursor = position;
@@ -410,8 +424,11 @@ static bool xx_lzfse_decode_header_v1(const uint8_t *data, size_t size, xx_lzfse
 
 static bool xx_lzfse_check_header(const xx_lzfse_block_header *header)
 {
-    if (header->n_literals > XX_LZFSE_LITERALS_PER_BLOCK) return false;
-    if (header->n_matches > XX_LZFSE_MATCHES_PER_BLOCK) return false;
+    /* A triplet yields at least one byte, and so does a literal unless it pads the last group of four.  Without this
+     * bound 39 bytes of input buy 40000 literals that no output needs. */
+    const uint64_t limit = (uint64_t)header->n_raw_bytes + 64U;
+    if (header->n_literals > XX_LZFSE_LITERALS_PER_BLOCK || header->n_literals > limit) return false;
+    if (header->n_matches > XX_LZFSE_MATCHES_PER_BLOCK || header->n_matches > limit) return false;
     if (header->literal_state[0] >= XX_LZFSE_LITERAL_STATES || header->literal_state[1] >= XX_LZFSE_LITERAL_STATES ||
         header->literal_state[2] >= XX_LZFSE_LITERAL_STATES || header->literal_state[3] >= XX_LZFSE_LITERAL_STATES) {
         return false;
@@ -579,13 +596,12 @@ static bool xx_lzvn_decode(const uint8_t *source, size_t source_size, uint8_t *d
         if (has_literal) {
             if (literal > limit - pos) return false;
             if (literal != 0U) {
-                xx_rt_memcpy(destination + pos, source + cursor, literal);
+                xx_lzfse_copy(destination + pos, source + cursor, literal, limit - pos - literal >= 8U && source_size - cursor - literal >= 8U);
                 pos += literal;
                 cursor += literal;
             }
         }
         if (has_match) {
-            size_t index;
             /* A match may not reach before the output, and a zero distance
              * would stand still; the "previous distance" opcode inherits
              * whatever the last real one left, which is zero at the start of
@@ -594,11 +610,7 @@ static bool xx_lzvn_decode(const uint8_t *source, size_t source_size, uint8_t *d
                 return false;
             }
             if (match > limit - pos) return false;
-            /* Byte at a time: the distance may be smaller than the length,
-             * in which case the copy must see the bytes it just wrote. */
-            for (index = 0U; index < match; ++index) {
-                destination[pos + index] = destination[pos + index - distance];
-            }
+            xx_lzfse_copy(destination + pos, destination + pos - distance, match, distance >= 8U && limit - pos - match >= 8U);
             pos += match;
         }
     }
@@ -651,11 +663,13 @@ static bool xx_lzfse_decode_literals(xx_lzfse_work *work, const uint8_t *source,
             work->literals[index + (uint32_t)slot] = entry.symbol;
         }
     }
+    /* A wide copy of the last literals reads up to 7 bytes behind them. */
+    xx_data_set_le64(work->literals + index, 0U);
     return true;
 }
 
-static bool xx_lzfse_decode_lmd(xx_lzfse_work *work, const uint8_t *source, size_t lmd_start, size_t lmd_end, uint8_t *destination, size_t destination_size,
-                                size_t *position)
+/* The block may write destination[*position ... limit - 1]. */
+static bool xx_lzfse_decode_lmd(xx_lzfse_work *work, const uint8_t *source, size_t lmd_start, size_t lmd_end, uint8_t *destination, size_t limit, size_t *position)
 {
     const xx_lzfse_block_header *header = &work->header;
     xx_lzfse_in_stream stream;
@@ -676,7 +690,6 @@ static bool xx_lzfse_decode_lmd(xx_lzfse_work *work, const uint8_t *source, size
         int32_t run_length;
         int32_t match_length;
         int32_t new_distance;
-        size_t index;
 
         if (!xx_lzfse_in_flush(&stream, source, &cursor, lmd_start, lmd_end)) {
             return false;
@@ -703,22 +716,18 @@ static bool xx_lzfse_decode_lmd(xx_lzfse_work *work, const uint8_t *source, size
         if (new_distance != 0) distance = new_distance;
 
         if (run_length < 0 || match_length < 0) return false;
-        if ((size_t)run_length > sizeof(work->literals) - literal_cursor) {
-            return false;
-        }
-        if ((size_t)run_length > destination_size - pos) return false;
+        if ((size_t)run_length > header->n_literals - literal_cursor) return false;
+        if ((size_t)run_length > limit - pos) return false;
         if (run_length != 0) {
-            xx_rt_memcpy(destination + pos, work->literals + literal_cursor, (size_t)run_length);
+            xx_lzfse_copy(destination + pos, work->literals + literal_cursor, (size_t)run_length, limit - pos - (size_t)run_length >= 8U);
             pos += (size_t)run_length;
             literal_cursor += (size_t)run_length;
         }
         /* The distance is checked against the position AFTER the literal
          * run, which is where the match is about to be written. */
         if (distance <= 0 || (uint64_t)distance > (uint64_t)pos) return false;
-        if ((size_t)match_length > destination_size - pos) return false;
-        for (index = 0U; index < (size_t)match_length; ++index) {
-            destination[pos + index] = destination[pos + index - (size_t)distance];
-        }
+        if ((size_t)match_length > limit - pos) return false;
+        xx_lzfse_copy(destination + pos, destination + pos - (size_t)distance, (size_t)match_length, distance >= 8 && limit - pos - (size_t)match_length >= 8U);
         pos += (size_t)match_length;
     }
     *position = pos;
@@ -755,12 +764,12 @@ static bool xx_lzfse_decode_compressed(xx_lzfse_work *work, uint32_t magic, cons
     }
     lmd_end = lmd_start + header->n_lmd_payload_bytes;
     if (!xx_lzfse_check_header(header)) return false;
+    if ((size_t)header->n_raw_bytes > destination_size - before) return false;
 
     xx_rt_memset(work->literal_decoder, 0, sizeof(work->literal_decoder));
     xx_rt_memset(work->l_decoder, 0, sizeof(work->l_decoder));
     xx_rt_memset(work->m_decoder, 0, sizeof(work->m_decoder));
     xx_rt_memset(work->d_decoder, 0, sizeof(work->d_decoder));
-    xx_rt_memset(work->literals, 0, sizeof(work->literals));
     if (!xx_lzfse_init_value_decoder_table(XX_LZFSE_L_STATES, XX_LZFSE_L_SYMBOLS, header->freq, xx_lzfse_l_extra_bits, xx_lzfse_l_base_value, work->l_decoder) ||
         !xx_lzfse_init_value_decoder_table(XX_LZFSE_M_STATES, XX_LZFSE_M_SYMBOLS, header->freq + XX_LZFSE_L_SYMBOLS, xx_lzfse_m_extra_bits, xx_lzfse_m_base_value,
                                            work->m_decoder) ||
@@ -773,7 +782,7 @@ static bool xx_lzfse_decode_compressed(xx_lzfse_work *work, uint32_t magic, cons
     if (!xx_lzfse_decode_literals(work, source, source_size, lmd_start)) {
         return false;
     }
-    if (!xx_lzfse_decode_lmd(work, source, lmd_start, lmd_end, destination, destination_size, position)) {
+    if (!xx_lzfse_decode_lmd(work, source, lmd_start, lmd_end, destination, before + header->n_raw_bytes, position)) {
         return false;
     }
     produced = *position - before;

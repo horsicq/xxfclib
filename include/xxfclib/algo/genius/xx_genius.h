@@ -20,7 +20,8 @@ extern "C" {
  *       uint32  packed length of the block
  *       ...     that many bytes: one complete DCL stream, fresh dictionary
  *     uint32  plaintext length of the whole member
- *     uint32  CRC-32 of the plaintext
+ *     uint32  CRC-32 accumulator of the plaintext without the final
+ *             complement, i.e. the usual CRC-32 XOR 0xffffffff
  *
  * The plaintext is cut into 4096-byte blocks, but the block's own end-of-stream
  * code says where it ends, so its unpacked length is never stored.

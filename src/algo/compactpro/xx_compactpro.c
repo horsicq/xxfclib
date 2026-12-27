@@ -14,13 +14,15 @@
  *
  *   0x81 0x82 n (n != 0)  emit the previously emitted byte n-1 more times
  *   0x81 0x82 0x00        emit 0x81, then 0x82 once (0x82 becomes "saved")
- *   0x81 0x81             emit one 0x81 and set the "half escaped" latch, so
- *                         the NEXT round starts from a synthetic 0x81 escape
- *                         lead and consumes the following stored byte as that
- *                         escape's argument. It does not emit two 0x81s and
- *                         it does not consume a byte for the second 0x81.
+ *   0x81 0x81             emit one 0x81; the second one starts the next
+ *                         escape and has not been emitted yet
  *   0x81 b                emit 0x81 then b
  *   b                     emit b
+ *
+ * An 0x81 that would be the last byte of the plaintext is not an escape: the
+ * packer stores it as it is and nothing belongs to it. (Every form above needs
+ * more room than one byte; the packer writes counts from 4 up.) This is a
+ * deviation from the reference, which asks for another byte and fails.
  *
  * For the LZH method the bytes handed to that expander are not the stored
  * bytes but the output of an LZH stream: a sequence of blocks, each of which
@@ -46,11 +48,15 @@
  * bits select the same symbol. The reference's rejection of an over-subscribed
  * table (its `code >= (1 << length)` test) is reproduced by the Kraft check in
  * cp_code_build; like the reference, an INCOMPLETE table is accepted and only
- * fails if the stream actually asks for an unassigned code.
+ * fails if the stream actually asks for an unassigned code. The same holds for
+ * an empty table, which the reference rejects: a block without matches has no
+ * length and no offset to assign a code to.
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/algo/compactpro/xx_compactpro.h"
+
+#include <string.h>
 
 #define CP_WINDOW_SIZE 8192U
 #define CP_WINDOW_MASK 8191U
@@ -125,7 +131,8 @@ typedef struct cp_code {
     bool valid;
 } cp_code;
 
-/* lengths[] holds one code length per symbol, 0 meaning "absent". */
+/* lengths[] holds one code length per symbol, 0 meaning "absent". code->valid
+ * stays false for a table without symbols. */
 static bool cp_code_build(cp_code *code, const uint8_t *lengths, int size)
 {
     int offsets[CP_MAX_CODE_LENGTH + 2];
@@ -147,7 +154,7 @@ static bool cp_code_build(cp_code *code, const uint8_t *lengths, int size)
             ++total;
         }
     }
-    if (total == 0) return false;
+    if (total == 0) return true;
 
     /* Kraft: reject an over-subscribed table exactly where the reference's
      * `code >= (1 << length)` test would. An incomplete table (left > 0 at the
@@ -313,65 +320,64 @@ static bool cp_source_next(cp_source *src, uint8_t *value)
     return true;
 }
 
+/* Copies the stored bytes up to the next escape. */
+static size_t cp_copy_plain(cp_source *src, uint8_t *output, size_t room)
+{
+    const uint8_t *data = src->data + src->pos;
+    size_t count = 0;
+
+    if (room > src->size - src->pos) room = src->size - src->pos;
+    while (count < room && data[count] != 0x81U) {
+        output[count] = data[count];
+        ++count;
+    }
+    src->pos += count;
+    return count;
+}
+
 static bool cp_expand_rle(cp_source *src, uint8_t *output, size_t output_size, size_t *produced)
 {
     size_t written = 0;
     uint8_t saved = 0;
-    /* Signed on purpose: see the `byte == 1` case below. */
-    int32_t repeat = 0;
-    bool half_escaped = false;
+    uint8_t byte = 0;
+    bool more = output_size != 0 && cp_source_next(src, &byte);
 
-    while (written < output_size) {
-        uint8_t byte;
-        if (repeat != 0) {
-            output[written++] = saved;
-            --repeat;
-            continue;
-        }
-        if (half_escaped) {
-            byte = 0x81U;
-            half_escaped = false;
-        } else if (!cp_source_next(src, &byte)) {
-            *produced = written;
-            return false;
-        }
-        if (byte != 0x81U) {
-            saved = byte;
+    while (more) {
+        if (byte != 0x81U || output_size - written == 1U) {
             output[written++] = byte;
-            continue;
-        }
-        if (!cp_source_next(src, &byte)) {
-            *produced = written;
-            return false;
-        }
-        if (byte == 0x82U) {
-            if (!cp_source_next(src, &byte)) {
-                *produced = written;
-                return false;
+            if (!src->lzh) written += cp_copy_plain(src, output + written, output_size - written);
+            saved = output[written - 1U];
+        } else {
+            /* An escape, and there is room for at least two bytes. */
+            if (!cp_source_next(src, &byte)) break;
+            if (byte != 0x82U) {
+                /* A plain 0x81. The byte behind it may start an escape. */
+                saved = 0x81U;
+                output[written++] = 0x81U;
+                continue;
             }
-            if (byte) {
-                /* byte == 1 yields repeat == -1. The reference tests `if
-                 * (repeat)`, not `> 0`, so a count of 1 means "fill the rest
-                 * of the member with the saved byte": the counter keeps going
-                 * negative and the loop ends only when the declared plaintext
-                 * size is reached. Bounded by output_size, so it is kept as
-                 * the reference has it rather than rejected. */
-                repeat = (int32_t)byte - 2;
-                output[written++] = saved;
+            if (!cp_source_next(src, &byte)) break;
+            if (byte != 0) {
+                size_t count = (size_t)byte - 1U;
+                /* The reference counts a value of 1 down past zero, so it
+                 * repeats the saved byte up to the end of the member. */
+                if (count == 0 || count > output_size - written) count = output_size - written;
+                if (count <= sizeof(uint64_t) && output_size - written >= sizeof(uint64_t)) {
+                    /* A call costs more than a short run. */
+                    const uint64_t bytes = saved * UINT64_C(0x0101010101010101);
+                    memcpy(output + written, &bytes, sizeof(bytes));
+                } else {
+                    xx_rt_memset(output + written, saved, count);
+                }
+                written += count;
             } else {
-                repeat = 1;
                 saved = 0x82U;
                 output[written++] = 0x81U;
+                output[written++] = 0x82U;
             }
-        } else if (byte == 0x81U) {
-            half_escaped = true;
-            saved = 0x81U;
-            output[written++] = 0x81U;
-        } else {
-            repeat = 1;
-            saved = byte;
-            output[written++] = 0x81U;
         }
+        if (written == output_size) break;
+        more = cp_source_next(src, &byte);
     }
     *produced = written;
     return written == output_size;

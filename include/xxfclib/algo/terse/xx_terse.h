@@ -13,26 +13,26 @@ extern "C" {
 /* IBM TERSE (TRSMAIN / AMATERSE) - the codec behind a "tersed" MVS data set.
  *
  * THIS IS NOT the "SPACK/PACK static Huffman" TERSE description that circulates
- * publicly.  TERSE nominally has two variants, PACK (a static Huffman coder)
- * and SPACK; the reference decoder this is ported from (XTERSEDecoder) handles
- * exactly one of them, the SPACK-style stream that every real TRSMAIN sample it
- * was built against uses, and so does this port.  There is no Huffman table
- * anywhere in the stream.  What the container holds is a 12-bit MSB-first code
- * stream driving a BINARY PAIR TREE with LRU node recycling:
+ * publicly.  TERSE nominally has two variants, PACK and SPACK; the reference
+ * decoder this is ported from (XTERSEDecoder) handles exactly one of them, the
+ * SPACK-style stream that every real TRSMAIN sample it was built against uses,
+ * and so does this port.  There is no Huffman table anywhere in the stream.
+ * What the container holds is a 12-bit MSB-first code stream driving a BINARY
+ * PAIR TREE with LRU node recycling:
  *
  *   * code 0 ends the stream, otherwise the symbol is code - 1;
- *   * symbol < 0x100 is a literal byte, symbol == 0x100 is a no-op, and
- *     symbol > 0x100 is an internal node expanded PRE-ORDER through LT then RT;
- *   * after every code the ring of nodes 0x101..0xFFE is advanced to the first
- *     zero-weight entry, that entry's old children have their weights
- *     DECREMENTED, LT is set to the previous code and RT to the current one,
- *     both of those have their weights INCREMENTED, and the node is moved to
- *     the MRU tail of the ring.
+ *   * symbol < 0x100 is a literal byte, symbol == 0x100 is a no-op (the record
+ *     mark of a variable-length data set), and symbol > 0x100 is an internal
+ *     node expanded PRE-ORDER through LT then RT;
+ *   * after every code but the first, the node of 0x101..0xFFE that has gone
+ *     without a reference for the longest time is relinked: its old children
+ *     lose a reference, LT is set to the previous code and RT to the current
+ *     one, and both of those gain a reference.
  *
- * Weights are 16-bit and WRAP: decrementing a zero weight yields 0xFFFF, which
- * is what keeps a freshly recycled node out of the free list until it is
- * released again.  That wrap is load bearing, not an overflow bug - do not
- * "fix" it with a saturating decrement.
+ * A node's weight is the number of references to it, so the children of a node
+ * never change before the node itself is recycled.  A code that names a node
+ * which no code has linked yet is an error; a stream of another kind ends there
+ * instead of being decoded to nonsense.
  *
  * There is NO character-set translation.  Real samples are a mix of EBCDIC and
  * ASCII; translating either way would corrupt the output, so decoded bytes are
@@ -80,10 +80,9 @@ XXFC_API bool xx_terse_decode_memory(const uint8_t *input, size_t input_size, ui
 /**
  * @brief Measure a TERSE container, which stores no decoded length.
  *
- * Runs the very same core routine with no output buffer.  Unlike a sliding
- * window codec this needs no window at all: a TERSE expansion reads only the
- * node tables, never previously emitted bytes, so discarding the output cannot
- * change the result.  The measure and the decode therefore cannot disagree.
+ * Runs the very same core routine with no output buffer.  The node tables alone
+ * decide how long every expansion is, so discarding the output cannot change
+ * the result.  The measure and the decode therefore cannot disagree.
  *
  * @param input       The whole file, header included.
  * @param input_size  Length of @p input.

@@ -30,8 +30,10 @@ extern "C" {
 #endif
 
 /** Nesting depth accepted while resolving indefinite lengths or flattening
- * constructed strings. Bounds stack/iteration cost against crafted input. */
-#define XX_ASN1_MAX_DEPTH 32u
+ * constructed strings. Bounds stack/iteration cost against crafted input.
+ * xx_asn1_parse_tlv() takes 50 nested indefinite lengths, YARA-X and the readers
+ * of xx_pkcs7.h take 49. */
+#define XX_ASN1_MAX_DEPTH 50u
 
 typedef enum xx_asn1_class {
     XX_ASN1_CLASS_UNIVERSAL = 0,

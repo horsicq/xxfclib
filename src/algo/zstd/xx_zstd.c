@@ -25,22 +25,72 @@
 #include "xxfclib/algo/zstd/xx_zstd.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/memory/xx_memory.h"
+#include "xxfclib/rt/xx_rt.h"
 #include "xx_zstd_dec.h"
 
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 
+#define XX_ZSTD_RAW_BLOCK_MAX (128U * 1024U)
+#define XX_ZSTD_BLOCK_HEADER_SIZE 3U
+#define XX_ZSTD_FRAME_HEADER_MAX 14U
+
 bool xx_zstd_is_available(void)
 {
     return true;
 }
 
+/* Up to one block the frame is a single segment, whose window is its content.
+ * Larger content names the 128 KiB window that raw blocks need: streaming
+ * decoders keep a window of history and refuse one above 128 MiB. */
+static size_t xx_zstd_put_frame_header(uint8_t output[XX_ZSTD_FRAME_HEADER_MAX], uint64_t content_size)
+{
+    const bool single_segment = content_size <= XX_ZSTD_RAW_BLOCK_MAX;
+    uint64_t stored_size = content_size;
+    unsigned size_flag;
+    unsigned size_bytes;
+    size_t position = 0U;
+
+    if (content_size < 256U) {
+        size_flag = 0U;
+        size_bytes = 1U;
+    } else if (content_size < 65792U) {
+        size_flag = 1U;
+        size_bytes = 2U;
+        stored_size -= 256U;
+    } else if (content_size <= UINT32_MAX) {
+        size_flag = 2U;
+        size_bytes = 4U;
+    } else {
+        size_flag = 3U;
+        size_bytes = 8U;
+    }
+    output[position++] = UINT8_C(0x28);
+    output[position++] = UINT8_C(0xB5);
+    output[position++] = UINT8_C(0x2F);
+    output[position++] = UINT8_C(0xFD);
+    output[position++] = (uint8_t)((size_flag << 6) | (single_segment ? 0x20U : 0U));
+    if (!single_segment) output[position++] = UINT8_C(0x38);
+    for (unsigned index = 0; index < size_bytes; ++index) output[position++] = (uint8_t)(stored_size >> (index * 8U));
+    return position;
+}
+
+static void xx_zstd_put_raw_block_header(uint8_t output[XX_ZSTD_BLOCK_HEADER_SIZE], size_t block_size, bool last)
+{
+    const uint32_t header = ((uint32_t)block_size << 3) | (last ? 1U : 0U);
+    output[0] = (uint8_t)header;
+    output[1] = (uint8_t)(header >> 8);
+    output[2] = (uint8_t)(header >> 16);
+}
+
 size_t xx_zstd_compress_bound(size_t source_size)
 {
-    size_t blocks = source_size == 0U ? 1U : source_size / (128U * 1024U) + (source_size % (128U * 1024U) != 0U);
-    if (blocks > (SIZE_MAX - 13U) / 3U || source_size > SIZE_MAX - 13U - blocks * 3U) return 0U;
-    return source_size + 13U + blocks * 3U;
+    uint8_t frame_header[XX_ZSTD_FRAME_HEADER_MAX];
+    size_t blocks = source_size == 0U ? 1U : source_size / XX_ZSTD_RAW_BLOCK_MAX + (source_size % XX_ZSTD_RAW_BLOCK_MAX != 0U);
+    size_t headers = xx_zstd_put_frame_header(frame_header, source_size) + blocks * XX_ZSTD_BLOCK_HEADER_SIZE;
+    if (source_size > SIZE_MAX - headers) return 0U;
+    return source_size + headers;
 }
 
 static bool xx_zstd_read_exact(xx_io_device *device, void *buffer, size_t size, size_t io_capacity)
@@ -92,54 +142,22 @@ bool xx_zstd_compress_memory(const void *source, size_t source_size, void *desti
     uint8_t *output = (uint8_t *)destination;
     size_t required;
     size_t input_position = 0U;
-    size_t output_position = 0U;
-    unsigned content_size_flag;
-    unsigned content_size_bytes;
+    size_t output_position;
 
     (void)level;
     if (out_written) *out_written = 0U;
     if (!out_written || (!input && source_size != 0U) || !output || (required = xx_zstd_compress_bound(source_size)) == 0U || destination_capacity < required)
         return false;
 
-    output[output_position++] = UINT8_C(0x28);
-    output[output_position++] = UINT8_C(0xB5);
-    output[output_position++] = UINT8_C(0x2F);
-    output[output_position++] = UINT8_C(0xFD);
-    if (source_size < 256U) {
-        content_size_flag = 0U;
-        content_size_bytes = 1U;
-    } else if (source_size < 65792U) {
-        content_size_flag = 1U;
-        content_size_bytes = 2U;
-    } else if ((uint64_t)source_size <= UINT32_MAX) {
-        content_size_flag = 2U;
-        content_size_bytes = 4U;
-    } else {
-        content_size_flag = 3U;
-        content_size_bytes = 8U;
-    }
-    output[output_position++] = (uint8_t)((content_size_flag << 6) | 0x20U);
-    {
-        uint64_t stored_size = content_size_bytes == 2U ? (uint64_t)source_size - 256U : (uint64_t)source_size;
-        for (unsigned index = 0; index < content_size_bytes; ++index) {
-            output[output_position++] = (uint8_t)(stored_size >> (index * 8U));
-        }
-    }
+    output_position = xx_zstd_put_frame_header(output, source_size);
     do {
         size_t block_size = source_size - input_position;
-        bool last;
-        uint32_t header;
-        if (block_size > 128U * 1024U) block_size = 128U * 1024U;
-        last = input_position + block_size == source_size;
-        header = ((uint32_t)block_size << 3) | (last ? 1U : 0U);
-        output[output_position++] = (uint8_t)header;
-        output[output_position++] = (uint8_t)(header >> 8);
-        output[output_position++] = (uint8_t)(header >> 16);
-        for (size_t index = 0; index < block_size; ++index) {
-            output[output_position++] = input[input_position + index];
-        }
+        if (block_size > XX_ZSTD_RAW_BLOCK_MAX) block_size = XX_ZSTD_RAW_BLOCK_MAX;
+        xx_zstd_put_raw_block_header(output + output_position, block_size, input_position + block_size == source_size);
+        output_position += XX_ZSTD_BLOCK_HEADER_SIZE;
+        if (block_size) xx_rt_memcpy(output + output_position, input + input_position, block_size);
+        output_position += block_size;
         input_position += block_size;
-        if (last) break;
     } while (input_position < source_size);
     *out_written = output_position;
     return true;
@@ -167,16 +185,15 @@ bool xx_zstd_decompress_memory_bounded_ex(const void *source, size_t source_size
     return xx_zstd_decode_frames_bounded_retry(source, source_size, destination, destination_capacity, out_written, needs_more_output);
 }
 
-static bool xx_zstd_pack_device_internal(xx_io_device *source, int64_t source_offset, int64_t uncompressed_size, xx_io_device *destination, int level,
-                                         xx_pd_struct *progress, size_t *out_compressed_size, uint32_t *out_crc32)
+static bool xx_zstd_pack_device_internal(xx_io_device *source, int64_t source_offset, int64_t uncompressed_size, xx_io_device *destination, xx_pd_struct *progress,
+                                         int64_t *out_compressed_size, uint32_t *out_crc32)
 {
     const size_t io_capacity = xx_get_file_buffer_size();
-    uint8_t *input = NULL;
-    uint8_t *output = NULL;
-    size_t input_size;
-    size_t output_capacity;
-    size_t compressed_size = 0;
-    size_t offset = 0;
+    uint8_t frame_header[XX_ZSTD_FRAME_HEADER_MAX];
+    uint8_t *block = NULL; /* A block header and its content. */
+    size_t block_size;
+    uint64_t remaining;
+    uint64_t compressed_size;
     uint32_t crc32 = 0;
     int progress_level = -1;
     bool success = false;
@@ -187,62 +204,45 @@ static bool xx_zstd_pack_device_internal(xx_io_device *source, int64_t source_of
     if (out_crc32) {
         *out_crc32 = 0;
     }
-    if (!source || !destination || source_offset < 0 || uncompressed_size < 0 || (uint64_t)uncompressed_size > (uint64_t)SIZE_MAX ||
-        (progress && xx_pd_is_stopped(progress))) {
+    if (!source || !destination || source == destination || source_offset < 0 || uncompressed_size < 0 || (progress && xx_pd_is_stopped(progress))) {
         return false;
     }
 
-    input_size = (size_t)uncompressed_size;
-    output_capacity = xx_zstd_compress_bound(input_size);
-    if (output_capacity == 0 || (uint64_t)output_capacity > (uint64_t)INT64_MAX) {
+    remaining = (uint64_t)uncompressed_size;
+    block_size = remaining < XX_ZSTD_RAW_BLOCK_MAX ? (size_t)remaining : XX_ZSTD_RAW_BLOCK_MAX;
+    block = (uint8_t *)xx_mem_alloc(XX_ZSTD_BLOCK_HEADER_SIZE + block_size);
+    if (!block) {
         return false;
     }
-
-    input = (uint8_t *)xx_mem_alloc(input_size ? input_size : 1U);
-    output = (uint8_t *)xx_mem_alloc(output_capacity);
-    if (!input || !output) {
-        goto cleanup;
-    }
-    if (source_offset >= 0 && xx_io_seek64(source, source_offset, SEEK_SET) != 0) {
-        goto cleanup;
-    }
-
     if (progress) {
-        progress_level = xx_pd_enter_level(progress, (uint64_t)input_size, "Compressing Zstandard data");
+        progress_level = xx_pd_enter_level(progress, remaining, "Compressing Zstandard data");
     }
-    while (offset < input_size) {
-        size_t chunk = input_size - offset;
-        ssize_t amount;
-        if (chunk > io_capacity) {
-            chunk = io_capacity;
-        }
-        if (progress && xx_pd_is_stopped(progress)) {
+    compressed_size = xx_zstd_put_frame_header(frame_header, remaining);
+    if (xx_io_seek64(source, source_offset, SEEK_SET) != 0 || !xx_zstd_write_exact(destination, frame_header, (size_t)compressed_size, progress, io_capacity)) {
+        goto cleanup;
+    }
+    do {
+        if (block_size > remaining) block_size = (size_t)remaining;
+        if ((progress && xx_pd_is_stopped(progress)) || !xx_zstd_read_exact(source, block + XX_ZSTD_BLOCK_HEADER_SIZE, block_size, io_capacity)) {
             goto cleanup;
         }
-        amount = xx_io_read(source, input + offset, chunk);
-        if (amount <= 0 || (size_t)amount > chunk) {
+        remaining -= block_size;
+        crc32 = xx_crc32_calc(crc32, block + XX_ZSTD_BLOCK_HEADER_SIZE, block_size);
+        xx_zstd_put_raw_block_header(block, block_size, remaining == 0U);
+        if (!xx_zstd_write_exact(destination, block, XX_ZSTD_BLOCK_HEADER_SIZE + block_size, progress, io_capacity)) {
             goto cleanup;
         }
-        crc32 = xx_crc32_calc(crc32, input + offset, (size_t)amount);
-        offset += (size_t)amount;
+        compressed_size += XX_ZSTD_BLOCK_HEADER_SIZE + block_size;
         if (progress && progress_level >= 0) {
-            xx_pd_set_current(progress, progress_level, (uint64_t)offset);
+            xx_pd_set_current(progress, progress_level, (uint64_t)uncompressed_size - remaining);
         }
-    }
-
-    if (progress && xx_pd_is_stopped(progress)) {
-        goto cleanup;
-    }
-    if (!xx_zstd_compress_memory(input, input_size, output, output_capacity, &compressed_size, level) || (uint64_t)compressed_size > (uint64_t)INT64_MAX ||
-        (progress && xx_pd_is_stopped(progress))) {
-        goto cleanup;
-    }
-    if (!xx_zstd_write_exact(destination, output, compressed_size, progress, io_capacity)) {
+    } while (remaining > 0U);
+    if (compressed_size > (uint64_t)INT64_MAX) {
         goto cleanup;
     }
 
     if (out_compressed_size) {
-        *out_compressed_size = compressed_size;
+        *out_compressed_size = (int64_t)compressed_size;
     }
     if (out_crc32) {
         *out_crc32 = crc32;
@@ -253,14 +253,14 @@ cleanup:
     if (progress && progress_level >= 0) {
         xx_pd_leave_level(progress, progress_level);
     }
-    xx_mem_free(input);
-    xx_mem_free(output);
+    xx_mem_free(block);
     return success;
 }
 
 bool xx_zstd_pack_device(xx_io_device *source, int64_t source_offset, int64_t uncompressed_size, xx_io_device *destination, int level, xx_pd_struct *progress)
 {
-    return xx_zstd_pack_device_internal(source, source_offset, uncompressed_size, destination, level, progress, NULL, NULL);
+    (void)level;
+    return xx_zstd_pack_device_internal(source, source_offset, uncompressed_size, destination, progress, NULL, NULL);
 }
 
 bool xx_zstd_pack_source(xx_io_device *source, const char *source_path, int64_t *out_uncompressed_size, int64_t *out_compressed_size, uint32_t *out_crc32,
@@ -269,10 +269,11 @@ bool xx_zstd_pack_source(xx_io_device *source, const char *source_path, int64_t 
     xx_io_device *owned_source = NULL;
     xx_io_device *actual_source = source;
     int64_t uncompressed_size;
-    size_t compressed_size = 0;
+    int64_t compressed_size = 0;
     uint32_t crc32 = 0;
     bool success = false;
 
+    (void)level;
     if (out_uncompressed_size) {
         *out_uncompressed_size = 0;
     }
@@ -294,18 +295,17 @@ bool xx_zstd_pack_source(xx_io_device *source, const char *source_path, int64_t 
         }
     }
     uncompressed_size = xx_io_size(actual_source);
-    if (uncompressed_size < 0 || (uint64_t)uncompressed_size > (uint64_t)SIZE_MAX) {
+    if (uncompressed_size < 0) {
         goto cleanup;
     }
 
-    success = xx_zstd_pack_device_internal(actual_source, 0, uncompressed_size, destination, level, progress, &compressed_size, &crc32);
-    if (!success || (uint64_t)compressed_size > (uint64_t)INT64_MAX) {
-        success = false;
+    success = xx_zstd_pack_device_internal(actual_source, 0, uncompressed_size, destination, progress, &compressed_size, &crc32);
+    if (!success) {
         goto cleanup;
     }
 
     *out_uncompressed_size = uncompressed_size;
-    *out_compressed_size = (int64_t)compressed_size;
+    *out_compressed_size = compressed_size;
     *out_crc32 = crc32;
 
 cleanup:
@@ -444,7 +444,7 @@ bool xx_zstd_unpack_device_to_file(xx_io_device *source, int64_t source_offset, 
         return false;
     }
     bool success = xx_zstd_unpack_device_to_device(source, source_offset, compressed_size, destination, uncompressed_size, progress);
-    xx_io_close(destination);
+    if (xx_io_close(destination) != 0) success = false;
     if (!success) {
         xx_io_file_remove_a(destination_path);
     }

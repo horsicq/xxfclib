@@ -170,10 +170,24 @@ static bool null_or_absent(xx_pki_der p)
 {
     return !p.n || (p.n == 2 && p.p[0] == 5 && !p.p[1]);
 }
-static bool algorithm(xx_pki_der *in, const pki_oid **oid, xx_pki_der *params)
+/* Without a signature OID the SPKI is read as x509-parser does: padded tags and
+ * lengths pass, and the content of an OID counts whatever its tag is. */
+static bool spki_tlv(xx_pki_der *in, uint8_t tag, bool automatic, xx_pki_der *out)
+{
+    xx_asn1_tlv v;
+    size_t used;
+    if (!automatic) return pki_tlv(in, tag, out);
+    if (!xx_asn1_parse_any_tlv(in->p, in->n, &v, &used) || v.indefinite || (tag != 6 && v.tag != (tag & 31U))) return false;
+    out->p = v.content;
+    out->n = v.content_size;
+    in->p += used;
+    in->n -= used;
+    return true;
+}
+static bool algorithm(xx_pki_der *in, bool automatic, const pki_oid **oid, xx_pki_der *params)
 {
     xx_pki_der seq, v;
-    if (!pki_tlv(in, 0x30, &seq) || !pki_tlv(&seq, 6, &v) || !(*oid = oid_der(v))) return false;
+    if (!spki_tlv(in, 0x30, automatic, &seq) || !spki_tlv(&seq, 6, automatic, &v) || !(*oid = oid_der(v))) return false;
     *params = seq;
     return true;
 }
@@ -181,7 +195,7 @@ static bool hash_algorithm(xx_pki_der in, xx_pki_hash *alg)
 {
     const pki_oid *o;
     xx_pki_der p;
-    if (!algorithm(&in, &o, &p) || in.n || o->family != 0 || o->hash < XX_PKI_HASH_SHA1 || !null_or_absent(p)) return false;
+    if (!algorithm(&in, false, &o, &p) || in.n || o->family != 0 || o->hash < XX_PKI_HASH_SHA1 || !null_or_absent(p)) return false;
     *alg = o->hash;
     return true;
 }
@@ -201,9 +215,9 @@ static bool pss_params(xx_pki_der in, xx_pki_hash *hash, xx_pki_hash *mgf, size_
         if (tag == 0) {
             if (!hash_algorithm(v, hash)) return false;
         } else if (tag == 1) {
-            if (!algorithm(&v, &o, &params) || v.n || strcmp(o->text, "1.2.840.113549.1.1.8") || !hash_algorithm(params, mgf)) return false;
+            if (!algorithm(&v, false, &o, &params) || v.n || strcmp(o->text, "1.2.840.113549.1.1.8") || !hash_algorithm(params, mgf)) return false;
         } else if (tag == 2) {
-            if (!pki_small_integer(&v, salt) || v.n) return false;
+            if (!pki_small_integer(&v, salt) || v.n || *salt > XX_RSA_MAX_BYTES) return false; /* never XX_RSA_PSS_SALT_AUTO */
         } else if (!pki_small_integer(&v, &trailer) || v.n || trailer != 1) return false;
     }
     return !seq.n;
@@ -216,12 +230,16 @@ bool xx_pki_verify_digest(const uint8_t *spki, size_t size, const char *sig_oid,
     bool automatic = !sig_oid || !*sig_oid;
     so = automatic ? NULL : oid_text(sig_oid);
     if (!spki || !size || !sig || !ss || !digest || !ds || ds != xx_pki_hash_size(hash) || (!automatic && !params && ps) || (!automatic && !so) ||
-        !pki_tlv(&in, 0x30, &seq) || in.n || !algorithm(&seq, &key_oid, &key_params) || !pki_tlv(&seq, 3, &bits) || seq.n || bits.n < 2 || bits.p[0])
+        !spki_tlv(&in, 0x30, automatic, &seq) || in.n || !algorithm(&seq, automatic, &key_oid, &key_params) || !spki_tlv(&seq, 3, automatic, &bits) || bits.n < 2 ||
+        (!automatic && (seq.n || bits.p[0])))
         return false;
+    /* YARA-X takes unused bits that are zero as part of the key. */
+    if (bits.p[0] > 8 || (bits.p[bits.n - 1] & ((1U << bits.p[0]) - 1U))) return false;
     ++bits.p;
     --bits.n;
     if (!automatic && so->hash != XX_PKI_HASH_NONE && so->hash != hash) return false;
-    if (!strcmp(key_oid->text, "1.2.840.113549.1.1.1")) {
+    /* An id-RSASSA-PSS key without parameters is one like any other for YARA-X. */
+    if (!strcmp(key_oid->text, "1.2.840.113549.1.1.1") || (!automatic && !key_params.n && !strcmp(key_oid->text, "1.2.840.113549.1.1.10"))) {
         xx_rsa_public_key key;
         if ((!automatic && !null_or_absent(key_params)) || !xx_rsa_public_key_from_der(&key, bits.p, bits.n)) return false;
         if (!automatic && so->family == 4) {
@@ -235,16 +253,15 @@ bool xx_pki_verify_digest(const uint8_t *spki, size_t size, const char *sig_oid,
     }
     if (!strcmp(key_oid->text, "1.2.840.10045.2.1")) {
         xx_ec_curve c;
-        if ((!automatic && (so->family != 2 || ps)) || !pki_tlv(&key_params, 6, &v) || key_params.n || !(curve = oid_der(v))) return false;
+        if ((!automatic && (so->family != 2 || ps)) || !spki_tlv(&key_params, 6, automatic, &v) || (!automatic && key_params.n) || !(curve = oid_der(v))) return false;
         if (!strcmp(curve->text, "1.2.840.10045.3.1.7")) c = XX_EC_P256;
         else if (!strcmp(curve->text, "1.3.132.0.34")) c = XX_EC_P384;
         else return false;
         return xx_ecdsa_verify_digest(c, bits.p, bits.n, digest, ds, sig, ss, true);
     }
     if (!strcmp(key_oid->text, "1.2.840.10040.4.1")) {
-        xx_dsa_public_key key;
-        if ((!automatic && (so->family != 3 || ps)) || !xx_dsa_public_key_from_der(&key, key_params.p, key_params.n, bits.p, bits.n)) return false;
-        return xx_dsa_verify_digest(&key, digest, ds, sig, ss, true);
+        if (!automatic && (so->family != 3 || ps)) return false;
+        return xx_dsa_internal_verify_spki(key_params, bits, automatic, digest, ds, sig, ss);
     }
     return false;
 }

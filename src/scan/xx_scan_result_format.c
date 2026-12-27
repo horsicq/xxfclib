@@ -203,7 +203,7 @@ char *xx_scan_translate_type(const char *pType)
     return pResult;
 }
 
-static void append_record(xx_buf_t *pBuf, xx_scan_record *pRecord, xx_scan_options *pOptions)
+static void append_record(xx_buf_t *pBuf, const xx_scan_record *pRecord, const xx_scan_options *pOptions)
 {
     if (pRecord->is_heuristic) {
         xx_buf_append_str(pBuf, "(Heur)");

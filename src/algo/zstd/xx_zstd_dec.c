@@ -93,13 +93,13 @@ static uint64_t xx_zstd_xxh64(const uint8_t *data, size_t size)
         uint64_t d = 0U - UINT64_C(11400714785074694791);
         const uint8_t *limit = end - 32U;
         do {
-            a = xx_zstd_xxh64_round(a, xx_data_get_u64(cursor, 8, 0, false));
+            a = xx_zstd_xxh64_round(a, xx_data_get_le64(cursor));
             cursor += 8;
-            b = xx_zstd_xxh64_round(b, xx_data_get_u64(cursor, 8, 0, false));
+            b = xx_zstd_xxh64_round(b, xx_data_get_le64(cursor));
             cursor += 8;
-            c = xx_zstd_xxh64_round(c, xx_data_get_u64(cursor, 8, 0, false));
+            c = xx_zstd_xxh64_round(c, xx_data_get_le64(cursor));
             cursor += 8;
-            d = xx_zstd_xxh64_round(d, xx_data_get_u64(cursor, 8, 0, false));
+            d = xx_zstd_xxh64_round(d, xx_data_get_le64(cursor));
             cursor += 8;
         } while (cursor <= limit);
         hash = xx_zstd_rotl64(a, 1) + xx_zstd_rotl64(b, 7) + xx_zstd_rotl64(c, 12) + xx_zstd_rotl64(d, 18);
@@ -120,7 +120,7 @@ static uint64_t xx_zstd_xxh64(const uint8_t *data, size_t size)
     }
     hash += size;
     while ((size_t)(end - cursor) >= 8U) {
-        uint64_t value = xx_zstd_xxh64_round(0, xx_data_get_u64(cursor, 8, 0, false));
+        uint64_t value = xx_zstd_xxh64_round(0, xx_data_get_le64(cursor));
         hash ^= value;
         hash = xx_zstd_rotl64(hash, 27) * UINT64_C(11400714785074694791) + UINT64_C(9650029242287828579);
         cursor += 8;
@@ -181,7 +181,7 @@ static bool xx_zstd_fse_state_init(xx_reverse_bits *bits, const xx_fse_table *ta
 {
     uint32_t value = 0;
     if (table->table_size == 0U) return false;
-    if (table->table_log != 0U && !xx_reverse_bits_read(bits, table->table_log, &value)) return false;
+    if (!xx_reverse_bits_take(bits, table->table_log, &value)) return false;
     if (value >= table->table_size) return false;
     *state = value;
     return true;
@@ -193,7 +193,7 @@ static bool xx_zstd_fse_state_advance(xx_reverse_bits *bits, const xx_fse_table 
     uint32_t value = 0;
     if (*state >= table->table_size) return false;
     entry = &table->entries[*state];
-    if (entry->bit_count != 0U && !xx_reverse_bits_read(bits, entry->bit_count, &value)) return false;
+    if (!xx_reverse_bits_take(bits, entry->bit_count, &value)) return false;
     *state = (unsigned)entry->new_state + value;
     return *state < table->table_size;
 }
@@ -210,11 +210,8 @@ static bool xx_zstd_copy_match(uint8_t *output, size_t destination_size, size_t 
         if (needs_more_output) *needs_more_output = true;
         return false;
     }
-    for (size_t index = 0; index < length; ++index) {
-        output[position] = output[position - distance];
-        ++position;
-    }
-    *output_position = position;
+    xx_lz_copy(output + position, output + position - distance, distance, length);
+    *output_position = position + length;
     return true;
 }
 
@@ -235,9 +232,8 @@ static bool xx_zstd_decode_sequences(xx_zstd_context *context, const uint8_t *so
             if (needs_more_output) *needs_more_output = true;
             return false;
         }
-        for (size_t index = 0; index < literal_count; ++index) {
-            output[(*output_position)++] = literals[index];
-        }
+        xx_rt_memcpy(output + *output_position, literals, literal_count);
+        *output_position += literal_count;
         return true;
     }
     if (!source || source_size == 0U || !xx_reverse_bits_init(&bits, source, source_size) || !xx_zstd_fse_state_init(&bits, &context->literal_lengths, &ll_state) ||
@@ -261,7 +257,7 @@ static bool xx_zstd_decode_sequences(xx_zstd_context *context, const uint8_t *so
             return false;
         }
 
-        if (of_symbol != 0U && !xx_reverse_bits_read(&bits, of_symbol, &extra)) return false;
+        if (!xx_reverse_bits_take(&bits, of_symbol, &extra)) return false;
         if (of_symbol == 0U) {
             if (ll_symbol == 0U) {
                 distance = context->repeated[1];
@@ -301,15 +297,9 @@ static bool xx_zstd_decode_sequences(xx_zstd_context *context, const uint8_t *so
             context->repeated[0] = distance;
         }
 
-        extra = 0U;
-        if (xx_zstd_ml_bits[ml_symbol] != 0U && !xx_reverse_bits_read(&bits, xx_zstd_ml_bits[ml_symbol], &extra)) {
-            return false;
-        }
+        if (!xx_reverse_bits_take(&bits, xx_zstd_ml_bits[ml_symbol], &extra)) return false;
         match_length = (size_t)xx_zstd_ml_base[ml_symbol] + extra;
-        extra = 0U;
-        if (xx_zstd_ll_bits[ll_symbol] != 0U && !xx_reverse_bits_read(&bits, xx_zstd_ll_bits[ll_symbol], &extra)) {
-            return false;
-        }
+        if (!xx_reverse_bits_take(&bits, xx_zstd_ll_bits[ll_symbol], &extra)) return false;
         literal_length = (size_t)xx_zstd_ll_base[ll_symbol] + extra;
         {
             size_t block_output = *output_position - block_start;
@@ -321,9 +311,9 @@ static bool xx_zstd_decode_sequences(xx_zstd_context *context, const uint8_t *so
                 return false;
             }
         }
-        for (size_t index = 0; index < literal_length; ++index) {
-            output[(*output_position)++] = literals[literal_position++];
-        }
+        xx_lz_copy(output + *output_position, literals + literal_position, SIZE_MAX, literal_length);
+        *output_position += literal_length;
+        literal_position += literal_length;
         if (*output_position - block_start > block_output_limit || match_length > block_output_limit - (*output_position - block_start)) {
             return false;
         }
@@ -345,9 +335,8 @@ static bool xx_zstd_decode_sequences(xx_zstd_context *context, const uint8_t *so
         if (needs_more_output) *needs_more_output = true;
         return false;
     }
-    while (literal_position < literal_count) {
-        output[(*output_position)++] = literals[literal_position++];
-    }
+    xx_rt_memcpy(output + *output_position, literals + literal_position, literal_count - literal_position);
+    *output_position += literal_count - literal_position;
     return true;
 }
 
@@ -385,16 +374,20 @@ static bool xx_zstd_decode_compressed_block(xx_zstd_context *context, const uint
         }
         literal_compressed_size = literal_type == 0U ? literal_size : 1U;
     } else {
-        uint32_t packed;
+        /* 3, 4 or 5 bytes: type (2 bits), size format (2), then both sizes in
+         * 10, 14 or 18 bits each. Only those bytes are known to exist. */
+        uint64_t packed = 0U;
         unsigned size_format = (input[0] >> 2) & 3U;
         unsigned following = size_format < 2U ? 2U : size_format + 1U;
-        unsigned size_bits = following * 4U - 2U;
-        uint32_t mask = ((uint32_t)16U << size_bits) - 1U;
-        if (source_size < (size_t)following + 1U) return false;
-        packed = xx_data_get_u32(input + 1U, 4, 0, false);
+        unsigned size_bits = following * 4U + 2U;
+        uint64_t mask = ((uint64_t)1U << size_bits) - 1U;
         literal_header_size = (size_t)following + 1U;
-        literal_size = (size_t)((xx_data_get_u32(input, 4, 0, false) >> 4) & mask);
-        literal_compressed_size = (size_t)((packed >> size_bits) & mask);
+        if (source_size < literal_header_size) return false;
+        for (size_t index = 0; index < literal_header_size; ++index) {
+            packed |= (uint64_t)input[index] << (8U * index);
+        }
+        literal_size = (size_t)((packed >> 4) & mask);
+        literal_compressed_size = (size_t)((packed >> (4U + size_bits)) & mask);
         stream_mode = (input[0] & 12U) == 0U ? 1U : 4U;
         if (literal_compressed_size == 0U) return false;
     }
@@ -408,9 +401,7 @@ static bool xx_zstd_decode_compressed_block(xx_zstd_context *context, const uint
     if (literal_type == 0U) {
         literals = literal_stream;
     } else if (literal_type == 1U) {
-        for (size_t index = 0; index < literal_size; ++index) {
-            context->literals[index] = literal_stream[0];
-        }
+        xx_rt_memset(context->literals, literal_stream[0], literal_size);
         literals = context->literals;
     } else {
         const uint8_t *payload = literal_stream;
@@ -621,9 +612,8 @@ static bool xx_zstd_decode_frames_internal(const void *source, size_t source_siz
                     if (needs_more_output) *needs_more_output = true;
                     goto error;
                 }
-                for (size_t index = 0; index < block_size; ++index) {
-                    output[output_position++] = input[index];
-                }
+                xx_rt_memcpy(output + output_position, input, block_size);
+                output_position += block_size;
                 input += block_size;
             } else if (block_type == 1U) {
                 if (block_size > block_limit) goto error;
@@ -632,9 +622,8 @@ static bool xx_zstd_decode_frames_internal(const void *source, size_t source_siz
                     if (needs_more_output) *needs_more_output = true;
                     goto error;
                 }
-                for (size_t index = 0; index < block_size; ++index) {
-                    output[output_position++] = *input;
-                }
+                xx_rt_memset(output + output_position, *input, block_size);
+                output_position += block_size;
                 ++input;
             } else {
                 if (block_size != 0U && block_size > (size_t)(end - input)) XX_ZSTD_CUT_AT_END();
@@ -718,10 +707,8 @@ bool xx_zstd_decode_frames_prefix(const void *source, size_t source_size, void *
  * buffer, so the buffer slides: when less than a block's room is left, the
  * last window's worth of bytes moves to its start. */
 
-/* Input buffer: two whole blocks, plus padding that the literal-header reads
- * of xx_zstd_decode_compressed_block may touch past a block's last byte. */
+/* Input buffer: two whole blocks. */
 #define XX_ZSTD_STREAM_INPUT_SIZE (2U * XX_ZSTD_BLOCK_MAX)
-#define XX_ZSTD_STREAM_INPUT_PAD 16U
 /* Room after the window, between slides: the window's size, but at least
  * 1 MiB and at most 16 MiB, so a slide moves at most 8 bytes per byte
  * decoded (a 128 MiB window) and memory stays within window + 16 MiB. */
@@ -755,10 +742,10 @@ static void xx_zstd_xxh64_reset(xx_zstd_xxh64_state *state)
 
 static void xx_zstd_xxh64_stripe(xx_zstd_xxh64_state *state, const uint8_t *data)
 {
-    state->lanes[0] = xx_zstd_xxh64_round(state->lanes[0], xx_data_get_u64(data, 8, 0, false));
-    state->lanes[1] = xx_zstd_xxh64_round(state->lanes[1], xx_data_get_u64(data + 8, 8, 0, false));
-    state->lanes[2] = xx_zstd_xxh64_round(state->lanes[2], xx_data_get_u64(data + 16, 8, 0, false));
-    state->lanes[3] = xx_zstd_xxh64_round(state->lanes[3], xx_data_get_u64(data + 24, 8, 0, false));
+    state->lanes[0] = xx_zstd_xxh64_round(state->lanes[0], xx_data_get_le64(data));
+    state->lanes[1] = xx_zstd_xxh64_round(state->lanes[1], xx_data_get_le64(data + 8));
+    state->lanes[2] = xx_zstd_xxh64_round(state->lanes[2], xx_data_get_le64(data + 16));
+    state->lanes[3] = xx_zstd_xxh64_round(state->lanes[3], xx_data_get_le64(data + 24));
 }
 
 static void xx_zstd_xxh64_update(xx_zstd_xxh64_state *state, const uint8_t *data, size_t size)
@@ -808,7 +795,7 @@ static uint64_t xx_zstd_xxh64_digest(const xx_zstd_xxh64_state *state)
     }
     hash += state->total;
     while ((size_t)(end - cursor) >= 8U) {
-        uint64_t value = xx_zstd_xxh64_round(0, xx_data_get_u64(cursor, 8, 0, false));
+        uint64_t value = xx_zstd_xxh64_round(0, xx_data_get_le64(cursor));
         hash ^= value;
         hash = xx_zstd_rotl64(hash, 27) * UINT64_C(11400714785074694791) + UINT64_C(9650029242287828579);
         cursor += 8;
@@ -831,7 +818,7 @@ static uint64_t xx_zstd_xxh64_digest(const xx_zstd_xxh64_state *state)
 
 typedef struct xx_zstd_stream_input {
     const xx_zstd_stream_io *io;
-    uint8_t *data; /* XX_ZSTD_STREAM_INPUT_SIZE + XX_ZSTD_STREAM_INPUT_PAD bytes */
+    uint8_t *data; /* XX_ZSTD_STREAM_INPUT_SIZE bytes */
     size_t position;
     size_t size;
     bool ended;  /* io->read reported the end, or failed */
@@ -910,7 +897,7 @@ bool xx_zstd_decode_stream(const xx_zstd_stream_io *io, uint64_t window_limit, u
     if (!io || !io->read || !io->write) return false;
     xx_mem_zero(&input, sizeof(input));
     input.io = io;
-    input.data = (uint8_t *)xx_mem_calloc(1U, XX_ZSTD_STREAM_INPUT_SIZE + XX_ZSTD_STREAM_INPUT_PAD);
+    input.data = (uint8_t *)xx_mem_alloc(XX_ZSTD_STREAM_INPUT_SIZE);
     context.literals = (uint8_t *)xx_mem_alloc(XX_ZSTD_BLOCK_MAX);
     xx_zstd_xxh64_reset(&hash);
     if (!input.data || !context.literals) goto done;
@@ -990,7 +977,8 @@ bool xx_zstd_decode_stream(const xx_zstd_stream_io *io, uint64_t window_limit, u
          * never allocates that window, and no slide is ever needed. */
         if (size_limit - total < keep64) keep64 = size_limit - total;
         capacity64 = keep64 + (keep64 < XX_ZSTD_STREAM_SLACK_MIN ? XX_ZSTD_STREAM_SLACK_MIN : keep64 > XX_ZSTD_STREAM_SLACK_MAX ? XX_ZSTD_STREAM_SLACK_MAX : keep64);
-        if (content_size_bytes != 0U && frame_content_size < capacity64) capacity64 = frame_content_size;
+        /* A frame that fits as a whole keeps all of it and never slides. */
+        if (content_size_bytes != 0U && frame_content_size <= capacity64) capacity64 = keep64 = frame_content_size;
         if (capacity64 > SIZE_MAX) goto done;
         keep = (size_t)keep64;
         capacity = (size_t)capacity64;

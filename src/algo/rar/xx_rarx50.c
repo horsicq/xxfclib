@@ -50,7 +50,7 @@
 #include <intrin.h>
 #endif
 
-#if defined(__SSE2__) || defined(_M_X64) || defined(_M_IX86) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
+#if defined(__SSE2__) || defined(_M_X64) || (defined(_M_IX86_FP) && _M_IX86_FP >= 2)
 #include <emmintrin.h>
 #define XX_RARX50_USE_SSE2 1
 #endif
@@ -135,6 +135,7 @@ typedef struct xx_rarx50_tables_s {
     xx_rarx50_huffman align_table;
     xx_rarx50_huffman length_table;
     bool align_mode;
+    bool rar7_distances; /* 80 distance codes instead of 64 */
 } xx_rarx50_tables;
 
 typedef enum xx_rarx50_filter_type_e {
@@ -186,10 +187,15 @@ struct xx_rarx50_state {
     bool tables_valid;
     size_t repeated_distance[4];
     size_t last_length;
+    /* Ring buffer with the last history_size bytes of the solid chain; it
+     * grows with the data, up to window_size. */
     uint8_t *history;
-    size_t history_size;
     size_t history_capacity;
+    size_t history_size;
+    size_t history_end;  /* index behind the newest byte, less than the capacity */
+    size_t history_used; /* the buffer has been written up to here */
     size_t window_size;
+    bool window_limited; /* the archive can have a larger window */
     xx_rarx_chunk_cb chunk_cb;
     void *chunk_user_data;
     size_t stream_pos;
@@ -229,6 +235,25 @@ static bool xx_rarx50_cancelled(xx_pd_struct *progress)
 #define XX_RARX50_PREFETCH(pointer) ((void)(pointer))
 #endif
 
+/* The bit stream is big-endian: the first byte holds the first eight bits. */
+XX_FORCE_INLINE uint32_t xx_rarx50_load_be32(const uint8_t *p)
+{
+#if defined(_MSC_VER) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    return XX_RARX50_BSWAP32(xx_mem_load32(p));
+#else
+    return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+#endif
+}
+
+XX_FORCE_INLINE uint64_t xx_rarx50_load_be64(const uint8_t *p)
+{
+#if defined(_MSC_VER) || (defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+    return XX_RARX50_BSWAP64(xx_mem_load64(p));
+#else
+    return ((uint64_t)xx_rarx50_load_be32(p) << 32) | xx_rarx50_load_be32(p + 4);
+#endif
+}
+
 static void xx_rarx50_refill_slow(xx_rarx50_bits *bits)
 {
     while (bits->bits_left <= 56 && bits->src < bits->src_end) {
@@ -240,9 +265,7 @@ static void xx_rarx50_refill_slow(xx_rarx50_bits *bits)
 XX_FORCE_INLINE void xx_rarx50_refill(xx_rarx50_bits *bits)
 {
     if (bits->src + 4 <= bits->src_end) {
-        uint32_t w = xx_mem_load32(bits->src);
-        w = XX_RARX50_BSWAP32(w);
-        bits->buf |= ((uint64_t)w) << (32 - bits->bits_left);
+        bits->buf |= (uint64_t)xx_rarx50_load_be32(bits->src) << (32 - bits->bits_left);
         bits->src += 4;
         bits->bits_left += 32;
     } else {
@@ -450,19 +473,6 @@ XX_NOINLINE uint32_t xx_rarx50_huffman_long(const xx_rarx50_huffman *table, uint
     return 0;
 }
 
-XX_FORCE_INLINE xx_rarx_status_t xx_rarx50_decode_huffman(const xx_rarx50_huffman *table, xx_rarx50_bits *bits, unsigned *symbol)
-{
-    uint32_t peek = (uint32_t)(bits->buf >> (64u - XX_RARX50_FAST_BITS));
-    uint32_t entry = table->fast_table[peek];
-    unsigned length = entry & 0x3Fu;
-    if (length != 0) {
-        *symbol = entry >> 6;
-        xx_rarx50_consume_bits(bits, length);
-        return XX_RARX_STATUS_OK;
-    }
-    return xx_rarx50_decode_huffman_slow(table, bits, symbol);
-}
-
 /* Reads a table record into `tables`.  After a failure `tables` is unusable. */
 static xx_rarx_status_t xx_rarx50_read_tables(xx_rarx50_tables *tables, xx_rarx50_bits *bits, unsigned distance_symbols)
 {
@@ -499,8 +509,7 @@ static xx_rarx_status_t xx_rarx50_read_tables(xx_rarx50_tables *tables, xx_rarx5
     status = xx_rarx50_build_huffman(&level_table, level_lengths, XX_RARX50_LEVEL_SYMBOLS);
     if (status != XX_RARX_STATUS_OK) return status;
 
-    /* The code lengths, read with the bit reader held in locals.  The steps
-     * are those of xx_rarx50_decode_huffman and xx_rarx50_read_bits. */
+    /* The code lengths, read with the bit reader held in locals. */
     {
         const uint16_t *const level_fast = level_table.fast_table;
         uint64_t bit_buf = bits->buf;
@@ -510,26 +519,24 @@ static xx_rarx_status_t xx_rarx50_read_tables(xx_rarx50_tables *tables, xx_rarx5
         const uint8_t *bit_src = bits->src;
         const uint8_t *const bit_src_end = bits->src_end;
 
-#define XX_RARX50_L_TAKE(count)                                            \
-    do {                                                                   \
-        unsigned _cnt = (unsigned)(count);                                 \
-        bit_buf <<= _cnt;                                                  \
-        bits_left -= (int)_cnt;                                            \
-        bit_pos += _cnt;                                                   \
-        if (bits_left < 32) {                                              \
-            if (bit_src + 4 <= bit_src_end) {                              \
-                uint32_t _w = xx_mem_load32(bit_src);                      \
-                _w = XX_RARX50_BSWAP32(_w);                                \
-                bit_buf |= ((uint64_t)_w) << (32 - bits_left);             \
-                bit_src += 4;                                              \
-                bits_left += 32;                                           \
-            } else {                                                       \
-                while (bits_left <= 56 && bit_src < bit_src_end) {         \
-                    bit_buf |= ((uint64_t)*bit_src++) << (56 - bits_left); \
-                    bits_left += 8;                                        \
-                }                                                          \
-            }                                                              \
-        }                                                                  \
+#define XX_RARX50_L_TAKE(count)                                                        \
+    do {                                                                               \
+        unsigned _cnt = (unsigned)(count);                                             \
+        bit_buf <<= _cnt;                                                              \
+        bits_left -= (int)_cnt;                                                        \
+        bit_pos += _cnt;                                                               \
+        if (bits_left < 32) {                                                          \
+            if (bit_src + 4 <= bit_src_end) {                                          \
+                bit_buf |= (uint64_t)xx_rarx50_load_be32(bit_src) << (32 - bits_left); \
+                bit_src += 4;                                                          \
+                bits_left += 32;                                                       \
+            } else {                                                                   \
+                while (bits_left <= 56 && bit_src < bit_src_end) {                     \
+                    bit_buf |= ((uint64_t)*bit_src++) << (56 - bits_left);             \
+                    bits_left += 8;                                                    \
+                }                                                                      \
+            }                                                                          \
+        }                                                                              \
     } while (0)
 
         position = 0;
@@ -594,9 +601,11 @@ static xx_rarx_status_t xx_rarx50_read_tables(xx_rarx50_tables *tables, xx_rarx5
     status = xx_rarx50_build_huffman(&tables->length_table, lengths + XX_RARX50_MAIN_SYMBOLS + distance_symbols + XX_RARX50_ALIGN_SYMBOLS, XX_RARX50_LENGTH_SYMBOLS);
     if (status != XX_RARX_STATUS_OK) return status;
 
+    tables->rar7_distances = distance_symbols != XX_RARX50_DISTANCE_SYMBOLS;
+    /* Only a code of sixteen 4-bit lengths equals the four bits as they are. */
     tables->align_mode = false;
     for (i = XX_RARX50_MAIN_SYMBOLS + distance_symbols; i < XX_RARX50_MAIN_SYMBOLS + distance_symbols + XX_RARX50_ALIGN_SYMBOLS; ++i) {
-        if (lengths[i] != 0 && lengths[i] != 4) {
+        if (lengths[i] != 4) {
             tables->align_mode = true;
             break;
         }
@@ -667,7 +676,18 @@ static xx_rarx_status_t xx_rarx50_append_filter(xx_rarx50_lz *lz, size_t current
     if (type > XX_RARX50_FILTER_ARM) {
         return XX_RARX_STATUS_UNSUPPORTED_FILTER;
     }
-    if (length == 0 || length > XX_RARX50_MAX_FILTER_SIZE) {
+    filter.type = (xx_rarx50_filter_type)type;
+    filter.channels = 0;
+    if (filter.type == XX_RARX50_FILTER_DELTA) {
+        uint32_t channels;
+        status = xx_rarx50_read_bits(bits, 5, &channels);
+        if (status != XX_RARX_STATUS_OK) return status;
+        filter.channels = (uint8_t)(channels + 1u);
+    }
+    if (length == 0) {
+        return XX_RARX_STATUS_OK; /* covers no byte, wherever it starts */
+    }
+    if (length > XX_RARX50_MAX_FILTER_SIZE) {
         return XX_RARX_STATUS_LIMIT;
     }
     if ((size_t)offset > SIZE_MAX - current_position) {
@@ -683,14 +703,6 @@ static xx_rarx_status_t xx_rarx50_append_filter(xx_rarx50_lz *lz, size_t current
         if (previous->length > SIZE_MAX - previous->start || filter.start < previous->start + previous->length) {
             return XX_RARX_STATUS_CORRUPT;
         }
-    }
-    filter.type = (xx_rarx50_filter_type)type;
-    filter.channels = 0;
-    if (filter.type == XX_RARX50_FILTER_DELTA) {
-        uint32_t channels;
-        status = xx_rarx50_read_bits(bits, 5, &channels);
-        if (status != XX_RARX_STATUS_OK) return status;
-        filter.channels = (uint8_t)(channels + 1u);
     }
     return xx_rarx50_push_filter(lz, &filter);
 }
@@ -740,65 +752,28 @@ static bool xx_rarx50_add_filter(xx_rarx50_lz *lz, size_t current_position, uint
     return xx_rarx50_push_filter(lz, &filter) == XX_RARX_STATUS_OK;
 }
 
-static const uint8_t xx_rarx50_length_bits[44] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4,
-                                                  4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 7, 8, 8, 8, 8, 9, 9, 9, 9};
-static const uint32_t xx_rarx50_length_base[44] = {2,  3,   4,   5,   6,   7,   8,   9,   10,  12,  14,  16,  18,  22,  26,   30,   34,   42,   50,   58,   66,   82,
-                                                   98, 114, 130, 162, 194, 226, 258, 322, 386, 450, 514, 642, 770, 898, 1026, 1282, 1538, 1794, 2050, 2562, 3074, 3586};
-static const uint8_t xx_rarx50_dist_bits[64] = {0,  0,  0,  0,  1,  1,  2,  2,  3,  3,  4,  4,  5,  5,  6,  6,  7,  7,  8,  8,  9,  9,
-                                                10, 10, 11, 11, 12, 12, 13, 13, 14, 14, 15, 15, 16, 16, 17, 17, 18, 18, 19, 19, 20, 20,
-                                                21, 21, 22, 22, 23, 23, 24, 24, 25, 25, 26, 26, 27, 27, 28, 28, 29, 29, 30, 30};
-static const uint32_t xx_rarx50_dist_base[64] = {
-    1,        2,         3,         4,         5,         7,         9,         13,        17,         25,         33,         49,        65,
-    97,       129,       193,       257,       385,       513,       769,       1025,      1537,       2049,       3073,       4097,      6145,
-    8193,     12289,     16385,     24577,     32769,     49153,     65537,     98305,     131073,     196609,     262145,     393217,    524289,
-    786433,   1048577,   1572865,   2097153,   3145729,   4194305,   6291457,   8388609,   12582913,   16777217,   25165825,   33554433,  50331649,
-    67108865, 100663297, 134217729, 201326593, 268435457, 402653185, 536870913, 805306369, 1073741825, 1610612737, 2147483649, 3221225473};
-
-XX_FORCE_INLINE xx_rarx_status_t xx_rarx50_length_from_slot(unsigned slot, xx_rarx50_bits *bits, size_t *length)
+/* Copies count bytes of the history, beginning `back` bytes before its end
+ * (count <= back <= history_size). */
+static inline void xx_rarx50_copy_history(const xx_rarx50_state *state, uint8_t *dst, size_t back, size_t count)
 {
-    if (slot >= XX_RARX50_LENGTH_SYMBOLS) return XX_RARX_STATUS_CORRUPT;
-    unsigned bit_count = xx_rarx50_length_bits[slot];
-    if (bit_count == 0) {
-        *length = (size_t)xx_rarx50_length_base[slot];
-        return XX_RARX_STATUS_OK;
-    }
-    uint32_t extra = (uint32_t)(bits->buf >> (64u - bit_count));
-    xx_rarx50_consume_bits(bits, bit_count);
-    *length = (size_t)xx_rarx50_length_base[slot] + extra;
-    return XX_RARX_STATUS_OK;
-}
-
-XX_FORCE_INLINE xx_rarx_status_t xx_rarx50_distance_from_slot(unsigned slot, const xx_rarx50_huffman *align_table, bool align_mode, xx_rarx50_bits *bits,
-                                                              size_t *distance)
-{
-    if (slot >= XX_RARX50_DISTANCE_SYMBOLS) return XX_RARX_STATUS_CORRUPT;
-    unsigned bit_count = xx_rarx50_dist_bits[slot];
-    if (bit_count == 0) {
-        *distance = (size_t)xx_rarx50_dist_base[slot];
-        return XX_RARX_STATUS_OK;
-    }
-    uint32_t extra;
-    if (align_mode && bit_count >= 4u) {
-        uint32_t high = 0;
-        if (bit_count > 4u) {
-            high = (uint32_t)(bits->buf >> (64u - (bit_count - 4u)));
-            xx_rarx50_consume_bits(bits, bit_count - 4u);
+    size_t offset = back <= state->history_end ? state->history_end - back : state->history_end + state->history_capacity - back;
+    while (count > 0) {
+        const uint8_t *src = state->history + offset;
+        size_t rem = state->history_capacity - offset;
+        if (rem > count) rem = count;
+        count -= rem;
+        offset = 0;
+        while (rem >= 8) {
+            xx_mem_copy64(dst, src);
+            dst += 8;
+            src += 8;
+            rem -= 8;
         }
-        unsigned low;
-        xx_rarx_status_t status = xx_rarx50_decode_huffman(align_table, bits, &low);
-        if (status != XX_RARX_STATUS_OK || low >= XX_RARX50_ALIGN_SYMBOLS) return XX_RARX_STATUS_CORRUPT;
-        extra = (high << 4) | (uint32_t)low;
-    } else {
-        extra = (uint32_t)(bits->buf >> (64u - bit_count));
-        xx_rarx50_consume_bits(bits, bit_count);
+        while (rem > 0) {
+            *dst++ = *src++;
+            rem--;
+        }
     }
-    *distance = (size_t)xx_rarx50_dist_base[slot] + extra;
-    return XX_RARX_STATUS_OK;
-}
-
-XX_FORCE_INLINE size_t xx_rarx50_length_bonus(size_t distance)
-{
-    return (size_t)(distance > 0x100u) + (size_t)(distance > 0x2000u) + (size_t)(distance > 0x40000u);
 }
 
 static inline xx_rarx_status_t xx_rarx50_copy_match(const xx_rarx50_state *state, uint8_t *destination, size_t *destination_position, size_t destination_size,
@@ -816,7 +791,9 @@ static inline xx_rarx_status_t xx_rarx50_copy_match(const xx_rarx50_state *state
     }
     available = state->history_size + output_position;
 
-    if (distance == 0 || distance > window_size || distance > available) {
+    if (distance == 0 || distance > available || (distance > window_size && !state->window_limited)) {
+        /* The archive may refer to bytes that the smaller window has dropped. */
+        if (state->window_limited && distance != 0 && state->history_size == window_size) return XX_RARX_STATUS_LIMIT;
         if (length != 0) {
             xx_mem_zero(destination + output_position, length);
         }
@@ -897,55 +874,28 @@ static inline xx_rarx_status_t xx_rarx50_copy_match(const xx_rarx50_state *state
     } else {
         /* Match starts in history buffer */
         size_t from_history = distance - output_position;
-        size_t hist_offset = state->history_size - from_history;
         uint8_t *dst = destination + output_position;
 
         if (from_history >= length) {
             /* Entire match is within history */
-            const uint8_t *hsrc = state->history + hist_offset;
-            size_t rem = length;
-            while (rem >= 8) {
-                xx_mem_copy64(dst, hsrc);
-                dst += 8;
-                hsrc += 8;
-                rem -= 8;
-            }
-            while (rem > 0) {
-                *dst++ = *hsrc++;
-                rem--;
-            }
+            xx_rarx50_copy_history(state, dst, from_history, length);
         } else {
             /* First part from history, rest from destination */
             size_t from_dest = length - from_history;
-            const uint8_t *hsrc = state->history + hist_offset;
-            size_t rem = from_history;
-            while (rem >= 8) {
-                xx_mem_copy64(dst, hsrc);
-                dst += 8;
-                hsrc += 8;
-                rem -= 8;
-            }
-            while (rem > 0) {
-                *dst++ = *hsrc++;
-                rem--;
-            }
+            const uint8_t *src = destination;
+            xx_rarx50_copy_history(state, dst, from_history, from_history);
+            dst += from_history;
             if (distance >= 8) {
-                const uint8_t *src = dst - distance;
                 while (from_dest >= 8) {
                     memcpy(dst, src, 8);
                     dst += 8;
                     src += 8;
                     from_dest -= 8;
                 }
-                while (from_dest > 0) {
-                    *dst++ = *src++;
-                    from_dest--;
-                }
-            } else {
-                size_t i;
-                for (i = 0; i < from_dest; ++i) {
-                    dst[i] = dst[i - distance];
-                }
+            }
+            while (from_dest > 0) {
+                *dst++ = *src++;
+                from_dest--;
             }
         }
     }
@@ -960,7 +910,7 @@ static inline xx_rarx_status_t xx_rarx50_copy_match(const xx_rarx50_state *state
 XX_FORCE_INLINE void xx_rarx50_copy_match_fast_ptr(uint8_t *dst, size_t distance, size_t length, const uint8_t *dst_end)
 {
     const uint8_t *src = dst - distance;
-    if (dst + length + 16u <= dst_end) {
+    if ((size_t)(dst_end - dst) >= length + 16u) {
 #if defined(XX_RARX50_USE_SSE2)
         if (distance >= 16) {
             _mm_storeu_si128((__m128i *)(void *)dst, _mm_loadu_si128((const __m128i *)(const void *)src));
@@ -1005,8 +955,10 @@ XX_FORCE_INLINE void xx_rarx50_copy_match_fast_ptr(uint8_t *dst, size_t distance
                 dst += 8;
             } while (dst < lim);
         } else if (distance == 2) {
-            uint16_t b2 = (uint16_t)src[0] | ((uint16_t)src[1] << 8);
-            uint32_t b4 = (uint32_t)b2 | ((uint32_t)b2 << 16);
+            uint16_t b2;
+            uint32_t b4;
+            memcpy(&b2, src, 2);
+            b4 = (uint32_t)b2 | ((uint32_t)b2 << 16);
             uint64_t pattern = (uint64_t)b4 | ((uint64_t)b4 << 32);
             do {
                 xx_mem_store64(dst, pattern);
@@ -1026,36 +978,48 @@ XX_FORCE_INLINE void xx_rarx50_copy_match_fast_ptr(uint8_t *dst, size_t distance
     }
 }
 
+/* Appends the output of a member to the history. */
 static xx_rarx_status_t xx_rarx50_remember_history(xx_rarx50_state *state, const uint8_t *data, size_t data_size, size_t window_size)
 {
-    size_t old_keep;
-    size_t data_keep;
     size_t wanted;
-    uint8_t *resized;
+    size_t first;
 
     if (!state || (!data && data_size != 0) || window_size == 0) {
         return XX_RARX_STATUS_INVALID_ARGUMENT;
     }
-    data_keep = data_size < window_size ? data_size : window_size;
-    old_keep = window_size - data_keep;
-    if (old_keep > state->history_size) old_keep = state->history_size;
-    wanted = old_keep + data_keep;
+    if (data_size == 0) return XX_RARX_STATUS_OK;
+    if (data_size > window_size) {
+        data += data_size - window_size;
+        data_size = window_size;
+    }
+    wanted = data_size > window_size - state->history_size ? window_size : state->history_size + data_size;
     if (wanted > state->history_capacity) {
-        resized = (uint8_t *)xx_rarx_clear_resize(state->history, state->history_capacity, wanted);
-        if (!resized && wanted != 0) {
-            return XX_RARX_STATUS_NO_MEMORY;
+        /* Doubling keeps the copying in proportion to the data of the chain. */
+        size_t capacity = state->history_size > window_size / 2u ? window_size : state->history_size * 2u;
+        uint8_t *grown;
+        if (capacity < wanted) capacity = wanted;
+        grown = (uint8_t *)xx_mem_alloc(capacity);
+        if (!grown) {
+            capacity = wanted; /* without the reserve */
+            grown = (uint8_t *)xx_mem_alloc(capacity);
+            if (!grown) return XX_RARX_STATUS_NO_MEMORY;
         }
-        state->history = resized;
-        state->history_capacity = wanted;
+        xx_rarx50_copy_history(state, grown, state->history_size, state->history_size);
+        xx_rarx_clear_free(state->history, state->history_used);
+        state->history = grown;
+        state->history_capacity = capacity;
+        state->history_end = state->history_size;
+        state->history_used = state->history_size;
     }
-    if (old_keep != 0 && old_keep != state->history_size) {
-        xx_mem_move(state->history, state->history + state->history_size - old_keep, old_keep);
-    }
-    if (data_keep != 0) {
-        xx_mem_copy(state->history + old_keep, data + data_size - data_keep, data_keep);
-    }
+    first = state->history_capacity - state->history_end;
+    if (first > data_size) first = data_size;
+    xx_mem_copy(state->history + state->history_end, data, first);
+    xx_mem_copy(state->history, data + first, data_size - first);
+    if (first < data_size) state->history_used = state->history_capacity;
+    else if (state->history_end + first > state->history_used) state->history_used = state->history_end + first;
+    state->history_end += data_size;
+    if (state->history_end >= state->history_capacity) state->history_end -= state->history_capacity;
     state->history_size = wanted;
-    if (wanted < state->history_capacity) xx_mem_zero(state->history + wanted, state->history_capacity - wanted);
     return XX_RARX_STATUS_OK;
 }
 
@@ -1145,13 +1109,13 @@ static xx_rarx_status_t xx_rarx50_filter_x86(uint8_t *data, size_t size, uint32_
         position += bit_idx;
         size_t address_position = position + 1u;
         uint32_t offset = (file_offset + (uint32_t)address_position) & (XX_RARX50_X86_FILE_SIZE - 1u);
-        uint32_t address = xx_mem_load32(data + address_position);
+        uint32_t address = xx_data_get_le32(data + address_position);
         if (address < XX_RARX50_X86_FILE_SIZE) {
             address -= offset;
-            xx_mem_store32(data + address_position, address);
+            xx_data_set_le32(data + address_position, address);
         } else if (address > UINT32_MAX - offset) {
             address += XX_RARX50_X86_FILE_SIZE;
-            xx_mem_store32(data + address_position, address);
+            xx_data_set_le32(data + address_position, address);
         }
         position += 5u;
     }
@@ -1166,13 +1130,13 @@ static xx_rarx_status_t xx_rarx50_filter_x86(uint8_t *data, size_t size, uint32_
         if (opcode == 0xe8u || (include_e9 && opcode == 0xe9u)) {
             size_t address_position = position + 1u;
             uint32_t offset = (file_offset + (uint32_t)address_position) & (XX_RARX50_X86_FILE_SIZE - 1u);
-            uint32_t address = xx_mem_load32(data + address_position);
+            uint32_t address = xx_data_get_le32(data + address_position);
             if (address < XX_RARX50_X86_FILE_SIZE) {
                 address -= offset;
-                xx_mem_store32(data + address_position, address);
+                xx_data_set_le32(data + address_position, address);
             } else if (address > UINT32_MAX - offset) {
                 address += XX_RARX50_X86_FILE_SIZE;
-                xx_mem_store32(data + address_position, address);
+                xx_data_set_le32(data + address_position, address);
             }
             position += 5u;
         } else {
@@ -1265,35 +1229,23 @@ xx_rarx50_state *xx_rarx50_create(void)
 void xx_rarx50_destroy(xx_rarx50_state *state)
 {
     if (!state) return;
-    xx_mem_free(state->history);
-    xx_mem_free(state->token_buffer);
-    xx_mem_free(state->literal_buffer);
-    xx_mem_free(state);
+    xx_rarx_clear_free(state->history, state->history_used);
+    xx_rarx_clear_free(state->token_buffer, (size_t)XX_RARX50_ST_TOKENS * sizeof(uint64_t));
+    xx_rarx_clear_free(state->literal_buffer, (size_t)XX_RARX50_ST_LITERALS + XX_RARX50_LIT_SLACK);
+    xx_rarx_clear_free(state, sizeof(*state));
 }
 
+/* Forgets the solid chain and keeps the buffers for the next one.  What they
+ * hold can no longer be reached; it is cleared when they are freed. */
 void xx_rarx50_reset(xx_rarx50_state *state)
 {
-    uint8_t *history;
-    size_t capacity;
-    xx_rarx_chunk_cb chunk_cb;
-    void *chunk_user_data;
-    uint64_t *token_buffer;
-    uint8_t *literal_buffer;
     if (!state) return;
-    history = state->history;
-    capacity = state->history_capacity;
-    chunk_cb = state->chunk_cb;
-    chunk_user_data = state->chunk_user_data;
-    token_buffer = state->token_buffer;
-    literal_buffer = state->literal_buffer;
-    xx_mem_zero(history, capacity);
-    memset(state, 0, sizeof(*state));
-    state->history = history;
-    state->history_capacity = capacity;
-    state->chunk_cb = chunk_cb;
-    state->chunk_user_data = chunk_user_data;
-    state->token_buffer = token_buffer;
-    state->literal_buffer = literal_buffer;
+    state->tables_valid = false;
+    memset(state->repeated_distance, 0, sizeof(state->repeated_distance));
+    state->last_length = 0;
+    state->history_size = 0;
+    state->history_end = 0;
+    state->window_size = 0;
     state->stream_pos = 0;
 }
 
@@ -1303,6 +1255,11 @@ void xx_rarx50_set_chunk_callback(xx_rarx50_state *state, xx_rarx_chunk_cb cb, v
     state->chunk_cb = cb;
     state->chunk_user_data = user_data;
     state->stream_pos = 0;
+}
+
+void xx_rarx50_set_window_limited(xx_rarx50_state *state, bool limited)
+{
+    if (state) state->window_limited = limited;
 }
 
 /* The scratch buffers of the token path; false when they cannot be allocated
@@ -1347,18 +1304,16 @@ XX_NOINLINE xx_rarx_status_t xx_rarx50_decode_block(const xx_rarx50_state *state
     const uint8_t *const bit_src_end = bits->src_end;
     xx_rarx_status_t status = XX_RARX_STATUS_OK;
 
-#define XX_RARX50_CONSUME_FAST(count)                      \
-    do {                                                   \
-        unsigned _cnt = (unsigned)(count);                 \
-        bit_buf <<= _cnt;                                  \
-        bits_left -= (int)_cnt;                            \
-        if (bits_left < 32) {                              \
-            uint32_t _w = xx_mem_load32(bit_src);          \
-            _w = XX_RARX50_BSWAP32(_w);                    \
-            bit_buf |= ((uint64_t)_w) << (32 - bits_left); \
-            bit_src += 4;                                  \
-            bits_left += 32;                               \
-        }                                                  \
+#define XX_RARX50_CONSUME_FAST(count)                                              \
+    do {                                                                           \
+        unsigned _cnt = (unsigned)(count);                                         \
+        bit_buf <<= _cnt;                                                          \
+        bits_left -= (int)_cnt;                                                    \
+        if (bits_left < 32) {                                                      \
+            bit_buf |= (uint64_t)xx_rarx50_load_be32(bit_src) << (32 - bits_left); \
+            bit_src += 4;                                                          \
+            bits_left += 32;                                                       \
+        }                                                                          \
     } while (0)
 
 #define XX_RARX50_SYNC_BITS()                                                                                      \
@@ -1381,33 +1336,31 @@ XX_NOINLINE xx_rarx_status_t xx_rarx50_decode_block(const xx_rarx50_state *state
         anchor_bit_pos = bit_pos;     \
     } while (0)
 
-#define XX_RARX50_CONSUME_SAFE(count)                                      \
-    do {                                                                   \
-        unsigned _cnt = (unsigned)(count);                                 \
-        bit_buf <<= _cnt;                                                  \
-        bits_left -= (int)_cnt;                                            \
-        bit_pos += _cnt;                                                   \
-        if (bits_left < 32) {                                              \
-            if (bit_src + 4 <= bit_src_end) {                              \
-                uint32_t _w = xx_mem_load32(bit_src);                      \
-                _w = XX_RARX50_BSWAP32(_w);                                \
-                bit_buf |= ((uint64_t)_w) << (32 - bits_left);             \
-                bit_src += 4;                                              \
-                bits_left += 32;                                           \
-            } else {                                                       \
-                while (bits_left <= 56 && bit_src < bit_src_end) {         \
-                    bit_buf |= ((uint64_t)*bit_src++) << (56 - bits_left); \
-                    bits_left += 8;                                        \
-                }                                                          \
-            }                                                              \
-        }                                                                  \
+#define XX_RARX50_CONSUME_SAFE(count)                                                  \
+    do {                                                                               \
+        unsigned _cnt = (unsigned)(count);                                             \
+        bit_buf <<= _cnt;                                                              \
+        bits_left -= (int)_cnt;                                                        \
+        bit_pos += _cnt;                                                               \
+        if (bits_left < 32) {                                                          \
+            if (bit_src + 4 <= bit_src_end) {                                          \
+                bit_buf |= (uint64_t)xx_rarx50_load_be32(bit_src) << (32 - bits_left); \
+                bit_src += 4;                                                          \
+                bits_left += 32;                                                       \
+            } else {                                                                   \
+                while (bits_left <= 56 && bit_src < bit_src_end) {                     \
+                    bit_buf |= ((uint64_t)*bit_src++) << (56 - bits_left);             \
+                    bits_left += 8;                                                    \
+                }                                                                      \
+            }                                                                          \
+        }                                                                              \
     } while (0)
 
 #define XX_RARX50_PERFORM_MATCH(dist, len)                                                                                      \
     do {                                                                                                                        \
         size_t _distance = (dist);                                                                                              \
         size_t _length = (len);                                                                                                 \
-        if (dst + _length <= dst_end && _distance != 0 && _distance <= (size_t)(dst - destination)) {                           \
+        if (_length <= (size_t)(dst_end - dst) && _distance != 0 && _distance <= (size_t)(dst - destination)) {                 \
             xx_rarx50_copy_match_fast_ptr(dst, _distance, _length, dst_end);                                                    \
             dst += _length;                                                                                                     \
         } else {                                                                                                                \
@@ -1418,14 +1371,13 @@ XX_NOINLINE xx_rarx_status_t xx_rarx50_decode_block(const xx_rarx50_state *state
         }                                                                                                                       \
     } while (0)
 
-    const uint8_t *const fast_src_end = (bit_src_end >= bit_src + 16u) ? (bit_src_end - 16u) : bit_src;
-    const uint8_t *const fast_dst_end = (dst_end >= destination + 32u) ? (dst_end - 32u) : destination;
     const uint8_t *anchor_src = bit_src;
     int anchor_bits_left = bits_left;
     size_t anchor_bit_pos = bit_pos;
 
-    /* Fast path: plenty of bits in input and headroom in output */
-    while (bit_src <= fast_src_end && dst <= fast_dst_end) {
+    /* Fast path: a pass loads at most 16 packed bytes and stores a literal
+     * without looking at the ends, and never reaches the last bit. */
+    while ((size_t)(bit_src_end - bit_src) >= 16u && (size_t)(dst_end - dst) >= 32u) {
         uint32_t peek = (uint32_t)(bit_buf >> (64u - XX_RARX50_FAST_BITS));
         uint32_t entry = main_fast[peek];
         unsigned hlen = entry & 0x3Fu;
@@ -1904,12 +1856,11 @@ static int xx_rarx50_tokenize(const xx_rarx50_tables *tables, xx_rarx50_bits *bi
 /* Branch-free refill to 56..63 bits; reads 8 bytes at bit_src.  The bits above
  * bits_left are the next bits of the stream, so a later refill ORs the same
  * values over them. */
-#define XX_RARX50_T_REFILL()                                   \
-    do {                                                       \
-        uint64_t _w = xx_mem_load64(bit_src);                  \
-        bit_buf |= XX_RARX50_BSWAP64(_w) >> (bit_fill & 63u); \
-        bit_src += (size_t)((63u - bit_fill) & 63u) >> 3;     \
-        bit_fill |= 56u;                                      \
+#define XX_RARX50_T_REFILL()                                         \
+    do {                                                             \
+        bit_buf |= xx_rarx50_load_be64(bit_src) >> (bit_fill & 63u); \
+        bit_src += (size_t)((63u - bit_fill) & 63u) >> 3;            \
+        bit_fill |= 56u;                                             \
     } while (0)
 
 #define XX_RARX50_T_DROP(count)            \
@@ -1936,26 +1887,24 @@ static int xx_rarx50_tokenize(const xx_rarx50_tables *tables, xx_rarx50_bits *bi
 
 /* The same steps for the end of the payload, with the reference decoder's
  * 32-bit refill and bit accounting. */
-#define XX_RARX50_T_TAKE(count)                                            \
-    do {                                                                   \
-        unsigned _cnt = (unsigned)(count);                                 \
-        bit_buf <<= _cnt;                                                  \
-        bits_left -= (int)_cnt;                                            \
-        bit_pos += _cnt;                                                   \
-        if (bits_left < 32) {                                              \
-            if (bit_src + 4 <= bit_src_end) {                              \
-                uint32_t _w = xx_mem_load32(bit_src);                      \
-                _w = XX_RARX50_BSWAP32(_w);                                \
-                bit_buf |= ((uint64_t)_w) << (32 - bits_left);             \
-                bit_src += 4;                                              \
-                bits_left += 32;                                           \
-            } else {                                                       \
-                while (bits_left <= 56 && bit_src < bit_src_end) {         \
-                    bit_buf |= ((uint64_t)*bit_src++) << (56 - bits_left); \
-                    bits_left += 8;                                        \
-                }                                                          \
-            }                                                              \
-        }                                                                  \
+#define XX_RARX50_T_TAKE(count)                                                        \
+    do {                                                                               \
+        unsigned _cnt = (unsigned)(count);                                             \
+        bit_buf <<= _cnt;                                                              \
+        bits_left -= (int)_cnt;                                                        \
+        bit_pos += _cnt;                                                               \
+        if (bits_left < 32) {                                                          \
+            if (bit_src + 4 <= bit_src_end) {                                          \
+                bit_buf |= (uint64_t)xx_rarx50_load_be32(bit_src) << (32 - bits_left); \
+                bit_src += 4;                                                          \
+                bits_left += 32;                                                       \
+            } else {                                                                   \
+                while (bits_left <= 56 && bit_src < bit_src_end) {                     \
+                    bit_buf |= ((uint64_t)*bit_src++) << (56 - bits_left);             \
+                    bits_left += 8;                                                    \
+                }                                                                      \
+            }                                                                          \
+        }                                                                              \
     } while (0)
 
 #define XX_RARX50_T_LONG_SAFE(table)                                                          \
@@ -2895,8 +2844,8 @@ static int xx_rarx50_mt_thread(void *argument)
      * the work. */
     for (k = worker->index; k < mt->slot_count; k += worker_count) {
         xx_rarx50_mt_slot *const slot = &mt->slots[k];
-        if (slot->tok) xx_mem_zero(slot->tok, slot->tok_high * sizeof(uint64_t));
-        if (slot->lit) xx_mem_zero(slot->lit, slot->lit_high);
+        if (slot->tok) xx_rarx_clear(slot->tok, slot->tok_high * sizeof(uint64_t));
+        if (slot->lit) xx_rarx_clear(slot->lit, slot->lit_high);
     }
     return 0;
 }
@@ -3231,7 +3180,8 @@ xx_rarx_status_t xx_rarx50_decode(xx_rarx50_state *state, const uint8_t *source,
     lz.filters = NULL;
     lz.filter_count = 0;
     lz.filter_capacity = 0;
-    /* RAR 7 has 80 distance codes. The token paths assume 64. */
+    /* RAR 7 has 80 distance codes. The token paths assume 64; a RAR5 member
+     * of a solid chain can begin with the tables of a RAR 7 member. */
     token_path = !rar7 && xx_rarx50_token_scratch(state);
 
     while (!saw_last_block) {
@@ -3280,7 +3230,7 @@ xx_rarx_status_t xx_rarx50_decode(xx_rarx50_state *state, const uint8_t *source,
         }
         tables = &state->tables[state->table_current];
 
-        if (token_path) {
+        if (token_path && !tables->rar7_distances) {
             const xx_rarx50_bits saved_bits = bits;
             const xx_rarx50_lz saved_lz = lz;
             decoded = xx_rarx50_decode_block_tokens(state, tables, &lz, window_size, &bits);

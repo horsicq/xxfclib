@@ -186,7 +186,7 @@ static XX_SHA_NOINLINE void xx_sha1_blocks_sse2(uint32_t state[5], const uint8_t
         xx_sha1_rounds(state, words);
         blocks += 64;
     }
-    xx_mem_zero(words, sizeof(words));
+    sha_clear(words, sizeof(words));
 }
 
 XX_SHA_TARGET_SSE2
@@ -198,7 +198,7 @@ static XX_SHA_NOINLINE void xx_sha256_blocks_sse2(uint32_t state[8], const uint8
         xx_sha256_rounds(state, words);
         blocks += 64;
     }
-    xx_mem_zero(words, sizeof(words));
+    sha_clear(words, sizeof(words));
 }
 
 #ifdef XX_SHA_HAVE_SHA_NI
@@ -463,7 +463,7 @@ static XX_SHA_NOINLINE void xx_sha256_blocks_sha_ni(uint32_t state[8], const uin
     state[5] = lanes[0];
     state[6] = lanes[5];
     state[7] = lanes[4];
-    xx_mem_zero(lanes, sizeof(lanes));
+    sha_clear(lanes, sizeof(lanes));
 }
 #endif /* XX_SHA_HAVE_SHA_NI */
 
@@ -563,6 +563,17 @@ static bool xx_sha_backend_enabled(int backend)
     return true;
 }
 
+/* The backend to run, XX_SHA_BACKEND_AUTO if the requested one is not
+ * available. The switches are read once: another thread may turn one off, and
+ * an automatic choice must still hash the blocks. */
+static int xx_sha_resolve_backend(int backend)
+{
+    if (backend == XX_SHA_BACKEND_AUTO) return xx_sha_selected_backend();
+    if (backend < XX_SHA_BACKEND_SCALAR || backend > XX_SHA_BACKEND_ARM_CRYPTO || !(xx_sha_backend_capabilities() & (1U << backend)) || !xx_sha_backend_enabled(backend))
+        return XX_SHA_BACKEND_AUTO;
+    return backend;
+}
+
 const char *xx_sha_backend_name(int backend)
 {
     switch (backend) {
@@ -579,9 +590,8 @@ const char *xx_sha_backend_name(int backend)
 bool xx_sha1_blocks_backend(uint32_t state[5], const uint8_t *blocks, size_t block_count, int backend)
 {
     if (!state || (!blocks && block_count != 0) || block_count > SIZE_MAX / 64U) return false;
-    if (backend == XX_SHA_BACKEND_AUTO) backend = xx_sha_selected_backend();
-    if (backend < XX_SHA_BACKEND_SCALAR || backend > XX_SHA_BACKEND_ARM_CRYPTO || !(xx_sha_backend_capabilities() & (1U << backend)) || !xx_sha_backend_enabled(backend))
-        return false;
+    backend = xx_sha_resolve_backend(backend);
+    if (backend == XX_SHA_BACKEND_AUTO) return false;
     if (block_count == 0) return true;
 #ifdef XX_SHA_X86
 #ifdef XX_SHA_HAVE_SHA_NI
@@ -614,9 +624,8 @@ bool xx_sha1_blocks_backend(uint32_t state[5], const uint8_t *blocks, size_t blo
 bool xx_sha256_blocks_backend(uint32_t state[8], const uint8_t *blocks, size_t block_count, int backend)
 {
     if (!state || (!blocks && block_count != 0) || block_count > SIZE_MAX / 64U) return false;
-    if (backend == XX_SHA_BACKEND_AUTO) backend = xx_sha_selected_backend();
-    if (backend < XX_SHA_BACKEND_SCALAR || backend > XX_SHA_BACKEND_ARM_CRYPTO || !(xx_sha_backend_capabilities() & (1U << backend)) || !xx_sha_backend_enabled(backend))
-        return false;
+    backend = xx_sha_resolve_backend(backend);
+    if (backend == XX_SHA_BACKEND_AUTO) return false;
     if (block_count == 0) return true;
 #ifdef XX_SHA_X86
 #ifdef XX_SHA_HAVE_SHA_NI

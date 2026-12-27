@@ -43,6 +43,9 @@ extern "C" {
  * (the samples) is a lossless predictive audio coder whose bit reader refills
  * from 32-bit LITTLE-ENDIAN words and hands out bits from bit 31 down.
  *
+ * Several samples may use the same stream.  A file whose samples together read
+ * more than its own size plus four bytes per byte of audio is refused.
+ *
  * @param input       The whole .sfpack file.
  * @param input_size  Its length.
  * @param output      Destination buffer for the rebuilt .sf2.

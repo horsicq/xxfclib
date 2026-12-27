@@ -183,7 +183,7 @@ FSE_INLINE void fse_out_flush64(fse_out_stream64 *s, uint8_t **pbuf) {
       s->accum_nbits & -8; // number of bits written, multiple of 8
 
   // Write 8 bytes of current accumulator
-  memcpy(*pbuf, &(s->accum), 8);
+  xx_data_set_le64(*pbuf, s->accum);
   *pbuf += (nbits >> 3); // bytes
 
   // Update state
@@ -204,7 +204,7 @@ FSE_INLINE void fse_out_flush32(fse_out_stream32 *s, uint8_t **pbuf) {
       s->accum_nbits & -8; // number of bits written, multiple of 8
 
   // Write 4 bytes of current accumulator
-  memcpy(*pbuf, &(s->accum), 4);
+  xx_data_set_le32(*pbuf, s->accum);
   *pbuf += (nbits >> 3); // bytes
 
   // Update state
@@ -225,7 +225,7 @@ FSE_INLINE void fse_out_finish64(fse_out_stream64 *s, uint8_t **pbuf) {
       (s->accum_nbits + 7) & -8; // number of bits written, multiple of 8
 
   // Write 8 bytes of current accumulator
-  memcpy(*pbuf, &(s->accum), 8);
+  xx_data_set_le64(*pbuf, s->accum);
   *pbuf += (nbits >> 3); // bytes
 
   // Update state
@@ -245,7 +245,7 @@ FSE_INLINE void fse_out_finish32(fse_out_stream32 *s, uint8_t **pbuf) {
       (s->accum_nbits + 7) & -8; // number of bits written, multiple of 8
 
   // Write 8 bytes of current accumulator
-  memcpy(*pbuf, &(s->accum), 4);
+  xx_data_set_le32(*pbuf, s->accum);
   *pbuf += (nbits >> 3); // bytes
 
   // Update state

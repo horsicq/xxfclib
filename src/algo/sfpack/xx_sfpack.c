@@ -21,6 +21,10 @@
 #define SFPACK_MAX_CHUNK ((int64_t)0x08000000)
 #define SFPACK_MAX_UNCOMPRESSED ((int64_t)0x40000000)
 #define SFPACK_SHDR_RECORD_SIZE 0x2e
+/* Sample streams may overlap or be shared, so their lengths do not limit the
+ * work.  All samples together may read the size of the file plus this many
+ * bytes for each byte they produce; 16-bit audio needs little more than one. */
+#define SFPACK_READ_PER_OUTPUT 4
 
 /* ------------------------------------------------------------------ misc - */
 
@@ -176,34 +180,36 @@ static bool sfpack_decode_chunk(const uint8_t *packed, int64_t packed_size, int6
 /* ------------------------------------------------- codec 2: the samples --- */
 
 /* mode 4: refill a 32-bit LITTLE-ENDIAN word, hand out bits from bit 31 down.
- * A plain MSB-first byte reader desynchronises immediately. */
+ * A plain MSB-first byte reader desynchronises immediately.  The next bit is
+ * the top bit of the cache, and the bits below the last unread one are zero. */
 typedef struct sf_bits_word_s {
     const uint8_t *data;
     int64_t size;
     int64_t position;
-    uint32_t current;
+    uint64_t cache;
     int32_t count;
 } sf_bits_word;
 
-/* -1 means the stream is exhausted */
+/* Only for a cache of at most 32 bits.  Nothing is added at the end. */
+static void sf_word_refill(sf_bits_word *bits)
+{
+    if ((bits->position + 4) > bits->size) return;
+    bits->cache |= (uint64_t)xx_data_get_u32(bits->data + bits->position, 4, 0, false) << (32 - bits->count);
+    bits->position += 4;
+    bits->count += 32;
+}
+
+/* width is 0..32; -1 means the stream is exhausted */
 static int64_t sf_word_get(sf_bits_word *bits, int32_t width)
 {
-    int64_t value = 0;
-    int32_t i;
-    if (width == 0) return 0;
-    for (i = 0; i < width; ++i) {
-        if (bits->count == 0) {
-            if ((bits->position < 0) || ((bits->position + 4) > bits->size)) {
-                return -1;
-            }
-            bits->current = xx_data_get_u32(bits->data + bits->position, 4, 0, false);
-            bits->position += 4;
-            bits->count = 32;
-        }
-        value = (value << 1) | (int64_t)((bits->current >> 31) & 1U);
-        bits->current = (uint32_t)(bits->current << 1);
-        --bits->count;
+    int64_t value;
+    if (bits->count < width) {
+        sf_word_refill(bits);
+        if (bits->count < width) return -1;
     }
+    value = (int64_t)((bits->cache >> 1) >> (63 - width));
+    bits->cache <<= width;
+    bits->count -= width;
     return value;
 }
 
@@ -212,19 +218,31 @@ static int64_t sf_word_get(sf_bits_word *bits, int32_t width)
  * legitimate value can use all 32 bits and -1 is the failure code. */
 static int64_t sf_gamma(sf_bits_word *bits, int32_t k)
 {
+    static const uint8_t leading_zeros[16] = {4, 3, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0};
     int32_t q = 0;
+    int32_t zeros;
     int64_t rest;
     int64_t value;
-    for (;;) {
-        const int64_t bit = sf_word_get(bits, 1);
-        if (bit < 0) return -1;
-        if (bit) break;
-        ++q;
+    while (bits->cache == 0U) {
+        q += bits->count;
+        bits->count = 0;
         /* the reference has no bound here at all; this only stops a runaway on
          * a desynced stream and must stay loose, because a cold-start residual
          * with a small k routinely needs a q in the tens */
         if (q > SFPACK_MAX_UNARY) return -1;
+        sf_word_refill(bits);
+        if (bits->count == 0) return -1;
     }
+    while ((bits->cache >> 60) == 0U) {
+        bits->cache <<= 4;
+        bits->count -= 4;
+        q += 4;
+    }
+    zeros = leading_zeros[bits->cache >> 60];
+    q += zeros;
+    if (q > SFPACK_MAX_UNARY) return -1;
+    bits->cache <<= zeros + 1;
+    bits->count -= zeros + 1;
     rest = sf_word_get(bits, k);
     if (rest < 0) return -1;
     value = rest | ((int64_t)q << k);
@@ -260,7 +278,7 @@ typedef struct sfpack_sample_s {
 /* A lossless predictive audio coder over 32-bit accumulators emitting 16-bit
  * little-endian PCM.  All the arithmetic is deliberately done on uint32 so the
  * wraparound the reference relies on is well defined here. */
-static bool sfpack_decode_sample(const uint8_t *file, int64_t file_size, int64_t offset, uint8_t *out, size_t out_cap, size_t *out_len)
+static bool sfpack_decode_sample(const uint8_t *file, int64_t file_size, int64_t offset, int64_t *read_budget, uint8_t *out, size_t out_cap, size_t *out_len)
 {
     sf_bits_word bits;
     sfpack_sample scratch;
@@ -284,7 +302,7 @@ static bool sfpack_decode_sample(const uint8_t *file, int64_t file_size, int64_t
     bits.data = file;
     bits.size = file_size;
     bits.position = offset;
-    bits.current = 0U;
+    bits.cache = 0U;
     bits.count = 0;
 
     block_size = sf_uval(&bits);
@@ -312,6 +330,7 @@ static bool sfpack_decode_sample(const uint8_t *file, int64_t file_size, int64_t
         int32_t i;
         const int64_t command = sf_gamma(&bits, 2);
         if (command < 0) goto done;
+        if ((bits.position - offset) > *read_budget) goto done;
         if (command == 9) {
             ok = true;
             goto done;
@@ -394,13 +413,13 @@ static bool sfpack_decode_sample(const uint8_t *file, int64_t file_size, int64_t
             for (i = 0; i < count; ++i) scratch.buffer[history + i] = 0;
         }
 
+        if (count == 0) continue;
+
         /* THE PREDICTOR HISTORY IS SNAPSHOTTED BEFORE THE SHIFT AND THE
          * INTEGRATION: the predictor works in the residual domain, so taking
          * the history after integration silently produces plausible but wrong
          * audio.  Deliberate - do not move this below. */
-        for (i = 0; i < history; ++i) {
-            scratch.buffer[i] = scratch.buffer[i + count];
-        }
+        xx_rt_memmove(scratch.buffer, scratch.buffer + count, (size_t)history * sizeof(int32_t));
         if (shift) {
             for (i = 0; i < count; ++i) {
                 scratch.buffer[history + i] = (int32_t)((uint32_t)scratch.buffer[history + i] << shift);
@@ -430,11 +449,13 @@ static bool sfpack_decode_sample(const uint8_t *file, int64_t file_size, int64_t
             out[produced++] = (uint8_t)(sample & 0xffU);
             out[produced++] = (uint8_t)((sample >> 8) & 0xffU);
         }
+        *read_budget += (int64_t)SFPACK_READ_PER_OUTPUT * 2 * count;
     }
 
 done:
     xx_mem_free(scratch.buffer);
     xx_mem_free(scratch.coefficients);
+    *read_budget -= bits.position - offset;
     if (ok) *out_len = produced;
     return ok;
 }
@@ -660,6 +681,7 @@ bool xx_sfpack_decode_memory(const uint8_t *input, size_t input_size, uint8_t *o
     int64_t total = 0;
     int64_t samples_start;
     int64_t sample_base = 0;
+    int64_t read_budget = (int64_t)input_size;
     int32_t i;
     bool ok = false;
 
@@ -714,7 +736,8 @@ bool xx_sfpack_decode_memory(const uint8_t *input, size_t input_size, uint8_t *o
         if (type & 0x8000) continue; /* ROM sample: skipped entirely */
 
         sample_offset = sf_read32_signed(input + header.table_offset + (int64_t)i * 4);
-        if (!sfpack_decode_sample(input, (int64_t)input_size, sample_offset, output + samples_start + sample_base, (size_t)(2 * words - sample_base), &sample_length)) {
+        if (!sfpack_decode_sample(input, (int64_t)input_size, sample_offset, &read_budget, output + samples_start + sample_base, (size_t)(2 * words - sample_base),
+                                  &sample_length)) {
             goto done;
         }
         if (((int64_t)sample_length + SFPACK_SHDR_RECORD_SIZE) > (2 * words - sample_base)) {
@@ -722,6 +745,7 @@ bool xx_sfpack_decode_memory(const uint8_t *input, size_t input_size, uint8_t *o
         }
         /* the 46 zero bytes SFPack appends after every sample */
         xx_rt_memset(output + samples_start + sample_base + sample_length, 0, (size_t)SFPACK_SHDR_RECORD_SIZE);
+        read_budget += SFPACK_READ_PER_OUTPUT * SFPACK_SHDR_RECORD_SIZE;
 
         old_start = sf_read32_signed(pdta + record + 0x14);
         delta = (uint32_t)(int32_t)((sample_base / 2) - old_start);

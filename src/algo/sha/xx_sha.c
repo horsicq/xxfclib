@@ -9,14 +9,6 @@
 #include "xxfclib/global/xx_global.h"
 #include "../../global/xx_read_buffer_internal.h"
 
-/* SHA is also used by password derivation: preserve explicit clearing even
- * when the compiler can prove that the context or schedule is no longer read. */
-static void sha_clear(void *data, size_t size)
-{
-    volatile uint8_t *bytes = (volatile uint8_t *)data;
-    while (size-- > 0U) *bytes++ = 0U;
-}
-
 static uint32_t sha_rotl32(uint32_t value, unsigned bits)
 {
     return (uint32_t)((value << bits) | (value >> (32U - bits)));

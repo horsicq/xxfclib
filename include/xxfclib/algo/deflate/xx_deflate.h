@@ -145,6 +145,11 @@ XXFC_API bool xx_deflate_unpack_memory_to_device_ex(const void *src_buf, size_t 
 
 /**
  * @brief Pure in-memory decompression of a Deflate or Deflate64 buffer.
+ *
+ * out_written receives the number of bytes stored, also on failure. Output
+ * that does not fit is a failure, and it need not fill the buffer: a match
+ * that is too long may be left out. To tell a buffer that is too small from
+ * damaged data, use xx_deflate_decompress_memory_ex() and look for LIMIT.
  */
 XXFC_API bool xx_deflate_decompress_memory(const void *src_buf, size_t src_size, void *dst_buf, size_t dst_buf_size, size_t *out_written, bool is_deflate64);
 
@@ -197,7 +202,7 @@ XXFC_API bool xx_deflate_decompress_memory_flags(const void *src_buf, size_t src
  * @brief Compress data from src_dev into dst_dev using Deflate or Deflate64.
  * @param src_dev Source I/O device with uncompressed data.
  * @param src_offset Start byte offset in src_dev (-1 to use current seek position).
- * @param uncomp_size Number of bytes to read and compress (-1 for all remaining).
+ * @param uncomp_size Number of bytes to read and compress; must not be negative.
  * @param dst_dev Destination device receiving the raw compressed stream.
  * @param level Compression level (0 = stored, 1 = fastest, 6 = default, 9 = best).
  * @param is_deflate64 True to produce Deflate64 (64KB window), false for Deflate (32KB).
@@ -215,8 +220,9 @@ XXFC_API bool xx_deflate_pack_device_ex(xx_io_device *src_dev, int64_t src_offse
                                         size_t window_size, xx_pd_struct *pd);
 
 /**
- * @brief Inspect an input source, compute its uncompressed size and CRC32, and compress
- * into dst_dev. Resets src_dev seek position upon completion.
+ * @brief Compress a whole source, read once from position 0, into dst_dev and report its
+ * size and the CRC32 of the bytes read. Resets src_dev seek position to 0 upon completion.
+ * A failed call takes back what it has appended to dst_dev if that device can be resized.
  */
 XXFC_API bool xx_deflate_pack_source(xx_io_device *src_dev, const char *src_file_path, int64_t *out_uncomp_size, int64_t *out_comp_size, uint32_t *out_crc32,
                                      xx_io_device *dst_dev, int level, bool is_deflate64, xx_pd_struct *pd);
@@ -237,9 +243,11 @@ XXFC_API bool xx_deflate_pack_source_with_options(xx_io_device *src_dev, const c
 XXFC_API bool xx_deflate_compress_memory_with_options(const void *src_buf, size_t src_size, void *dst_buf, size_t dst_buf_size, size_t *out_written, int level,
                                                       bool is_deflate64, const xx_deflate_pack_options *options);
 
-/** Extended options-aware entry points. NULL options preserves the
- * original defaults. Old options-aware entry points always disable lazy
- * parsing and read only the original struct's max_candidates field. */
+/** Extended options-aware entry points. NULL options and a struct with all
+ * fields zero select the defaults of the level, which include lazy parsing
+ * from level 4 on. Old options-aware entry points read only the original
+ * struct's max_candidates field: zero selects the same defaults, a positive
+ * count disables lazy parsing. */
 XXFC_API bool xx_deflate_pack_device_with_options_ex(xx_io_device *src_dev, int64_t src_offset, int64_t uncomp_size, xx_io_device *dst_dev, int level, bool is_deflate64,
                                                      size_t window_size, const xx_deflate_pack_options_ex *options, xx_pd_struct *pd);
 XXFC_API bool xx_deflate_pack_source_with_options_ex(xx_io_device *src_dev, const char *src_file_path, int64_t *out_uncomp_size, int64_t *out_comp_size,

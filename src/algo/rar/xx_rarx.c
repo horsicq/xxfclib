@@ -24,12 +24,16 @@
 
 #include <limits.h>
 
+/* UnRAR never uses a smaller window, whatever the header names. */
+#define XX_RARX_MIN_WINDOW 0x40000u
+
 struct xx_rarx_decoder {
     uint64_t max_window_size;
     xx_rarx_status_t status;
     xx_rarx_method_t active_method;
     uint64_t active_window_size;
     bool chain_started;
+    bool chain_decoded; /* a method decoder holds the state of the chain */
     bool poisoned;
     xx_rarx15_state *rar15;
     xx_rarx20_state *rar20;
@@ -52,6 +56,8 @@ static xx_rarx_status_t xx_rarx_set_status(xx_rarx_decoder *decoder, xx_rarx_res
 {
     if (decoder) {
         decoder->status = status;
+        /* The solid members behind this one miss its data. */
+        if (status != XX_RARX_STATUS_OK) decoder->poisoned = true;
     }
     if (result) {
         result->status = status;
@@ -91,6 +97,7 @@ void xx_rarx_decoder_reset(xx_rarx_decoder *decoder)
     decoder->active_method = 0;
     decoder->active_window_size = 0;
     decoder->chain_started = false;
+    decoder->chain_decoded = false;
     decoder->poisoned = false;
     decoder->status = XX_RARX_STATUS_OK;
 }
@@ -122,6 +129,11 @@ void xx_rarx_decoder_set_chunk_callback(xx_rarx_decoder *decoder, xx_rarx_chunk_
     }
 }
 
+static bool xx_rarx_is_rar5(xx_rarx_method_t method)
+{
+    return method == XX_RARX_METHOD_50 || method == XX_RARX_METHOD_70;
+}
+
 static xx_rarx_status_t xx_rarx_decode_memory(xx_rarx_decoder *decoder, const uint8_t *source, size_t source_size, uint8_t *destination, size_t destination_size,
                                               xx_rarx_method_t method, size_t window_size, bool solid, size_t *source_used, xx_pd_struct *progress)
 {
@@ -148,6 +160,7 @@ static xx_rarx_status_t xx_rarx_decode_memory(xx_rarx_decoder *decoder, const ui
             if (!decoder->rar50) decoder->rar50 = xx_rarx50_create();
             if (!decoder->rar50) return XX_RARX_STATUS_NO_MEMORY;
             xx_rarx50_set_chunk_callback(decoder->rar50, decoder->chunk_cb, decoder->chunk_user_data);
+            xx_rarx50_set_window_limited(decoder->rar50, window_size == decoder->max_window_size);
             return xx_rarx50_decode(decoder->rar50, source, source_size, destination, destination_size, window_size, solid, method == XX_RARX_METHOD_70, source_used, progress);
         default: return XX_RARX_STATUS_UNSUPPORTED_VERSION;
     }
@@ -167,14 +180,20 @@ bool xx_rarx_decoder_unpack_memory(xx_rarx_decoder *decoder, const void *source,
     size_t source_used = 0;
 
     xx_rarx_clear_result(result);
-    if (!decoder || (!source && compressed_size != 0) || (!destination && expected_size != 0) || window_size == 0 || window_size > decoder->max_window_size ||
-        window_size > (uint64_t)SIZE_MAX) {
-        if (decoder && window_size > decoder->max_window_size) {
-            xx_rarx_set_status(decoder, result, XX_RARX_STATUS_LIMIT);
-        } else {
-            xx_rarx_set_status(decoder, result, XX_RARX_STATUS_INVALID_ARGUMENT);
-        }
+    if (!decoder || (!source && compressed_size != 0) || (!destination && expected_size != 0) || window_size == 0) {
+        xx_rarx_set_status(decoder, result, XX_RARX_STATUS_INVALID_ARGUMENT);
         return false;
+    }
+    if (window_size > decoder->max_window_size) {
+        /* A RAR5 or RAR7 header can name a window of many gigabytes for a
+         * small member: keep as much history as the limit allows. */
+        if (!xx_rarx_is_rar5(method)) {
+            xx_rarx_set_status(decoder, result, XX_RARX_STATUS_LIMIT);
+            return false;
+        }
+        window_size = decoder->max_window_size;
+    } else if (window_size < XX_RARX_MIN_WINDOW) {
+        window_size = decoder->max_window_size < XX_RARX_MIN_WINDOW ? decoder->max_window_size : XX_RARX_MIN_WINDOW;
     }
     if (progress && xx_pd_is_stopped(progress)) {
         xx_rarx_set_status(decoder, result, XX_RARX_STATUS_CANCELLED);
@@ -184,19 +203,22 @@ bool xx_rarx_decoder_unpack_memory(xx_rarx_decoder *decoder, const void *source,
         xx_rarx_set_status(decoder, result, XX_RARX_STATUS_POISONED);
         return false;
     }
-    if (solid_continuation && (!decoder->chain_started || decoder->active_window_size != window_size ||
-        (decoder->active_method != method && !(decoder->active_method == XX_RARX_METHOD_50 && method == XX_RARX_METHOD_70)))) {
-        xx_rarx_set_status(decoder, result, XX_RARX_STATUS_CORRUPT);
-        return false;
-    }
     if (!solid_continuation) {
         xx_rarx_decoder_reset(decoder);
+    } else if (!decoder->chain_started || window_size > decoder->active_window_size ||
+               (decoder->active_method != method && !(xx_rarx_is_rar5(decoder->active_method) && xx_rarx_is_rar5(method)))) {
+        xx_rarx_set_status(decoder, result, XX_RARX_STATUS_CORRUPT);
+        return false;
+    } else {
+        /* A chain keeps its window when a later member names a smaller one. */
+        window_size = decoder->active_window_size;
     }
 
     /* Empty compressed members carry no bit stream, but they still delimit or
      * continue a solid chain.  Treat them as a successful state transition
      * instead of asking a method decoder to read a block header that cannot
-     * exist. */
+     * exist.  A chain can also begin with them: its first member with data
+     * starts the method decoder. */
     if (compressed_size == 0 && expected_size == 0) {
         decoder->active_method = method;
         decoder->active_window_size = window_size;
@@ -207,19 +229,19 @@ bool xx_rarx_decoder_unpack_memory(xx_rarx_decoder *decoder, const void *source,
     }
 
     status = xx_rarx_decode_memory(decoder, (const uint8_t *)source, compressed_size, (uint8_t *)destination, expected_size, method, (size_t)window_size,
-                                   solid_continuation, &source_used, progress);
+                                   solid_continuation && decoder->chain_decoded, &source_used, progress);
     xx_rarx_set_status(decoder, result, status);
     if (result && (uint64_t)source_used <= (uint64_t)INT64_MAX) {
         result->input_consumed = (int64_t)source_used;
     }
     if (status != XX_RARX_STATUS_OK) {
-        decoder->poisoned = true;
         return false;
     }
 
     decoder->active_method = method;
     decoder->active_window_size = window_size;
     decoder->chain_started = true;
+    decoder->chain_decoded = true;
     decoder->poisoned = false;
     if (result) {
         result->output_written = (int64_t)expected_size;
@@ -227,34 +249,45 @@ bool xx_rarx_decoder_unpack_memory(xx_rarx_decoder *decoder, const void *source,
     return true;
 }
 
-static bool xx_rarx_read_exact(xx_io_device *source, uint8_t *buffer, size_t size, xx_pd_struct *progress)
+/* Returns the number of bytes read, less than size after a failure. */
+static size_t xx_rarx_read_all(xx_io_device *source, uint8_t *buffer, size_t size, xx_pd_struct *progress)
 {
     size_t done = 0;
     while (done < size) {
         ssize_t amount;
         size_t chunk = size - done;
         if (chunk > 65536u) chunk = 65536u;
-        if (progress && xx_pd_is_stopped(progress)) return false;
+        if (progress && xx_pd_is_stopped(progress)) break;
         amount = xx_io_read(source, buffer + done, chunk);
-        if (amount <= 0 || (size_t)amount > chunk) return false;
+        if (amount <= 0 || (size_t)amount > chunk) break;
         done += (size_t)amount;
     }
-    return true;
+    return done;
 }
 
-static bool xx_rarx_write_exact(xx_io_device *destination, const uint8_t *buffer, size_t size, xx_pd_struct *progress)
+/* How much of the output buffer a failed member can have written.  Decoders do
+ * not report it, and the expected size comes from a header: clearing all of it
+ * would touch gigabytes that were never used.  The densest code is a run in a
+ * PPMd block, 259 bytes for 0.0084 bits: less than 2^18 bytes per packed byte. */
+static size_t xx_rarx_written_at_most(size_t packed_size, size_t expected_size)
+{
+    return expected_size >> 18 > packed_size + 16u ? (packed_size + 16u) << 18 : expected_size;
+}
+
+/* Returns the number of bytes written, less than size after a failure. */
+static size_t xx_rarx_write_all(xx_io_device *destination, const uint8_t *buffer, size_t size, xx_pd_struct *progress)
 {
     size_t done = 0;
     while (done < size) {
         ssize_t amount;
         size_t chunk = size - done;
         if (chunk > 65536u) chunk = 65536u;
-        if (progress && xx_pd_is_stopped(progress)) return false;
+        if (progress && xx_pd_is_stopped(progress)) break;
         amount = xx_io_write(destination, buffer + done, chunk);
-        if (amount <= 0 || (size_t)amount > chunk) return false;
+        if (amount <= 0 || (size_t)amount > chunk) break;
         done += (size_t)amount;
     }
-    return true;
+    return done;
 }
 
 bool xx_rarx_decoder_unpack_device(xx_rarx_decoder *decoder, xx_io_device *source, int64_t source_offset, int64_t compressed_size, xx_io_device *destination,
@@ -263,6 +296,9 @@ bool xx_rarx_decoder_unpack_device(xx_rarx_decoder *decoder, xx_io_device *sourc
 {
     uint8_t *packed = NULL;
     uint8_t *unpacked = NULL;
+    size_t packed_used = 0;
+    size_t unpacked_used = 0;
+    size_t written;
     bool ok = false;
 
     xx_rarx_clear_result(result);
@@ -272,39 +308,34 @@ bool xx_rarx_decoder_unpack_device(xx_rarx_decoder *decoder, xx_io_device *sourc
         return false;
     }
 
-    /* The method decoders may read and write up to 32 bytes past the packed
-     * input and the output (unchecked wide refills and copies); give both
-     * buffers that zeroed slack, as the RAR format reader does. */
-    if ((uint64_t)compressed_size > (uint64_t)SIZE_MAX - XX_RARX_BUFFER_SLACK || (uint64_t)expected_size > (uint64_t)SIZE_MAX - XX_RARX_BUFFER_SLACK) {
-        xx_rarx_set_status(decoder, result, XX_RARX_STATUS_LIMIT);
-        return false;
-    }
-    packed = (uint8_t *)xx_mem_alloc((size_t)compressed_size + XX_RARX_BUFFER_SLACK);
-    unpacked = (uint8_t *)xx_mem_alloc((size_t)expected_size + XX_RARX_BUFFER_SLACK);
-    if (packed) xx_mem_zero(packed + (size_t)compressed_size, XX_RARX_BUFFER_SLACK);
-    if (unpacked) xx_mem_zero(unpacked + (size_t)expected_size, XX_RARX_BUFFER_SLACK);
+    packed = (uint8_t *)xx_mem_alloc(compressed_size != 0 ? (size_t)compressed_size : 1u);
+    unpacked = (uint8_t *)xx_mem_alloc(expected_size != 0 ? (size_t)expected_size : 1u);
     if (!packed || !unpacked) {
         xx_rarx_set_status(decoder, result, XX_RARX_STATUS_NO_MEMORY);
         goto cleanup;
     }
-    if (xx_io_seek64(source, source_offset, SEEK_SET) != 0 || !xx_rarx_read_exact(source, packed, (size_t)compressed_size, progress)) {
+    if (xx_io_seek64(source, source_offset, SEEK_SET) != 0 ||
+        (packed_used = xx_rarx_read_all(source, packed, (size_t)compressed_size, progress)) != (size_t)compressed_size) {
         xx_rarx_set_status(decoder, result, progress && xx_pd_is_stopped(progress) ? XX_RARX_STATUS_CANCELLED : XX_RARX_STATUS_IO_ERROR);
         goto cleanup;
     }
     if (!xx_rarx_decoder_unpack_memory(decoder, packed, (size_t)compressed_size, unpacked, (size_t)expected_size, method, window_size, solid_continuation, result,
                                        progress)) {
+        unpacked_used = xx_rarx_written_at_most(packed_used, (size_t)expected_size);
         goto cleanup;
     }
-    if (!xx_rarx_write_exact(destination, unpacked, (size_t)expected_size, progress)) {
-        decoder->poisoned = true;
+    unpacked_used = (size_t)expected_size;
+    written = xx_rarx_write_all(destination, unpacked, (size_t)expected_size, progress);
+    if (written != (size_t)expected_size) {
+        if (result) result->output_written = (int64_t)written;
         xx_rarx_set_status(decoder, result, progress && xx_pd_is_stopped(progress) ? XX_RARX_STATUS_CANCELLED : XX_RARX_STATUS_IO_ERROR);
         goto cleanup;
     }
     ok = true;
 
 cleanup:
-    if (unpacked) xx_rarx_clear_free(unpacked, (size_t)expected_size + XX_RARX_BUFFER_SLACK);
-    if (packed) xx_rarx_clear_free(packed, (size_t)compressed_size + XX_RARX_BUFFER_SLACK);
+    xx_rarx_clear_free(unpacked, unpacked_used);
+    xx_rarx_clear_free(packed, packed_used);
     return ok;
 }
 

@@ -21,7 +21,7 @@
 
 /**
  * @file xx_ppmd8.h
- * @brief PPMd variant H / PPMdI codec (used by ZIP method 98).
+ * @brief PPMd variant I codec (used by ZIP method 98).
  *
  * Algorithm by Dmitry Shkarin (PPMd var.I, 2002) with Dmitry Subbotin's
  * carryless 32-bit range coder (1999).
@@ -78,6 +78,7 @@ XXFC_API bool xx_ppmd8_parse_zip_props(uint16_t val, int *out_order, uint32_t *o
 /**
  * @brief Decompress a PPMd8 stream from a device to a destination device.
  * @param uncomp_size  Expected uncompressed size, or -1 if unknown (stop on EOF symbol).
+ *                     A stream that ends before the expected size is an error.
  * @param order        Model order (2..16).
  * @param mem_mb       Sub-allocator size in MB (1..256).
  * @param restore_method 0 = restart, 1 = cut off.
@@ -91,12 +92,17 @@ XXFC_API bool xx_ppmd8_unpack_device_to_file(xx_io_device *src_dev, int64_t src_
 XXFC_API bool xx_ppmd8_unpack_device_to_file_w(xx_io_device *src_dev, int64_t src_offset, int64_t comp_size, int64_t uncomp_size, int order, uint32_t mem_mb,
                                                int restore_method, const wchar_t *dst_file_path_w, xx_pd_struct *pd);
 
+/**
+ * @brief Decompress into a buffer. An expected size that does not fit it is an
+ *        error; with uncomp_size -1 the output also ends when the buffer is full.
+ */
 XXFC_API bool xx_ppmd8_unpack_device_to_memory(xx_io_device *src_dev, int64_t src_offset, int64_t comp_size, int64_t uncomp_size, int order, uint32_t mem_mb,
                                                int restore_method, void *dst_buf, size_t dst_buf_size, size_t *out_written, xx_pd_struct *pd);
 
 XXFC_API bool xx_ppmd8_unpack_memory_to_device(const void *src_buf, size_t comp_size, int64_t uncomp_size, int order, uint32_t mem_mb, int restore_method,
                                                xx_io_device *dst_dev, xx_pd_struct *pd);
 
+/** @brief Decompress from memory up to the EOF symbol or a full buffer; out_written tells how much. */
 XXFC_API bool xx_ppmd8_decompress_memory(const void *src_buf, size_t src_size, int order, uint32_t mem_mb, int restore_method, void *dst_buf, size_t dst_buf_size,
                                          size_t *out_written);
 
@@ -106,7 +112,10 @@ XXFC_API bool xx_ppmd8_decompress_memory(const void *src_buf, size_t src_size, i
 
 /**
  * @brief Compress data from a device using PPMd8.
+ * @param uncomp_size  Number of bytes to compress, or -1 for all; a source that ends earlier is an error.
  * @param write_zip_header If true, writes the 2-byte ZIP method 98 header before compressed data.
+ *                         Without it, uncomp_size 0 gives empty output; an empty source packed
+ *                         with -1, or by xx_ppmd8_pack_source(), gives the 5 bytes of an end mark.
  */
 XXFC_API bool xx_ppmd8_pack_device(xx_io_device *src_dev, int64_t src_offset, int64_t uncomp_size, xx_io_device *dst_dev, int order, uint32_t mem_mb, int restore_method,
                                    bool write_zip_header, xx_pd_struct *pd);

@@ -24,6 +24,7 @@
 #include "xxfclib/algo/shrink/xx_shrink.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/global/xx_global.h"
+#include "xxfclib/rt/xx_rt.h"
 #include "../../io/xx_io_buffer.h"
 
 #include <limits.h>
@@ -64,9 +65,15 @@ typedef struct xx_shrink_context_s {
 
     xx_shrink_entry dictionary[XX_SHRINK_CODE_COUNT];
     uint8_t available[XX_SHRINK_CODE_COUNT];
-    uint8_t prefix_mark[XX_SHRINK_CODE_COUNT];
     uint8_t reverse[XX_SHRINK_CODE_COUNT];
-    uint16_t next_available;
+    uint16_t next_available; /* no code below it is available */
+
+    /* The codes the next partial clear has to look at: those the last clear
+     * noted and, from recheck_new on, those defined since. */
+    uint16_t recheck[XX_SHRINK_CODE_COUNT];
+    unsigned recheck_count;
+    unsigned recheck_new;
+    uint16_t references[XX_SHRINK_CODE_COUNT]; /* codes with this prefix, counted at a partial clear */
 } xx_shrink_context;
 
 static void xx_shrink_set_error(xx_shrink_context *ctx, int code, const char *message)
@@ -80,6 +87,8 @@ static bool xx_shrink_cancelled(xx_shrink_context *ctx)
 {
     if (ctx->pd && xx_pd_is_stopped(ctx->pd)) {
         xx_shrink_set_error(ctx, 1, "Shrink decompression cancelled");
+        /* Nothing is written after a stop; a second poll need not report it. */
+        ctx->output_size = 0;
         return true;
     }
     return false;
@@ -87,14 +96,16 @@ static bool xx_shrink_cancelled(xx_shrink_context *ctx)
 
 static bool xx_shrink_flush(xx_shrink_context *ctx)
 {
-    if (ctx->output_size == 0) {
+    size_t size = ctx->output_size;
+
+    if (size == 0) {
         return true;
     }
-    if (xx_io_write(ctx->dst, ctx->output, ctx->output_size) != (ssize_t)ctx->output_size) {
+    ctx->output_size = 0;
+    if (xx_io_write(ctx->dst, ctx->output, size) != (ssize_t)size) {
         xx_shrink_set_error(ctx, 2, "Cannot write Shrink output");
         return false;
     }
-    ctx->output_size = 0;
     if (ctx->pd && ctx->pd_level >= 0) {
         xx_pd_set_current(ctx->pd, ctx->pd_level, (uint64_t)ctx->produced);
     }
@@ -127,7 +138,7 @@ static bool xx_shrink_read_byte(xx_shrink_context *ctx, uint8_t *value)
         }
         request = ((uint64_t)ctx->input_left > ctx->io_capacity) ? ctx->io_capacity : (size_t)ctx->input_left;
         count = xx_io_read(ctx->src, ctx->input, request);
-        if (count <= 0 || (size_t)count != request) {
+        if (count <= 0 || (size_t)count > request) {
             xx_shrink_set_error(ctx, 4, "Cannot read Shrink stream");
             return false;
         }
@@ -178,10 +189,11 @@ static uint16_t xx_shrink_peek_available(xx_shrink_context *ctx)
 {
     uint16_t code = ctx->next_available;
 
-    while (code < XX_SHRINK_CODE_COUNT && !ctx->available[code]) {
-        ++code;
+    if (code < XX_SHRINK_CODE_COUNT && !ctx->available[code]) {
+        const uint8_t *found = (const uint8_t *)xx_rt_memchr(ctx->available + code, 1, XX_SHRINK_CODE_COUNT - code);
+        code = found ? (uint16_t)(found - ctx->available) : (uint16_t)XX_SHRINK_CODE_COUNT;
+        ctx->next_available = code;
     }
-    ctx->next_available = code;
     return code;
 }
 
@@ -195,28 +207,48 @@ static uint16_t xx_shrink_take_available(xx_shrink_context *ctx)
     return code;
 }
 
-static void xx_shrink_partial_clear(xx_shrink_context *ctx)
+/* Frees the codes that no other code has as its prefix. */
+static void xx_shrink_partial_clear(xx_shrink_context *ctx, uint16_t previous_code)
 {
-    uint16_t code;
+    unsigned count = ctx->recheck_count;
+    unsigned freed = 0;
+    unsigned index;
 
-    xx_mem_zero(ctx->prefix_mark, sizeof(ctx->prefix_mark));
-    for (code = XX_SHRINK_FIRST_CODE; code < XX_SHRINK_CODE_COUNT; ++code) {
+    for (index = ctx->recheck_new; index < count; ++index) {
+        ++ctx->references[ctx->dictionary[ctx->recheck[index]].prefix];
+    }
+    for (index = 0; index < count; ++index) {
+        uint16_t code = ctx->recheck[index];
+
+        if (ctx->references[code] != 0) {
+            /* A free code that is still referenced is deliberately unavailable. */
+            ctx->available[code] = 0;
+            continue;
+        }
+        ctx->available[code] = 1;
+        if (code < ctx->next_available) {
+            ctx->next_available = code;
+        }
         if (ctx->dictionary[code].used) {
-            uint16_t prefix = ctx->dictionary[code].prefix;
-            if (prefix >= XX_SHRINK_FIRST_CODE && prefix < XX_SHRINK_CODE_COUNT) {
-                ctx->prefix_mark[prefix] = 1;
-            }
+            ctx->dictionary[code].used = 0;
+            ctx->recheck[freed++] = code;
         }
     }
 
-    for (code = XX_SHRINK_FIRST_CODE; code < XX_SHRINK_CODE_COUNT; ++code) {
-        if (ctx->dictionary[code].used && !ctx->prefix_mark[code]) {
-            ctx->dictionary[code].used = 0;
+    /* A prefix that has lost its last reference goes at the next clear. */
+    count = 0;
+    for (index = 0; index < freed; ++index) {
+        uint16_t prefix = ctx->dictionary[ctx->recheck[index]].prefix;
+        if (--ctx->references[prefix] == 0 && prefix >= XX_SHRINK_FIRST_CODE) {
+            ctx->recheck[count++] = prefix;
         }
-        /* A free code that is still referenced is deliberately unavailable. */
-        ctx->available[code] = ctx->prefix_mark[code] ? 0 : 1;
     }
-    ctx->next_available = XX_SHRINK_FIRST_CODE;
+    /* The next code defined refers to previous_code even if it is free now. */
+    if (previous_code >= XX_SHRINK_FIRST_CODE && !ctx->dictionary[previous_code].used) {
+        ctx->recheck[count++] = previous_code;
+    }
+    ctx->recheck_count = count;
+    ctx->recheck_new = count;
 }
 
 static bool xx_shrink_define_pending_prefix(xx_shrink_context *ctx, uint16_t code, uint16_t previous_code, uint8_t previous_first)
@@ -308,7 +340,7 @@ static bool xx_shrink_decode(xx_shrink_context *ctx)
             if (command == 1u && code_bits < XX_SHRINK_MAX_BITS) {
                 ++code_bits;
             } else if (command == 2u) {
-                xx_shrink_partial_clear(ctx);
+                xx_shrink_partial_clear(ctx, previous_code);
             } else {
                 xx_shrink_set_error(ctx, 5, "Invalid Shrink control code");
                 return false;
@@ -341,6 +373,7 @@ static bool xx_shrink_decode(xx_shrink_context *ctx)
                 ctx->dictionary[new_code].used = 1;
                 ctx->dictionary[new_code].prefix = previous_code;
                 ctx->dictionary[new_code].suffix = current_first;
+                ctx->recheck[ctx->recheck_count++] = new_code;
             }
         }
 
@@ -348,7 +381,7 @@ static bool xx_shrink_decode(xx_shrink_context *ctx)
         previous_first = current_first;
     }
 
-    return xx_shrink_flush(ctx);
+    return true;
 }
 
 bool xx_shrink_unpack_device(xx_io_device *src_dev, int64_t src_offset, int64_t comp_size, xx_io_device *dst_dev, int64_t expected_size, xx_pd_struct *pd)
@@ -397,6 +430,10 @@ bool xx_shrink_unpack_device(xx_io_device *src_dev, int64_t src_offset, int64_t 
     }
 
     result = xx_shrink_decode(ctx) && ctx->produced == expected_size;
+    /* What was decoded before an error is delivered all the same. */
+    if ((result || !xx_pd_is_stopped(pd)) && !xx_shrink_flush(ctx)) {
+        result = false;
+    }
     if (!result && pd && pd->last_error == 0) {
         xx_pd_set_error(pd, 5, "Invalid Shrink compressed data");
     }
@@ -422,7 +459,9 @@ bool xx_shrink_unpack_device_to_file(xx_io_device *src_dev, int64_t src_offset, 
         return false;
     }
     result = xx_shrink_unpack_device(src_dev, src_offset, comp_size, dst_dev, expected_size, pd);
-    xx_io_close(dst_dev);
+    if (xx_io_close(dst_dev) != 0) {
+        result = false;
+    }
     if (!result) {
         xx_io_file_remove_a(dst_file_path);
     }

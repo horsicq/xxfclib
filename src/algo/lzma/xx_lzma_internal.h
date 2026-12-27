@@ -104,12 +104,7 @@ typedef struct {
  * ========================================================================= */
 typedef struct lzma_decoder_s {
     CLzmaDec dec;
-    lzma_props props;
     uint64_t dict_flush_pos;
-    uint32_t dict_limit;
-    uint32_t dict_mask;
-    uint32_t dict_filled;
-    bool needs_init;
 } lzma_decoder;
 
 /* =========================================================================
@@ -126,13 +121,18 @@ typedef struct lzma_decoder_s {
 /* Parse 5-byte LZMA property block */
 bool lzma_parse_props(const uint8_t *props, size_t props_size, lzma_props *out);
 
-/* Allocate and initialise decoder state */
-lzma_decoder *lzma_dec_create(const lzma_props *props);
+/* Allocate and initialise decoder state. output_max is the most output that
+ * is wanted, UINT64_MAX when that is not known. */
+lzma_decoder *lzma_dec_create(const lzma_props *props, uint64_t output_max);
 void lzma_dec_free(lzma_decoder *dec);
 
 /* Decompress LZMA stream */
 bool xx_lzma_decompress_stream(lzma_range_dec *rd, const lzma_props *props, int64_t uncomp_size, xx_io_device *dst_dev, uint8_t *mem_dst, size_t mem_cap,
                                size_t *out_written, xx_pd_struct *pd);
+/* The same, but a stream of known size must also end once it has that size:
+ * with an end marker, or with the range coder at rest. */
+bool xx_lzma_decompress_stream_strict(lzma_range_dec *rd, const lzma_props *props, int64_t uncomp_size, xx_io_device *dst_dev, uint8_t *mem_dst, size_t mem_cap,
+                                      size_t *out_written, xx_pd_struct *pd);
 
 /* Decompress LZMA2 stream */
 bool xx_lzma2_decompress_stream(lzma_range_dec *rd, uint8_t props2_byte, xx_io_device *dst_dev, uint8_t *mem_dst, size_t mem_cap, size_t *out_written, xx_pd_struct *pd);

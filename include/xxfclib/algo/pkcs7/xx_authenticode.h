@@ -44,7 +44,7 @@ XXFC_API bool xx_authenticode_parse_spc_indirect_data(const uint8_t *der, size_t
 
 typedef enum xx_spc_string_kind {
     XX_SPC_STRING_NONE = 0,
-    XX_SPC_STRING_BMP, /**< [0] IMPLICIT BMPString: raw bytes are big-endian UTF-16. */
+    XX_SPC_STRING_BMP, /**< [0] IMPLICIT BMPString: raw bytes are big-endian UTF-16, surrogates only in pairs. */
     XX_SPC_STRING_IA5  /**< [1] IMPLICIT IA5String: raw bytes are ASCII. */
 } xx_spc_string_kind;
 
@@ -80,15 +80,16 @@ typedef struct xx_spc_sp_opus_info {
 
 XXFC_API bool xx_authenticode_parse_spc_sp_opus_info(const uint8_t *der, size_t size, xx_spc_sp_opus_info *out);
 
-/** Iterates the attrValues of the nested-signature unsignedAttr
+/** Iterates the attrValues of the first nested-signature unsignedAttr
  * (XX_AUTHENTICODE_OID_NESTED_SIGNATURE), each a complete nested PKCS#7
  * ContentInfo (there can be more than one nested signature). */
 XXFC_API bool xx_authenticode_nested_signatures_begin(const xx_pkcs7_signer_info *si, xx_asn1_cursor *cursor);
 XXFC_API bool xx_authenticode_nested_signatures_next(xx_asn1_cursor *cursor, xx_pkcs7_content_info *out);
 
-/** Iterates the attrValues of the PKCS#9 countersignature unsignedAttr
+/** Iterates the attrValues of the first PKCS#9 countersignature unsignedAttr
  * (XX_PKCS9_OID_COUNTERSIGNATURE), each a bare SignerInfo (RFC 2985:
- * "Countersignature ::= SignerInfo"). */
+ * "Countersignature ::= SignerInfo"). RFC 5652 allows several attributes of
+ * this type; xx_pkcs7_attrs_next() reaches all of them. */
 XXFC_API bool xx_authenticode_countersignatures_begin(const xx_pkcs7_signer_info *si, xx_asn1_cursor *cursor);
 XXFC_API bool xx_authenticode_countersignatures_next(xx_asn1_cursor *cursor, xx_pkcs7_signer_info *out);
 

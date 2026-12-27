@@ -15,7 +15,7 @@
  *                                       FDICT clear - zlib would answer
  *                                       Z_NEED_DICT, which the reference
  *                                       treats as failure);
- *   zlib's Adler-32 verification     -> xx_zcmp_adler32 over the block;
+ *   zlib's Adler-32 verification     -> xx_adler32 over the block;
  *   stream.total_in at Z_STREAM_END  -> 2 + deflate consumed + 4;
  *   "never expand past the declared   -> the output device is opened over the
  *    size" chunk check                   remaining capacity only, and the
@@ -34,26 +34,13 @@
 #include "xxfclib/algo/zcmp/xx_zcmp.h"
 
 #include "xxfclib/io/xx_io.h"
+#include "xxfclib/algo/adler32/xx_adler32.h"
 #include "xxfclib/algo/deflate/xx_deflate.h"
 
 #define ZCMP_MAX_BLOCKS ((size_t)4000000)
 #define ZCMP_MAX_OUTPUT ((size_t)0x7fffffff)
 #define ZCMP_ZLIB_HEADER_SIZE ((size_t)2)
 #define ZCMP_ZLIB_TRAILER_SIZE ((size_t)4)
-
-static uint32_t xx_zcmp_adler32(const uint8_t *data, size_t size)
-{
-    uint32_t a = 1U;
-    uint32_t b = 0U;
-    size_t i;
-
-    for (i = 0U; i < size; ++i) {
-        a = (a + data[i]) % 65521U;
-        b = (b + a) % 65521U;
-    }
-
-    return (b << 16) | a;
-}
 
 bool xx_zcmp_decode_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written)
 {
@@ -107,7 +94,7 @@ bool xx_zcmp_decode_memory(const uint8_t *input, size_t input_size, uint8_t *out
             const uint8_t *trailer = input + position + ZCMP_ZLIB_HEADER_SIZE + consumed;
             stored = ((uint32_t)trailer[0] << 24) | ((uint32_t)trailer[1] << 16) | ((uint32_t)trailer[2] << 8) | (uint32_t)trailer[3];
         }
-        if (stored != xx_zcmp_adler32(output + produced, block_size)) {
+        if (stored != xx_adler32(output + produced, block_size)) {
             return false;
         }
 

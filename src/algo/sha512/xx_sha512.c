@@ -3,13 +3,8 @@
  */
 
 #include "xxfclib/algo/sha512/xx_sha512.h"
+#include "../sha/xx_sha_internal.h"
 #include <string.h>
-
-static void sha_clear(void *data, size_t size)
-{
-    volatile uint8_t *p = (volatile uint8_t *)data;
-    while (size-- != 0U) *p++ = 0U;
-}
 
 static uint32_t sha_rotr32(uint32_t value, unsigned bits)
 {
@@ -166,9 +161,9 @@ static const uint64_t SHA512_K[80] = {
     UINT64_C(0x113f9804bef90dae), UINT64_C(0x1b710b35131c471b), UINT64_C(0x28db77f523047d84), UINT64_C(0x32caab7b40c72493), UINT64_C(0x3c9ebe0a15c9bebc),
     UINT64_C(0x431d67c49c100d4c), UINT64_C(0x4cc5d4becb3e42b6), UINT64_C(0x597f299cfc657e2a), UINT64_C(0x5fcb6fab3ad6faec), UINT64_C(0x6c44198c4a475817)};
 
-static void sha512_transform(uint64_t state[8], const uint8_t block[128])
+static void sha512_transform(uint64_t state[8], const uint8_t block[128], uint64_t w[80])
 {
-    uint64_t w[80], a, b, c, d, e, f, g, h;
+    uint64_t a, b, c, d, e, f, g, h;
     unsigned i, j;
     for (i = 0U; i < 16U; ++i) {
         w[i] = 0U;
@@ -209,7 +204,6 @@ static void sha512_transform(uint64_t state[8], const uint8_t block[128])
     state[5] += f;
     state[6] += g;
     state[7] += h;
-    sha_clear(w, sizeof(w));
 }
 
 static bool sha512_init(xx_sha512_context *context, const uint64_t initial[8], unsigned digest_size)
@@ -225,13 +219,16 @@ static bool sha512_init(xx_sha512_context *context, const uint64_t initial[8], u
 static bool sha512_update(xx_sha512_context *context, const void *data, size_t size, unsigned digest_size)
 {
     const uint8_t *input = (const uint8_t *)data;
+    uint64_t schedule[80];
     uint64_t low, high;
+    bool full;
     if (!context || !context->initialized || context->buffer_size >= 128U || context->digest_size != digest_size || (!data && size)) return false;
     low = context->total_low + (uint64_t)size;
     high = context->total_high + (low < context->total_low ? 1U : 0U);
     if (high < context->total_high || high > (UINT64_MAX >> 3U)) return false;
     context->total_low = low;
     context->total_high = high;
+    full = size >= 128U - context->buffer_size;
     while (size) {
         size_t take = 128U - context->buffer_size;
         if (take > size) take = size;
@@ -240,16 +237,18 @@ static bool sha512_update(xx_sha512_context *context, const void *data, size_t s
         input += take;
         size -= take;
         if (context->buffer_size == 128U) {
-            sha512_transform(context->state, context->buffer);
+            sha512_transform(context->state, context->buffer, schedule);
             context->buffer_size = 0U;
         }
     }
+    if (full) sha_clear(schedule, sizeof(schedule));
     return true;
 }
 
 static bool sha512_final(xx_sha512_context *context, void *digest, size_t digest_size, unsigned required)
 {
     uint8_t *out = (uint8_t *)digest;
+    uint64_t schedule[80];
     uint64_t high, low;
     unsigned i;
     if (!context || !context->initialized || context->buffer_size >= 128U || context->digest_size != required || context->total_high > (UINT64_MAX >> 3U) || !digest ||
@@ -260,7 +259,7 @@ static bool sha512_final(xx_sha512_context *context, void *digest, size_t digest
     context->buffer[context->buffer_size++] = 0x80U;
     if (context->buffer_size > 112U) {
         memset(context->buffer + context->buffer_size, 0, 128U - context->buffer_size);
-        sha512_transform(context->state, context->buffer);
+        sha512_transform(context->state, context->buffer, schedule);
         context->buffer_size = 0U;
     }
     memset(context->buffer + context->buffer_size, 0, 112U - context->buffer_size);
@@ -268,8 +267,9 @@ static bool sha512_final(xx_sha512_context *context, void *digest, size_t digest
         context->buffer[119U - i] = (uint8_t)(high >> (8U * i));
         context->buffer[127U - i] = (uint8_t)(low >> (8U * i));
     }
-    sha512_transform(context->state, context->buffer);
+    sha512_transform(context->state, context->buffer, schedule);
     for (i = 0U; i < required; ++i) out[i] = (uint8_t)(context->state[i / 8U] >> (56U - (i % 8U) * 8U));
+    sha_clear(schedule, sizeof(schedule));
     sha_clear(context, sizeof(*context));
     return true;
 }

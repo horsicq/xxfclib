@@ -422,37 +422,19 @@ typedef int32_t lzvn_offset;
 
 // MARK: - LZFSE utility functions
 
-/*! @abstract Load bytes from memory location SRC. */
-LZFSE_INLINE uint16_t load2(const void *ptr) {
-  uint16_t data;
-  memcpy(&data, ptr, sizeof data);
-  return data;
-}
+/*! @abstract Load little-endian bytes from memory location SRC. */
+LZFSE_INLINE uint16_t load2(const void *ptr) { return xx_data_get_le16(ptr); }
 
-LZFSE_INLINE uint32_t load4(const void *ptr) {
-  uint32_t data;
-  memcpy(&data, ptr, sizeof data);
-  return data;
-}
+LZFSE_INLINE uint32_t load4(const void *ptr) { return xx_data_get_le32(ptr); }
 
-LZFSE_INLINE uint64_t load8(const void *ptr) {
-  uint64_t data;
-  memcpy(&data, ptr, sizeof data);
-  return data;
-}
+LZFSE_INLINE uint64_t load8(const void *ptr) { return xx_data_get_le64(ptr); }
 
-/*! @abstract Store bytes to memory location DST. */
-LZFSE_INLINE void store2(void *ptr, uint16_t data) {
-  memcpy(ptr, &data, sizeof data);
-}
+/*! @abstract Store little-endian bytes to memory location DST. */
+LZFSE_INLINE void store2(void *ptr, uint16_t data) { xx_data_set_le16(ptr, data); }
 
-LZFSE_INLINE void store4(void *ptr, uint32_t data) {
-  memcpy(ptr, &data, sizeof data);
-}
+LZFSE_INLINE void store4(void *ptr, uint32_t data) { xx_data_set_le32(ptr, data); }
 
-LZFSE_INLINE void store8(void *ptr, uint64_t data) {
-  memcpy(ptr, &data, sizeof data);
-}
+LZFSE_INLINE void store8(void *ptr, uint64_t data) { xx_data_set_le64(ptr, data); }
 
 /*! @abstract Load+store bytes from locations SRC to DST. Not intended for use
  * with overlapping buffers. Note that for LZ-style compression, you need

@@ -4,7 +4,19 @@
 #ifndef XX_SHA_INTERNAL_H
 #define XX_SHA_INTERNAL_H
 
+#include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/xxfc_defs.h"
+
+/* SHA is also used by password derivation: preserve explicit clearing even
+ * when the compiler can prove that the context or schedule is no longer read. */
+static inline void sha_clear(void *data, size_t size)
+{
+    volatile uint8_t *bytes = (volatile uint8_t *)data;
+#if defined(_MSC_VER) || defined(__GNUC__) || defined(__clang__)
+    for (; size >= 8U; size -= 8U, bytes += 8U) ((volatile xx_mem_word64 *)bytes)->value = 0U;
+#endif
+    while (size-- > 0U) *bytes++ = 0U;
+}
 
 /* Complete 64-byte blocks; unaligned byte pointers are supported. These
  * routines update the chaining state without buffering or final padding. */

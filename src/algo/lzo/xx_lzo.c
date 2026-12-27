@@ -8,6 +8,7 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/lzo/xx_lzo.h"
+#include "../entropy/xx_entropy.h"
 
 #include <string.h>
 
@@ -35,7 +36,7 @@ static bool xx_lzo_copy_literals(xx_lzo_reader *stream, size_t length)
         return false;
     }
     if (length != 0U) {
-        xx_rt_memcpy(stream->output + stream->output_position, stream->input + stream->input_position, length);
+        xx_lz_copy(stream->output + stream->output_position, stream->input + stream->input_position, SIZE_MAX, length);
     }
     stream->input_position += length;
     stream->output_position += length;
@@ -44,15 +45,13 @@ static bool xx_lzo_copy_literals(xx_lzo_reader *stream, size_t length)
 
 static bool xx_lzo_copy_match(xx_lzo_reader *stream, size_t distance, size_t length)
 {
-    size_t index;
+    uint8_t *output;
     if (!stream || distance == 0U || distance > stream->output_position || length > stream->output_size - stream->output_position) {
         return false;
     }
-    /* Forward byte copies intentionally preserve LZ-style overlap. */
-    for (index = 0U; index < length; ++index) {
-        stream->output[stream->output_position] = stream->output[stream->output_position - distance];
-        ++stream->output_position;
-    }
+    output = stream->output + stream->output_position;
+    xx_lz_copy(output, output - distance, distance, length);
+    stream->output_position += length;
     return true;
 }
 

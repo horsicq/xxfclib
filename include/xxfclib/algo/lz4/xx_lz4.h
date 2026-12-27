@@ -17,6 +17,7 @@ extern "C" {
  * Decodes one or more standard LZ4 frames into an exact-size memory buffer.
  * Embedded dictionaries are deliberately rejected because the caller has no
  * dictionary parameter. Block and content checksums are verified when present.
+ * Source and destination must not overlap; this holds for all decoders here.
  */
 XXFC_API bool xx_lz4_decompress_memory(const void *source, size_t source_size, void *destination, size_t destination_size, size_t *out_written);
 /** xx_lz4_decompress_frames for input that may end inside a frame (a cut

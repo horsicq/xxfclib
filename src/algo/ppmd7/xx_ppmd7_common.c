@@ -324,10 +324,7 @@ static CTX_PTR CreateSuccessors(CPpmd7 *p, bool skip, CPpmd_State *s1)
     CPpmd_State upState;
     CTX_PTR c = p->MinContext;
     CPpmd_Byte_Ref upBranch = (CPpmd_Byte_Ref)SUCCESSOR(p->FoundState);
-    /* The model itself supports the original variant-H order range through
-     * 64.  ZIP's public PPMd7 API intentionally remains capped at 16, while
-     * RAR 3.x supplies model orders through 64 to this shared core. */
-    CPpmd_State *ps[64];
+    CPpmd_State *ps[PPMD7_MAX_ORDER];
     unsigned numPs = 0;
     const uint8_t sym = p->FoundState->Symbol;
 
@@ -575,35 +572,4 @@ void xx_ppmd7_rescale(CPpmd7 *p)
     }
     p->MinContext->SummFreq = (uint16_t)(sumFreq + escFreq - (escFreq >> 1));
     p->FoundState = STATS(p->MinContext);
-}
-
-#undef Ppmd7_Update1
-#undef Ppmd7_Update1_0
-#undef Ppmd7_Update2
-#undef Ppmd7_UpdateBin
-#undef Ppmd7_MakeEscFreq
-
-CPpmd_See *Ppmd7_MakeEscFreq(CPpmd7 *p, unsigned numMasked, uint32_t *escFreq)
-{
-    return ppmd7_make_esc_freq(p, numMasked, escFreq);
-}
-
-void Ppmd7_Update1(CPpmd7 *p)
-{
-    ppmd7_update1(p);
-}
-
-void Ppmd7_Update1_0(CPpmd7 *p)
-{
-    ppmd7_update1_0(p);
-}
-
-void Ppmd7_UpdateBin(CPpmd7 *p)
-{
-    ppmd7_update_bin(p);
-}
-
-void Ppmd7_Update2(CPpmd7 *p)
-{
-    ppmd7_update2(p);
 }

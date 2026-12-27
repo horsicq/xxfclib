@@ -112,7 +112,7 @@ typedef enum xx_crc_type_e {
  * conforming to the standard Williams / RevEng catalog specification.
  */
 typedef struct xx_crc_model {
-    uint8_t width;    /**< CRC width in bits (8, 16, 32, 64) */
+    uint8_t width;    /**< CRC width in bits (1 to 64) */
     uint64_t poly;    /**< Generator polynomial */
     uint64_t init;    /**< Initial shift register value */
     bool refin;       /**< True if input bytes are reflected (LSB first) */

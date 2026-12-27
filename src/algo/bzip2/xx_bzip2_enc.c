@@ -286,7 +286,6 @@ static bool compress_block(bz2_bit_writer *bw, const uint8_t *data, int data_len
 bool xx_bzip2_compress_stream(xx_io_device *src_dev, const uint8_t *mem_src, size_t mem_src_size, int64_t src_offset, int64_t uncomp_size, bz2_bit_writer *bw,
                               int block_size_100k, xx_pd_struct *pd)
 {
-    (void)pd;
     if (!bw || bw->error) return false;
     if (uncomp_size < 0 || (!src_dev && uncomp_size > 0 && (!mem_src || (uint64_t)uncomp_size > mem_src_size))) return false;
     if (block_size_100k < 1) block_size_100k = 1;
@@ -316,6 +315,10 @@ bool xx_bzip2_compress_stream(xx_io_device *src_dev, const uint8_t *mem_src, siz
         size_t want = (remaining > (int64_t)block_bytes) ? (size_t)block_bytes : (size_t)remaining;
         size_t got = buffered;
 
+        if (pd && xx_pd_is_stopped(pd)) {
+            ok = false;
+            break;
+        }
         if (src_dev) {
             /* BWT blocks remain complete protocol objects; refill them through
              * the operation's bounded I/O staging size. */

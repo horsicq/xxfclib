@@ -3,6 +3,7 @@
  */
 
 #include "xxfclib/algo/pkcs7/xx_authenticode.h"
+#include "../pki/xx_pki_der_internal.h"
 
 #include <string.h>
 
@@ -64,10 +65,7 @@ static bool parse_spc_string(const xx_asn1_tlv *tlv, xx_spc_string *out)
     size_t i;
     if (!tlv || tlv->constructed) return false;
     if (tlv->tag_class == XX_ASN1_CLASS_CONTEXT && tlv->tag == 0U) {
-        if ((tlv->content_size & 1U) != 0U) return false;
-        for (i = 0U; i < tlv->content_size; i += 2U) {
-            if (tlv->content[i] >= 0xd8U && tlv->content[i] <= 0xdfU) return false;
-        }
+        if (!pki_utf16be_valid(tlv->content, tlv->content_size)) return false;
         out->kind = XX_SPC_STRING_BMP;
         out->bytes = tlv->content;
         out->size = tlv->content_size;
@@ -174,7 +172,7 @@ bool xx_authenticode_nested_signatures_begin(const xx_pkcs7_signer_info *si, xx_
 bool xx_authenticode_nested_signatures_next(xx_asn1_cursor *cursor, xx_pkcs7_content_info *out)
 {
     xx_asn1_tlv value_tlv;
-    if (!xx_asn1_cursor_next(cursor, &value_tlv)) return false;
+    if (!pki_ber_next(cursor, &value_tlv)) return false;
     return xx_pkcs7_parse_content_info(value_tlv.header, value_tlv.total_size, out);
 }
 
@@ -188,6 +186,6 @@ bool xx_authenticode_countersignatures_begin(const xx_pkcs7_signer_info *si, xx_
 bool xx_authenticode_countersignatures_next(xx_asn1_cursor *cursor, xx_pkcs7_signer_info *out)
 {
     xx_asn1_tlv value_tlv;
-    if (!xx_asn1_cursor_next(cursor, &value_tlv)) return false;
+    if (!pki_ber_next(cursor, &value_tlv)) return false;
     return xx_pkcs7_parse_signer_info(value_tlv.header, value_tlv.total_size, out);
 }

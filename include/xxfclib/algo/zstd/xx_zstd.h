@@ -76,18 +76,24 @@ XXFC_API bool xx_zstd_decompress_memory_bounded(const void *source, size_t sourc
 XXFC_API bool xx_zstd_decompress_memory_bounded_ex(const void *source, size_t source_size, void *destination, size_t destination_capacity, size_t *out_written,
                                                    bool *needs_more_output);
 
-/** Compresses a fixed-size device range into one standard Zstandard frame. */
+/** Compresses a fixed-size device range into one standard Zstandard frame.
+ * Blocks are written as they are read, so a failure can leave part of the
+ * output written, and source and destination must be different devices. */
 XXFC_API bool xx_zstd_pack_device(xx_io_device *source, int64_t source_offset, int64_t uncompressed_size, xx_io_device *destination, int level, xx_pd_struct *progress);
 
 /**
  * Compresses a source device or file and reports its uncompressed size,
  * compressed size, and CRC-32. A supplied device takes precedence over the
- * source path.
+ * source path. As with xx_zstd_pack_device(), a failure can leave part of
+ * the output written.
  */
 XXFC_API bool xx_zstd_pack_source(xx_io_device *source, const char *source_path, int64_t *out_uncompressed_size, int64_t *out_compressed_size, uint32_t *out_crc32,
                                   xx_io_device *destination, int level, xx_pd_struct *progress);
 
-/** Decompresses one standard Zstandard frame into an output device. */
+/** Decompresses the standard Zstandard frames that fill a device range into
+ * an output device. uncompressed_size is the exact total output; any other
+ * value fails, also 0 for a size that is not known: use
+ * xx_zstd_unpack_device_streaming() then. Input and output are held in memory. */
 XXFC_API bool xx_zstd_unpack_device_to_device(xx_io_device *source, int64_t source_offset, int64_t compressed_size, xx_io_device *destination, uint64_t uncompressed_size,
                                               xx_pd_struct *progress);
 
@@ -122,7 +128,7 @@ XXFC_API bool xx_zstd_unpack_device_streaming(xx_io_device *source, int64_t sour
 XXFC_API bool xx_zstd_unpack_first_frame(xx_io_device *source, int64_t source_offset, int64_t available_size, xx_io_device *destination, uint64_t output_limit,
                                          uint64_t *out_written, xx_pd_struct *progress);
 
-/** Decompresses one standard Zstandard frame into a file. */
+/** Like xx_zstd_unpack_device_to_device(), but into a file, which is removed on failure. */
 XXFC_API bool xx_zstd_unpack_device_to_file(xx_io_device *source, int64_t source_offset, int64_t compressed_size, const char *destination_path,
                                             uint64_t uncompressed_size, xx_pd_struct *progress);
 

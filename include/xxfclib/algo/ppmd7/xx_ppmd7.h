@@ -21,11 +21,15 @@
 
 /**
  * @file xx_ppmd7.h
- * @brief PPMd variant I rev.1 (PPMd7) codec.
+ * @brief PPMd variant H (PPMd7) codec, as used by 7z and RAR 3.
  *
- * The property byte encodes order (bits 7..4) and memory (bits 3..0):
- *   order   = (prop >> 4) + 2   [2..17 for the ZIP property form]
- *   mem_mb  = (prop & 0xF) + 1  [1..16 MB]  (used as-is for PPMd I)
+ * ZIP method 98 is variant I rev.1, see xx_ppmd8.h.
+ *
+ * 7-Zip writes no end mark: the size of the unpacked data is in the archive.
+ * The functions that decode to a device or file take no such size and need a
+ * stream that ends with an end mark, as the packing functions below write it.
+ * The functions that decode to memory also end, with success, as soon as the
+ * buffer is full: give them a buffer of the exact size for a 7z stream.
  */
 
 #ifndef XX_PPMD7_H
@@ -50,7 +54,7 @@ extern "C" {
 /* ========================================================================= */
 
 /**
- * @brief Decompress a raw PPMd7 (variant I rev.1) stream.
+ * @brief Decompress a raw PPMd7 (variant H) stream that ends with an end mark.
  * @param order    PPMd order (2..64; 7-Zip commonly uses values above 16).
  * @param mem_mb   PPMd sub-allocator size in MB (1..256).
  */
@@ -66,7 +70,8 @@ XXFC_API bool xx_ppmd7_unpack_device_to_memory(xx_io_device *src_dev, int64_t sr
                                                size_t dst_buf_size, size_t *out_written, xx_pd_struct *pd);
 
 /**
- * @brief Decompress with an exact PPMd model allocation size in bytes.
+ * @brief Decompress with an exact PPMd model allocation size in bytes
+ *        (XX_PPMD7_MIN_MEM_SIZE..XX_PPMD7_MAX_MEM_SIZE).
  *
  * This form matches the five-byte 7-Zip PPMd property, whose memory value is
  * not restricted to whole MiB units.

@@ -301,11 +301,7 @@ extern "C" {
 
 #define MAX_WAVPACK_SAMPLES ((1LL << 40) - 257)
 
-xx_wv_Context *xx_wv_OpenRawDecoder(void *main_data, int32_t main_size, void *corr_data, int32_t corr_size, int16_t version, char *error, int flags, int norm_offset);
-
 xx_wv_Context *xx_wv_OpenFileInputEx64(xx_wv_StreamReader64 *reader, void *wv_id, void *wvc_id, char *error, int flags, int norm_offset);
-xx_wv_Context *xx_wv_OpenFileInputEx(xx_wv_StreamReader *reader, void *wv_id, void *wvc_id, char *error, int flags, int norm_offset);
-xx_wv_Context *xx_wv_OpenFileInput(const char *infilename, char *error, int flags, int norm_offset);
 
 #define OPEN_WVC 0x1         // open/read "correction" file
 #define OPEN_TAGS 0x2        // read ID3v1 / APEv2 tags (seekable file)
@@ -351,57 +347,16 @@ int xx_wv_GetMode(xx_wv_Context *wpc);
 #define MODE_XMODE 0x7000  // mask for extra level (1-6, 0=unknown)
 #define MODE_DNS 0x8000
 
-int xx_wv_VerifySingleBlock(unsigned char *buffer, int verify_checksum);
-int xx_wv_GetQualifyMode(xx_wv_Context *wpc);
-char *xx_wv_GetErrorMessage(xx_wv_Context *wpc);
-int xx_wv_GetVersion(xx_wv_Context *wpc);
-char *xx_wv_GetFileExtension(xx_wv_Context *wpc);
-unsigned char xx_wv_GetFileFormat(xx_wv_Context *wpc);
 uint32_t xx_wv_UnpackSamples(xx_wv_Context *wpc, int32_t *buffer, uint32_t samples);
-uint32_t xx_wv_GetNumSamples(xx_wv_Context *wpc);
 int64_t xx_wv_GetNumSamples64(xx_wv_Context *wpc);
-uint32_t xx_wv_GetNumSamplesInFrame(xx_wv_Context *wpc);
-uint32_t xx_wv_GetSampleIndex(xx_wv_Context *wpc);
-int64_t xx_wv_GetSampleIndex64(xx_wv_Context *wpc);
 int xx_wv_GetNumErrors(xx_wv_Context *wpc);
 int xx_wv_LossyBlocks(xx_wv_Context *wpc);
-int xx_wv_SeekSample(xx_wv_Context *wpc, uint32_t sample);
-int xx_wv_SeekSample64(xx_wv_Context *wpc, int64_t sample);
 xx_wv_Context *xx_wv_CloseFile(xx_wv_Context *wpc);
-uint32_t xx_wv_GetSampleRate(xx_wv_Context *wpc);
-uint32_t xx_wv_GetNativeSampleRate(xx_wv_Context *wpc);
-int xx_wv_GetBitsPerSample(xx_wv_Context *wpc);
 int xx_wv_GetBytesPerSample(xx_wv_Context *wpc);
 int xx_wv_GetNumChannels(xx_wv_Context *wpc);
-int xx_wv_GetChannelMask(xx_wv_Context *wpc);
-int xx_wv_GetReducedChannels(xx_wv_Context *wpc);
-int xx_wv_GetFloatNormExp(xx_wv_Context *wpc);
-int xx_wv_GetMD5Sum(xx_wv_Context *wpc, unsigned char data[16]);
-void xx_wv_GetChannelIdentities(xx_wv_Context *wpc, unsigned char *identities);
-uint32_t xx_wv_GetChannelLayout(xx_wv_Context *wpc, unsigned char *reorder);
 uint32_t xx_wv_GetWrapperBytes(xx_wv_Context *wpc);
 unsigned char *xx_wv_GetWrapperData(xx_wv_Context *wpc);
 void xx_wv_FreeWrapper(xx_wv_Context *wpc);
-void xx_wv_SeekTrailingWrapper(xx_wv_Context *wpc);
-double xx_wv_GetProgress(xx_wv_Context *wpc);
-uint32_t xx_wv_GetFileSize(xx_wv_Context *wpc);
-int64_t xx_wv_GetFileSize64(xx_wv_Context *wpc);
-double xx_wv_GetRatio(xx_wv_Context *wpc);
-double xx_wv_GetAverageBitrate(xx_wv_Context *wpc, int count_wvc);
-double xx_wv_GetInstantBitrate(xx_wv_Context *wpc);
-int xx_wv_GetNumTagItems(xx_wv_Context *wpc);
-int xx_wv_GetTagItem(xx_wv_Context *wpc, const char *item, char *value, int size);
-int xx_wv_GetTagItemIndexed(xx_wv_Context *wpc, int index, char *item, int size);
-int xx_wv_GetNumBinaryTagItems(xx_wv_Context *wpc);
-int xx_wv_GetBinaryTagItem(xx_wv_Context *wpc, const char *item, char *value, int size);
-int xx_wv_GetBinaryTagItemIndexed(xx_wv_Context *wpc, int index, char *item, int size);
-int xx_wv_AppendTagItem(xx_wv_Context *wpc, const char *item, const char *value, int vsize);
-int xx_wv_AppendBinaryTagItem(xx_wv_Context *wpc, const char *item, const char *value, int vsize);
-int xx_wv_DeleteTagItem(xx_wv_Context *wpc, const char *item);
-int xx_wv_WriteTag(xx_wv_Context *wpc);
-
-xx_wv_Context *xx_wv_OpenFileOutput(xx_wv_BlockOutput blockout, void *wv_id, void *wvc_id);
-void xx_wv_SetFileInformation(xx_wv_Context *wpc, char *file_extension, unsigned char file_format);
 
 #define WP_FORMAT_WAV 0  // Microsoft RIFF, including BWF and RF64 variants
 #define WP_FORMAT_W64 1  // Sony Wave64
@@ -409,28 +364,6 @@ void xx_wv_SetFileInformation(xx_wv_Context *wpc, char *file_extension, unsigned
 #define WP_FORMAT_DFF 3  // Philips DSDIFF
 #define WP_FORMAT_DSF 4  // Sony DSD Format
 #define WP_FORMAT_AIF 5  // Apple AIFF
-
-int xx_wv_SetConfiguration(xx_wv_Context *wpc, xx_wv_Config *config, uint32_t total_samples);
-int xx_wv_SetConfiguration64(xx_wv_Context *wpc, xx_wv_Config *config, int64_t total_samples, const unsigned char *chan_ids);
-int xx_wv_SetChannelLayout(xx_wv_Context *wpc, uint32_t layout_tag, const unsigned char *reorder);
-int xx_wv_AddWrapper(xx_wv_Context *wpc, void *data, uint32_t bcount);
-int xx_wv_StoreMD5Sum(xx_wv_Context *wpc, unsigned char data[16]);
-int xx_wv_PackInit(xx_wv_Context *wpc);
-int xx_wv_PackSamples(xx_wv_Context *wpc, int32_t *sample_buffer, uint32_t sample_count);
-int xx_wv_FlushSamples(xx_wv_Context *wpc);
-void xx_wv_UpdateNumSamples(xx_wv_Context *wpc, void *first_block);
-void *xx_wv_GetWrapperLocation(void *first_block, uint32_t *size);
-double xx_wv_GetEncodedNoise(xx_wv_Context *wpc, double *peak);
-
-void xx_wv_FloatNormalize(int32_t *values, int32_t num_values, int delta_exp);
-
-void xx_wv_LittleEndianToNative(void *data, char *format);
-void xx_wv_NativeToLittleEndian(void *data, char *format);
-void xx_wv_BigEndianToNative(void *data, char *format);
-void xx_wv_NativeToBigEndian(void *data, char *format);
-
-uint32_t xx_wv_GetLibraryVersion(void);
-const char *xx_wv_GetLibraryVersionString(void);
 
 #ifdef __cplusplus
 }

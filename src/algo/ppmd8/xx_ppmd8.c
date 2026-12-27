@@ -63,7 +63,7 @@ bool xx_ppmd8_unpack_device(xx_io_device *src_dev, int64_t src_offset, int64_t c
                             xx_io_device *dst_dev, xx_pd_struct *pd)
 {
     if (!src_dev || !dst_dev) return false;
-    if (comp_size == 0 || uncomp_size == 0) return true;
+    if (comp_size == 0 || uncomp_size == 0) return uncomp_size <= 0; /* no input stands for no output */
     if (src_offset >= 0) {
         if (xx_io_seek64(src_dev, src_offset, SEEK_SET) != 0) return false;
     }
@@ -81,7 +81,7 @@ bool xx_ppmd8_unpack_device_to_file(xx_io_device *src_dev, int64_t src_offset, i
     xx_io_device *out = xx_io_file_open(dst_file_path, "wb");
     if (!out) return false;
     bool ok = xx_ppmd8_unpack_device(src_dev, src_offset, comp_size, uncomp_size, order, mem_mb, restore_method, out, pd);
-    xx_io_close(out);
+    if (xx_io_close(out) != 0) ok = false;
     if (!ok) xx_io_file_remove_a(dst_file_path);
     return ok;
 }
@@ -100,11 +100,9 @@ bool xx_ppmd8_unpack_device_to_file_w(xx_io_device *src_dev, int64_t src_offset,
 bool xx_ppmd8_unpack_device_to_memory(xx_io_device *src_dev, int64_t src_offset, int64_t comp_size, int64_t uncomp_size, int order, uint32_t mem_mb, int restore_method,
                                       void *dst_buf, size_t dst_buf_size, size_t *out_written, xx_pd_struct *pd)
 {
+    if (out_written) *out_written = 0;
     if (!src_dev || (!dst_buf && dst_buf_size > 0)) return false;
-    if (comp_size == 0 || uncomp_size == 0) {
-        if (out_written) *out_written = 0;
-        return true;
-    }
+    if (comp_size == 0 || uncomp_size == 0) return uncomp_size <= 0;
     if (src_offset >= 0) {
         if (xx_io_seek64(src_dev, src_offset, SEEK_SET) != 0) return false;
     }
@@ -112,15 +110,14 @@ bool xx_ppmd8_unpack_device_to_memory(xx_io_device *src_dev, int64_t src_offset,
     xx_rt_memset(&rd, 0, sizeof(rd));
     rd.dev = src_dev;
     rd.remaining = comp_size;
-    return xx_ppmd8_decompress_stream(&rd, uncomp_size >= 0 ? uncomp_size : (int64_t)dst_buf_size, order, mem_mb, restore_method, NULL, (uint8_t *)dst_buf, dst_buf_size,
-                                      out_written, pd);
+    return xx_ppmd8_decompress_stream(&rd, uncomp_size, order, mem_mb, restore_method, NULL, (uint8_t *)dst_buf, dst_buf_size, out_written, pd);
 }
 
 bool xx_ppmd8_unpack_memory_to_device(const void *src_buf, size_t comp_size, int64_t uncomp_size, int order, uint32_t mem_mb, int restore_method, xx_io_device *dst_dev,
                                       xx_pd_struct *pd)
 {
     if (!src_buf || !dst_dev) return false;
-    if (comp_size == 0 || uncomp_size == 0) return true;
+    if (comp_size == 0 || uncomp_size == 0) return uncomp_size <= 0;
     ppmd8_range_dec rd;
     xx_rt_memset(&rd, 0, sizeof(rd));
     rd.mem = (const uint8_t *)src_buf;
@@ -132,17 +129,15 @@ bool xx_ppmd8_unpack_memory_to_device(const void *src_buf, size_t comp_size, int
 bool xx_ppmd8_decompress_memory(const void *src_buf, size_t src_size, int order, uint32_t mem_mb, int restore_method, void *dst_buf, size_t dst_buf_size,
                                 size_t *out_written)
 {
+    if (out_written) *out_written = 0;
     if (!src_buf || (!dst_buf && dst_buf_size > 0)) return false;
-    if (src_size == 0) {
-        if (out_written) *out_written = 0;
-        return true;
-    }
+    if (src_size == 0) return true;
     ppmd8_range_dec rd;
     xx_rt_memset(&rd, 0, sizeof(rd));
     rd.mem = (const uint8_t *)src_buf;
     rd.mem_size = src_size;
     rd.remaining = (int64_t)src_size;
-    return xx_ppmd8_decompress_stream(&rd, (int64_t)dst_buf_size, order, mem_mb, restore_method, NULL, (uint8_t *)dst_buf, dst_buf_size, out_written, NULL);
+    return xx_ppmd8_decompress_stream(&rd, -1, order, mem_mb, restore_method, NULL, (uint8_t *)dst_buf, dst_buf_size, out_written, NULL);
 }
 
 /* =========================================================================
@@ -153,7 +148,7 @@ bool xx_ppmd8_pack_device(xx_io_device *src_dev, int64_t src_offset, int64_t unc
                           bool write_zip_header, xx_pd_struct *pd)
 {
     if (!src_dev || !dst_dev) return false;
-    if (uncomp_size == 0) return true;
+    if (uncomp_size == 0 && !write_zip_header) return true;
     if (src_offset >= 0) {
         if (xx_io_seek64(src_dev, src_offset, SEEK_SET) != 0) return false;
     }
@@ -165,6 +160,9 @@ bool xx_ppmd8_pack_device(xx_io_device *src_dev, int64_t src_offset, int64_t unc
 bool xx_ppmd8_pack_source(xx_io_device *src_dev, const char *src_file_path, int64_t *out_uncomp_size, int64_t *out_comp_size, uint32_t *out_crc32, xx_io_device *dst_dev,
                           int order, uint32_t mem_mb, int restore_method, bool write_zip_header, xx_pd_struct *pd)
 {
+    if (out_uncomp_size) *out_uncomp_size = 0;
+    if (out_comp_size) *out_comp_size = 0;
+    if (out_crc32) *out_crc32 = 0;
     if (!dst_dev) return false;
     xx_io_device *dev = src_dev;
     bool own_dev = false;
@@ -180,8 +178,8 @@ bool xx_ppmd8_pack_source(xx_io_device *src_dev, const char *src_file_path, int6
         if (own_dev) xx_io_close(dev);
         return false;
     }
-    if (out_uncomp_size) *out_uncomp_size = uncomp;
 
+    uint32_t crc = 0;
     if (out_crc32) {
         if (xx_io_seek(dev, 0, SEEK_SET) != 0) {
             if (own_dev) xx_io_close(dev);
@@ -195,11 +193,10 @@ bool xx_ppmd8_pack_source(xx_io_device *src_dev, const char *src_file_path, int6
             return false;
         }
         int64_t rem = uncomp;
-        uint32_t crc = 0;
         bool rd_ok = true;
         while (rem > 0) {
             size_t want = rem > (int64_t)buf_size ? buf_size : (size_t)rem;
-            ssize_t got = xx_io_read(dev, buf, want);
+            ssize_t got = (pd && xx_pd_is_stopped(pd)) ? -1 : xx_io_read(dev, buf, want);
             if (got <= 0) {
                 rd_ok = false;
                 break;
@@ -212,7 +209,6 @@ bool xx_ppmd8_pack_source(xx_io_device *src_dev, const char *src_file_path, int6
             if (own_dev) xx_io_close(dev);
             return false;
         }
-        *out_crc32 = crc;
         if (xx_io_seek(dev, 0, SEEK_SET) != 0) {
             if (own_dev) xx_io_close(dev);
             return false;
@@ -224,8 +220,10 @@ bool xx_ppmd8_pack_source(xx_io_device *src_dev, const char *src_file_path, int6
     bool ok = xx_ppmd8_pack_stream(&re, dev, NULL, 0, uncomp, order, mem_mb, restore_method, write_zip_header, pd);
     if (own_dev) xx_io_close(dev);
 
-    if (ok && out_comp_size) {
-        *out_comp_size = re.total_written;
+    if (ok) {
+        if (out_uncomp_size) *out_uncomp_size = uncomp;
+        if (out_comp_size) *out_comp_size = re.total_written;
+        if (out_crc32) *out_crc32 = crc;
     }
     return ok;
 }
@@ -237,7 +235,7 @@ bool xx_ppmd8_pack_device_to_file(xx_io_device *src_dev, int64_t src_offset, int
     xx_io_device *out = xx_io_file_open(dst_file_path, "wb");
     if (!out) return false;
     bool ok = xx_ppmd8_pack_device(src_dev, src_offset, uncomp_size, out, order, mem_mb, restore_method, write_zip_header, pd);
-    xx_io_close(out);
+    if (xx_io_close(out) != 0) ok = false;
     if (!ok) xx_io_file_remove_a(dst_file_path);
     return ok;
 }
@@ -257,7 +255,7 @@ bool xx_ppmd8_pack_memory_to_device(const void *src_buf, size_t uncomp_size, xx_
                                     xx_pd_struct *pd)
 {
     if (!src_buf || !dst_dev) return false;
-    if (uncomp_size == 0) return true;
+    if (uncomp_size == 0 && !write_zip_header) return true;
     ppmd8_range_enc re;
     ppmd8_re_init(NULL, &re, dst_dev, NULL, 0);
     return xx_ppmd8_pack_stream(&re, NULL, (const uint8_t *)src_buf, uncomp_size, (int64_t)uncomp_size, order, mem_mb, restore_method, write_zip_header, pd);
@@ -266,11 +264,9 @@ bool xx_ppmd8_pack_memory_to_device(const void *src_buf, size_t uncomp_size, xx_
 bool xx_ppmd8_compress_memory(const void *src_buf, size_t src_size, int order, uint32_t mem_mb, int restore_method, bool write_zip_header, void *dst_buf,
                               size_t dst_buf_size, size_t *out_written)
 {
+    if (out_written) *out_written = 0;
     if (!src_buf || (!dst_buf && dst_buf_size > 0)) return false;
-    if (src_size == 0) {
-        if (out_written) *out_written = 0;
-        return true;
-    }
+    if (src_size == 0 && !write_zip_header) return true;
     ppmd8_range_enc re;
     ppmd8_re_init(NULL, &re, NULL, (uint8_t *)dst_buf, dst_buf_size);
     bool ok = xx_ppmd8_pack_stream(&re, NULL, (const uint8_t *)src_buf, src_size, (int64_t)src_size, order, mem_mb, restore_method, write_zip_header, NULL);

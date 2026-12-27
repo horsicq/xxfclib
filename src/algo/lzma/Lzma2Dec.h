@@ -6,6 +6,15 @@
 
 #include "LzmaDec.h"
 
+/* Names of the library, as in LzmaDec.h */
+#define Lzma2Dec_AllocateProbs xx_Lzma2Dec_AllocateProbs
+#define Lzma2Dec_Allocate      xx_Lzma2Dec_Allocate
+#define Lzma2Dec_Init          xx_Lzma2Dec_Init
+#define Lzma2Dec_DecodeToDic   xx_Lzma2Dec_DecodeToDic
+#define Lzma2Dec_DecodeToBuf   xx_Lzma2Dec_DecodeToBuf
+#define Lzma2Dec_Parse         xx_Lzma2Dec_Parse
+#define Lzma2Decode            xx_Lzma2Decode
+
 EXTERN_C_BEGIN
 
 /* ---------- State Interface ---------- */

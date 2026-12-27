@@ -102,7 +102,9 @@ bool xx_deflate_unpack_device_to_file(xx_io_device *src_dev, int64_t src_offset,
     }
 
     bool success = xx_deflate_unpack_device(src_dev, src_offset, comp_size, out_file, is_deflate64, pd);
-    xx_io_close(out_file);
+    if (xx_io_close(out_file) != 0) {
+        success = false;
+    }
     if (!success) {
         xx_io_file_remove_a(dst_file_path);
     }
@@ -326,6 +328,23 @@ bool xx_deflate_pack_source_with_options(xx_io_device *src_dev, const char *src_
     return xx_deflate_pack_source_with_options_ex(src_dev, src_file_path, out_uncomp_size, out_comp_size, out_crc32, dst_dev, level, is_deflate64, &extended, pd);
 }
 
+/* Forwards the encoder's reads, which take every byte once and in order, and
+ * keeps the CRC-32 of what they returned. */
+typedef struct xx_deflate_crc_source_s {
+    xx_io_device *source;
+    uint32_t crc32;
+} xx_deflate_crc_source;
+
+static ssize_t xx_deflate_crc_source_read(xx_io_device *self, void *buffer, size_t size)
+{
+    xx_deflate_crc_source *state = (xx_deflate_crc_source *)self->priv;
+    ssize_t n_read = xx_io_read(state->source, buffer, size);
+    if (n_read > 0) {
+        state->crc32 = xx_crc32_calc(state->crc32, buffer, (size_t)n_read);
+    }
+    return n_read;
+}
+
 bool xx_deflate_pack_source_with_options_ex(xx_io_device *src_dev, const char *src_file_path, int64_t *out_uncomp_size, int64_t *out_comp_size, uint32_t *out_crc32,
                                             xx_io_device *dst_dev, int level, bool is_deflate64, const xx_deflate_pack_options_ex *options, xx_pd_struct *pd)
 {
@@ -368,58 +387,33 @@ bool xx_deflate_pack_source_with_options_ex(xx_io_device *src_dev, const char *s
         return false;
     }
 
-    /* 1. Calculate CRC-32 over uncompressed stream */
-    size_t buf_size = xx_get_file_buffer_size();
-    if (buf_size == 0) buf_size = XX_DEFAULT_FILE_BUFFER_SIZE;
-    uint8_t *buffer = (uint8_t *)xx_mem_alloc(buf_size);
-    if (!buffer) {
-        if (owned_dev) xx_io_close(owned_dev);
-        return false;
-    }
+    xx_deflate_crc_source crc_source = {target_dev, 0U};
+    xx_io_device crc_dev = {0};
+    crc_dev.read = xx_deflate_crc_source_read;
+    crc_dev.priv = &crc_source;
 
-    int64_t remaining = total;
-    uint32_t running_crc = 0;
-    bool read_ok = true;
-
-    while (remaining > 0) {
-        size_t chunk = (remaining > (int64_t)buf_size) ? buf_size : (size_t)remaining;
-        ssize_t n_read = xx_io_read(target_dev, buffer, chunk);
-        if (n_read <= 0) {
-            read_ok = false;
-            break;
-        }
-        running_crc = xx_crc32_calc(running_crc, buffer, (size_t)n_read);
-        remaining -= n_read;
-    }
-
-    xx_mem_free(buffer);
-
-    if (!read_ok || remaining != 0) {
-        if (owned_dev) xx_io_close(owned_dev);
-        return false;
-    }
-
-    *out_crc32 = running_crc;
-
-    /* Rewind to compress */
-    if (xx_io_seek(target_dev, 0, SEEK_SET) != 0) {
-        if (owned_dev) xx_io_close(owned_dev);
-        return false;
-    }
-
-    /* 2. Compress data into dst_dev */
+    const int64_t dst_position = xx_io_tell(dst_dev);
+    const int64_t dst_size = xx_io_total_size(dst_dev);
+    bool success = false;
     xx_bit_writer writer;
-    if (!xx_bw_init(&writer, dst_dev, NULL, 0)) {
-        if (owned_dev) xx_io_close(owned_dev);
-        return false;
+    if (xx_bw_init(&writer, dst_dev, NULL, 0)) {
+        success = xx_deflate_compress_stream_with_options_ex(&crc_dev, NULL, 0, -1, total, &writer, level, is_deflate64, 0U, options, pd);
+        *out_comp_size = writer.total_written;
+        *out_crc32 = crc_source.crc32;
+        xx_bw_free(&writer);
     }
-
-    bool success = xx_deflate_compress_stream_with_options_ex(target_dev, NULL, 0, 0, total, &writer, level, is_deflate64, 0U, options, pd);
-    *out_comp_size = writer.total_written;
-    xx_bw_free(&writer);
+    /* An archive writer may skip an unreadable file. The part written before
+     * the error must not stay in front of what follows. A resize keeps the
+     * position, and a device that had room does not grow: the next write
+     * would stand behind a gap or behind that part. */
+    if (!success && dst_size >= 0 && (xx_io_total_size(dst_dev) <= dst_size || xx_io_resize(dst_dev, dst_size) == 0) && dst_position >= 0) {
+        (void)xx_io_seek64(dst_dev, dst_position, SEEK_SET);
+    }
 
     if (owned_dev) {
         xx_io_close(owned_dev);
+    } else {
+        xx_io_seek(src_dev, 0, SEEK_SET);
     }
 
     return success;

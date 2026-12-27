@@ -19,9 +19,38 @@ const MAX_DEPTH: u32 = 24;
 /// than the RLE's own output because fill changes consume work without emitting.
 pub(crate) const MAX_ARRAY: usize = 1 << 18;
 
+/// Bytes that the coded arrays of one sub-chunk may still decode to, all nesting
+/// levels together. An array can expand its input again on every level, so the
+/// limits of the single arrays do not bound the sum.
+pub(crate) struct Work(usize);
+
+impl Work {
+    /// The arrays of a sub-chunk need a few times its size. The constant leaves
+    /// room for RLE work that is longer than its output. It is small because a
+    /// file can hold any number of streams that decode to a few bytes.
+    pub(crate) fn new(sub_len: usize) -> Self {
+        Work(16 * sub_len + 4096)
+    }
+
+    fn take(&mut self, size: usize) -> Result<()> {
+        match self.0.checked_sub(size) {
+            Some(left) => {
+                self.0 = left;
+                Ok(())
+            }
+            None => corrupt("arrays expand to too many bytes"),
+        }
+    }
+}
+
 /// Decode one array from the start of `src`. `limit` is the largest decoded size
 /// the caller accepts. Returns the bytes and the number of input bytes used.
-pub(crate) fn read_array(src: &[u8], limit: usize, depth: u32) -> Result<(Cow<'_, [u8]>, usize)> {
+pub(crate) fn read_array<'a>(
+    src: &'a [u8],
+    limit: usize,
+    depth: u32,
+    work: &mut Work,
+) -> Result<(Cow<'a, [u8]>, usize)> {
     if depth > MAX_DEPTH {
         return corrupt("arrays nested too deeply");
     }
@@ -78,18 +107,19 @@ pub(crate) fn read_array(src: &[u8], limit: usize, depth: u32) -> Result<(Cow<'_
         return corrupt("array larger than its limit");
     }
     let body = src.get(hdr..hdr + body_len).ok_or(Error::Truncated)?;
+    work.take(out_len)?;
     let data = match ty {
         1 => tans::decode(body, out_len)?,
         2 => huffman::decode(body, out_len, false)?,
-        3 => rle::decode(body, out_len, depth)?,
+        3 => rle::decode(body, out_len, depth, work)?,
         4 => huffman::decode(body, out_len, true)?,
-        _ => read_concat(body, out_len, depth)?,
+        _ => read_concat(body, out_len, depth, work)?,
     };
     Ok((Cow::Owned(data), hdr + body_len))
 }
 
 /// Type-5 arrays: a list of concatenated arrays, or a sliced container.
-fn read_concat(body: &[u8], out_len: usize, depth: u32) -> Result<Vec<u8>> {
+fn read_concat(body: &[u8], out_len: usize, depth: u32, work: &mut Work) -> Result<Vec<u8>> {
     let b = *body.first().ok_or(Error::Truncated)?;
     let n = usize::from(b & 0x7F);
     if n < 2 || body.len() < 6 {
@@ -99,7 +129,7 @@ fn read_concat(body: &[u8], out_len: usize, depth: u32) -> Result<Vec<u8>> {
         let mut out: Vec<u8> = Vec::with_capacity(out_len);
         let mut pos = 1usize;
         for _ in 0..n {
-            let (a, used) = read_array(&body[pos..], out_len - out.len(), depth + 1)?;
+            let (a, used) = read_array(&body[pos..], out_len - out.len(), depth + 1, work)?;
             out.extend_from_slice(&a);
             pos += used;
         }
@@ -108,7 +138,7 @@ fn read_concat(body: &[u8], out_len: usize, depth: u32) -> Result<Vec<u8>> {
         }
         Ok(out)
     } else {
-        let (mut outs, used) = read_sliced(body, 1, out_len, depth)?;
+        let (mut outs, used) = read_sliced(body, 1, out_len, depth, work)?;
         let out = outs.pop().unwrap_or_default();
         if out.len() != out_len || used != body.len() {
             return corrupt("sliced container: size mismatch");

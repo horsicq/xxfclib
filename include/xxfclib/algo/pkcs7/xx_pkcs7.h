@@ -6,7 +6,18 @@
  * @brief PKCS#7 / CMS ContentInfo, SignedData, SignerInfo (RFC 5652): views
  * into the caller's DER buffer, decoded lazily via xx_asn1_cursor the same
  * way xx_x509 decodes certificates. AlgorithmIdentifier is X.509's type,
- * reused verbatim (xx_x509_algorithm_id, xx_x509_parse_algorithm_identifier).
+ * xx_x509_algorithm_id.
+ *
+ * As in YARA-X, elements behind the known fields of a SEQUENCE are ignored, only
+ * the number of a tag is compared (the class too for attributes, certificates and
+ * CRLs; [0] in front of a content may have any class but the universal one), and
+ * an indefinite length ends at the first element with the tag number 0 and no
+ * content.
+ * The content type and attribute OID texts are exact: an OID with padded arcs or
+ * a text longer than the field reads "invalid" (its bytes stay available), so
+ * comparing the text identifies the OID. More than 39 bytes, a first byte above
+ * 119 or an arc of more than five bytes (six if the last is below 16) make the
+ * structure malformed.
  */
 #ifndef XX_PKCS7_H
 #define XX_PKCS7_H
@@ -53,7 +64,7 @@ typedef struct xx_pkcs7_encap_content_info {
     bool content_is_octet_string;
     const uint8_t *content_tlv; /**< Raw TLV inside [0], header included, whatever its tag. */
     size_t content_tlv_size;
-    const uint8_t *content_data; /**< Content of that TLV, header excluded: Authenticode hashes this span; RFC 3161 hashes content_tlv. */
+    const uint8_t *content_data; /**< Content of that TLV, header excluded: the span of the messageDigest, for Authenticode and for RFC 3161 tokens. */
     size_t content_data_size;
     const uint8_t *octet_string_content; /**< Unwrapped content when content_is_octet_string and it is PRIMITIVE; NULL otherwise (constructed/BER-chunked - re-flatten
                                             content_tlv yourself with xx_asn1_read_octet_string_into if that ever matters). */
@@ -74,9 +85,9 @@ typedef struct xx_pkcs7_signer_identifier {
     size_t subject_key_id_size; /**< Valid iff kind == SUBJECT_KEY_IDENTIFIER. */
 } xx_pkcs7_signer_identifier;
 
-/** Attribute ::= SEQUENCE { attrType OID, attrValues SET OF AttributeValue }
- * (at least one value; `values_der` is the SET's content so a caller can
- * iterate every value with xx_pkcs7_attr_values_begin()). */
+/** Attribute ::= SEQUENCE { attrType OID, attrValues SET OF AttributeValue }.
+ * `values_der` is the SET's content, so a caller can iterate every value with
+ * xx_pkcs7_attr_values_begin(). An empty SET is accepted and has no values. */
 typedef struct xx_pkcs7_attribute {
     char oid_text[96];
     const uint8_t *oid_der;
@@ -102,7 +113,8 @@ typedef struct xx_pkcs7_signer_info {
 
 /** Parses a SignerInfo. Also usable standalone on a PKCS#9 countersignature
  * attribute value, which RFC 2985 defines as "Countersignature ::= SignerInfo".
- * Matches YARA-X: sid must be issuerAndSerialNumber; version is any i32. */
+ * Matches YARA-X: sid must be issuerAndSerialNumber; version is any i32; an
+ * attribute that YARA-X refuses to read makes the call fail. */
 XXFC_API bool xx_pkcs7_parse_signer_info(const uint8_t *der, size_t size, xx_pkcs7_signer_info *out);
 
 typedef struct xx_pkcs7_certificate_choice {
@@ -151,6 +163,10 @@ XXFC_API bool xx_pkcs7_attrs_begin_signed(const xx_pkcs7_signer_info *si, xx_asn
 XXFC_API bool xx_pkcs7_attrs_begin_unsigned(const xx_pkcs7_signer_info *si, xx_asn1_cursor *cursor);
 XXFC_API bool xx_pkcs7_attrs_next(xx_asn1_cursor *cursor, xx_pkcs7_attribute *out);
 XXFC_API bool xx_pkcs7_attr_values_begin(const xx_pkcs7_attribute *attr, xx_asn1_cursor *cursor);
+/** The first attribute with this type. Use xx_pkcs7_attrs_next() to see an
+ * attribute type that occurs several times, as countersignatures may. A set
+ * that ends within the header or the type of an attribute ends in front of it;
+ * xx_pkcs7_parse_signer_info() refuses the sets that are malformed. */
 XXFC_API bool xx_pkcs7_find_attr_signed(const xx_pkcs7_signer_info *si, const char *oid_text, xx_pkcs7_attribute *out);
 XXFC_API bool xx_pkcs7_find_attr_unsigned(const xx_pkcs7_signer_info *si, const char *oid_text, xx_pkcs7_attribute *out);
 
@@ -167,8 +183,9 @@ XXFC_API bool xx_pkcs7_signed_attrs_der_set(const xx_pkcs7_signer_info *si, uint
  * (by issuer+serial, or by subjectKeyIdentifier extension). */
 XXFC_API bool xx_pkcs7_find_signer_certificate(const xx_pkcs7_signed_data *sd, const xx_pkcs7_signer_info *si, xx_x509_certificate *out);
 
-/** Compares the messageDigest signed attribute (if present) against an
- * independently computed digest of the encapsulated content. */
+/** Compares the messageDigest signed attribute against an independently computed
+ * digest of the encapsulated content. False without that attribute and, unlike
+ * xx_pkcs7_find_attr_signed(), if there are two of them (RFC 5652, 11.2). */
 XXFC_API bool xx_pkcs7_check_message_digest(const xx_pkcs7_signer_info *si, const uint8_t *content_digest, size_t content_digest_size);
 
 /** Verifies si's signature: hashes the DER-SET-reencoded signedAttrs when

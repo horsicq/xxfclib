@@ -70,7 +70,8 @@ typedef enum xx_wpk_sorter_e {
  * @param written     Receives the byte count produced.  Set on every path.
  * @param consumed    Receives the input bytes the stream occupies, which is
  *                    what the directory's CRC-32 covers - the caller CRCs that
- *                    prefix to confirm the sorter choice.  May be NULL.
+ *                    prefix to confirm the sorter choice.  0 for an empty
+ *                    member, whose input is not read.  May be NULL.
  * @return true only when exactly @p output_size bytes came out.
  */
 XXFC_API bool xx_wpk_decode_method_a_memory(const uint8_t *input, size_t input_size, int sorter, uint8_t *output, size_t output_size, size_t *written, size_t *consumed);

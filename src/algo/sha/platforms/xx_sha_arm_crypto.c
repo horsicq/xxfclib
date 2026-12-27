@@ -4,7 +4,7 @@
 #include "xx_sha_arm_crypto.h"
 
 #ifdef XX_SHA_ARM_CRYPTO
-#include "xxfclib/memory/xx_memory.h"
+#include "../xx_sha_internal.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <arm64_neon.h>
@@ -101,7 +101,7 @@ void xx_sha1_blocks_arm_crypto(uint32_t state[5], const uint8_t *blocks, size_t 
         state[4] = e + saved_e;
         blocks += 64U;
     }
-    xx_mem_zero(words, sizeof(words));
+    sha_clear(words, sizeof(words));
 }
 
 XX_SHA_ARM_TARGET
@@ -128,6 +128,6 @@ void xx_sha256_blocks_arm_crypto(uint32_t state[8], const uint8_t *blocks, size_
         vst1q_u32(state + 4U, state1);
         blocks += 64U;
     }
-    xx_mem_zero(words, sizeof(words));
+    sha_clear(words, sizeof(words));
 }
 #endif /* XX_SHA_ARM_CRYPTO */

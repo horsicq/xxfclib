@@ -517,18 +517,20 @@ static bool sqx_unpack_member(sqx_state *state, const uint8_t *packed, size_t pa
     if (filter) return false;
 
     if (method == 6U) {
+        /* The PPM decoder needs room for its bytes, also when the member is
+         * only replayed. */
+        const bool direct = out && ((size_t)unpacked_size <= out_capacity);
         uint8_t *plain;
+
         if (unpacked_size == 0 && packed_size == 0U) return true;
         if (!(flags & 4U)) state->ppm_ready = false;
-        plain = (uint8_t *)xx_mem_alloc(unpacked_size ? (size_t)unpacked_size : 1U);
-        if (!plain) return false;
-        ok = ppmd8_sqx_decode(&state->ppm, &state->ppm_ready, packed, packed_size, plain, (size_t)unpacked_size, NULL);
         /* PPM and LZ have different solid state. Do not guess how a later
          * solid SQX 2 LZ member reconstructs its dictionary from PPM data. */
-        if (ok && out && (size_t)unpacked_size <= out_capacity) xx_rt_memcpy(out, plain, (size_t)unpacked_size);
-        if (ok) state->produced = unpacked_size;
         state->lz_unavailable = true;
-        xx_mem_free(plain);
+        plain = direct ? out : (uint8_t *)xx_mem_alloc(unpacked_size ? (size_t)unpacked_size : 1U);
+        ok = plain && ppmd8_sqx_decode(&state->ppm, &state->ppm_ready, packed, packed_size, plain, (size_t)unpacked_size, NULL);
+        if (ok) state->produced = unpacked_size;
+        if (!direct) xx_mem_free(plain);
         return ok;
     }
     if (!(flags & 4U)) state->lz_unavailable = false;
@@ -738,6 +740,31 @@ static bool sqx_unpack_member(sqx_state *state, const uint8_t *packed, size_t pa
     return ok;
 }
 
+/* Takes the next member of the archive through the state.  `out` holds
+ * unpacked_size bytes; NULL replays the member for its state alone.
+ * @return true when the member decoded completely. */
+static bool sqx_decode_member(sqx_state *state, const uint8_t *input, size_t input_size, const xx_sqx_member *member, uint8_t *out)
+{
+    const uint64_t size = member->unpacked_size;
+    const bool lz = (member->method >= 1) && (member->method <= 4);
+    /* Method 5 and unknown future methods have no decoder. */
+    const bool usable = (lz || (member->method == 6)) && (size <= (uint64_t)XX_SQX_MAX_UNCOMPRESSED_SIZE) && (member->data_offset <= (uint64_t)input_size) &&
+                        (member->packed_size <= ((uint64_t)input_size - member->data_offset));
+    const bool ok = usable && sqx_unpack_member(state, input + member->data_offset, (size_t)member->packed_size, (int64_t)size, member->flags, member->filter,
+                                                member->method, out, out ? (size_t)size : 0);
+
+    /* A later solid member must not continue from this one: a PPM model that
+     * stopped halfway through an update, or lost its memory, is not even safe
+     * to touch.  Only an LZ member that failed on its way leaves its window in
+     * use, like the reference. */
+    if (!ok && !(usable && lz)) {
+        state->lz_unavailable = true;
+        if (!lz) state->ppm_ready = false;
+    }
+
+    return ok && (!out || (state->produced >= (int64_t)size));
+}
+
 XXFC_API bool xx_sqx_decode_memory(const uint8_t *input, size_t input_size, const xx_sqx_member *members, size_t member_count, size_t target_index, uint8_t *output,
                                    size_t output_size, size_t *written)
 {
@@ -758,49 +785,19 @@ XXFC_API bool xx_sqx_decode_memory(const uint8_t *input, size_t input_size, cons
 
     if (!sqx_state_init(&state)) return false;
 
+    /* A solid target is replayed from the first member and not from the last
+     * one that is not solid: a PPM model also continues across independent LZ
+     * members.
+     * A failing member is not fatal to the replay: the reference keeps the
+     * state as the failure left it and moves on.  Only the target member's own
+     * result has to be complete. */
     replayed = 0;
-    result = true;
-    for (i = 0; i <= target_index; i++) {
-        const xx_sqx_member *member = &members[i];
-        bool is_target = (i == target_index);
-        bool ok;
-
-        if (member->unpacked_size > (uint64_t)XX_SQX_MAX_UNCOMPRESSED_SIZE) {
-            result = false;
-            break;
-        }
-        if ((member->data_offset > (uint64_t)input_size) || (member->packed_size > ((uint64_t)input_size - member->data_offset))) {
-            result = false;
-            break;
-        }
-        /* Method 5 and unknown future methods have no decoder. */
-        if ((member->method < 1) || (member->method > 4 && member->method != 6)) {
-            result = false;
-            break;
-        }
-
-        replayed += (int64_t)member->unpacked_size;
-        if (replayed > ((int64_t)XX_SQX_MAX_UNCOMPRESSED_SIZE * 4)) {
-            result = false;
-            break;
-        }
-
-        /* A failing member is not fatal to the replay: the reference keeps
-         * the state as the failure left it and moves on.  Only the target
-         * member's own result has to be complete. */
-        ok = sqx_unpack_member(&state, input + member->data_offset, (size_t)member->packed_size, (int64_t)member->unpacked_size, member->flags, member->filter,
-                               member->method, is_target ? output : 0, is_target ? (size_t)target_size : 0);
-        if (member->method == 6U && !ok) {
-            result = false;
-            break;
-        }
-        if (is_target) {
-            if (!ok || (state.produced < (int64_t)target_size)) {
-                result = false;
-                break;
-            }
-        }
+    for (i = (members[target_index].flags & 4) ? 0 : target_index; i < target_index; i++) {
+        if (members[i].unpacked_size <= (uint64_t)XX_SQX_MAX_UNCOMPRESSED_SIZE) replayed += (int64_t)members[i].unpacked_size;
+        if (replayed > ((int64_t)XX_SQX_MAX_UNCOMPRESSED_SIZE * 4)) break;
+        (void)sqx_decode_member(&state, input, input_size, &members[i], 0);
     }
+    result = (i == target_index) && sqx_decode_member(&state, input, input_size, &members[target_index], output);
 
     sqx_state_release(&state);
     if (!result) return false;
@@ -837,16 +834,12 @@ XXFC_API bool xx_sqx_decoder_decode(xx_sqx_decoder *dec, const uint8_t *input, s
 {
     if (written) *written = 0;
     if (!dec || !input || !member || !written) return false;
-    uint64_t target_size = member->unpacked_size;
-    if (target_size > (uint64_t)XX_SQX_MAX_UNCOMPRESSED_SIZE) return false;
-    if (output && target_size > (uint64_t)output_size) return false;
-    if ((member->data_offset > (uint64_t)input_size) || (member->packed_size > ((uint64_t)input_size - member->data_offset))) return false;
-    if ((member->method < 1) || (member->method > 4 && member->method != 6)) return false;
+    if (output && (member->unpacked_size > (uint64_t)output_size)) return false;
 
-    bool ok = sqx_unpack_member(&dec->state, input + member->data_offset, (size_t)member->packed_size, (int64_t)member->unpacked_size, member->flags, member->filter,
-                                member->method, output, output ? (size_t)target_size : 0);
-    if (!ok) return false;
-    if (output && dec->state.produced < (int64_t)target_size) return false;
-    *written = (size_t)target_size;
-    return true;
+    if (sqx_decode_member(&dec->state, input, input_size, member, output)) {
+        *written = (size_t)member->unpacked_size;
+        return true;
+    }
+
+    return !output;
 }

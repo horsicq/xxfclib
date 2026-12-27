@@ -139,7 +139,7 @@ bool xx_wavpack_decompress_memory(const void *source, size_t source_size, void *
         }
         if (!xx_wv_append(output, destination_size, &position, bytes, values * (size_t)width)) goto cleanup;
     }
-    if (unpacked_total != (uint64_t)expected_samples || xx_wv_GetNumErrors(context)) goto cleanup;
+    if (unpacked_total != (uint64_t)expected_samples || xx_wv_GetNumErrors(context) || xx_wv_LossyBlocks(context)) goto cleanup;
     if (!xx_wv_append(output, destination_size, &position, xx_wv_GetWrapperData(context), xx_wv_GetWrapperBytes(context))) goto cleanup;
     if (position != destination_size) goto cleanup;
     result = true;

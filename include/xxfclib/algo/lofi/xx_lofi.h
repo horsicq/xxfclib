@@ -31,6 +31,7 @@ extern "C" {
  * the last.  Each segment is an independent LZMA stream decoded to its exact
  * declared length with no end marker (the reference calls LzmaDec_Init per
  * segment, i.e. state and dictionary reset at every segment boundary).
+ * Properties with lc + lp above 4, the limit of LZMA2, are refused.
  * The gzip flavours contain full zlib streams (including Adler-32 trailers)
  * instead of LZMA headers. Under either algorithm a segment whose first byte
  * is 0x00 is stored verbatim, with its exact length determined by the index.

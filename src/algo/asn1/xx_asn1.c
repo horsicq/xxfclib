@@ -30,7 +30,7 @@ static bool read_identifier(const uint8_t *p, size_t n, xx_asn1_class *cls, bool
             b = p[i++];
             if (first && (b & 0x7FU) == 0U) leading_zero = true;
             first = false;
-            if (value > (UINT32_MAX >> 7)) return false; /* tag overflow */
+            if (i > 6U) return false; /* upstream reads up to five bytes and keeps 32 bits */
             value = (value << 7) | (uint32_t)(b & 0x7FU);
             if ((b & 0x80U) == 0U) break;
         }
@@ -66,13 +66,14 @@ static bool read_length(const uint8_t *p, size_t n, size_t *content_len, bool *i
         unsigned count = (unsigned)(b0 & 0x7FU);
         uint64_t value = 0U;
         unsigned i;
-        if (count == 0U || count > 8U) return false; /* count==0 is 0x80, handled above; >8 cannot fit size_t safely */
+        if (count == 0U) return false; /* 0x80, handled above */
         if (1U + (size_t)count > n) return false;
         for (i = 0U; i < count; ++i) {
             uint8_t b = p[1U + i];
             if (i == 0U && b == 0x00U && count > 1U) {
                 if (nonminimal) *nonminimal = true; /* padded long-form length */
             }
+            if ((value >> 56) != 0U) return false; /* more than 64 bits; leading zeros do not count */
             value = (value << 8) | (uint64_t)b;
         }
         if (value > (uint64_t)SIZE_MAX) return false;

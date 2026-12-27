@@ -417,7 +417,7 @@ static char *axml_decode(const unsigned char *pData, size_t nSize, AxmlMetadata 
     size_t nOffset = 0;
     int bHavePool = 0;
     size_t nAttrBudget = AXML_MAX_ATTRIBUTES;
-    uint32_t element_names[AXML_MAX_DEPTH], element_namespaces[AXML_MAX_DEPTH];
+    uint32_t element_names[AXML_MAX_DEPTH];
     size_t depth = 0;
     int have_root = 0, root_is_manifest = 0;
 
@@ -490,7 +490,6 @@ static char *axml_decode(const unsigned char *pData, size_t nSize, AxmlMetadata 
                 root_is_manifest = nNamespace == UINT32_MAX && !xx_rt_strcmp(element, "manifest");
             }
             element_names[depth] = nName;
-            element_namespaces[depth] = nNamespace;
             ++depth;
             if (root_is_manifest) axml_metadata_start(metadata, element, nNamespace, depth);
             attr_start = xx_data_get_u16(pData, nSize, nOffset + 24, false);

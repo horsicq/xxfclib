@@ -26,12 +26,13 @@
  */
 
 #include "xxfclib/algo/lizard/xx_lizard.h"
-#include "xx_entropy.h"
+#include "../entropy/xx_entropy.h"
 #include "xxfclib/memory/xx_memory.h"
 
 #include <stddef.h>
 #include <stdint.h>
 #include "xxfclib/data/xx_data.h"
+#include "xxfclib/rt/xx_rt.h"
 
 #define XX_LIZARD_MAGIC UINT32_C(0x184D2206)
 #define XX_LIZARD_SKIP_MAGIC UINT32_C(0x184D2A50)
@@ -86,10 +87,10 @@ static uint32_t xx_lizard_xxh32(const uint8_t *data, size_t size)
         uint32_t c = 0;
         uint32_t d = 0U - XX_LIZARD_XXH_P1;
         do {
-            a = xx_lizard_xxh_round(a, xx_data_get_u32(cursor, 4, 0, false));
-            b = xx_lizard_xxh_round(b, xx_data_get_u32(cursor + 4, 4, 0, false));
-            c = xx_lizard_xxh_round(c, xx_data_get_u32(cursor + 8, 4, 0, false));
-            d = xx_lizard_xxh_round(d, xx_data_get_u32(cursor + 12, 4, 0, false));
+            a = xx_lizard_xxh_round(a, xx_data_get_le32(cursor));
+            b = xx_lizard_xxh_round(b, xx_data_get_le32(cursor + 4));
+            c = xx_lizard_xxh_round(c, xx_data_get_le32(cursor + 8));
+            d = xx_lizard_xxh_round(d, xx_data_get_le32(cursor + 12));
             cursor += 16;
         } while (cursor <= limit);
         hash = xx_lizard_rotl(a, 1) + xx_lizard_rotl(b, 7) + xx_lizard_rotl(c, 12) + xx_lizard_rotl(d, 18);
@@ -98,7 +99,7 @@ static uint32_t xx_lizard_xxh32(const uint8_t *data, size_t size)
     }
     hash += (uint32_t)size;
     while ((size_t)(end - cursor) >= 4U) {
-        hash += xx_data_get_u32(cursor, 4, 0, false) * XX_LIZARD_XXH_P3;
+        hash += xx_data_get_le32(cursor) * XX_LIZARD_XXH_P3;
         hash = xx_lizard_rotl(hash, 17) * XX_LIZARD_XXH_P4;
         cursor += 4;
     }
@@ -138,15 +139,11 @@ static bool xx_lizard_read_length(const uint8_t **cursor, const uint8_t *end, si
 static bool xx_lizard_copy_match(uint8_t *destination, size_t destination_capacity, size_t *output_position, size_t distance, size_t length)
 {
     size_t output = *output_position;
-    size_t match;
     if (distance == 0U || distance > output || length > destination_capacity - output) {
         return false;
     }
-    match = output - distance;
-    for (size_t index = 0; index < length; ++index) {
-        destination[output++] = destination[match++];
-    }
-    *output_position = output;
+    xx_lz_copy(destination + output, destination + output - distance, distance, length);
+    *output_position = output + length;
     return true;
 }
 
@@ -156,9 +153,7 @@ static bool xx_lizard_copy_literals(xx_lizard_streams *streams, uint8_t *destina
     if (length > (size_t)(streams->literals_end - streams->literals) || length > destination_capacity - output) {
         return false;
     }
-    for (size_t index = 0; index < length; ++index) {
-        destination[output + index] = streams->literals[index];
-    }
+    xx_lz_copy(destination + output, streams->literals, SIZE_MAX, length);
     streams->literals += length;
     *output_position = output + length;
     return true;
@@ -225,6 +220,9 @@ static bool xx_lizard_decode_v1_streams(xx_lizard_streams *streams, uint8_t *des
             if (match_length == 15U && !xx_lizard_read_length(&streams->literals, streams->literals_end, 15U, &match_length)) {
                 return false;
             }
+            /* No encoder writes a token that does nothing, but a few Huffman
+             * coded bytes can hold 131072 of them. */
+            if (literal_length == 0U && match_length == 0U) return false;
         } else {
             if ((size_t)(streams->offset24_end - streams->offset24) < 3U) {
                 return false;
@@ -312,9 +310,7 @@ static bool xx_lizard_decode_block(const uint8_t *source, size_t source_size, ui
             if (length > (size_t)(end - input) || length > destination_capacity - output) {
                 return false;
             }
-            for (size_t index = 0; index < length; ++index) {
-                destination[output + index] = input[index];
-            }
+            xx_rt_memcpy(destination + output, input, length);
             input += length;
             output += length;
             continue;
@@ -452,9 +448,7 @@ bool xx_lizard_decompress_memory(const void *source, size_t source_size, void *d
 
             if (uncompressed) {
                 if (block_size > destination_size - output_position) return false;
-                for (size_t index = 0; index < block_size; ++index) {
-                    output[output_position + index] = block_data[index];
-                }
+                xx_rt_memcpy(output + output_position, block_data, block_size);
                 block_output = block_size;
             } else if (independent) {
                 if (!xx_lizard_decode_block(block_data, block_size, output + output_position, destination_size - output_position, 0, &block_output) ||

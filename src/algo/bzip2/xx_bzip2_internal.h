@@ -38,14 +38,11 @@ extern "C" {
  * ------------------------------------------------------------------------- */
 #define BZ2_MAX_BLOCK_SIZE 900000 /* max block bytes after initial RLE */
 #define BZ2_N_GROUPS 6            /* max Huffman tables per block */
-#define BZ2_N_ITERS 4             /* Huffman refinement iterations */
 #define BZ2_MAX_ALPHA_SIZE 258    /* 256 symbols + RUNA + RUNB */
 #define BZ2_MAX_CODE_LEN 20       /* max Huffman code length */
 #define BZ2_RUNA 0
 #define BZ2_RUNB 1
 #define BZ2_MAX_SELECTORS 32767 /* 18002 theoretically sufficient */
-#define BZ2_NUM_OVERSHOOT 2
-#define BZ2_BWT_RADIX_BITS 16 /* BWT suffix-sort radix window */
 
 /* -------------------------------------------------------------------------
  * Bit-stream reader
@@ -190,8 +187,9 @@ bool bz2_br_skip_bits(bz2_bit_reader *br, int n);
 #if XX_BZIP2_MT
 /* Number of worker threads the multi-threaded decoder may use, 0: none. */
 int bz2_mt_thread_count(void);
-#define BZ2_MT_CONTINUE 0 /* the reader stands at the next block or end magic */
-#define BZ2_MT_FAILED 1   /* the stream failed (bad CRC, write error, stop) */
+#define BZ2_MT_CONTINUE 0   /* the reader stands at the next block or end magic */
+#define BZ2_MT_FAILED 1     /* the stream failed (bad CRC, write error, stop) */
+#define BZ2_MT_SEQUENTIAL 2 /* like BZ2_MT_CONTINUE, and no further attempt in this stream */
 /* Decodes blocks in parallel starting at the reader's position (a block
  * magic is expected there) and writes them in order to dst. Returns when
  * the next item is not a decodable block: the reader is then positioned

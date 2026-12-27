@@ -131,6 +131,11 @@ static bool xx_fs_windows_is_dot(const char *name)
 
 bool xx_fs_platform_enumerate(const char *path, xx_fs_platform_entry_fn callback, void *context)
 {
+    return xx_fs_platform_enumerate_ex(path, callback, context, true);
+}
+
+bool xx_fs_platform_enumerate_ex(const char *path, xx_fs_platform_entry_fn callback, void *context, bool follow_links)
+{
     size_t length;
     char *pattern;
     void *wide;
@@ -166,7 +171,11 @@ bool xx_fs_platform_enumerate(const char *path, xx_fs_platform_entry_fn callback
     }
 
     do {
-        char *name = xx_rt_utf16_to_utf8(find_data.cFileName);
+        char *name;
+        if (!follow_links && (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            continue;
+        }
+        name = xx_rt_utf16_to_utf8(find_data.cFileName);
         if (!name) {
             continue;
         }

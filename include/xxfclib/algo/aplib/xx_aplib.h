@@ -9,19 +9,15 @@
 extern "C" {
 #endif
 
-/** Decode one aPLib stream as executed by the packer-embedded x86 depacker.
+/** Decode one NRV2D stream with 8-bit control bytes, as the x86 loader of
+ * ANDpakk2 does. Despite the name this is not the aPLib format, whose streams
+ * start with a raw byte and fail here. xx_ucl_decompress(XX_UCL_NRV2D, 8, ...)
+ * decodes the same streams.
  *
- * The stream grammar is the classic aPLib one (Jibz's depack.asm), including
- * its bit-buffer quirk: when the eight-bit buffer shifts to zero, the bit
- * just shifted out is folded into the low bit of the next byte and the
- * current bit comes from that byte's MSB. The first stream byte is consumed
- * with the entry carry set, so its MSB is the first token flag and its low
- * bit position holds the deferred one.
- *
- * The stream terminates on the encoded end marker (aPLib's offset sentinel),
- * which must arrive before the input is exhausted. output_capacity is a
- * ceiling; *written receives the decoded size on success and zero on
- * failure. Input and output must not overlap.
+ * The stream ends at its encoded end marker (an offset of 0xffffffff), which
+ * must be reached before the input runs out. output_capacity is a ceiling
+ * between one byte and 1 GiB, other values fail; *written receives the decoded
+ * size on success and zero on failure. Input and output must not overlap.
  */
 XXFC_API bool xx_aplib_decompress(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_capacity, size_t *written);
 

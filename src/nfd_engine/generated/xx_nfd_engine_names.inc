@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT
  * Generated from XScanEngine canonical record tables. DO NOT EDIT.
  * Source: XScanEngine/xscanengine.cpp; command: python tools/nfd/generate_nfd_tables.py
- * Generator: 1; source SHA-256: 2830f45222c9c04f084fd5976d21c4135c52f06ebc063d21c7b6a525e330ee40
+ * Generator: 1; source SHA-256: 4fae94cbb00e40ddf4a39bcba5968fe96d97bf4e79d0eab351623f4937441619
  */
 
 static const xx_nfd_name_entry xx_nfd_record_types[] = {
@@ -396,6 +396,7 @@ static const xx_nfd_name_entry xx_nfd_record_names[] = {
     {"GIXPROTECTOR", "G!X Protector", UINT32_C(328)},
     {"GKRIPTO", "GKripto", UINT32_C(329)},
     {"GKSETUPSFX", "GkSetup SFX", UINT32_C(330)},
+    {"GLIBC", "GLIBC", UINT32_C(887)},
     {"GNUASSEMBLER", "GNU Assembler", UINT32_C(331)},
     {"GNULINKER", "GNU ld", UINT32_C(332)},
     {"GO", "Go", UINT32_C(333)},
@@ -854,16 +855,16 @@ static const xx_nfd_name_entry xx_nfd_record_names[] = {
     {"UNIVERSALTUPLECOMPILER", "Universal Tuple Compiler", UINT32_C(786)},
     {"UNIX", "Unix", UINT32_C(787)},
     {"UNKNOWN", "Unknown", UINT32_C(0)},
-    {"UNKNOWN0", "_Unknown", UINT32_C(887)},
-    {"UNKNOWN1", "_Unknown", UINT32_C(888)},
-    {"UNKNOWN2", "_Unknown", UINT32_C(889)},
-    {"UNKNOWN3", "_Unknown", UINT32_C(890)},
-    {"UNKNOWN4", "_Unknown", UINT32_C(891)},
-    {"UNKNOWN5", "_Unknown", UINT32_C(892)},
-    {"UNKNOWN6", "_Unknown", UINT32_C(893)},
-    {"UNKNOWN7", "_Unknown", UINT32_C(894)},
-    {"UNKNOWN8", "_Unknown", UINT32_C(895)},
-    {"UNKNOWN9", "_Unknown", UINT32_C(896)},
+    {"UNKNOWN0", "_Unknown", UINT32_C(888)},
+    {"UNKNOWN1", "_Unknown", UINT32_C(889)},
+    {"UNKNOWN2", "_Unknown", UINT32_C(890)},
+    {"UNKNOWN3", "_Unknown", UINT32_C(891)},
+    {"UNKNOWN4", "_Unknown", UINT32_C(892)},
+    {"UNKNOWN5", "_Unknown", UINT32_C(893)},
+    {"UNKNOWN6", "_Unknown", UINT32_C(894)},
+    {"UNKNOWN7", "_Unknown", UINT32_C(895)},
+    {"UNKNOWN8", "_Unknown", UINT32_C(896)},
+    {"UNKNOWN9", "_Unknown", UINT32_C(897)},
     {"UNKOWNCRYPTER", "unkOwn Crypter", UINT32_C(788)},
     {"UNK_UPXLIKE", "(Unknown)UPX-like", UINT32_C(789)},
     {"UNOPIX", "Unopix", UINT32_C(790)},
@@ -966,4 +967,4 @@ static const xx_nfd_name_entry xx_nfd_record_names[] = {
 };
 
 #define XX_NFD_RECORD_TYPE_COUNT 57U
-#define XX_NFD_RECORD_NAME_COUNT 897U
+#define XX_NFD_RECORD_NAME_COUNT 898U

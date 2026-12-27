@@ -28,6 +28,9 @@
  * (Windows stops caching very large writes), and a stop request is seen
  * between pieces. */
 #define XX_LZMA2_MT_WRITE ((size_t)1U << 20)
+/* Units are put together until they have this much input or output: handing a
+ * job to a worker costs more than decoding a few kilobytes. */
+#define XX_LZMA2_MT_JOB_MIN ((uint64_t)1U << 18)
 /* How long the calling thread waits for a unit before it looks at the
  * progress object again. */
 #define XX_LZMA2_MT_POLL_MS 50U
@@ -356,37 +359,51 @@ static bool xx_lzma2_mt_fetch(const xx_lzma2_mt_source *source, uint64_t offset,
     return true;
 }
 
-/* Walk the chunk headers of the unit that starts at `start`.  False when
- * there is no whole unit there that the limit admits: the sequential
- * decoder then says what the data is. */
+/* Walk the chunk headers from `start` on and put together the units of one
+ * job.  False when there is not one whole unit there that the limit admits:
+ * the sequential decoder then says what the data is. */
 static bool xx_lzma2_mt_scan(const xx_lzma2_mt_source *source, uint64_t start, uint64_t limit, xx_lzma2_mt_unit *unit, xx_pd_struct *pd)
 {
     uint64_t position = start;
     uint64_t unpacked = 0U;
-    bool first = true;
+    bool found = false; /* *unit holds the units before the last reset */
+    /* Small chunks of a device are not worth a seek and a read each. */
+    uint8_t window[4096];
+    uint64_t window_offset = start;
+    size_t window_size = 0U;
     for (;;) {
-        uint8_t header[6];
+        const uint8_t *header;
         size_t available;
         size_t header_size;
         unsigned control;
         uint64_t chunk_unpacked;
         uint64_t chunk_packed;
-        if (position >= source->size) return false;
-        available = source->size - position < sizeof(header) ? (size_t)(source->size - position) : sizeof(header);
-        if (!xx_lzma2_mt_fetch(source, position, header, available, pd)) return false;
+        if (position >= source->size) return found;
+        available = source->size - position < 6U ? (size_t)(source->size - position) : 6U;
+        if (!source->device) {
+            header = source->memory + position;
+        } else {
+            if (position - window_offset + available > window_size) {
+                window_offset = position;
+                window_size = source->size - position < sizeof(window) ? (size_t)(source->size - position) : sizeof(window);
+                if (!xx_lzma2_mt_fetch(source, position, window, window_size, pd)) return found;
+            }
+            header = window + (size_t)(position - window_offset);
+        }
         control = header[0];
-        if (first) {
+        if (position == start) {
             if (control != 1U && control < 0xE0U) return false;
         } else if (control == 0U || control == 1U || control >= 0xE0U) {
             unit->offset = start;
             unit->pack_size = position - start;
             unit->unpack_size = unpacked;
             unit->last = control == 0U;
-            return true;
+            if (unit->last || unit->pack_size >= XX_LZMA2_MT_JOB_MIN || unpacked >= XX_LZMA2_MT_JOB_MIN) return true;
+            found = true;
         }
-        if (control >= 3U && control < 0x80U) return false;
+        if (control >= 3U && control < 0x80U) return found;
         header_size = control < 0x80U ? 3U : ((control & 0x40U) != 0U ? 6U : 5U);
-        if (available < header_size) return false;
+        if (available < header_size) return found;
         if (control < 0x80U) {
             chunk_unpacked = (((uint64_t)header[1] << 8) | header[2]) + 1U;
             chunk_packed = chunk_unpacked;
@@ -394,11 +411,10 @@ static bool xx_lzma2_mt_scan(const xx_lzma2_mt_source *source, uint64_t start, u
             chunk_unpacked = ((((uint64_t)control & 0x1FU) << 16) | ((uint64_t)header[1] << 8) | header[2]) + 1U;
             chunk_packed = (((uint64_t)header[3] << 8) | header[4]) + 1U;
         }
-        if (source->size - position - header_size < chunk_packed) return false;
+        if (source->size - position - header_size < chunk_packed) return found;
         position += header_size + chunk_packed;
         unpacked += chunk_unpacked;
-        if (unpacked > limit || position - start > limit) return false;
-        first = false;
+        if (unpacked > limit || position - start > limit) return found;
     }
 }
 

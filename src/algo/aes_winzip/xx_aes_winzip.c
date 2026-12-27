@@ -23,9 +23,11 @@
 #include "xxfclib/algo/sha/xx_sha.h"
 #include "../aes/xx_aes_internal.h"
 #include "xxfclib/data/xx_data.h"
+#include "xxfclib/rt/xx_rt.h"
 
 #define XX_WINZIP_AES_MAX_DERIVED 66U
 #define XX_WINZIP_AES_PBKDF2_ROUNDS 1000U
+#define XX_WINZIP_AES_CTR_BLOCKS 32U
 
 static void xx_crypto_clear(void *data, size_t size)
 {
@@ -65,56 +67,81 @@ static bool xx_sha1_update_progress(xx_sha1_context *context, const uint8_t *dat
     return !xx_pd_is_stopped(pd);
 }
 
-static bool xx_hmac_sha1_parts(const uint8_t *key, size_t key_size, const uint8_t *part1, size_t part1_size, const uint8_t *part2, size_t part2_size,
-                               uint8_t digest[XX_SHA1_DIGEST_SIZE], xx_pd_struct *pd)
+/* The hash states after the two padded copies of a key. Every HMAC with that
+ * key starts from them. */
+typedef struct xx_hmac_sha1_key {
+    xx_sha1_context inner;
+    xx_sha1_context outer;
+} xx_hmac_sha1_key;
+
+static bool xx_hmac_sha1_set_key(xx_hmac_sha1_key *hmac_key, const uint8_t *key, size_t key_size, xx_pd_struct *pd)
 {
-    uint8_t key_block[XX_SHA1_BLOCK_SIZE];
-    uint8_t inner_pad[XX_SHA1_BLOCK_SIZE];
-    uint8_t outer_pad[XX_SHA1_BLOCK_SIZE];
-    uint8_t inner_digest[XX_SHA1_DIGEST_SIZE];
-    xx_sha1_context context;
+    uint8_t pad[XX_SHA1_BLOCK_SIZE];
     size_t index;
     bool success = false;
 
-    xx_bytes_zero(key_block, sizeof(key_block));
+    xx_bytes_zero(pad, sizeof(pad));
     if (xx_pd_is_stopped(pd)) goto cleanup;
+    xx_sha1_init(&hmac_key->inner);
     if (key_size > XX_SHA1_BLOCK_SIZE) {
-        xx_sha1_init(&context);
-        if (!xx_sha1_update_progress(&context, key, key_size, pd)) goto cleanup;
-        xx_sha1_final(&context, key_block, XX_SHA1_DIGEST_SIZE);
+        if (!xx_sha1_update_progress(&hmac_key->inner, key, key_size, pd)) goto cleanup;
+        xx_sha1_final(&hmac_key->inner, pad, XX_SHA1_DIGEST_SIZE);
+        xx_sha1_init(&hmac_key->inner);
     } else if (key_size > 0U) {
-        xx_bytes_copy(key_block, key, key_size);
+        xx_bytes_copy(pad, key, key_size);
     }
 
-    for (index = 0U; index < XX_SHA1_BLOCK_SIZE; ++index) {
-        inner_pad[index] = (uint8_t)(key_block[index] ^ 0x36U);
-        outer_pad[index] = (uint8_t)(key_block[index] ^ 0x5CU);
+    for (index = 0U; index < sizeof(pad); ++index) {
+        pad[index] ^= 0x36U;
     }
+    xx_sha1_update(&hmac_key->inner, pad, sizeof(pad));
 
-    xx_sha1_init(&context);
-    xx_sha1_update(&context, inner_pad, sizeof(inner_pad));
-    if (!xx_sha1_update_progress(&context, part1, part1_size, pd) || !xx_sha1_update_progress(&context, part2, part2_size, pd)) goto cleanup;
-    xx_sha1_final(&context, inner_digest, XX_SHA1_DIGEST_SIZE);
-
-    xx_sha1_init(&context);
-    xx_sha1_update(&context, outer_pad, sizeof(outer_pad));
-    xx_sha1_update(&context, inner_digest, sizeof(inner_digest));
-    xx_sha1_final(&context, digest, XX_SHA1_DIGEST_SIZE);
-    success = !xx_pd_is_stopped(pd);
+    for (index = 0U; index < sizeof(pad); ++index) {
+        pad[index] ^= 0x36U ^ 0x5CU;
+    }
+    xx_sha1_init(&hmac_key->outer);
+    xx_sha1_update(&hmac_key->outer, pad, sizeof(pad));
+    success = true;
 
 cleanup:
-    if (!success) xx_crypto_clear(digest, XX_SHA1_DIGEST_SIZE);
-    xx_crypto_clear(&context, sizeof(context));
-    xx_crypto_clear(key_block, sizeof(key_block));
-    xx_crypto_clear(inner_pad, sizeof(inner_pad));
-    xx_crypto_clear(outer_pad, sizeof(outer_pad));
-    xx_crypto_clear(inner_digest, sizeof(inner_digest));
+    xx_crypto_clear(pad, sizeof(pad));
+    return success;
+}
+
+/* The digest may be written over part1. */
+static bool xx_hmac_sha1_parts(const xx_hmac_sha1_key *hmac_key, const uint8_t *part1, size_t part1_size, const uint8_t *part2, size_t part2_size,
+                               uint8_t digest[XX_SHA1_DIGEST_SIZE], xx_pd_struct *pd)
+{
+    xx_sha1_context context;
+
+    xx_rt_memcpy(&context, &hmac_key->inner, sizeof(context));
+    if (!xx_sha1_update_progress(&context, part1, part1_size, pd) || !xx_sha1_update_progress(&context, part2, part2_size, pd)) {
+        xx_crypto_clear(&context, sizeof(context));
+        xx_crypto_clear(digest, XX_SHA1_DIGEST_SIZE);
+        return false;
+    }
+    /* This also clears the context. */
+    xx_sha1_final(&context, digest, XX_SHA1_DIGEST_SIZE);
+
+    xx_rt_memcpy(&context, &hmac_key->outer, sizeof(context));
+    xx_sha1_update(&context, digest, XX_SHA1_DIGEST_SIZE);
+    xx_sha1_final(&context, digest, XX_SHA1_DIGEST_SIZE);
+    return true;
+}
+
+static bool xx_hmac_sha1(const uint8_t *key, size_t key_size, const uint8_t *data, size_t data_size, uint8_t digest[XX_SHA1_DIGEST_SIZE], xx_pd_struct *pd)
+{
+    xx_hmac_sha1_key hmac_key;
+    bool success = xx_hmac_sha1_set_key(&hmac_key, key, key_size, pd) && xx_hmac_sha1_parts(&hmac_key, data, data_size, NULL, 0U, digest, pd);
+
+    xx_crypto_clear(&hmac_key, sizeof(hmac_key));
     return success;
 }
 
 static bool xx_pbkdf2_hmac_sha1(const uint8_t *password, size_t password_size, const uint8_t *salt, size_t salt_size, uint8_t *derived, size_t derived_size,
                                 xx_pd_struct *pd)
 {
+    xx_hmac_sha1_key hmac_key;
     uint8_t current[XX_SHA1_DIGEST_SIZE];
     uint8_t accumulated[XX_SHA1_DIGEST_SIZE];
     uint8_t block_index[4];
@@ -122,17 +149,18 @@ static bool xx_pbkdf2_hmac_sha1(const uint8_t *password, size_t password_size, c
     uint32_t block_number = 1U;
     bool success = false;
 
+    if (!xx_hmac_sha1_set_key(&hmac_key, password, password_size, pd)) goto cleanup;
     while (produced < derived_size) {
         unsigned int iteration;
         size_t index;
         size_t amount;
 
         xx_data_set_u32(block_index, 4, 0, block_number, true);
-        if (!xx_hmac_sha1_parts(password, password_size, salt, salt_size, block_index, sizeof(block_index), current, pd)) goto cleanup;
+        if (!xx_hmac_sha1_parts(&hmac_key, salt, salt_size, block_index, sizeof(block_index), current, pd)) goto cleanup;
         xx_bytes_copy(accumulated, current, sizeof(accumulated));
 
         for (iteration = 1U; iteration < XX_WINZIP_AES_PBKDF2_ROUNDS; ++iteration) {
-            if (!xx_hmac_sha1_parts(password, password_size, current, sizeof(current), NULL, 0U, current, pd)) goto cleanup;
+            if (!xx_hmac_sha1_parts(&hmac_key, current, sizeof(current), NULL, 0U, current, pd)) goto cleanup;
             for (index = 0U; index < sizeof(accumulated); ++index) {
                 accumulated[index] ^= current[index];
             }
@@ -150,52 +178,49 @@ static bool xx_pbkdf2_hmac_sha1(const uint8_t *password, size_t password_size, c
 
 cleanup:
     if (!success) xx_crypto_clear(derived, derived_size);
+    xx_crypto_clear(&hmac_key, sizeof(hmac_key));
     xx_crypto_clear(current, sizeof(current));
     xx_crypto_clear(accumulated, sizeof(accumulated));
     xx_crypto_clear(block_index, sizeof(block_index));
     return success;
 }
 
+/* Counter mode with a 64-bit little-endian counter that starts at 1. */
 static bool xx_winzip_aes_ctr_crypt(const xx_aes_context *context, const uint8_t *input, uint8_t *output, size_t size, size_t *written, xx_pd_struct *pd)
 {
-    uint8_t counter[XX_AES_BLOCK_SIZE];
-    uint8_t key_stream[XX_AES_BLOCK_SIZE];
+    uint8_t key_stream[XX_WINZIP_AES_CTR_BLOCKS * XX_AES_BLOCK_SIZE];
+    uint64_t counter = 1U;
     size_t offset = 0U;
     bool success = false;
 
     *written = 0;
 
-    xx_bytes_zero(counter, sizeof(counter));
-    counter[0] = 1U;
-
     while (offset < size) {
-        size_t block_size = size - offset;
+        size_t amount = size - offset;
+        size_t blocks;
         size_t index;
-        unsigned int counter_byte;
 
         if ((offset & 4095U) == 0 && xx_pd_is_stopped(pd)) goto cleanup;
 
-        if (block_size > XX_AES_BLOCK_SIZE) {
-            block_size = XX_AES_BLOCK_SIZE;
+        if (amount > sizeof(key_stream)) {
+            amount = sizeof(key_stream);
         }
-        xx_aes_internal_encrypt_block(context, counter, key_stream);
-        for (index = 0U; index < block_size; ++index) {
+        blocks = (amount + XX_AES_BLOCK_SIZE - 1U) / XX_AES_BLOCK_SIZE;
+        xx_bytes_zero(key_stream, sizeof(key_stream));
+        for (index = 0U; index < blocks; ++index) {
+            xx_data_set_le64(key_stream + (index * XX_AES_BLOCK_SIZE), counter++);
+        }
+        xx_aes_internal_encrypt_blocks(context, key_stream, key_stream, blocks);
+
+        for (index = 0U; index < amount; ++index) {
             output[offset + index] = (uint8_t)(input[offset + index] ^ key_stream[index]);
         }
-
-        for (counter_byte = 0U; counter_byte < 8U; ++counter_byte) {
-            ++counter[counter_byte];
-            if (counter[counter_byte] != 0U) {
-                break;
-            }
-        }
-        offset += block_size;
+        offset += amount;
     }
     success = !xx_pd_is_stopped(pd);
 
 cleanup:
     *written = offset;
-    xx_crypto_clear(counter, sizeof(counter));
     xx_crypto_clear(key_stream, sizeof(key_stream));
     return success;
 }
@@ -285,7 +310,7 @@ bool xx_winzip_aes_encrypt_envelope_progress(const uint8_t *input, size_t input_
         goto cleanup;
     }
     written += payload_written;
-    if (!xx_hmac_sha1_parts(derived + key_size, key_size, encrypted_data, input_size, NULL, 0U, computed_auth, pd)) goto cleanup;
+    if (!xx_hmac_sha1(derived + key_size, key_size, encrypted_data, input_size, computed_auth, pd)) goto cleanup;
     xx_bytes_copy(encrypted_data + input_size, computed_auth, XX_WINZIP_AES_AUTH_CODE_SIZE);
     written += XX_WINZIP_AES_AUTH_CODE_SIZE;
     if (xx_pd_is_stopped(pd)) goto cleanup;
@@ -359,7 +384,7 @@ bool xx_winzip_aes_decrypt_envelope_progress(const uint8_t *envelope, size_t env
 
     encrypted_data = stored_verifier + XX_WINZIP_AES_PASSWORD_VERIFIER_SIZE;
     stored_auth = encrypted_data + encrypted_size;
-    if (!xx_hmac_sha1_parts(derived + key_size, key_size, encrypted_data, encrypted_size, NULL, 0U, computed_auth, pd)) goto cleanup;
+    if (!xx_hmac_sha1(derived + key_size, key_size, encrypted_data, encrypted_size, computed_auth, pd)) goto cleanup;
     if (!xx_constant_time_equal(computed_auth, stored_auth, XX_WINZIP_AES_AUTH_CODE_SIZE)) {
         goto cleanup;
     }

@@ -43,7 +43,8 @@ XXFC_API bool xx_ti99arc_decode_memory(const uint8_t *input, size_t input_size, 
  * prefix on purpose.  @p complete (may be NULL) receives whether the stream
  * actually ended, so a caller that wanted the whole thing can still tell.
  * Returns false only on a structurally broken stream, or when nothing at all
- * was produced.
+ * was produced.  @p written is set on every path: for a broken stream it is the
+ * number of bytes in front of the damage.
  */
 XXFC_API bool xx_ti99arc_expand_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written, bool *complete);
 

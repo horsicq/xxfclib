@@ -52,8 +52,7 @@ static void re_write_byte(ppmd7_range_enc *rc, uint8_t b)
     rc->obuf[rc->obuf_pos++] = b;
     if (rc->obuf_pos >= rc->obuf_capacity) {
         if (rc->dev) {
-            ssize_t w = xx_io_write(rc->dev, rc->obuf, rc->obuf_pos);
-            if (w < 0 || (size_t)w != rc->obuf_pos) {
+            if (!ppmd7_write_all(rc->dev, rc->obuf, rc->obuf_pos)) {
                 rc->error = true;
                 return;
             }
@@ -119,8 +118,7 @@ void ppmd7_re_flush(ppmd7_range_enc *rc)
 
     if (!rc->error && rc->obuf_pos > 0) {
         if (rc->dev) {
-            ssize_t w = xx_io_write(rc->dev, rc->obuf, rc->obuf_pos);
-            if (w < 0 || (size_t)w != rc->obuf_pos) rc->error = true;
+            if (!ppmd7_write_all(rc->dev, rc->obuf, rc->obuf_pos)) rc->error = true;
         } else if (rc->mem) {
             if (rc->total_written + rc->obuf_pos <= rc->mem_cap) xx_rt_memcpy(rc->mem + rc->total_written, rc->obuf, rc->obuf_pos);
             else rc->error = true;
@@ -235,7 +233,7 @@ static bool ppmd7_compress_stream(xx_io_device *src_dev, const uint8_t *src_mem,
     if (!dst_dev && (!dst_mem && dst_cap > 0)) return false;
     if (!src_dev && !src_mem) return false;
 
-    if (src_dev && (src_offset > 0 || !write_end_marker)) {
+    if (src_dev && src_offset >= 0) {
         if (xx_io_seek64(src_dev, src_offset, SEEK_SET) != 0) return false;
     }
 
@@ -314,7 +312,8 @@ static bool ppmd7_compress_stream(xx_io_device *src_dev, const uint8_t *src_mem,
         }
     }
 
-    if (!write_end_marker && rem != 0) ok = false;
+    /* A source that ends before the given size is an error. */
+    if ((uncomp_size >= 0 || !write_end_marker) && rem != 0) ok = false;
     if (ok) {
         /* Standalone streams carry EOS. 7z folders provide the exact decoded
          * size and require the final range state without another symbol. */

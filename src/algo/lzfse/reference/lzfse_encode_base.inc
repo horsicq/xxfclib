@@ -45,23 +45,23 @@ static inline uint64_t setField(uint32_t v, int offset, int nbits) {
 static inline void
 lzfse_encode_v1_state(lzfse_compressed_block_header_v2 *out,
                       const lzfse_compressed_block_header_v1 *in) {
-  out->magic = LZFSE_COMPRESSEDV2_BLOCK_MAGIC;
-  out->n_raw_bytes = in->n_raw_bytes;
+  store4(&out->magic, LZFSE_COMPRESSEDV2_BLOCK_MAGIC);
+  store4(&out->n_raw_bytes, in->n_raw_bytes);
 
   // Literal state
-  out->packed_fields[0] = setField(in->n_literals, 0, 20) |
+  store8(&out->packed_fields[0], setField(in->n_literals, 0, 20) |
               setField(in->n_literal_payload_bytes, 20, 20) |
               setField(in->n_matches, 40, 20) |
-              setField(7 + in->literal_bits, 60, 3);
-  out->packed_fields[1] = setField(in->literal_state[0], 0, 10) |
+              setField(7 + in->literal_bits, 60, 3));
+  store8(&out->packed_fields[1], setField(in->literal_state[0], 0, 10) |
               setField(in->literal_state[1], 10, 10) |
               setField(in->literal_state[2], 20, 10) |
               setField(in->literal_state[3], 30, 10) |
               setField(in->n_lmd_payload_bytes, 40, 20) |
-              setField(7 + in->lmd_bits, 60, 3);
-  out->packed_fields[2] = out->packed_fields[2] // header_size already stored in v[2]
+              setField(7 + in->lmd_bits, 60, 3));
+  store8(&out->packed_fields[2], load8(&out->packed_fields[2]) // header_size already stored in v[2]
               | setField(in->l_state, 32, 10) | setField(in->m_state, 42, 10) |
-              setField(in->d_state, 52, 10);
+              setField(in->d_state, 52, 10));
 }
 
 /*! @abstract Encode an entry value in a freq table. Return bits, and sets
@@ -146,9 +146,9 @@ lzfse_encode_v1_freq_table(lzfse_compressed_block_header_v2 *out,
 
   // Return final size of out
   uint32_t header_size = (uint32_t)(dst - (uint8_t *)out);
-  out->packed_fields[0] = 0;
-  out->packed_fields[1] = 0;
-  out->packed_fields[2] = setField(header_size, 0, 32);
+  store8(&out->packed_fields[0], 0);
+  store8(&out->packed_fields[1], 0);
+  store8(&out->packed_fields[2], setField(header_size, 0, 32));
 
   return header_size;
 }

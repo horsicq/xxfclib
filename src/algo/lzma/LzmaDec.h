@@ -6,6 +6,19 @@
 
 #include "7zTypes.h"
 
+/* The library has names of its own for these, so that a program which links
+   it statically can contain the SDK as well. */
+#define LzmaProps_Decode        xx_LzmaProps_Decode
+#define LzmaDec_InitDicAndState xx_LzmaDec_InitDicAndState
+#define LzmaDec_Init            xx_LzmaDec_Init
+#define LzmaDec_AllocateProbs   xx_LzmaDec_AllocateProbs
+#define LzmaDec_FreeProbs       xx_LzmaDec_FreeProbs
+#define LzmaDec_Allocate        xx_LzmaDec_Allocate
+#define LzmaDec_Free            xx_LzmaDec_Free
+#define LzmaDec_DecodeToDic     xx_LzmaDec_DecodeToDic
+#define LzmaDec_DecodeToBuf     xx_LzmaDec_DecodeToBuf
+#define LzmaDecode              xx_LzmaDecode
+
 EXTERN_C_BEGIN
 
 /* #define Z7_LZMA_PROB32 */

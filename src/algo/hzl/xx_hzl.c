@@ -20,11 +20,6 @@
 #define HZL_R (HZL_T - 1)                        /* 626                         */
 #define HZL_MAX_FREQ 0x8000
 
-/* The bit reader keeps a 16-bit look-ahead window, so a well-formed stream can
- * legitimately pull a couple of bytes past its declared end.  Anything beyond
- * this slack means the stream did not describe the requested plaintext. */
-#define HZL_TAIL_SLACK 8
-
 typedef struct hzl_bits_s {
     const uint8_t *data;
     size_t size;
@@ -42,9 +37,12 @@ typedef struct hzl_state_s {
     uint8_t ring[HZL_N + HZL_F];
 } hzl_state;
 
+/* The bit reader keeps a 16-bit look-ahead window, so a well-formed stream can
+ * legitimately pull a couple of zero bytes past its declared end.  None of
+ * their bits may be used: a stream that needs them is truncated. */
 static bool hzl_is_overrun(const hzl_bits *bits)
 {
-    return bits->position > (bits->size + (size_t)HZL_TAIL_SLACK);
+    return (bits->position > bits->size) && ((bits->position - bits->size) * 8U > (size_t)bits->count);
 }
 
 static void hzl_fill(hzl_bits *bits)

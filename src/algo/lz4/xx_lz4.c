@@ -26,11 +26,13 @@
  */
 
 #include "xxfclib/algo/lz4/xx_lz4.h"
+#include "../entropy/xx_entropy.h"
 
 #include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include "xxfclib/data/xx_data.h"
+#include "xxfclib/rt/xx_rt.h"
 
 #define XX_LZ4_FRAME_MAGIC UINT32_C(0x184D2204)
 #define XX_LZ4_SKIP_MAGIC UINT32_C(0x184D2A50)
@@ -66,10 +68,10 @@ static uint32_t xx_lz4_xxh32(const uint8_t *data, size_t size)
         uint32_t lane3 = 0;
         uint32_t lane4 = 0U - XXH32_PRIME1;
         do {
-            lane1 = xx_lz4_xxh_round(lane1, xx_data_get_u32(cursor, 4, 0, false));
-            lane2 = xx_lz4_xxh_round(lane2, xx_data_get_u32(cursor + 4, 4, 0, false));
-            lane3 = xx_lz4_xxh_round(lane3, xx_data_get_u32(cursor + 8, 4, 0, false));
-            lane4 = xx_lz4_xxh_round(lane4, xx_data_get_u32(cursor + 12, 4, 0, false));
+            lane1 = xx_lz4_xxh_round(lane1, xx_data_get_le32(cursor));
+            lane2 = xx_lz4_xxh_round(lane2, xx_data_get_le32(cursor + 4));
+            lane3 = xx_lz4_xxh_round(lane3, xx_data_get_le32(cursor + 8));
+            lane4 = xx_lz4_xxh_round(lane4, xx_data_get_le32(cursor + 12));
             cursor += 16;
         } while (cursor <= limit);
         hash = xx_lz4_rotl32(lane1, 1) + xx_lz4_rotl32(lane2, 7) + xx_lz4_rotl32(lane3, 12) + xx_lz4_rotl32(lane4, 18);
@@ -79,7 +81,7 @@ static uint32_t xx_lz4_xxh32(const uint8_t *data, size_t size)
 
     hash += (uint32_t)size;
     while ((size_t)(end - cursor) >= 4U) {
-        hash += xx_data_get_u32(cursor, 4, 0, false) * XXH32_PRIME3;
+        hash += xx_data_get_le32(cursor) * XXH32_PRIME3;
         hash = xx_lz4_rotl32(hash, 17) * XXH32_PRIME4;
         cursor += 4;
     }
@@ -122,7 +124,6 @@ static bool xx_lz4_decode_block(const uint8_t *source, size_t source_size, uint8
         size_t literal_length = (size_t)(token >> 4);
         size_t match_length;
         size_t distance;
-        size_t match;
 
         if (literal_length == 15U && !xx_lz4_extended_length(&input, input_end, &literal_length)) {
             return false;
@@ -130,9 +131,7 @@ static bool xx_lz4_decode_block(const uint8_t *source, size_t source_size, uint8
         if (literal_length > (size_t)(input_end - input) || literal_length > output_limit - output) {
             return false;
         }
-        for (size_t index = 0; index < literal_length; ++index) {
-            destination[output + index] = input[index];
-        }
+        xx_lz_copy(destination + output, input, SIZE_MAX, literal_length);
         input += literal_length;
         output += literal_length;
 
@@ -152,10 +151,8 @@ static bool xx_lz4_decode_block(const uint8_t *source, size_t source_size, uint8
         if (match_length > SIZE_MAX - 4U) return false;
         match_length += 4U;
         if (match_length > output_limit - output) return false;
-        match = output - distance;
-        for (size_t index = 0; index < match_length; ++index) {
-            destination[output++] = destination[match++];
-        }
+        xx_lz_copy(destination + output, destination + output - distance, distance, match_length);
+        output += match_length;
     }
 
     if (out_written) *out_written = output - history_size;
@@ -326,9 +323,7 @@ static bool xx_lz4_decompress_frames_impl(const void *source, size_t source_size
 
             if (uncompressed) {
                 if (block_size > destination_size - output_position) return false;
-                for (size_t index = 0; index < block_size; ++index) {
-                    output[output_position + index] = block_data[index];
-                }
+                xx_rt_memcpy(output + output_position, block_data, block_size);
                 block_output = block_size;
             } else {
                 uint8_t *block_destination;
@@ -381,7 +376,6 @@ static bool xx_lz4_decompress_frames_impl(const void *source, size_t source_size
 /* Native bounded LZ4 encoder. Matches have a 64 KiB history; frame blocks
  * are independent and <=4 MiB. No external codec dependency. */
 #include "../xx_pack_memory_internal.h"
-#include "xxfclib/rt/xx_rt.h"
 #define XX_LZ4_ENC_BLOCK (4U * 1024U * 1024U)
 static uint32_t xx_lz4_encode_hash(const uint8_t *p)
 {

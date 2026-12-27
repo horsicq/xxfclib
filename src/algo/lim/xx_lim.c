@@ -213,7 +213,10 @@ static int32_t lim_read_length_code(lim_bits *bits)
         for (;;) {
             const int32_t next = lim_get(bits, 1);
             if (next < 0) return -1;
-            ++value;
+            /* Above 13 the count stands for the length one below it. A longer
+             * run is no code length, and neither the counter nor the byte the
+             * length is stored in may wrap. */
+            if (++value > LIM_MAX_CODE_LENGTH + 1) return -1;
             if (next != 0) break;
         }
         if (value == 0x0d) return 1;

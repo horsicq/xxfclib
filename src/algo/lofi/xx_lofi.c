@@ -40,6 +40,10 @@
 /* 8 bytes per entry, i.e. a 512 MiB index -- far past any image `lofiadm` can
  * produce, and it keeps entries * 8 in range. */
 #define LOFI_MAX_INDEX_ENTRIES (64u * 1024u * 1024u)
+/* The LZMA model has 768 << (lc + lp) literal entries and is set up anew for
+ * every segment, however short the segment is. Encoders use lc = 3, lp = 0
+ * unless told otherwise; the limit is the one of LZMA2. */
+#define LOFI_MAX_LC_LP 4u
 
 typedef struct lofi_geometry_s {
     bool zlib_segments;
@@ -195,6 +199,8 @@ bool xx_lofi_decode_memory(const uint8_t *input, size_t input_size, uint8_t *out
         } else {
             if (segment_bytes <= LOFI_SEGMENT_PREFIX + LOFI_ALONE_HEADER) return false;
             props = segment + LOFI_SEGMENT_PREFIX;
+            /* The byte is (pb * 5 + lp) * 9 + lc. */
+            if (props[0] % 9u + props[0] / 9u % 5u > LOFI_MAX_LC_LP) return false;
             declared = xx_data_get_u64(props + 5, 8, 0, false);
             if (declared != want ||
                 !xx_lzma_decompress_memory(segment + LOFI_SEGMENT_PREFIX + LOFI_ALONE_HEADER, (size_t)(segment_bytes - LOFI_SEGMENT_PREFIX - LOFI_ALONE_HEADER), props, 5,

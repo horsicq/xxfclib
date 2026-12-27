@@ -110,6 +110,7 @@ typedef struct csd_state_s {
     uint8_t suffix[CSD_MAX_TOTAL][CSD_MAX_PHRASE - 1U];
     uint16_t rank_phrase[CSD_MAX_TOTAL];
     uint16_t phrase_rank[CSD_MAX_TOTAL];
+    uint16_t in_order[CSD_MAX_TOTAL]; /* 0, 1, 2, ...: the ranks after a reset */
     uint8_t score_long[CSD_SCORE_LONG];
     uint16_t cursor_long[4];
     uint16_t last_long;
@@ -253,10 +254,8 @@ static void csd_swap_nodes(csd_state *s, uint16_t a, uint16_t b, uint16_t weight
 static void csd_tree_init(csd_state *s)
 {
     unsigned i;
-    unsigned j;
-    uint16_t tail = 0U;
+    uint16_t low = 0U; /* the list is ordered by weight; the nodes in front of this one have a parent */
 
-    for (i = 0U; i < CSD_NODES; ++i) s->parent[i] = 0U;
     for (i = 0U; i < CSD_LEAVES; ++i) {
         s->freq[i] = 1U;
         s->left[i] = (uint16_t)(CSD_LEAF + i);
@@ -267,44 +266,22 @@ static void csd_tree_init(csd_state *s)
         s->next[i] = i == CSD_LEAVES - 1U ? CSD_NIL : (uint16_t)(i + 1U);
     }
     for (i = CSD_LEAVES; i < CSD_NODES; ++i) {
-        uint16_t low = 1000U;
-        uint16_t high = 1000U;
-        uint16_t cursor;
+        uint16_t high = s->next[low];
+        uint16_t tail = high;
 
-        for (j = 0U; j < CSD_NODES - 1U; ++j) {
-            if (s->freq[j] < low && s->parent[j] == CSD_NIL) {
-                low = s->freq[j];
-                s->left[i] = (uint16_t)j;
-            }
-        }
-        s->parent[s->left[i]] = (uint16_t)i;
-        for (j = 0U; j < CSD_NODES - 1U; ++j) {
-            if (s->freq[j] < high && s->parent[j] == CSD_NIL) {
-                high = s->freq[j];
-                s->right[i] = (uint16_t)j;
-            }
-        }
-        s->parent[s->right[i]] = (uint16_t)i;
-        s->freq[i] = (uint16_t)(low + high);
+        s->left[i] = low;
+        s->right[i] = high;
+        s->parent[low] = (uint16_t)i;
+        s->parent[high] = (uint16_t)i;
+        s->freq[i] = (uint16_t)(s->freq[low] + s->freq[high]);
         s->parent[i] = CSD_NIL;
-        /* Insert into the weight-ordered list after the last node <= weight. */
-        cursor = 0U;
-        while (cursor != CSD_NIL && s->freq[cursor] <= s->freq[i]) {
-            tail = cursor;
-            cursor = s->next[cursor];
-        }
-        if (cursor == CSD_NIL) {
-            s->next[i] = CSD_NIL;
-            s->prev[i] = tail;
-            s->next[tail] = (uint16_t)i;
-        } else {
-            s->next[i] = cursor;
-            s->prev[i] = s->prev[cursor];
-            if (s->prev[i] != CSD_NIL) {
-                s->next[s->prev[i]] = (uint16_t)i;
-            }
-            s->prev[cursor] = (uint16_t)i;
-        }
+        /* Insert into the list after the last node <= weight. */
+        while (s->next[tail] != CSD_NIL && s->freq[s->next[tail]] <= s->freq[i]) tail = s->next[tail];
+        s->next[i] = s->next[tail];
+        s->prev[i] = tail;
+        if (s->next[i] != CSD_NIL) s->prev[s->next[i]] = (uint16_t)i;
+        s->next[tail] = (uint16_t)i;
+        low = s->next[high];
     }
 }
 
@@ -380,14 +357,13 @@ static void csd_reset_model(csd_state *s)
     s->candidate_length = 0U;
     s->last_long = CSD_NIL;
     for (i = 0U; i < 4U; ++i) s->cursor_long[i] = (uint16_t)(s->long_base[i] - 1U);
-    for (i = 0U; i < s->total; ++i) {
-        s->first[i] = 0U;
-        s->suffix_length[i] = 0U;
-        s->age[i] = 0U;
-        s->rank_phrase[i] = (uint16_t)i;
-        s->phrase_rank[i] = (uint16_t)(i < s->max_long ? i : i - s->max_long);
-    }
-    xx_mem_zero(s->score_long, sizeof(s->score_long));
+    xx_rt_memset(s->first, 0, s->total);
+    xx_rt_memset(s->suffix_length, 0, s->total);
+    xx_rt_memset(s->age, 0, s->total);
+    xx_rt_memcpy(s->rank_phrase, s->in_order, s->total * sizeof(s->in_order[0]));
+    xx_rt_memcpy(s->phrase_rank, s->in_order, s->max_long * sizeof(s->in_order[0]));
+    xx_rt_memcpy(s->phrase_rank + s->max_long, s->in_order, CSD_SHORT * sizeof(s->in_order[0]));
+    xx_rt_memset(s->score_long, 0, sizeof(s->score_long));
     s->ring_full = 0U;
     s->ring_index = CSD_NIL;
     s->ring[0] = 0U;
@@ -737,6 +713,7 @@ bool xx_csdpack_decode_memory(const uint8_t *input, size_t input_size, uint8_t *
         s->distance_bits[3] = 14U;
     }
     s->total = (uint16_t)(s->max_long + CSD_SHORT);
+    for (i = 0U; i < s->total; ++i) s->in_order[i] = (uint16_t)i;
     csd_reset_model(s);
     csd_reset_literals(s);
     csd_reset_short(s);

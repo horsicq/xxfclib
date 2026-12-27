@@ -108,11 +108,15 @@ typedef struct npack_state {
     uint8_t *output;   /* NULL when measuring */
     size_t output_cap; /* the hard ceiling in both modes */
     size_t produced;
+    bool over_cap; /* the stream asked for more than output_cap */
 } npack_state;
 
 static bool npack_emit(npack_state *state, uint8_t byte)
 {
-    if (state->produced >= state->output_cap) return false;
+    if (state->produced >= state->output_cap) {
+        state->over_cap = true;
+        return false;
+    }
     if (state->output) state->output[state->produced] = byte;
     state->window[state->window_pos] = byte;
     state->window_pos = (state->window_pos + 1U) & NPACK_WINDOW_MASK;
@@ -145,6 +149,7 @@ static bool npack_run(const uint8_t *input, size_t input_size, uint8_t *output, 
     state.output = output;
     state.output_cap = output_cap;
     state.produced = 0U;
+    state.over_cap = false;
 
     for (;;) {
         uint32_t is_match;
@@ -200,8 +205,10 @@ static bool npack_run(const uint8_t *input, size_t input_size, uint8_t *output, 
 block_failed:
     /* A later block that does not reach its own end marker is not part of
      * the stream: report the blocks that did, and let the caller's extent
-     * check decide. */
-    if (!stop_code) return false;
+     * check decide.  A measure that ran into its limit cannot tell whether the
+     * block would have ended, so it reports nothing.  A decode is given the
+     * exact size of the blocks and may meet its limit in what follows them. */
+    if (!stop_code || (!output && state.over_cap)) return false;
 
     if (produced) *produced = good_produced;
     /* Byte-aligned end of the last complete block: the reader refills one

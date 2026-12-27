@@ -26,6 +26,12 @@
 
 #define XX_RTPATCH_DIFF_MAGIC 0xb59cU
 #define XX_RTPATCH_WINDOW_FLAG_8K 8U
+/* The stream chooses after how many symbols a model is rebuilt, and a rebuild
+ * costs far more than decoding a symbol.  RTPatch itself starts at 64 symbols.
+ * A model may be rebuilt a few times at once, so that streams can start with any
+ * period, and from then on once for every 16 symbols on average. */
+#define XX_RTPATCH_MIN_AVERAGE_PERIOD 16U
+#define XX_RTPATCH_FREE_REBUILDS 16U
 
 /* Worst case allowed by rtp_tree_init: escape width 8 (alphabet 256) and 24
  * levels.  limit = levels*6 + 0x40 + alphabet*4 + 4 + alphabet*2, plus the
@@ -47,6 +53,7 @@ typedef struct xx_rtpatch_tree_s {
     uint32_t alphabet;
     const uint8_t *packed;
     size_t packed_size;
+    uint64_t spare_symbols; /* symbols that later rebuilds may use up */
     bool valid;
 } xx_rtpatch_tree;
 
@@ -219,6 +226,7 @@ static bool rtp_init(xx_rtpatch_tree *tree, int32_t escape_bits, int32_t levels,
     tree->valid = true;
     tree->packed = NULL;
     tree->packed_size = 0;
+    tree->spare_symbols = XX_RTPATCH_FREE_REBUILDS * XX_RTPATCH_MIN_AVERAGE_PERIOD;
     tree->alphabet = 1U << (unsigned)escape_bits;
 
     group_count_offset = 0x34U;
@@ -672,7 +680,10 @@ static bool rtp_decode_symbol(xx_rtpatch_tree *tree, xx_rtpatch_bits *reader, ui
         return false;
     }
 
+    ++tree->spare_symbols;
     if (rtp_update_frequency(tree, decoded)) {
+        if (tree->spare_symbols < XX_RTPATCH_MIN_AVERAGE_PERIOD) return false;
+        tree->spare_symbols -= XX_RTPATCH_MIN_AVERAGE_PERIOD;
         rtp_rebuild(tree);
         rtp_build_limits(tree, 0);
     }

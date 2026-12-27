@@ -26,8 +26,11 @@ double xx_entropy_log2_counts(const uint64_t counts[256], uint64_t total)
     if (!counts || !total) return 0.0;
     for (size_t i = 0; i < 256; ++i) {
         if (counts[i] != 0) {
-            double probability = (double)counts[i] / (double)total;
-            entropy -= probability * log2(probability);
+            const double probability = (double)counts[i] / (double)total;
+            /* volatile: a compiler for a target with fused multiply-add would
+             * otherwise skip the rounding of the product. */
+            const volatile double term = probability * log2(probability);
+            entropy -= term;
         }
     }
     return entropy;

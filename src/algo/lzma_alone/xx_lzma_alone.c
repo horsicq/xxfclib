@@ -16,11 +16,8 @@
 typedef struct xx_lzma_alone_counter_s {
     xx_io_device *destination;
     size_t io_capacity;
-    uint64_t maximum_size;
     uint64_t written;
     bool failed;
-    /* Output past the maximum was refused (failed is set too). */
-    bool overflow;
 } xx_lzma_alone_counter;
 
 static bool xx_lzma_alone_read_exact_at(xx_io_device *device, int64_t offset, void *buffer, size_t size, size_t io_capacity)
@@ -39,29 +36,11 @@ static bool xx_lzma_alone_read_exact_at(xx_io_device *device, int64_t offset, vo
     return true;
 }
 
-static bool xx_lzma_alone_properties_are_valid(const uint8_t *properties)
-{
-    uint32_t dictionary_size;
-    unsigned value;
-    unsigned pb;
-    unsigned lp;
-    unsigned lc;
-    if (!properties) return false;
-    value = properties[0];
-    if (value >= 9U * 5U * 5U) return false;
-    pb = value / (9U * 5U);
-    value -= pb * 9U * 5U;
-    lp = value / 9U;
-    lc = value - lp * 9U;
-    if (lc + lp > 4U) return false;
-    dictionary_size = (uint32_t)properties[1] | ((uint32_t)properties[2] << 8U) | ((uint32_t)properties[3] << 16U) | ((uint32_t)properties[4] << 24U);
-    return dictionary_size <= XX_LZMA_MAX_DICT_SIZE;
-}
-
 bool xx_lzma_alone_has_header(const uint8_t *data, size_t size)
 {
     uint64_t declared_size;
-    if (!data || size < XX_LZMA_ALONE_HEADER_SIZE || !xx_lzma_alone_properties_are_valid(data)) {
+    lzma_props properties;
+    if (!data || size < XX_LZMA_ALONE_HEADER_SIZE || !lzma_parse_props(data, XX_LZMA_PROPS_SIZE, &properties)) {
         return false;
     }
     declared_size = xx_data_get_u64(data + 5U, 8, 0, false);
@@ -72,17 +51,12 @@ static ssize_t xx_lzma_alone_counter_write(xx_io_device *device, const void *dat
 {
     xx_lzma_alone_counter *counter = device ? (xx_lzma_alone_counter *)device->priv : NULL;
     size_t done = 0U;
-    size_t accepted;
     if (!counter || (!data && size != 0U)) {
         if (counter) counter->failed = true;
         return -1;
     }
-    /* Past the maximum, what still fits is kept and the rest refused: a
-     * stream whose header records its size may run on without an end
-     * marker after it delivered that size. */
-    accepted = (uint64_t)size > counter->maximum_size - counter->written ? (size_t)(counter->maximum_size - counter->written) : size;
-    while (done < accepted && counter->destination) {
-        size_t request = accepted - done;
+    while (done < size) {
+        size_t request = size - done;
         ssize_t amount;
         if (request > counter->io_capacity) request = counter->io_capacity;
         amount = xx_io_write(counter->destination, (const uint8_t *)data + done, request);
@@ -92,12 +66,7 @@ static ssize_t xx_lzma_alone_counter_write(xx_io_device *device, const void *dat
         }
         done += (size_t)amount;
     }
-    counter->written += (uint64_t)accepted;
-    if (accepted != size) {
-        counter->failed = true;
-        counter->overflow = true;
-        return -1;
-    }
+    counter->written += (uint64_t)size;
     return (ssize_t)size;
 }
 
@@ -137,30 +106,19 @@ bool xx_lzma_alone_decode_device_ex(xx_io_device *source, int64_t source_offset,
     xx_rt_memset(&counter, 0, sizeof(counter));
     counter.destination = destination;
     counter.io_capacity = io_capacity;
-    counter.maximum_size = declared_size == UINT64_MAX ? (uint64_t)INT64_MAX : declared_size;
     xx_rt_memset(&sink, 0, sizeof(sink));
     sink.write = xx_lzma_alone_counter_write;
     sink.priv = &counter;
-    /* Use the end marker rather than stopping at the header's size field.  A
-     * bounded output sink still rejects an inflated or inconsistent claim.
-     * xx_lzma_unpack_device, with the range decoder at hand, which tells an
+    /* xx_lzma_unpack_device, with the range decoder at hand, which tells an
      * input that ends inside the stream (a cut file) from damaged data. */
     if (compressed_size <= 0 || !lzma_parse_props(header, XX_LZMA_PROPS_SIZE, &properties) || xx_io_seek64(source, compressed_offset, SEEK_SET) != 0 ||
         !lzma_rd_init(&range, source, NULL, 0, compressed_size)) {
         return false;
     }
-    decoded = xx_lzma_decompress_stream(&range, &properties, -1, &sink, NULL, 0, NULL, pd);
-    /* A stream with no end marker after the size its header records is
-     * whole once it delivered that size, however its input ends. */
-    if (!decoded && declared_size != UINT64_MAX && counter.written == declared_size && (!counter.failed || counter.overflow) && !(pd && xx_pd_is_stopped(pd))) {
-        decoded = true;
-        counter.failed = false;
-    }
+    decoded = xx_lzma_decompress_stream_strict(&range, &properties, declared_size == UINT64_MAX ? -1 : (int64_t)declared_size, &sink, NULL, 0, NULL, pd);
     if (!decoded && cut && range.eof && !counter.failed && !(pd && xx_pd_is_stopped(pd))) *cut = true;
     lzma_rd_free(&range);
-    if (!decoded || counter.failed || (declared_size != UINT64_MAX && counter.written != declared_size)) {
-        return false;
-    }
+    if (!decoded) return false;
     if (output_size) *output_size = (int64_t)counter.written;
     return true;
 }

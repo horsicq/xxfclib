@@ -24,14 +24,21 @@
  * A bzip2 stream has no block index, but every block starts with the 48-bit
  * magic 0x314159265359 at an arbitrary bit position. The calling thread
  * reads the input in overlapping segments, lists every bit position where
- * the magic occurs (candidates) and hands them to worker threads, which
- * decode each candidate on its own into memory. The calling thread then
- * emits the blocks in stream order: a decoded candidate is used only when
- * it starts exactly where the previous block ended, so a magic that occurs
- * by chance inside block data is never used. Whenever the next block is not
- * available this way (end of stream, damaged data, a block larger than the
- * segment overlap) the reader is positioned there and the sequential decoder
- * continues, so results and errors are those of the sequential decoder.
+ * the magic occurs (candidates) up to the magic that ends the stream, and
+ * hands them to worker threads, which decode each candidate on its own into
+ * memory. The calling thread then emits the blocks in stream order: a
+ * decoded candidate is used only when it starts exactly where the previous
+ * block ended, so a magic that occurs by chance inside block data is never
+ * used. Whenever the next block is not available this way (end of stream,
+ * damaged data, a block larger than the segment overlap) the reader is
+ * positioned there and the sequential decoder continues, so results and
+ * errors are those of the sequential decoder.
+ *
+ * A stream can be made to hold magics inside its blocks, each followed by a
+ * few bytes that decode to a full block. A block that is small for what it
+ * decodes to therefore gets the inverse transform, by far the longest stage,
+ * only when it starts where the block before it ends, and the first other
+ * magic ends the parallel decoding of the stream.
  *
  * Only the calling thread touches the source and destination devices.
  */
@@ -56,6 +63,7 @@ extern uint32_t xx_crc32_mpeg2_raw(uint32_t reg, const void *data, size_t size);
 #define BZ2_MT_SEG_OVERLAP ((size_t)2 << 20)
 #define BZ2_MT_SEG_PAD 16
 #define BZ2_MT_MAGIC 0x314159265359ULL
+#define BZ2_MT_EOS 0x177245385090ULL
 
 typedef struct bz2_mt_seg {
     struct bz2_mt_seg *next;
@@ -69,6 +77,7 @@ typedef struct bz2_mt_seg {
     size_t next_cand; /* first candidate not yet made a task */
     int running;      /* workers decoding from this segment */
     bool owned;
+    bool eos; /* the end-of-stream magic follows the last candidate */
 } bz2_mt_seg;
 
 enum { BZ2_MT_QUEUED = 0, BZ2_MT_RUNNING = 1, BZ2_MT_DONE = 2 };
@@ -80,6 +89,8 @@ typedef struct bz2_mt_task {
     uint64_t end_bit;   /* the bit after the block */
     int state;
     bool abandoned; /* no longer wanted: the worker frees it */
+    bool read;      /* end_bit is known */
+    bool chained;   /* starts where the block before it ends */
     bool ok;        /* the block decoded */
     bool big;       /* output larger than a pooled buffer: mid holds the block before the final run-length stage */
     uint32_t stored_crc;
@@ -102,6 +113,8 @@ struct bz2_mt {
     xx_mutex_t *lock;
     xx_cond_t *work_cond;
     xx_cond_t *done_cond;
+    xx_cond_t *chain_cond;
+    uint64_t chain;    /* the blocks read so far follow each other up to this stream bit position */
     bz2_mt_task *head; /* tasks in stream order, not yet consumed */
     bz2_mt_task *tail;
     bz2_mt_task *next_run; /* first queued task */
@@ -175,6 +188,44 @@ static void bz2_mt_task_free(bz2_mt *mt, bz2_mt_task *t)
 
 /* ---- workers ---------------------------------------------------------- */
 
+/* False once the calling thread has passed the block or has stopped. */
+static bool bz2_mt_wanted(bz2_mt *mt, const bz2_mt_task *t)
+{
+    bool wanted;
+    xx_mutex_lock(mt->lock);
+    wanted = !mt->quit && !t->abandoned;
+    xx_mutex_unlock(mt->lock);
+    return wanted;
+}
+
+/* Enters where a block of n symbols that was read ends. False when it does not
+ * start where a block before it ends: it is made of block data and not worth
+ * the inverse transform. A block with less than one bit per symbol, which
+ * costs next to nothing to hide, waits until this is known; the blocks of
+ * ordinary files do not wait. */
+static bool bz2_mt_chained(bz2_mt *mt, bz2_mt_task *t, uint64_t end_bit, uint32_t n)
+{
+    bool wanted;
+    bool moved = false;
+    xx_mutex_lock(mt->lock);
+    t->end_bit = end_bit;
+    t->read = true;
+    for (bz2_mt_task *k = mt->head; k && k->start_bit <= mt->chain; k = k->next) {
+        if (k->start_bit != mt->chain) continue;
+        if (!k->read) break;
+        k->chained = true;
+        mt->chain = k->end_bit;
+        moved = true;
+    }
+    if (moved) xx_cond_broadcast(mt->chain_cond);
+    if (end_bit - t->start_bit < n) {
+        while (!mt->quit && !t->abandoned && t->start_bit >= mt->chain) (void)xx_cond_wait(mt->chain_cond, mt->lock, XX_WAIT_INFINITE);
+    }
+    wanted = !mt->quit && !t->abandoned && (t->chained || t->start_bit >= mt->chain);
+    xx_mutex_unlock(mt->lock);
+    return wanted;
+}
+
 static void bz2_mt_decode(bz2_mt *mt, bz2_block_work *w, bz2_mt_task *t)
 {
     bz2_block_info info;
@@ -187,7 +238,9 @@ static void bz2_mt_decode(bz2_mt *mt, bz2_block_work *w, bz2_mt_task *t)
 
     t->ok = false;
     if (!bz2_block_read_mem(seg->data, seg->len, t->start_bit - seg->base * 8u, w, mt->block_bytes, &info, &end_bit)) return;
+    if (!bz2_mt_chained(mt, t, seg->base * 8u + end_bit, info.n)) return;
     bz2_block_ibwt(w, &info);
+    if (!bz2_mt_wanted(mt, t)) return;
 
     xx_mutex_lock(mt->lock);
     out = mt->pool_count > 0 ? mt->pool[--mt->pool_count] : NULL;
@@ -207,18 +260,18 @@ static void bz2_mt_decode(bz2_mt *mt, bz2_block_work *w, bz2_mt_task *t)
         if (!copy) return;
         xx_rt_memcpy(copy, w->mid, (size_t)info.n);
         xx_rt_memset(copy + info.n, 0, BZ2_WORK_PAD);
+        t->mid = copy;
         do {
+            if (!bz2_mt_wanted(mt, t)) return;
             len = bz2_rle1_expand(&rle, w->mid, info.n, out, mt->out_cap);
             crc = xx_crc32_mpeg2_raw(crc, out, len);
         } while (!bz2_rle1_done(&rle, info.n));
-        t->mid = copy;
         t->n = info.n;
         t->out_len = 0;
         t->big = true;
     }
     t->stored_crc = info.stored_crc;
     t->calc_crc = crc ^ 0xFFFFFFFFU;
-    t->end_bit = seg->base * 8u + end_bit;
     t->ok = true;
 }
 
@@ -266,25 +319,38 @@ static bool bz2_mt_add_candidate(bz2_mt_seg *seg, uint32_t bit)
     return true;
 }
 
-/* Lists the magics that start in the first seg->prim bytes, at or after
- * min_bit. data is readable for BZ2_MT_SEG_PAD bytes past len. */
+/* Lists the block magics that start in the first seg->prim bytes, at or
+ * after min_bit. An end-of-stream magic ends the list: later blocks belong
+ * to another stream. data is readable for BZ2_MT_SEG_PAD bytes past len. */
 static bool bz2_mt_scan(bz2_mt_seg *seg, uint64_t min_bit)
 {
     const uint8_t *data = seg->data;
+    const size_t prim = seg->prim;
     const uint64_t end_bit = (uint64_t)seg->len * 8u;
-    bool filter[256];
-    for (int i = 0; i < 256; i++) filter[i] = false;
-    /* The third byte of a magic that starts k bits into a byte. */
-    for (int k = 0; k < 8; k++) filter[(BZ2_MT_MAGIC >> (24 + k)) & 0xFFu] = true;
-    for (size_t i = 0; i < seg->prim; i++) {
+    uint16_t third[256], fourth[256];
+    seg->ncand = 0;
+    for (int i = 0; i < 256; i++) third[i] = fourth[i] = 0;
+    /* The third and the fourth byte of a magic that starts k bits into a
+     * byte: bit k for a block, bit 8 + k for the end of the stream. */
+    for (int k = 0; k < 8; k++) {
+        third[(BZ2_MT_MAGIC >> (24 + k)) & 0xFFu] |= (uint16_t)(0x001u << k);
+        third[(BZ2_MT_EOS >> (24 + k)) & 0xFFu] |= (uint16_t)(0x100u << k);
+        fourth[(BZ2_MT_MAGIC >> (16 + k)) & 0xFFu] |= (uint16_t)(0x001u << k);
+        fourth[(BZ2_MT_EOS >> (16 + k)) & 0xFFu] |= (uint16_t)(0x100u << k);
+    }
+    for (size_t i = 0; i < prim; i++) {
         uint64_t window;
-        if (!filter[data[i + 2]]) continue;
+        if ((third[data[i + 2]] & fourth[data[i + 3]]) == 0) continue;
         window = xx_data_get_be64(data + i);
         for (unsigned k = 0; k < 8; k++) {
-            if (((window >> (16u - k)) & 0xFFFFFFFFFFFFULL) == BZ2_MT_MAGIC) {
-                uint64_t bit = (uint64_t)i * 8u + k;
-                if (bit >= min_bit && bit + 48u <= end_bit && !bz2_mt_add_candidate(seg, (uint32_t)bit)) return false;
+            uint64_t magic = (window >> (16u - k)) & 0xFFFFFFFFFFFFULL;
+            uint64_t bit = (uint64_t)i * 8u + k;
+            if ((magic != BZ2_MT_MAGIC && magic != BZ2_MT_EOS) || bit < min_bit || bit + 48u > end_bit) continue;
+            if (magic == BZ2_MT_EOS) {
+                seg->eos = true;
+                return true;
             }
+            if (!bz2_mt_add_candidate(seg, (uint32_t)bit)) return false;
         }
     }
     return true;
@@ -337,7 +403,8 @@ static bool bz2_mt_next_segment(bz2_mt *mt, uint64_t *start_bit)
 
     if (!br->dev) {
         /* Memory source: the segments are views of it. */
-        size_t offset = prev ? (size_t)(prev->base + prev->prim) : 0;
+        uint64_t reader = (uint64_t)br->ibuf_pos * 8u - (uint64_t)br->n_bits;
+        size_t offset = prev ? (size_t)(prev->base + prev->prim) : (size_t)(reader / 8u);
         size_t left = br->ibuf_len - offset;
         seg->data = br->ibuf + offset;
         seg->base = offset;
@@ -345,8 +412,8 @@ static bool bz2_mt_next_segment(bz2_mt *mt, uint64_t *start_bit)
         seg->prim = left <= BZ2_MT_SEG_PRIMARY + BZ2_MT_SEG_OVERLAP ? left : BZ2_MT_SEG_PRIMARY;
         if (seg->prim == left) mt->input_done = true;
         if (!prev) {
-            min_bit = (uint64_t)br->ibuf_pos * 8u - (uint64_t)br->n_bits;
-            *start_bit = min_bit;
+            min_bit = reader % 8u;
+            *start_bit = reader;
         }
         /* The scan reads a few bytes past its last position: stop it short
          * of the end of the caller's memory. */
@@ -390,14 +457,21 @@ static bool bz2_mt_next_segment(bz2_mt *mt, uint64_t *start_bit)
             br->bits = 0;
             br->n_bits = 0;
             mt->seeded = true;
+            /* Nothing is read ahead when these bytes hold the end of the stream. */
+            xx_rt_memset(seg->data + fill, 0, BZ2_MT_SEG_PAD);
+            seg->len = fill;
+            seg->prim = fill;
+            (void)bz2_mt_scan(seg, min_bit);
         }
-        fill += bz2_mt_read(mt, seg->data + fill, cap - fill);
-        xx_rt_memset(seg->data + fill, 0, BZ2_MT_SEG_PAD);
-        seg->len = fill;
-        seg->prim = mt->input_done ? fill : (fill > BZ2_MT_SEG_OVERLAP ? fill - BZ2_MT_SEG_OVERLAP : 0);
+        if (!seg->eos) {
+            fill += bz2_mt_read(mt, seg->data + fill, cap - fill);
+            xx_rt_memset(seg->data + fill, 0, BZ2_MT_SEG_PAD);
+            seg->len = fill;
+            seg->prim = mt->input_done ? fill : (fill > BZ2_MT_SEG_OVERLAP ? fill - BZ2_MT_SEG_OVERLAP : 0);
+        }
     }
 
-    if (!bz2_mt_scan(seg, min_bit)) {
+    if (!seg->eos && !bz2_mt_scan(seg, min_bit)) {
         /* Keep the data (the reader needs it back), drop the candidates. */
         seg->ncand = 0;
         mt->stalled = true;
@@ -430,7 +504,7 @@ static bool bz2_mt_next_candidate(bz2_mt *mt, uint64_t from, bz2_mt_seg **seg, u
             }
         }
         if (mt->input_done) return false;
-        if (cur->base + cur->len > ((from >> 3) > mt->last_found ? (from >> 3) : mt->last_found) + lookahead) {
+        if (cur->eos || cur->base + cur->len > ((from >> 3) > mt->last_found ? (from >> 3) : mt->last_found) + lookahead) {
             mt->stalled = true;
             return false;
         }
@@ -443,9 +517,10 @@ static bool bz2_mt_next_candidate(bz2_mt *mt, uint64_t from, bz2_mt_seg **seg, u
 
 /* Lock held. Drops the tasks that start before the stream bit position
  * pos (magics inside block data), then frees the segments wholly before
- * it: no task left in the list refers to those. */
-static void bz2_mt_advance(bz2_mt *mt, uint64_t pos)
+ * it: no task left in the list refers to those. True: tasks were dropped. */
+static bool bz2_mt_advance(bz2_mt *mt, uint64_t pos)
 {
+    bool dropped = false;
     while (mt->head && mt->head->start_bit < pos) {
         bz2_mt_task *t = mt->head;
         mt->head = t->next;
@@ -454,12 +529,14 @@ static void bz2_mt_advance(bz2_mt *mt, uint64_t pos)
         mt->live--;
         if (t->state == BZ2_MT_RUNNING) t->abandoned = true;
         else bz2_mt_task_free(mt, t);
+        dropped = true;
     }
     while (mt->first && mt->first != mt->cur && mt->first->running == 0 && (mt->first->base + mt->first->prim) * 8u <= pos) {
         bz2_mt_seg *seg = mt->first;
         mt->first = seg->next;
         bz2_mt_seg_free(seg);
     }
+    return dropped;
 }
 
 /* Positions the reader at stream bit position pos: the bytes read ahead
@@ -528,6 +605,7 @@ int bz2_mt_run(bz2_bit_reader *br, xx_io_device *dst, int block_bytes, uint32_t 
     bz2_mt *mt;
     uint64_t pos = 0;
     bool failed = false;
+    bool hidden = false;
     int started = 0;
     int limit;
 
@@ -547,14 +625,23 @@ int bz2_mt_run(bz2_bit_reader *br, xx_io_device *dst, int block_bytes, uint32_t 
     mt->lock = xx_mutex_create();
     mt->work_cond = xx_cond_create();
     mt->done_cond = xx_cond_create();
+    mt->chain_cond = xx_cond_create();
     mt->workers = (bz2_mt_worker *)xx_mem_alloc((size_t)threads * sizeof(bz2_mt_worker));
-    if (!mt->lock || !mt->work_cond || !mt->done_cond || !mt->workers) goto cleanup;
+    if (!mt->lock || !mt->work_cond || !mt->done_cond || !mt->chain_cond || !mt->workers) goto cleanup;
     xx_rt_memset(mt->workers, 0, (size_t)threads * sizeof(bz2_mt_worker));
 
-    /* The first segment tells whether there is anything to do in parallel:
-     * at least two candidates. */
+    /* When the first segment holds the rest of the stream, there is at most
+     * one worker for each block and for each KiB up to the last of them:
+     * tiny blocks do not pay for threads, whatever they decode to. */
     if (!bz2_mt_next_segment(mt, &pos)) goto cleanup;
-    if (mt->cur->ncand < 2 && mt->input_done) goto finish;
+    mt->chain = pos;
+    if (mt->input_done || mt->cur->eos) {
+        const bz2_mt_seg *seg = mt->cur;
+        size_t most = seg->ncand ? (size_t)(seg->cand[seg->ncand - 1] - seg->cand[0]) / 8192U : 0;
+        if (most > seg->ncand) most = seg->ncand;
+        if (most < 2) goto finish;
+        if (most < (size_t)threads) threads = (int)most;
+    }
 
     for (int i = 0; i < threads; i++) {
         bz2_mt_worker *wk = &mt->workers[started];
@@ -604,7 +691,13 @@ int bz2_mt_run(bz2_bit_reader *br, xx_io_device *dst, int block_bytes, uint32_t 
         }
 
         xx_mutex_lock(mt->lock);
-        bz2_mt_advance(mt, pos);
+        if (bz2_mt_advance(mt, pos)) {
+            /* By chance block data holds a magic at one of 2^48 bit
+             * positions: this stream was made to hold them. */
+            xx_mutex_unlock(mt->lock);
+            hidden = true;
+            break;
+        }
         t = mt->head;
         if (!t) {
             xx_mutex_unlock(mt->lock);
@@ -675,11 +768,15 @@ int bz2_mt_run(bz2_bit_reader *br, xx_io_device *dst, int block_bytes, uint32_t 
     }
 
 finish:
-    /* Stop the workers; a block being decoded is finished first. */
+    /* Behind an end-of-stream magic no block of this stream follows, or the
+     * magic is one inside block data. */
+    if (mt->cur && mt->cur->eos) hidden = true;
+    /* Stop the workers; a stage being decoded is finished first. */
     if (mt->threads > 0) {
         xx_mutex_lock(mt->lock);
         mt->quit = true;
         xx_cond_broadcast(mt->work_cond);
+        xx_cond_broadcast(mt->chain_cond);
         xx_mutex_unlock(mt->lock);
         for (int i = 0; i < mt->threads; i++) {
             (void)xx_thread_join(mt->workers[i].thread, NULL);
@@ -703,11 +800,13 @@ cleanup:
         bz2_mt_seg_free(seg);
     }
     if (mt->workers) xx_mem_free(mt->workers);
+    if (mt->chain_cond) xx_cond_destroy(mt->chain_cond);
     if (mt->done_cond) xx_cond_destroy(mt->done_cond);
     if (mt->work_cond) xx_cond_destroy(mt->work_cond);
     if (mt->lock) xx_mutex_destroy(mt->lock);
     xx_mem_free(mt);
-    return failed ? BZ2_MT_FAILED : BZ2_MT_CONTINUE;
+    if (failed) return BZ2_MT_FAILED;
+    return hidden ? BZ2_MT_SEQUENTIAL : BZ2_MT_CONTINUE;
 }
 
 #else

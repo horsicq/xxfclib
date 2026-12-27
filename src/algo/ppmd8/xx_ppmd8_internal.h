@@ -21,7 +21,7 @@
 
 /* Internal header for the xx_ppmd8 implementation. Not part of the public API.
  *
- * Implements PPMd variant H / PPMdI — used by PKWARE / 7-Zip ZIP method 98.
+ * Implements PPMd variant I — used by PKWARE / 7-Zip ZIP method 98.
  * Algorithm by Dmitry Shkarin (public domain, 2002).
  * Carryless 32-bit rangecoder by Dmitry Subbotin (public domain, 1999).
  * Range coder adaptations by Igor Pavlov (public domain, 2018).
@@ -40,6 +40,22 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* As in xx_ppmd7_internal.h: names of the library, so that a program which
+ * links it statically can contain 7-Zip's Ppmd8 as well. */
+#define PPMD8_kExpEscape xx_PPMD8_kExpEscape
+#define Ppmd8_Construct xx_Ppmd8_Construct
+#define Ppmd8_Alloc xx_Ppmd8_Alloc
+#define Ppmd8_Free xx_Ppmd8_Free
+#define Ppmd8_Init xx_Ppmd8_Init
+#define Ppmd8_MakeEscFreq xx_Ppmd8_MakeEscFreq
+#define Ppmd8_Update1 xx_Ppmd8_Update1
+#define Ppmd8_Update1_0 xx_Ppmd8_Update1_0
+#define Ppmd8_Update2 xx_Ppmd8_Update2
+#define Ppmd8_UpdateBin xx_Ppmd8_UpdateBin
+#define Ppmd8_DecodeSymbol xx_Ppmd8_DecodeSymbol
+#define Ppmd8_EncodeSymbol xx_Ppmd8_EncodeSymbol
+#define Ppmd8_RangeEnc_FlushData xx_Ppmd8_RangeEnc_FlushData
 
 #define PPMD8_MIN_ORDER 2
 #define PPMD8_MAX_ORDER 16
@@ -172,6 +188,22 @@ void Ppmd8_Update2(CPpmd8 *p);
 void Ppmd8_UpdateBin(CPpmd8 *p);
 
 CPpmd_See *Ppmd8_MakeEscFreq(CPpmd8 *p, unsigned numMasked, uint32_t *scale);
+
+/* The total of a context can exceed the smallest range the coder guarantees
+ * (1 << 15), because the escape estimate alone may be as large as 8191. The
+ * excess comes off the escape share: the symbol frequencies of one context
+ * add up to at most 256 * PPMD8_MAX_FREQ, which always fits. */
+static inline uint32_t Ppmd8_LimitTotal(const CPpmd8 *p, uint32_t total)
+{
+    return total > p->Range ? p->Range : total;
+}
+
+/* One call takes everything or fails.  The POSIX file device reports a full
+ * disk by a short count, and accepts what is passed again without writing it. */
+static inline bool ppmd8_write_all(xx_io_device *dev, const uint8_t *data, size_t size)
+{
+    return size == 0 || xx_io_write(dev, data, size) == (ssize_t)size;
+}
 
 /* ========================================================================= */
 /* --- Range Decoder & Streaming Decompressor                             --- */

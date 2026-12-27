@@ -42,9 +42,9 @@
 //    of preceding one bits capped at (cap - 1), and the remainder bits are
 //    coded most-significant first with one bin per bit position.
 
-const int64_t WZJPEG_MAX_METADATA_SIZE = 16 * 1024 * 1024;  // spec 4.1.1
+static const int64_t WZJPEG_MAX_METADATA_SIZE = 16 * 1024 * 1024;  // spec 4.1.1
 static const size_t WZJPEG_MAX_WORKING_MEMORY = 64U * 1024U * 1024U;
-const int32_t WZJPEG_OUTPUT_FLUSH_SIZE = 0x40000;
+static const int32_t WZJPEG_OUTPUT_FLUSH_SIZE = 0x40000;
 
 #include "xx_winzipjpeg_tables.inc"
 
@@ -374,6 +374,8 @@ typedef struct WZJPEG_COMPONENT {
 
 typedef struct WZJPEG_SCANCOMPONENT {
     int32_t nComponentIndex;
+    int32_t nHorizontalBlocks;  // blocks of the component in one MCU of the scan
+    int32_t nVerticalBlocks;
     int32_t nDCTable;
     int32_t nACTable;
 } WZJPEG_SCANCOMPONENT;
@@ -388,10 +390,10 @@ typedef struct WZJPEG_METADATA {
     WZJPEG_COMPONENT components[4];
     int32_t nMaxHorizontalFactor;
     int32_t nMaxVerticalFactor;
-    int32_t nHorizontalMCUs;
-    int32_t nVerticalMCUs;
     int32_t nNumScanComponents;
     WZJPEG_SCANCOMPONENT scanComponents[4];
+    int32_t nHorizontalMCUs;  // MCUs of the current scan
+    int32_t nVerticalMCUs;
     int32_t nRestartInterval;
 } WZJPEG_METADATA;
 
@@ -426,6 +428,35 @@ static int32_t wzjpegParseSegmentSize(const uint8_t *pData, int64_t nSize, int64
     if (nSegmentSize < 2) return 0;
     if (nOffset + nSegmentSize > nSize) return 0;
     return nSegmentSize;
+}
+
+// Set the MCU layout of the scan whose components have just been parsed. Several
+// components are interleaved: an MCU has H x V blocks of each. A single component
+// is not (ITU T.81 A.2.2): its MCU is one block, the blocks follow in raster order,
+// and those that only pad the component to whole MCUs of the frame are absent.
+static void wzjpegSetScanLayout(WZJPEG_METADATA *pMeta)
+{
+    const int32_t nMCUWidth = pMeta->nMaxHorizontalFactor * 8;
+    const int32_t nMCUHeight = pMeta->nMaxVerticalFactor * 8;
+    int32_t nWidth = pMeta->nWidth;
+    int32_t nHeight = pMeta->nHeight;
+
+    for (int32_t i = 0; i < pMeta->nNumScanComponents; i++) {
+        WZJPEG_SCANCOMPONENT *pScanComponent = &pMeta->scanComponents[i];
+        const WZJPEG_COMPONENT *pComponent = &pMeta->components[pScanComponent->nComponentIndex];
+        pScanComponent->nHorizontalBlocks = pComponent->nHorizontalFactor;
+        pScanComponent->nVerticalBlocks = pComponent->nVerticalFactor;
+    }
+
+    if (pMeta->nNumScanComponents == 1) {
+        nWidth *= pMeta->scanComponents[0].nHorizontalBlocks;
+        nHeight *= pMeta->scanComponents[0].nVerticalBlocks;
+        pMeta->scanComponents[0].nHorizontalBlocks = 1;
+        pMeta->scanComponents[0].nVerticalBlocks = 1;
+    }
+
+    pMeta->nHorizontalMCUs = (nWidth + nMCUWidth - 1) / nMCUWidth;
+    pMeta->nVerticalMCUs = (nHeight + nMCUHeight - 1) / nMCUHeight;
 }
 
 // Parse the recognized markers of one bundle's metadata (spec 5.2), updating
@@ -543,20 +574,6 @@ static WZJPEG_PARSE_RESULT wzjpegParseMetadata(WZJPEG_METADATA *pMeta, const uin
                 if (pMeta->components[i].nVerticalFactor > pMeta->nMaxVerticalFactor) pMeta->nMaxVerticalFactor = pMeta->components[i].nVerticalFactor;
             }
 
-            // Single-component frames are stored as if they used 1x1 sampling
-            // regardless of the declared factors.
-            if (pMeta->nNumComponents == 1) {
-                pMeta->components[0].nHorizontalFactor = 1;
-                pMeta->components[0].nVerticalFactor = 1;
-                pMeta->nMaxHorizontalFactor = 1;
-                pMeta->nMaxVerticalFactor = 1;
-            }
-
-            const int32_t nMCUWidth = pMeta->nMaxHorizontalFactor * 8;
-            const int32_t nMCUHeight = pMeta->nMaxVerticalFactor * 8;
-            pMeta->nHorizontalMCUs = (pMeta->nWidth + nMCUWidth - 1) / nMCUWidth;
-            pMeta->nVerticalMCUs = (pMeta->nHeight + nMCUHeight - 1) / nMCUHeight;
-
             nOffset += nSegmentSize;
         } else if (nMarker == 0xda) {  // SOS
             const int32_t nSegmentSize = wzjpegParseSegmentSize(pData, nSize, nOffset);
@@ -593,6 +610,8 @@ static WZJPEG_PARSE_RESULT wzjpegParseMetadata(WZJPEG_METADATA *pMeta, const uin
             if (pData[nOffset + 3 + pMeta->nNumScanComponents * 2] != 0) return WZJPEG_PARSE_FAILED;
             if (pData[nOffset + 4 + pMeta->nNumScanComponents * 2] != 63) return WZJPEG_PARSE_FAILED;
             if (pData[nOffset + 5 + pMeta->nNumScanComponents * 2] != 0) return WZJPEG_PARSE_FAILED;
+
+            wzjpegSetScanLayout(pMeta);
 
             return WZJPEG_PARSE_FOUND_SOS;
         } else {
@@ -694,17 +713,11 @@ static int32_t wzjpegDownOf(int32_t k)
     return wzjpegZigZagAt(wzjpegRowOf(k) + 1, wzjpegColumnOf(k));
 }
 
-// SUM (5.6.2.1): coefficients below and to the right of k. All such positions
-// have a larger zigzag index than k, so at decode time (EOB downward) every
-// contributing coefficient has already been decoded.
-static int32_t wzjpegSum(int32_t k, const WZJPEG_BLOCK *pBlock)
+// SUM (5.6.2.1) for position 0 of a finished block: all its AC coefficients.
+static int32_t wzjpegSumAC(const WZJPEG_BLOCK *pBlock)
 {
     int32_t nSum = 0;
-    const int32_t nRow = wzjpegRowOf(k);
-    const int32_t nColumn = wzjpegColumnOf(k);
-    for (int32_t i = 0; i < 64; i++) {
-        if ((i != k) && (wzjpegRowOf(i) >= nRow) && (wzjpegColumnOf(i) >= nColumn)) nSum += wzjpegAbs(pBlock->c[i]);
-    }
+    for (int32_t i = 1; i <= pBlock->nEOB; i++) nSum += wzjpegAbs(pBlock->c[i]);
     return nSum;
 }
 
@@ -743,14 +756,19 @@ static int32_t wzjpegAverage(int32_t k, const WZJPEG_BLOCK *pNorth, const WZJPEG
 // BDR (5.6.2.3). SPEC-ERRATUM: the bracketed term is a sum, not a difference.
 static int32_t wzjpegBDR(int32_t k, const WZJPEG_BLOCK *pCurrent, const WZJPEG_BLOCK *pNorth, const WZJPEG_BLOCK *pWest, const uint16_t *pQuant)
 {
+    int64_t nDifference = 0;
     if (wzjpegIsFirstRow(k)) {
         const int32_t nDown = wzjpegDownOf(k);
-        return pNorth->c[k] - ((int64_t)pNorth->c[nDown] + pCurrent->c[nDown]) * pQuant[nDown] / pQuant[k];
+        nDifference = pNorth->c[k] - ((int64_t)pNorth->c[nDown] + pCurrent->c[nDown]) * pQuant[nDown] / pQuant[k];
     } else if (wzjpegIsFirstColumn(k)) {
         const int32_t nRight = wzjpegRightOf(k);
-        return pWest->c[k] - ((int64_t)pWest->c[nRight] + pCurrent->c[nRight]) * pQuant[nRight] / pQuant[k];
+        nDifference = pWest->c[k] - ((int64_t)pWest->c[nRight] + pCurrent->c[nRight]) * pQuant[nRight] / pQuant[k];
     }
-    return 0;
+    // Callers also take the absolute value. Only coefficients larger than those
+    // of a JPEG file, with 16-bit quantizers, reach these limits.
+    if (nDifference > INT32_MAX) return INT32_MAX;
+    if (nDifference < -INT32_MAX) return -INT32_MAX;
+    return (int32_t)nDifference;
 }
 
 // The whole per-record decode session.
@@ -889,8 +907,9 @@ static int32_t wzjpegDecodeACSign(WZJPEG_SESSION *pSession, int32_t nComp, int32
     return wzjpegBacDecodeBit(&pSession->bac, &pSession->acSignBins[nComp][n][nSignContext1][nPredictedSign]);
 }
 
-static int32_t wzjpegDecodeACComponent(WZJPEG_SESSION *pSession, int32_t nComp, int32_t k, bool bCanBeZero, const WZJPEG_BLOCK *pCurrent, const WZJPEG_BLOCK *pNorth,
-                                       const WZJPEG_BLOCK *pWest, const uint16_t *pQuant)
+// nSum is the SUM of position k in the current block.
+static int32_t wzjpegDecodeACComponent(WZJPEG_SESSION *pSession, int32_t nComp, int32_t k, bool bCanBeZero, int32_t nSum, const WZJPEG_BLOCK *pCurrent,
+                                       const WZJPEG_BLOCK *pNorth, const WZJPEG_BLOCK *pWest, const uint16_t *pQuant)
 {
     if (!pNorth) pNorth = &g_wzjpegZeroBlock;
     if (!pWest) pWest = &g_wzjpegZeroBlock;
@@ -899,12 +918,10 @@ static int32_t wzjpegDecodeACComponent(WZJPEG_SESSION *pSession, int32_t nComp, 
     if (wzjpegIsFirstRowOrColumn(k)) nVal1 = wzjpegAbs(wzjpegBDR(k, pCurrent, pNorth, pWest, pQuant));
     else nVal1 = wzjpegAverage(k, pNorth, pWest, pQuant);
 
-    const int32_t nVal2 = wzjpegSum(k, pCurrent);
-
     if (bCanBeZero) {
         // Zero/non-zero decision (5.6.6.1).
         const int32_t nZeroContext1 = wzjpegMin(wzjpegCategory((uint32_t)nVal1), 2);
-        const int32_t nZeroContext2 = wzjpegMin(wzjpegCategory((uint32_t)nVal2), 5);
+        const int32_t nZeroContext2 = wzjpegMin(wzjpegCategory((uint32_t)nSum), 5);
 
         const int32_t nNonZero = wzjpegBacDecodeBit(&pSession->bac, &pSession->zeroBins[nComp][k - 1][nZeroContext1][nZeroContext2]);
         if (!nNonZero) return 0;
@@ -914,7 +931,7 @@ static int32_t wzjpegDecodeACComponent(WZJPEG_SESSION *pSession, int32_t nComp, 
 
     // Pivot decision, abs >= 2 (5.6.6.2).
     const int32_t nPivotContext1 = wzjpegMin(wzjpegCategory((uint32_t)nVal1), 4);
-    const int32_t nPivotContext2 = wzjpegMin(wzjpegCategory((uint32_t)nVal2), 6);
+    const int32_t nPivotContext2 = wzjpegMin(wzjpegCategory((uint32_t)nSum), 6);
 
     const int32_t nPivot = wzjpegBacDecodeBit(&pSession->bac, &pSession->pivotBins[nComp][k - 1][nPivotContext1][nPivotContext2]);
 
@@ -936,7 +953,7 @@ static int32_t wzjpegDecodeACComponent(WZJPEG_SESSION *pSession, int32_t nComp, 
         }
 
         const int32_t nMagnitudeContext1 = wzjpegMin(wzjpegCategory((uint32_t)nVal1), 8);
-        const int32_t nMagnitudeContext2 = wzjpegMin(wzjpegCategory((uint32_t)nVal2), 8);
+        const int32_t nMagnitudeContext2 = wzjpegMin(wzjpegCategory((uint32_t)nSum), 8);
 
         nAbsValue = wzjpegDecodeBinarization(&pSession->bac, pSession->acMagnitudeBins[nComp][n][nMagnitudeContext1][nMagnitudeContext2],
                                              pSession->acRemainderBins[nComp][n][nVal3], 14, 9) +
@@ -947,8 +964,8 @@ static int32_t wzjpegDecodeACComponent(WZJPEG_SESSION *pSession, int32_t nComp, 
     return nAbsValue;
 }
 
-static int32_t wzjpegDecodeDCComponent(WZJPEG_SESSION *pSession, int32_t nComp, const WZJPEG_BLOCK *pCurrent, const WZJPEG_BLOCK *pNorth, const WZJPEG_BLOCK *pWest,
-                                       const uint16_t *pQuant)
+static int16_t wzjpegDecodeDCComponent(WZJPEG_SESSION *pSession, int32_t nComp, int32_t nSum, const WZJPEG_BLOCK *pCurrent, const WZJPEG_BLOCK *pNorth,
+                                       const WZJPEG_BLOCK *pWest, const uint16_t *pQuant)
 {
     // DC prediction (5.6.7.1). SPEC-ERRATUM: the neighbour AC terms are added
     // to the current block's, not subtracted.
@@ -987,12 +1004,11 @@ static int32_t wzjpegDecodeDCComponent(WZJPEG_SESSION *pSession, int32_t nComp, 
     }
 
     // DC residual absolute value (5.6.7.3.1).
-    const int32_t nSum = wzjpegSum(0, pCurrent);
     const int32_t nValueContext = wzjpegMin(wzjpegCategory((uint32_t)nSum), 12);
 
     const int32_t nAbsValue =
         wzjpegDecodeBinarization(&pSession->bac, pSession->dcMagnitudeBins[nComp][nValueContext], pSession->dcRemainderBins[nComp][nValueContext], 15, 10);
-    if (nAbsValue == 0) return nPredicted;
+    if (nAbsValue == 0) return (int16_t)nPredicted;
 
     // DC residual sign (5.6.7.3.2). SPEC-ERRATUM: the neighbour DC values are
     // compared against the predicted DC, not against zero.
@@ -1004,8 +1020,9 @@ static int32_t wzjpegDecodeDCComponent(WZJPEG_SESSION *pSession, int32_t nComp, 
 
     const int32_t nSign = wzjpegBacDecodeBit(&pSession->bac, &pSession->dcSignBins[nComp][nNorthSign][nWestSign][nPredictedSign]);
 
-    if (nSign) return nPredicted - nAbsValue;
-    return nPredicted + nAbsValue;
+    // 16-bit quantizers can bring the prediction close to the int32_t limits.
+    if (nSign) return (int16_t)((int64_t)nPredicted - nAbsValue);
+    return (int16_t)((int64_t)nPredicted + nAbsValue);
 }
 
 static void wzjpegDecodeBlock(WZJPEG_SESSION *pSession, int32_t nComp, WZJPEG_BLOCK *pCurrent, const WZJPEG_BLOCK *pNorth, const WZJPEG_BLOCK *pWest,
@@ -1014,9 +1031,9 @@ static void wzjpegDecodeBlock(WZJPEG_SESSION *pSession, int32_t nComp, WZJPEG_BL
     // EOB context (5.6.5.2).
     int32_t nAverage = 0;
     if (!pNorth && !pWest) nAverage = 0;
-    else if (!pNorth) nAverage = wzjpegSum(0, pWest);
-    else if (!pWest) nAverage = wzjpegSum(0, pNorth);
-    else nAverage = (wzjpegSum(0, pNorth) + wzjpegSum(0, pWest) + 1) / 2;
+    else if (!pNorth) nAverage = wzjpegSumAC(pWest);
+    else if (!pWest) nAverage = wzjpegSumAC(pNorth);
+    else nAverage = (wzjpegSumAC(pNorth) + wzjpegSumAC(pWest) + 1) / 2;
 
     const int32_t nEOBContext = wzjpegMin(wzjpegCategory((uint32_t)nAverage), 12);
 
@@ -1031,15 +1048,24 @@ static void wzjpegDecodeBlock(WZJPEG_SESSION *pSession, int32_t nComp, WZJPEG_BL
 
     for (int32_t k = nEOB + 1; k <= 63; k++) pCurrent->c[k] = 0;
 
+    // nTotals[r][c] adds up the absolute coefficients from row r and column c on.
+    // The positions below and to the right of k have a larger zigzag index, so their
+    // totals are known when k is decoded, and SUM (5.6.2.1) of k follows from them.
+    int32_t nTotals[9][9] = {{0}};
+
     // AC coefficients from EOB down to AC1 (5.6.6); the coefficient at EOB is
     // non-zero by definition.
     for (int32_t k = nEOB; k >= 1; k--) {
-        const int32_t nValue = wzjpegDecodeACComponent(pSession, nComp, k, k != nEOB, pCurrent, pNorth, pWest, pQuant);
+        const int32_t nRow = wzjpegRowOf(k);
+        const int32_t nColumn = wzjpegColumnOf(k);
+        const int32_t nSum = nTotals[nRow + 1][nColumn] + nTotals[nRow][nColumn + 1] - nTotals[nRow + 1][nColumn + 1];
+        const int32_t nValue = wzjpegDecodeACComponent(pSession, nComp, k, k != nEOB, nSum, pCurrent, pNorth, pWest, pQuant);
         pCurrent->c[k] = (int16_t)nValue;
+        nTotals[nRow][nColumn] = nSum + wzjpegAbs(nValue);
     }
 
     // DC (5.6.7).
-    pCurrent->c[0] = (int16_t)wzjpegDecodeDCComponent(pSession, nComp, pCurrent, pNorth, pWest, pQuant);
+    pCurrent->c[0] = wzjpegDecodeDCComponent(pSession, nComp, nTotals[1][0] + nTotals[0][1] - nTotals[1][1], pCurrent, pNorth, pWest, pQuant);
 }
 
 // Output side: bit writer that reproduces the original entropy-coded scan,
@@ -1140,11 +1166,10 @@ static bool wzjpegEncodeSlice(WZJPEG_SESSION *pSession)
             }
 
             for (int32_t nComp = 0; nComp < pMeta->nNumScanComponents; nComp++) {
-                const WZJPEG_COMPONENT *pComponent = &pMeta->components[pMeta->scanComponents[nComp].nComponentIndex];
                 const WZJPEG_HUFFCODE *pDCTable = pMeta->huffCodes[0][pMeta->scanComponents[nComp].nDCTable];
                 const WZJPEG_HUFFCODE *pACTable = pMeta->huffCodes[1][pMeta->scanComponents[nComp].nACTable];
-                const int32_t nHBlocks = pComponent->nHorizontalFactor;
-                const int32_t nVBlocks = pComponent->nVerticalFactor;
+                const int32_t nHBlocks = pMeta->scanComponents[nComp].nHorizontalBlocks;
+                const int32_t nVBlocks = pMeta->scanComponents[nComp].nVerticalBlocks;
                 const int32_t nBlocksPerRow = pMeta->nHorizontalMCUs * nHBlocks;
 
                 for (int32_t nY = 0; nY < nVBlocks; nY++) {
@@ -1207,11 +1232,10 @@ static bool wzjpegDecodeSlice(WZJPEG_SESSION *pSession)
     for (int32_t nComp = 0; nComp < pMeta->nNumScanComponents; nComp++) {
         wzjpegBacInit(&pSession->bac, &pSession->input);
 
-        const WZJPEG_COMPONENT *pComponent = &pMeta->components[pMeta->scanComponents[nComp].nComponentIndex];
-        const int32_t nHBlocks = pComponent->nHorizontalFactor;
-        const int32_t nVBlocks = pComponent->nVerticalFactor;
+        const int32_t nHBlocks = pMeta->scanComponents[nComp].nHorizontalBlocks;
+        const int32_t nVBlocks = pMeta->scanComponents[nComp].nVerticalBlocks;
         const int32_t nBlocksPerRow = pMeta->nHorizontalMCUs * nHBlocks;
-        const uint16_t *pQuant = pMeta->quantTables[pComponent->nQuantIndex];
+        const uint16_t *pQuant = pMeta->quantTables[pMeta->components[pMeta->scanComponents[nComp].nComponentIndex].nQuantIndex];
 
         const int32_t nRows = pSession->nCurrentHeight * nVBlocks;
         for (int32_t nY = 0; nY < nRows; nY++) {
@@ -1221,6 +1245,13 @@ static bool wzjpegDecodeSlice(WZJPEG_SESSION *pSession)
                 const WZJPEG_BLOCK *pNorth = NULL;
                 if (nY != 0) pNorth = &pSession->pBlocks[nComp][nX + (int64_t)(nY - 1) * nBlocksPerRow];
                 else if (pSession->nFinishedRows != 0) pNorth = &pSession->pBlocks[nComp][nX + (int64_t)(pSession->nSliceHeight * nVBlocks - 1) * nBlocksPerRow];
+
+                // In a slice of a single block row this is the block about to be overwritten.
+                WZJPEG_BLOCK northCopy;
+                if (pNorth == pCurrent) {
+                    xx_mem_copy(&northCopy, pNorth, sizeof(northCopy));
+                    pNorth = &northCopy;
+                }
 
                 const WZJPEG_BLOCK *pWest = NULL;
                 if (nX != 0) pWest = &pSession->pBlocks[nComp][nX - 1 + (int64_t)nY * nBlocksPerRow];
@@ -1270,8 +1301,8 @@ static bool wzjpegAllocateSliceBuffers(WZJPEG_SESSION *pSession)
     /* Preflight every component before allocating any coefficient buffer. A
      * malformed frame may request individually small buffers whose sum is huge. */
     for (int32_t nComp = 0; nComp < pMeta->nNumScanComponents; nComp++) {
-        const WZJPEG_COMPONENT *pComponent = &pMeta->components[pMeta->scanComponents[nComp].nComponentIndex];
-        const int64_t nBlocks = (int64_t)pMeta->nHorizontalMCUs * pSession->nSliceHeight * pComponent->nHorizontalFactor * pComponent->nVerticalFactor;
+        const WZJPEG_SCANCOMPONENT *pScanComponent = &pMeta->scanComponents[nComp];
+        const int64_t nBlocks = (int64_t)pMeta->nHorizontalMCUs * pSession->nSliceHeight * pScanComponent->nHorizontalBlocks * pScanComponent->nVerticalBlocks;
         if ((nBlocks <= 0) || (uint64_t)nBlocks > (WZJPEG_MAX_WORKING_MEMORY - required) / sizeof(WZJPEG_BLOCK)) return false;
         amounts[nComp] = (size_t)nBlocks * sizeof(WZJPEG_BLOCK);
         required += amounts[nComp];
@@ -1285,6 +1316,17 @@ static bool wzjpegAllocateSliceBuffers(WZJPEG_SESSION *pSession)
     }
 
     return true;
+}
+
+// Whether the output that is left can hold the scan: each block takes at least a
+// DC code and an AC or EOB code, two bits.
+static bool wzjpegScanMayFit(const WZJPEG_SESSION *pSession)
+{
+    const WZJPEG_METADATA *pMeta = &pSession->meta;
+    const uint64_t nRemaining = pSession->destination_size - (size_t)pSession->nTotalWritten - (size_t)pSession->nOutputSize;
+    int64_t nBlocksPerMCU = 0;
+    for (int32_t i = 0; i < pMeta->nNumScanComponents; i++) nBlocksPerMCU += pMeta->scanComponents[i].nHorizontalBlocks * pMeta->scanComponents[i].nVerticalBlocks;
+    return (uint64_t)(nBlocksPerMCU * pMeta->nHorizontalMCUs * pMeta->nVerticalMCUs) / 4 <= nRemaining;
 }
 
 static bool wzjpegProcessStream(WZJPEG_SESSION *pSession)
@@ -1396,6 +1438,7 @@ static bool wzjpegProcessStream(WZJPEG_SESSION *pSession)
 
         // A scan follows: prepare the models and the slice geometry.
         if ((pSession->meta.nHorizontalMCUs <= 0) || (pSession->meta.nVerticalMCUs <= 0)) return false;
+        if (!wzjpegScanMayFit(pSession)) return false;
 
         wzjpegInitAllBins(pSession);
 

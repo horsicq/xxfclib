@@ -485,6 +485,52 @@ static int eval_nested_data(JSCtx *pCtx, const void *pData, size_t nSize, const 
     return pCtx->bException || pCtx->bDebugAborted ? 0 : 1;
 }
 
+void js_debug_free_text(char *pText)
+{
+    xx_js_free(pText);
+}
+
+int js_debug_evaluate(JSCtx *pCtx, size_t nFrame, const char *pSource, JSVal *pValue, char **ppError)
+{
+    char *pError = NULL, *pSavedText;
+    JSProgram *pProgram;
+    JSVal value, savedException;
+    uint32_t nSavedBudget;
+    int bSavedException, bOk;
+    if (pValue) *pValue = js_undefined();
+    if (ppError) *ppError = NULL;
+    if (!pCtx || !pSource || nFrame >= js_debug_frame_count(pCtx)) return 0;
+    pProgram = program_load(pCtx->pProgramCache, pSource, xx_rt_strlen(pSource), "<evaluate>", 0, 0, &pError);
+    if (!pProgram) {
+        if (ppError) *ppError = pError ? pError : xx_js_strdup("SyntaxError");
+        else xx_js_free(pError);
+        return 0;
+    }
+    /* Functions made by the program outlive this call. */
+    program_pin(pCtx, pProgram);
+    bSavedException = pCtx->bException;
+    savedException = pCtx->exception;
+    pSavedText = pCtx->pErrorText;
+    nSavedBudget = pCtx->nDebugBudget;
+    pCtx->bException = 0;
+    pCtx->exception = js_undefined();
+    pCtx->pErrorText = NULL;
+    pCtx->nDebugBudget = JS_DEBUG_EVALUATE_LIMIT;
+    value = js_debug_run(pCtx, pProgram->pRoot, nFrame);
+    bOk = !pCtx->bException && !pCtx->bDebugAborted;
+    if (!bOk && ppError) *ppError = xx_js_strdup(pCtx->bDebugAborted ? "Evaluation runs too long" : pCtx->pErrorText ? pCtx->pErrorText : "Error");
+    js_clear_error(pCtx);
+    /* Inside the hook the program itself was not cancelled. */
+    pCtx->bDebugAborted = 0;
+    pCtx->nDebugBudget = nSavedBudget;
+    pCtx->bException = bSavedException;
+    pCtx->exception = savedException;
+    pCtx->pErrorText = pSavedText;
+    if (bOk && pValue) *pValue = value;
+    else js_release(pCtx, value);
+    return bOk;
+}
+
 int js_eval_nested(JSCtx *pCtx, const char *pSource, const char *pName)
 {
     return eval_nested_data(pCtx, pSource, pSource ? xx_rt_strlen(pSource) : 0, pName, 0, 0);

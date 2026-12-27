@@ -99,7 +99,9 @@ static XXDF_ATTR int XXDF_NAME(const uint32_t *lit_table, const uint32_t *dist_t
             out->pos = pos;
             if (!xx_out_make_room(out, XX_DEC_FAST_OUT)) {
                 pos = out->pos;
+                /* Too little room for this loop is no overflow yet. */
                 if (out->error) result = -1;
+                else out->output_limit = false;
                 break;
             }
             pos = out->pos;

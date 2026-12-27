@@ -8,7 +8,7 @@ static bool rsa_valid(const xx_rsa_public_key *key)
     xx_bignum three;
     if (!key || !xx_bignum_from_u32(&three, 3)) return false;
     return xx_bignum_bit_length(&key->n) >= 16 && xx_bignum_bit_length(&key->n) <= XX_RSA_MAX_BYTES * 8U && (key->n.limbs[0] & 1U) && (key->e.limbs[0] & 1U) &&
-           xx_bignum_cmp(&key->e, &three) >= 0 && xx_bignum_cmp(&key->e, &key->n) < 0;
+           xx_bignum_cmp(&key->e, &three) >= 0 && xx_bignum_bit_length(&key->e) <= 33U && xx_bignum_cmp(&key->e, &key->n) < 0;
 }
 bool xx_rsa_public_key_init(xx_rsa_public_key *key, const uint8_t *n, size_t ns, const uint8_t *e, size_t es)
 {
@@ -27,13 +27,17 @@ bool xx_rsa_public_key_from_der(xx_rsa_public_key *key, const uint8_t *der, size
     *key = t;
     return true;
 }
-static bool rsa_recover(const xx_rsa_public_key *key, const uint8_t *sig, size_t size, uint8_t *em, size_t *em_size)
+/* exact: the signature has the size of the modulus (RFC 8017). The upstream rsa
+ * crate takes it as a number with as many words of 64 bits as the modulus, so
+ * leading zeros may be missing, or fill the first word up. */
+static bool rsa_recover(const xx_rsa_public_key *key, const uint8_t *sig, size_t size, bool exact, uint8_t *em, size_t *em_size)
 {
     xx_bignum s, m;
     size_t k;
     if (!rsa_valid(key) || !sig) return false;
     k = (xx_bignum_bit_length(&key->n) + 7) / 8;
-    if (size != k || !xx_bignum_from_be(&s, sig, size) || xx_bignum_cmp(&s, &key->n) >= 0 || !xx_bignum_modexp(&m, &s, &key->e, &key->n) || !xx_bignum_to_be(&m, em, k))
+    if ((exact ? size != k : (size + 7) / 8 != (k + 7) / 8) || !xx_bignum_from_be(&s, sig, size) || xx_bignum_cmp(&s, &key->n) >= 0 ||
+        !xx_bignum_modexp(&m, &s, &key->e, &key->n) || !xx_bignum_to_be(&m, em, k))
         return false;
     *em_size = k;
     return true;
@@ -46,7 +50,7 @@ bool xx_rsa_pkcs1_verify_digest(const xx_rsa_public_key *key, xx_pki_hash alg, c
     uint8_t em[XX_RSA_MAX_BYTES], prefix[20];
     size_t k, i, ps = 0, os, pn;
     const uint8_t *oid;
-    if (!digest || !ds || ds != xx_pki_hash_size(alg) || !rsa_recover(key, sig, ss, em, &k) || k < 11 || em[0] || em[1] != 1) return false;
+    if (!digest || !ds || ds != xx_pki_hash_size(alg) || !rsa_recover(key, sig, ss, false, em, &k) || k < 11 || em[0] || em[1] != 1) return false;
     i = 2;
     while (i < k && em[i] == 255) {
         ++i;
@@ -107,7 +111,7 @@ bool xx_rsa_pss_verify_digest(const xx_rsa_public_key *key, xx_pki_hash alg, xx_
 {
     uint8_t em[XX_RSA_MAX_BYTES], mask[XX_RSA_MAX_BYTES], m[8 + 64 + XX_RSA_MAX_BYTES], h[64];
     size_t k, bits, len, db, i, zeros, unused;
-    if (!digest || !ds || ds != xx_pki_hash_size(alg) || !xx_pki_hash_size(mgf_alg) || !rsa_recover(key, sig, ss, em, &k)) return false;
+    if (!digest || !ds || ds != xx_pki_hash_size(alg) || !xx_pki_hash_size(mgf_alg) || !rsa_recover(key, sig, ss, true, em, &k)) return false;
     bits = xx_bignum_bit_length(&key->n) - 1;
     len = (bits + 7) / 8;
     if (len < ds + 2 || len > k || (k > len && em[0])) return false;

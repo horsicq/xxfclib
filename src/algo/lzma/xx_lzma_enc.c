@@ -243,8 +243,12 @@ static bool re_flush(lzma_range_enc *re)
  * LZMA encoder state (one set of prob arrays + hash chains)
  * ========================================================================= */
 
-#define HASH4_SIZE (1 << 20)
-#define HASH4_MASK (HASH4_SIZE - 1)
+/* One hash head for each byte of the dictionary, up to this number */
+#define HASH4_SIZE_MAX (1u << 23)
+/* Candidates looked at for one position */
+#define ENC_SEARCH_DEPTH 32u
+/* Positions entered for one match */
+#define ENC_SKIP_MAX 32u
 
 typedef struct {
     lzma_props props;
@@ -265,6 +269,7 @@ typedef struct {
     lzma_prob len_high[2][256];
     /* Match finder */
     uint32_t *hash4;
+    uint32_t hash_mask;
     uint32_t *chain;
     uint32_t chain_mask;
     uint32_t chain_capacity;
@@ -328,18 +333,19 @@ static lzma_encoder *enc_create(const lzma_props *props, size_t io_capacity)
     lzma_encoder *enc = (lzma_encoder *)xx_mem_alloc(sizeof(*enc));
     if (!enc) return NULL;
     xx_rt_memset(enc, 0, sizeof(*enc));
+    enc->hash_mask = (props->dict_size < HASH4_SIZE_MAX ? props->dict_size : HASH4_SIZE_MAX) - 1u;
     enc->lit_capacity = (size_t)0x300 << (props->lc + props->lp);
     enc->chain_capacity = props->dict_size;
     enc->obuf_capacity = io_capacity;
     enc->lit_probs = (lzma_prob *)xx_mem_alloc(enc->lit_capacity * sizeof(lzma_prob));
-    enc->hash4 = (uint32_t *)xx_mem_alloc(HASH4_SIZE * sizeof(uint32_t));
+    enc->hash4 = (uint32_t *)xx_mem_alloc(((size_t)enc->hash_mask + 1u) * sizeof(uint32_t));
     enc->chain = (uint32_t *)xx_mem_alloc(enc->chain_capacity * sizeof(uint32_t));
     enc->obuf = (uint8_t *)xx_mem_alloc(io_capacity);
     if (!enc->lit_probs || !enc->hash4 || !enc->chain || !enc->obuf) {
         enc_destroy(enc);
         return NULL;
     }
-    xx_rt_memset(enc->hash4, 0, HASH4_SIZE * sizeof(uint32_t));
+    xx_rt_memset(enc->hash4, 0, ((size_t)enc->hash_mask + 1u) * sizeof(uint32_t));
     return enc;
 }
 
@@ -354,10 +360,10 @@ static void enc_reset(lzma_encoder *enc, const lzma_props *props, size_t data_si
     /* Hash heads use monotonically increasing IDs, even though each chunk's
      * input positions restart at zero. IDs <= hash_base belong to earlier
      * chunks and are ignored. Clear once on ID wrap, rather than clearing the
-     * 4 MiB hash table for every 64 KiB chunk. Chain nodes are read only after
+     * hash table for every 64 KiB chunk. Chain nodes are read only after
      * a current-chunk head has reached them, so stale nodes need no clearing. */
     if (data_size > (size_t)(UINT32_MAX - enc->hash_next)) {
-        xx_rt_memset(enc->hash4, 0, HASH4_SIZE * sizeof(uint32_t));
+        xx_rt_memset(enc->hash4, 0, ((size_t)enc->hash_mask + 1u) * sizeof(uint32_t));
         enc->hash_next = 0;
     }
     enc->hash_base = enc->hash_next;
@@ -425,42 +431,69 @@ static XX_LZMA_INLINE uint32_t enc_match_length(const xx_lzma_platform *platform
     return (uint32_t)length;
 }
 
+/* Hash of the 4 bytes at pos, or of the last 3 */
+static XX_LZMA_INLINE uint32_t enc_hash(const lzma_encoder *enc, const uint8_t *data, size_t pos, size_t data_size)
+{
+    uint32_t h = (uint32_t)data[pos] ^ ((uint32_t)data[pos + 1] << 8) ^ ((uint32_t)data[pos + 2] << 16);
+    if (pos + 3 < data_size) h ^= (uint32_t)data[pos + 3] << 24;
+    h ^= h >> 11;
+    h ^= h << 15;
+    h ^= h >> 18;
+    return h & enc->hash_mask;
+}
+
+static XX_LZMA_INLINE void enc_insert(lzma_encoder *enc, uint32_t h, size_t pos)
+{
+    enc->chain[(uint32_t)pos & enc->chain_mask] = enc->hash4[h];
+    enc->hash4[h] = enc->hash_base + (uint32_t)pos + 1u;
+}
+
+/* Enter the positions inside a match, so that later data can refer to them.
+ * Of a long match only the end is entered. The positions in a run of one byte
+ * share a hash: all of them in one chain would hide older data, so only the
+ * last ones are entered. */
+static void enc_skip(lzma_encoder *enc, const uint8_t *data, size_t from, size_t to, size_t data_size)
+{
+    uint32_t previous;
+    if (to - from > ENC_SKIP_MAX) from = to - ENC_SKIP_MAX;
+    if (data_size - from < 3) return;
+    previous = enc_hash(enc, data, from - 1, data_size);
+    for (; from < to && data_size - from >= 3; from++) {
+        const uint32_t h = enc_hash(enc, data, from, data_size);
+        if (h != previous || to - from <= 4) enc_insert(enc, h, from);
+        previous = h;
+    }
+}
+
 /* Simple hash chain match finder */
 static uint32_t enc_find_match(lzma_encoder *enc, const uint8_t *data, size_t pos, size_t data_size, uint32_t nice_len, uint32_t *out_dist,
                                const xx_lzma_platform *platform)
 {
     if (data_size - pos < 3) return 0;
 
-    /* Hash4 */
-    uint32_t h = (uint32_t)data[pos] ^ ((uint32_t)data[pos + 1] << 8) ^ ((uint32_t)data[pos + 2] << 16);
-    if (pos + 3 < data_size) h ^= (uint32_t)data[pos + 3] << 24;
-    h ^= h >> 11;
-    h ^= h << 15;
-    h ^= h >> 18;
-    h &= HASH4_MASK;
-
+    const uint32_t h = enc_hash(enc, data, pos, data_size);
+    const uint32_t limit = data_size - pos < nice_len ? (uint32_t)(data_size - pos) : nice_len;
     uint32_t best_len = 1, best_dist = 0;
     uint32_t cur = enc->hash4[h];
 
     uint32_t max_dist = (uint32_t)(enc->props.dict_size < (uint32_t)pos ? enc->props.dict_size : (uint32_t)pos);
 
-    for (uint32_t depth = 0; depth < 64 && cur > enc->hash_base; depth++) {
+    for (uint32_t depth = 0; depth < ENC_SEARCH_DEPTH && cur > enc->hash_base; depth++) {
         uint32_t match_pos = cur - 1u - enc->hash_base;
         if (match_pos >= (uint32_t)pos || (uint32_t)pos - match_pos > max_dist) break;
-        uint32_t dist = (uint32_t)pos - match_pos;
         const uint8_t *ref = data + match_pos;
-        size_t avail = data_size - pos;
-        uint32_t len = enc_match_length(platform, ref, data + pos, avail < nice_len ? avail : nice_len);
-        if (len > best_len) {
-            best_len = len;
-            best_dist = dist;
+        /* A longer match has to agree at best_len too. */
+        if (ref[best_len] == data[pos + best_len]) {
+            uint32_t len = enc_match_length(platform, ref, data + pos, limit);
+            if (len > best_len) {
+                best_len = len;
+                best_dist = (uint32_t)pos - match_pos;
+                if (len >= limit) break;
+            }
         }
-        if (len >= nice_len) break;
         cur = enc->chain[match_pos & enc->chain_mask];
     }
-
-    enc->chain[(uint32_t)pos & enc->chain_mask] = enc->hash4[h];
-    enc->hash4[h] = enc->hash_base + (uint32_t)pos + 1u;
+    enc_insert(enc, h, pos);
 
     *out_dist = best_dist;
     return best_len;
@@ -533,32 +566,17 @@ static bool enc_compress_stream(lzma_encoder *workspace, xx_io_device *src_dev, 
     const size_t io_capacity = xx_get_file_buffer_size();
     if (out_written) *out_written = 0;
     if (out_props_size) {
-        if (!out_props || *out_props_size < XX_LZMA_PROPS_SIZE) {
-            *out_props_size = 0;
-            return false;
-        }
+        const bool fits = out_props && *out_props_size >= XX_LZMA_PROPS_SIZE;
+        *out_props_size = 0;
+        if (!fits) return false;
     }
     if (uncomp_size < 0 || (uint64_t)uncomp_size > (uint64_t)SIZE_MAX || (!dst_dev && !mem_dst) || (!src_dev && !mem_src && uncomp_size != 0) ||
-        (mem_src && (uint64_t)uncomp_size > (uint64_t)mem_src_size) || (src_dev && src_offset < 0) || (pd && xx_pd_is_stopped(pd))) {
-        if (out_props_size) *out_props_size = 0;
+        (mem_src && (uint64_t)uncomp_size > (uint64_t)mem_src_size) || (src_dev && src_offset < 0) || (pd && xx_pd_is_stopped(pd)))
         return false;
-    }
     lzma_props props;
     uint32_t nice_len;
-    if (!enc_configure(uncomp_size, level, &props, &nice_len)) {
-        if (out_props_size) *out_props_size = 0;
-        return false;
-    }
-    if (workspace && (props.dict_size > workspace->chain_capacity || ((size_t)0x300 << (props.lc + props.lp)) > workspace->lit_capacity)) {
-        if (out_props_size) *out_props_size = 0;
-        return false;
-    }
-
-    /* Write property bytes */
-    if (out_props && out_props_size) {
-        enc_write_properties(&props, out_props);
-        *out_props_size = XX_LZMA_PROPS_SIZE;
-    }
+    if (!enc_configure(uncomp_size, level, &props, &nice_len)) return false;
+    if (workspace && (props.dict_size > workspace->chain_capacity || ((size_t)0x300 << (props.lc + props.lp)) > workspace->lit_capacity)) return false;
 
     /* The match finder needs random access to the complete input; physical reads
      * still use the captured global I/O capacity. */
@@ -628,7 +646,8 @@ static bool enc_compress_stream(lzma_encoder *workspace, xx_io_device *src_dev, 
             rep0_len = enc_match_length(platform, ref, data + pos, available < 273 ? available : 273);
         }
 
-        if (match_len >= 2 && match_len >= rep0_len) {
+        /* At equal length the repeated distance costs fewer bits. */
+        if (match_len >= 2 && match_len > rep0_len) {
             /* MATCH */
             re_encode_bit(&re, &enc->is_match[state][pos_state], 1);
             re_encode_bit(&re, &enc->is_rep[state], 0);
@@ -639,6 +658,7 @@ static bool enc_compress_stream(lzma_encoder *workspace, xx_io_device *src_dev, 
             enc->rep[1] = enc->rep[0];
             enc->rep[0] = dist;
             enc->state = (state < 7) ? 7 : 10;
+            enc_skip(enc, data, pos + 1, pos + match_len, data_size);
             pos += match_len;
         } else if (rep0_len >= 2) {
             /* REP0 */
@@ -648,6 +668,7 @@ static bool enc_compress_stream(lzma_encoder *workspace, xx_io_device *src_dev, 
             re_encode_bit(&re, &enc->is_rep0_long[state][pos_state], 1);
             enc_encode_len(&re, enc, 1, pos_state, rep0_len);
             enc->state = (state < 7) ? 8 : 11;
+            enc_skip(enc, data, pos + 1, pos + rep0_len, data_size);
             pos += rep0_len;
         } else {
             /* LITERAL */
@@ -685,14 +706,16 @@ static bool enc_compress_stream(lzma_encoder *workspace, xx_io_device *src_dev, 
             re_encode_bittree_rev(&re, enc->pos_align, LZMA_NUM_ALIGN_BITS, (1 << LZMA_NUM_ALIGN_BITS) - 1);
         }
         ok = re_flush(&re);
-        if (ok && out_written) *out_written = (size_t)re.total_written;
     }
 
     if (!workspace) enc_destroy(enc);
     if (owns_data) xx_mem_free(data);
-    if (!ok) {
-        if (out_written) *out_written = 0;
-        if (out_props_size) *out_props_size = 0;
+    if (ok) {
+        if (out_written) *out_written = (size_t)re.total_written;
+        if (out_props && out_props_size) {
+            enc_write_properties(&props, out_props);
+            *out_props_size = XX_LZMA_PROPS_SIZE;
+        }
     }
     return ok;
 }

@@ -2032,6 +2032,7 @@ static bool xx_zip_read_exact_at_progress(xx_io_device *device, int64_t offset, 
     return !xx_pd_is_stopped(pd);
 }
 
+#if !defined(XXFC_PROFILE_APK_EMUL) && (!defined(XXFC_ARCHIVE_WRITE_TAR_ONLY) || !XXFC_ARCHIVE_WRITE_TAR_ONLY)
 static bool xx_zip_write_exact(xx_io_device *device, const void *buffer, size_t size)
 {
     const uint8_t *bytes = (const uint8_t *)buffer;
@@ -2053,6 +2054,7 @@ static bool xx_zip_write_exact(xx_io_device *device, const void *buffer, size_t 
     }
     return true;
 }
+#endif
 
 static bool xx_zip_write_exact_progress(xx_io_device *device, const void *buffer, size_t size, xx_pd_struct *pd)
 {

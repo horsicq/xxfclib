@@ -74,6 +74,9 @@ typedef struct xx_rarx_decoder xx_rarx_decoder;
 /**
  * Create a reusable decoder. max_window_size==0 selects the safe default.
  * The limit caps both LZ dictionaries and RAR3 PPMd model allocations.
+ * A RAR5 or RAR7 member with a larger dictionary is decoded with as much
+ * history as the limit allows; a match that reaches further back fails with
+ * XX_RARX_STATUS_LIMIT.
  */
 XXFC_API xx_rarx_decoder *xx_rarx_decoder_create(uint64_t max_window_size);
 
@@ -93,6 +96,13 @@ XXFC_API void xx_rarx_decoder_set_chunk_callback(xx_rarx_decoder *decoder, xx_ra
  * Decode one compressed RAR member from a strictly bounded device range.
  * expected_size is mandatory. Set solid_continuation only when the member is
  * the next member of the same solid chain and all preceding members succeeded.
+ * After a failure of any kind solid members are refused with
+ * XX_RARX_STATUS_POISONED until a non-solid member or a reset.
+ * window_size may be smaller there than for the first member, whose window
+ * stays in use, but not larger. Sizes below 256 KiB count as 256 KiB, as in
+ * UnRAR.
+ * When the destination fails, result->output_written is the number of bytes
+ * it received.
  */
 XXFC_API bool xx_rarx_decoder_unpack_device(xx_rarx_decoder *decoder, xx_io_device *source, int64_t source_offset, int64_t compressed_size, xx_io_device *destination,
                                             int64_t expected_size, xx_rarx_method_t method, uint64_t window_size, bool solid_continuation, xx_rarx_result *result,

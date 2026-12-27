@@ -3,7 +3,8 @@
  *
  * AMPK's two original Okumura-family codecs.  The arithmetic variant uses an
  * adaptive model and intentionally supplies zero bits after the byte stream:
- * legacy encoders rely on that look-ahead while initializing their interval.
+ * the encoder stores two bits of its last interval, while the decoder looks 17
+ * bits ahead.  A complete stream needs 8 to 15 of them.
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/ampk/xx_ampk.h"
@@ -66,6 +67,21 @@ static size_t ampk_consumed_size(const ampk_bits *bits)
 {
     if (!bits) return SIZE_MAX;
     return (bits->bit_position >> 3U) + ((bits->bit_position & 7U) != 0U ? 1U : 0U);
+}
+
+/* True when the decoder looked further behind the input than it does at the end of a complete stream.  The bits still decode to
+ * symbols, but at least one byte is missing. */
+static bool ampk_lzari_is_cut(const ampk_bits *bits)
+{
+    return (bits->bit_position >> 3U) >= bits->input_size && bits->bit_position - bits->input_size * 8U > AMPK_LZARI_M;
+}
+
+/* The packer ends a stream with the two upper bits of its interval, 01 or 10, and fills the last byte up with zeros.  A stream without
+ * its last byte can decode to another last letter that needs fewer bits, but then something else follows that letter. */
+static bool ampk_lzari_has_end(const ampk_lzari *state)
+{
+    if ((state->bits.bit_position >> 3U) <= state->bits.input_size) return true; /* other bytes follow the stream */
+    return state->value == (state->low < AMPK_Q1 ? AMPK_Q1 : AMPK_Q2);
 }
 
 static void ampk_lzari_start(ampk_lzari *state, const uint8_t *input, size_t input_size)
@@ -222,15 +238,7 @@ bool xx_ampk_lzss_decode_memory(const uint8_t *input, size_t input_size, uint8_t
     return true;
 }
 
-bool xx_ampk_lzari_decode_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written)
-{
-    return xx_ampk_lzari_decode_memory_ex(input, input_size, output, output_size, written, NULL);
-}
-
-/* As above, and reports the bytes the arithmetic decoder actually fetched
- * (ceil(bits read / 8), the 17-bit preload included even for an empty
- * member): containers that store no packed size place the next record there. */
-bool xx_ampk_lzari_decode_memory_ex(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written, size_t *consumed)
+static bool ampk_lzari_decode(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written, size_t *consumed, bool needs_end)
 {
     ampk_lzari *state;
     size_t output_position = 0U;
@@ -248,9 +256,8 @@ bool xx_ampk_lzari_decode_memory_ex(const uint8_t *input, size_t input_size, uin
     if (!state) return false;
     ampk_lzari_start(state, input, input_size);
     while (output_position < output_size && !state->bits.overflow) {
-        size_t fetched = ampk_consumed_size(&state->bits);
         int character;
-        if (fetched > input_size && fetched - input_size > 8U) goto done;
+        if (ampk_lzari_is_cut(&state->bits)) goto done;
         character = ampk_lzari_decode_char(state);
         if (character < 0 || character >= (int)AMPK_LZARI_NCHAR) goto done;
         if (character < 256) {
@@ -272,10 +279,23 @@ bool xx_ampk_lzari_decode_memory_ex(const uint8_t *input, size_t input_size, uin
             }
         }
     }
-    result = !state->bits.overflow && output_position == output_size;
+    result = !state->bits.overflow && output_position == output_size && !ampk_lzari_is_cut(&state->bits) && (!needs_end || ampk_lzari_has_end(state));
 done:
     if (written) *written = output_position;
     if (consumed) *consumed = ampk_consumed_size(&state->bits);
     xx_mem_free(state);
     return result;
+}
+
+bool xx_ampk_lzari_decode_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written)
+{
+    return ampk_lzari_decode(input, input_size, output, output_size, written, NULL, true);
+}
+
+/* As above, and reports the bytes the arithmetic decoder actually fetched
+ * (ceil(bits read / 8), the 17-bit preload included even for an empty
+ * member): containers that store no packed size place the next record there. */
+bool xx_ampk_lzari_decode_memory_ex(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written, size_t *consumed)
+{
+    return ampk_lzari_decode(input, input_size, output, output_size, written, consumed, false);
 }

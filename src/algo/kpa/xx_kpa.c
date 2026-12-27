@@ -19,9 +19,12 @@ typedef uint8x16_t kpa_vector;
 #define KPA_SUB(a, b) vsubq_u8(a, b)
 #define KPA_ANY(a) (vmaxvq_u8(a) != 0)
 #define kpa_simd_enabled() xx_is_neon_enabled()
-#elif defined(__SSE2__) || defined(_M_X64)
+#elif defined(__SSE2__) || defined(_M_X64) || defined(_M_IX86) || defined(__i386__)
 #define XX_KPA_SSE2
 #include <emmintrin.h>
+#if !defined(__SSE2__) && (defined(__GNUC__) || defined(__clang__))
+#define KPA_TARGET __attribute__((target("sse2")))
+#endif
 typedef __m128i kpa_vector;
 #define KPA_LOAD(p) _mm_loadu_si128((const __m128i *)(const void *)(p))
 #define KPA_SET(value) _mm_set1_epi8((char)(value))
@@ -33,6 +36,9 @@ typedef __m128i kpa_vector;
 #define KPA_SUB(a, b) _mm_sub_epi8(a, b)
 #define KPA_ANY(a) (_mm_movemask_epi8(a) != 0)
 #define kpa_simd_enabled() xx_is_sse2_enabled()
+#endif
+#ifndef KPA_TARGET
+#define KPA_TARGET
 #endif
 
 /* Precomputed KPA key offset tables for key lengths 1..20 (index 0 is dummy) */
@@ -229,18 +235,20 @@ static const char *kpa_check_offset(const uint8_t *buf, size_t size, size_t offs
         const uint8_t cipherByteKey0 = buf[offset + encryptedPeKey0Offsets[keyLength]];
         const uint8_t cipherByteKey1 = buf[offset + encryptedPeKey1Offsets[keyLength]];
 
-        if (cipherByteKey0 == keyXorM && cipherByteKey1 == keyXorZ) {
-            if (verify_encrypted_pe_signature(buf, offset, maxValidLfaNew, keyLength, 0)) {
-                return "XOR-XNOR";
-            }
-        } else if (cipherByteKey0 == keyAddM) {
-            if (cipherByteKey1 == keyAddZ && verify_encrypted_pe_signature(buf, offset, maxValidLfaNew, keyLength, 1)) {
-                return "ADD-SUB";
-            }
-        } else if (cipherByteKey0 == keyRevM) {
-            if (cipherByteKey1 == keyRevZ && verify_encrypted_pe_signature(buf, offset, maxValidLfaNew, keyLength, 2)) {
-                return "SUB-REV";
-            }
+        if (cipherByteKey0 != keyXorM && cipherByteKey0 != keyAddM && cipherByteKey0 != keyRevM) {
+            continue;
+        }
+
+        /* The same key bytes can turn "MZ" into this cipher text under more than
+         * one scheme, so a failed proof does not exclude the next scheme. */
+        if (cipherByteKey0 == keyXorM && cipherByteKey1 == keyXorZ && verify_encrypted_pe_signature(buf, offset, maxValidLfaNew, keyLength, 0)) {
+            return "XOR-XNOR";
+        }
+        if (cipherByteKey0 == keyAddM && cipherByteKey1 == keyAddZ && verify_encrypted_pe_signature(buf, offset, maxValidLfaNew, keyLength, 1)) {
+            return "ADD-SUB";
+        }
+        if (cipherByteKey0 == keyRevM && cipherByteKey1 == keyRevZ && verify_encrypted_pe_signature(buf, offset, maxValidLfaNew, keyLength, 2)) {
+            return "SUB-REV";
         }
     }
 
@@ -251,7 +259,7 @@ static const char *kpa_check_offset(const uint8_t *buf, size_t size, size_t offs
 /* Whether any of the 16 offsets from p on passes the first two tests of
  * kpa_check_offset() for a key length: bytes 3 and 0x3F repeat the key where
  * that length puts it, and so does the "M". Reads p[0..0x4E]. */
-static bool kpa_block_has_candidate(const uint8_t *p)
+KPA_TARGET static bool kpa_block_has_candidate(const uint8_t *p)
 {
     const kpa_vector third = KPA_LOAD(p + 3), msb = KPA_LOAD(p + 0x3F), m = KPA_LOAD(p), letter = KPA_SET(0x4D);
     const kpa_vector b40 = KPA_LOAD(p + 40), b41 = KPA_LOAD(p + 41), b42 = KPA_LOAD(p + 42), b43 = KPA_LOAD(p + 43), b45 = KPA_LOAD(p + 45);

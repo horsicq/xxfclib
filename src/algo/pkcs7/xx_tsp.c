@@ -3,6 +3,7 @@
  */
 
 #include "xxfclib/algo/pkcs7/xx_tsp.h"
+#include "../pki/xx_pki_der_internal.h"
 
 #include <string.h>
 
@@ -33,34 +34,113 @@ static bool read_optional_tagged_int(const xx_asn1_tlv *tlv, int64_t *out)
     }
 }
 
+static bool utf8_valid(const uint8_t *s, size_t size)
+{
+    size_t i = 0U;
+    while (i < size) {
+        const uint8_t first = s[i++];
+        /* of the second byte: no long forms, no surrogates, nothing above U+10FFFF */
+        const uint8_t low = first == 0xe0U ? 0xa0U : first == 0xf0U ? 0x90U : 0x80U, high = first == 0xedU ? 0x9fU : first == 0xf4U ? 0x8fU : 0xbfU;
+        size_t more = first < 0xe0U ? 1U : first < 0xf0U ? 2U : 3U;
+        if (first < 0x80U) continue;
+        if (first < 0xc2U || first > 0xf4U || more > size - i || s[i] < low || s[i] > high) return false;
+        while (++i, --more != 0U)
+            if ((s[i] & 0xc0U) != 0x80U) return false;
+    }
+    return true;
+}
+
+/* Whether der-parser takes the characters of a string of this type. */
+static bool characters_valid(uint32_t tag, const uint8_t *s, size_t size)
+{
+    size_t i;
+    if (tag == (uint32_t)XX_ASN1_TAG_UNIVERSAL_STRING) return true;
+    if (tag == (uint32_t)XX_ASN1_TAG_BMP_STRING) return pki_utf16be_valid(s, size);
+    if (tag == (uint32_t)XX_ASN1_TAG_UTF8_STRING) return utf8_valid(s, size);
+    for (i = 0U; i < size; ++i) {
+        const uint8_t c = s[i], lower = c | 0x20U;
+        const bool digit = c == ' ' || (c >= '0' && c <= '9');
+        if (c > 0x7fU) return false;
+        if (tag == (uint32_t)XX_ASN1_TAG_NUMERIC_STRING && !digit) return false;
+        if (tag == (uint32_t)XX_ASN1_TAG_PRINTABLE_STRING && !digit && !(lower >= 'a' && lower <= 'z') && !(c >= '\'' && c <= ':' && c != '*') && c != '=' && c != '?')
+            return false;
+        if ((tag == (uint32_t)XX_ASN1_TAG_T61_STRING || tag == (uint32_t)XX_ASN1_TAG_VIDEOTEX_STRING || tag == (uint32_t)XX_ASN1_TAG_VISIBLE_STRING) && c < ' ')
+            return false;
+    }
+    return true;
+}
+
+/* The bytes of an element as BerObjectContent::as_slice() gives them upstream.
+ * INTEGER, OCTET STRING, other classes and the types that der-parser does not
+ * know may have any form. BIT STRING, whose number of unused bits is not looked
+ * at, and the character strings are primitive. */
+static bool element_bytes(const xx_asn1_tlv *tlv, const uint8_t **bytes, size_t *size)
+{
+    *bytes = tlv->content;
+    *size = tlv->content_size;
+    if (tlv->tag_class != XX_ASN1_CLASS_UNIVERSAL) return true;
+    switch (tlv->tag) {
+        case XX_ASN1_TAG_EOC:
+        case XX_ASN1_TAG_BOOLEAN:
+        case XX_ASN1_TAG_NULL:
+        case XX_ASN1_TAG_OID:
+        case XX_ASN1_TAG_ENUMERATED:
+        case XX_ASN1_TAG_RELATIVE_OID:
+        case XX_ASN1_TAG_SEQUENCE:
+        case XX_ASN1_TAG_SET:
+        case XX_ASN1_TAG_UTCTIME:
+        case XX_ASN1_TAG_GENERALIZEDTIME: return false;
+        case XX_ASN1_TAG_BIT_STRING:
+            if (tlv->constructed || *size == 0U) return false;
+            ++*bytes;
+            --*size;
+            return true;
+        case XX_ASN1_TAG_CHARACTER_STRING: return true; /* not known */
+        case XX_ASN1_TAG_OBJECT_DESCRIPTOR: return !tlv->constructed && characters_valid(tlv->tag, *bytes, *size);
+        default: return !xx_asn1_is_string_tag(tlv->tag) || (!tlv->constructed && characters_valid(tlv->tag, *bytes, *size));
+    }
+}
+
 bool xx_tsp_parse_tst_info_prefix(const uint8_t *der, size_t size, xx_tsp_tst_info *out)
 {
     xx_asn1_tlv seq, version, policy, imprint, algorithm, hashed;
     xx_asn1_cursor cursor, fields;
-    size_t used;
     if (!der || !out) return false;
     memset(out, 0, sizeof(*out));
-    if (!xx_asn1_parse_tlv(der, size, &seq, &used) || !xx_asn1_is_universal(&seq, XX_ASN1_TAG_SEQUENCE) || !xx_asn1_cursor_init(&cursor, &seq, 1U) ||
-        !xx_asn1_cursor_next(&cursor, &version) || !xx_asn1_read_int64(&version, &out->version) || !xx_asn1_cursor_next(&cursor, &policy) ||
-        !xx_asn1_cursor_next(&cursor, &imprint) || !xx_asn1_is_universal(&imprint, XX_ASN1_TAG_SEQUENCE) || !xx_asn1_cursor_init(&fields, &imprint, 2U) ||
-        !xx_asn1_cursor_next(&fields, &algorithm) || !xx_x509_parse_algorithm_identifier(&algorithm, &out->message_imprint.hash_algorithm) ||
-        !xx_asn1_cursor_next(&fields, &hashed))
+    /* Of the tags, upstream compares only the numbers. */
+    if (pki_ber_take(&der, &size, XX_ASN1_MAX_DEPTH, -1, &seq) <= 0 || seq.tag != XX_ASN1_TAG_SEQUENCE ||
+        !xx_asn1_cursor_init_span(&cursor, seq.content, seq.content_size, 1U) || !pki_ber_next(&cursor, &version) || version.tag != XX_ASN1_TAG_INTEGER ||
+        !pki_ber_next(&cursor, &policy) || !pki_ber_next(&cursor, &imprint) || imprint.tag != XX_ASN1_TAG_SEQUENCE ||
+        !xx_asn1_cursor_init_span(&fields, imprint.content, imprint.content_size, 2U) || !pki_ber_next(&fields, &algorithm) ||
+        !pki_ber_algorithm(&algorithm, &out->message_imprint.hash_algorithm) || !pki_ber_next(&fields, &hashed))
         return false;
+    (void)xx_asn1_read_int64(&version, &out->version); /* upstream does not look at the value */
     if (xx_asn1_is_universal(&policy, XX_ASN1_TAG_OID)) {
         out->policy_oid_der = policy.content;
         out->policy_oid_der_size = policy.content_size;
         if (!xx_asn1_oid_to_text(policy.content, policy.content_size, out->policy_oid, sizeof(out->policy_oid), NULL)) memcpy(out->policy_oid, "invalid", 8U);
     }
-    /* BerObjectContent::as_slice accepts primitive OCTET/BIT/string/integer. */
-    if (hashed.constructed || hashed.tag_class != XX_ASN1_CLASS_UNIVERSAL) return false;
-    if (hashed.tag == XX_ASN1_TAG_BIT_STRING) {
-        unsigned unused;
-        return xx_asn1_read_bit_string_primitive(&hashed, &unused, &out->message_imprint.hashed_message, &out->message_imprint.hashed_message_size);
+    return element_bytes(&hashed, &out->message_imprint.hashed_message, &out->message_imprint.hashed_message_size);
+}
+
+/* genTime may have any number of fractional digits (RFC 3161 2.4.2), the common
+ * reader takes three. They are dropped anyway, so it is given the time without them. */
+static bool read_gen_time(const xx_asn1_tlv *tlv, int64_t *out)
+{
+    uint8_t whole[15]; /* YYYYMMDDHHMMSSZ */
+    xx_asn1_tlv time = *tlv;
+    if (!xx_asn1_is_universal(tlv, (uint32_t)XX_ASN1_TAG_GENERALIZEDTIME)) return false;
+    if (tlv->content_size > sizeof(whole) && tlv->content[14] == '.') {
+        size_t i;
+        for (i = 15U; i + 1U < tlv->content_size; ++i)
+            if (tlv->content[i] < '0' || tlv->content[i] > '9') return false;
+        if (tlv->content[i] != 'Z') return false;
+        memcpy(whole, tlv->content, 14U);
+        whole[14] = 'Z';
+        time.content = whole;
+        time.content_size = sizeof(whole);
     }
-    if (hashed.tag != XX_ASN1_TAG_OCTET_STRING && hashed.tag != XX_ASN1_TAG_INTEGER && !xx_asn1_is_string_tag(hashed.tag)) return false;
-    out->message_imprint.hashed_message = hashed.content;
-    out->message_imprint.hashed_message_size = hashed.content_size;
-    return true;
+    return xx_asn1_read_time(&time, out);
 }
 
 bool xx_tsp_parse_tst_info(const uint8_t *der, size_t size, xx_tsp_tst_info *out)
@@ -97,10 +177,7 @@ bool xx_tsp_parse_tst_info(const uint8_t *der, size_t size, xx_tsp_tst_info *out
     }
 
     if (!xx_asn1_cursor_next(&cursor, &serial_tlv) || !xx_asn1_read_integer(&serial_tlv, &out->serial, &out->serial_size)) return false;
-    if (xx_asn1_integer_is_negative(&serial_tlv)) return false;
-    if (!xx_asn1_cursor_next(&cursor, &gentime_tlv) || !xx_asn1_is_universal(&gentime_tlv, (uint32_t)XX_ASN1_TAG_GENERALIZEDTIME) ||
-        !xx_asn1_read_time(&gentime_tlv, &out->gen_time))
-        return false;
+    if (!xx_asn1_cursor_next(&cursor, &gentime_tlv) || !read_gen_time(&gentime_tlv, &out->gen_time)) return false;
 
     /* Validate every optional field in schema order, including fields that
      * are not exposed by this API. This prevents malformed trailing bytes or
@@ -148,10 +225,8 @@ bool xx_tsp_parse_tst_info(const uint8_t *der, size_t size, xx_tsp_tst_info *out
                 field_number = 2U;
                 if (!xx_asn1_read_boolean(&next_tlv, &ordering)) return false;
             } else if (xx_asn1_is_universal(&next_tlv, (uint32_t)XX_ASN1_TAG_INTEGER)) {
-                const uint8_t *nonce;
-                size_t nonce_size;
                 field_number = 3U;
-                if (!xx_asn1_read_integer(&next_tlv, &nonce, &nonce_size) || xx_asn1_integer_is_negative(&next_tlv)) return false;
+                if (!xx_asn1_read_integer(&next_tlv, NULL, NULL)) return false;
             } else if (next_tlv.tag_class == XX_ASN1_CLASS_CONTEXT && next_tlv.constructed && next_tlv.tag == 0U) {
                 xx_asn1_cursor tsa_cursor;
                 xx_asn1_tlv general_name;
@@ -234,7 +309,7 @@ bool xx_tsp_timestamp_tokens_begin(const xx_pkcs7_signer_info *si, const char *a
 bool xx_tsp_timestamp_tokens_next(xx_asn1_cursor *cursor, xx_tsp_timestamp_token *out)
 {
     xx_asn1_tlv token;
-    if (!xx_asn1_cursor_next(cursor, &token)) return false;
+    if (!pki_ber_next(cursor, &token)) return false;
     return xx_tsp_parse_timestamp_token(token.header, token.total_size, out);
 }
 
@@ -244,7 +319,7 @@ bool xx_tsp_check_message_imprint(const xx_tsp_tst_info *info, const uint8_t *da
     xx_pki_hash hash;
     size_t digest_size;
     if (!info || (!data && size != 0U) || !info->message_imprint.hashed_message) return false;
-    hash = xx_pki_hash_from_oid(info->message_imprint.hash_algorithm.oid_text);
+    hash = xx_pki_hash_from_oid(pki_algorithm_oid(&info->message_imprint.hash_algorithm));
     digest_size = xx_pki_hash_size(hash);
     if (digest_size == 0U || digest_size > sizeof(digest) || digest_size != info->message_imprint.hashed_message_size) return false;
     return xx_pki_hash_memory(hash, data, size, digest) && memcmp(digest, info->message_imprint.hashed_message, digest_size) == 0;

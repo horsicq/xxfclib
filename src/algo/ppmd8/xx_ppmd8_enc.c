@@ -45,8 +45,7 @@ bool ppmd8_re_flush_buffer(ppmd8_range_enc *re)
 {
     if (re->error || re->obuf_pos == 0) return !re->error;
     if (re->dev) {
-        ssize_t w = xx_io_write(re->dev, re->obuf, re->obuf_pos);
-        if (w < 0 || (size_t)w != re->obuf_pos) {
+        if (!ppmd8_write_all(re->dev, re->obuf, re->obuf_pos)) {
             re->error = true;
             return false;
         }
@@ -121,10 +120,10 @@ void Ppmd8_EncodeSymbol(CPpmd8 *p, ppmd8_range_enc *re, int symbol)
     size_t charMask[256 / sizeof(size_t)];
     if (p->MinContext->NumStats != 0) {
         CPpmd_State *s = Ppmd8_GetStats(p, p->MinContext);
-        uint32_t sum;
+        uint32_t sum, total = Ppmd8_LimitTotal(p, p->MinContext->SummFreq);
         unsigned i;
         if (s->Symbol == symbol) {
-            RangeEnc_Encode(p, re, 0, s->Freq, p->MinContext->SummFreq);
+            RangeEnc_Encode(p, re, 0, s->Freq, total);
             p->FoundState = s;
             Ppmd8_Update1_0(p);
             return;
@@ -134,7 +133,7 @@ void Ppmd8_EncodeSymbol(CPpmd8 *p, ppmd8_range_enc *re, int symbol)
         i = p->MinContext->NumStats;
         do {
             if ((++s)->Symbol == symbol) {
-                RangeEnc_Encode(p, re, sum, s->Freq, p->MinContext->SummFreq);
+                RangeEnc_Encode(p, re, sum, s->Freq, total);
                 p->FoundState = s;
                 Ppmd8_Update1(p);
                 return;
@@ -148,7 +147,7 @@ void Ppmd8_EncodeSymbol(CPpmd8 *p, ppmd8_range_enc *re, int symbol)
         do {
             MASK((--s)->Symbol) = 0;
         } while (--i);
-        RangeEnc_Encode(p, re, sum, p->MinContext->SummFreq - sum, p->MinContext->SummFreq);
+        RangeEnc_Encode(p, re, sum, total - sum, total);
     } else {
         uint16_t *prob = Ppmd8_GetBinSumm(p);
         CPpmd_State *s = Ppmd8Context_OneState(p->MinContext);
@@ -172,7 +171,7 @@ void Ppmd8_EncodeSymbol(CPpmd8 *p, ppmd8_range_enc *re, int symbol)
         uint32_t escFreq;
         CPpmd_See *see;
         CPpmd_State *s;
-        uint32_t sum;
+        uint32_t sum, total;
         unsigned i, numMasked = p->MinContext->NumStats;
         do {
             p->OrderFall++;
@@ -193,7 +192,7 @@ void Ppmd8_EncodeSymbol(CPpmd8 *p, ppmd8_range_enc *re, int symbol)
                     sum += (s->Freq & (uint32_t)(MASK(s->Symbol)));
                     s++;
                 } while (--i);
-                RangeEnc_Encode(p, re, low, s1->Freq, sum + escFreq);
+                RangeEnc_Encode(p, re, low, s1->Freq, Ppmd8_LimitTotal(p, sum + escFreq));
                 Ppmd_See_Update(see);
                 p->FoundState = s1;
                 Ppmd8_Update2(p);
@@ -204,7 +203,8 @@ void Ppmd8_EncodeSymbol(CPpmd8 *p, ppmd8_range_enc *re, int symbol)
             s++;
         } while (--i);
 
-        RangeEnc_Encode(p, re, sum, escFreq, sum + escFreq);
+        total = Ppmd8_LimitTotal(p, sum + escFreq);
+        RangeEnc_Encode(p, re, sum, total - sum, total);
         see->Summ = (uint16_t)(see->Summ + sum + escFreq);
     }
 }
@@ -307,6 +307,7 @@ bool xx_ppmd8_pack_stream(ppmd8_range_enc *re, xx_io_device *src_dev, const uint
         in_processed += (int64_t)nread;
         if (pd && pd_level >= 0) xx_pd_set_current(pd, pd_level, (uint64_t)in_processed);
     }
+    if (uncomp_size >= 0 && in_processed != uncomp_size) ok = false; /* the source ended early */
 
     if (ok) {
         Ppmd8_EncodeSymbol(&ppmd, re, -1);

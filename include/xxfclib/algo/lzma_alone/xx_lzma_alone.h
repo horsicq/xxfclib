@@ -16,13 +16,16 @@ extern "C" {
 
 #define XX_LZMA_ALONE_HEADER_SIZE 13U
 
-/** Check whether a buffer begins with a syntactically valid LZMA-Alone header. */
+/** Check whether a buffer begins with a syntactically valid LZMA-Alone header.
+ * All LZMA1 properties pass, also lc + lp above 4, which LZMA2 excludes. */
 XXFC_API bool xx_lzma_alone_has_header(const uint8_t *data, size_t size);
 
 /**
- * Decode one complete LZMA-Alone stream.  The source extent must include its
- * 13-byte header and no unrelated trailing data.  An LZMA end marker is
- * required even when the header publishes a known expanded size.
+ * Decode one complete LZMA-Alone stream.  The source extent begins with its
+ * 13-byte header; what follows the stream is ignored.  A stream whose header
+ * gives no size must end with an LZMA end marker.  One whose header gives a
+ * size must end once it has that size, with an end marker or without; more
+ * data, or less, fails.
  */
 XXFC_API bool xx_lzma_alone_decode_device(xx_io_device *source, int64_t source_offset, int64_t source_size, xx_io_device *destination, int64_t *output_size,
                                           xx_pd_struct *pd);

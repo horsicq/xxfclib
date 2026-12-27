@@ -395,7 +395,7 @@ static bool zoom_parse_header(const uint8_t *file, size_t size, uint32_t *first,
     offset = ZOOM_HEADER_SIZE;
     if (note != 0) {
         /* The note block carries its own four-byte checksum after the text. */
-        if (note > (size - ZOOM_HEADER_SIZE - 4)) return false;
+        if (((size - ZOOM_HEADER_SIZE) < 4U) || (note > (size - ZOOM_HEADER_SIZE - 4U))) return false;
         offset += note + 4;
     }
 

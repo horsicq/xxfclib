@@ -44,15 +44,18 @@ XXFC_API bool xx_npack_decode_memory(const uint8_t *input, size_t input_size, ui
  * @brief Measure an NPack block without knowing its decoded size.
  *
  * Runs the identical core routine but keeps only the 2048-byte sliding
- * window, so the measure and the decode can never disagree.
+ * window, so the measure and the decode can never disagree.  Further blocks
+ * directly behind the first one are measured with it; a last block that is
+ * broken or incomplete is left out of both counts.
  *
  * @param input       Payload bytes (after the "MSTSM" magic).
  * @param input_size  Length of @p input.
- * @param max_output  Refuse a block that would decode to more than this.
- * @param consumed    Receives the payload bytes the block occupies, rounded up
+ * @param max_output  Refuse a stream that would decode to more than this.
+ * @param consumed    Receives the payload bytes the blocks occupy, rounded up
  *                    to a byte boundary. May be NULL.
  * @param produced    Receives the decoded size. May be NULL.
- * @return true when the block reached its stop code within the limit.
+ * @return true when the first block reached its stop code and no block ran
+ *         over the limit.
  */
 XXFC_API bool xx_npack_scan_memory(const uint8_t *input, size_t input_size, size_t max_output, size_t *consumed, size_t *produced);
 

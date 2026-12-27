@@ -37,15 +37,15 @@
 typedef struct ltec_bits_s {
     const uint8_t *data;
     uint64_t size;      /* bytes                                          */
-    uint64_t bit_count; /* size * 8                                       */
+    uint64_t bit_limit; /* size * 8 and the zero bits that may follow     */
     uint64_t bit_pos;
 } ltec_bits;
 
-static void ltec_bits_init(ltec_bits *reader, const uint8_t *data, size_t size)
+static void ltec_bits_init(ltec_bits *reader, const uint8_t *data, size_t size, uint32_t slack_bits)
 {
     reader->data = data;
     reader->size = (uint64_t)size;
-    reader->bit_count = (uint64_t)size * 8U;
+    reader->bit_limit = (uint64_t)size * 8U + slack_bits;
     reader->bit_pos = 0U;
 }
 
@@ -57,7 +57,7 @@ static bool ltec_read_bits(ltec_bits *reader, uint32_t count, uint32_t *value)
     uint32_t i;
 
     if (count > 24U) return false;
-    if ((reader->bit_pos + (uint64_t)count) > (reader->bit_count + (uint64_t)LTEC_TAIL_SLACK_BITS)) {
+    if ((reader->bit_pos + (uint64_t)count) > reader->bit_limit) {
         return false;
     }
     for (i = 0U; i < count; ++i) {
@@ -314,18 +314,21 @@ static bool ltec_read_c_len(ltec_bits *reader, ltec_state *state, ltec_tree *tre
  * window is the plaintext produced so far - a match may reach back to the
  * block's very first byte and never before it, which is what makes a flat
  * buffer both correct and stricter than an LHA ring window pre-filled with
- * spaces.  `out` must hold `stop_size` bytes. */
-static bool ltec_decode_block(const uint8_t *input, size_t input_size, uint8_t *out, size_t stop_size, ltec_state *state)
+ * spaces.  `out` must hold `stop_size` bytes.  Returns the number of bytes
+ * produced: less than `stop_size` when the stream is damaged or ends early.
+ * `slack_bits` zero bits may follow the input; `*past_end` tells whether any
+ * of them was needed. */
+static size_t ltec_decode_run(const uint8_t *input, size_t input_size, uint32_t slack_bits, uint8_t *out, size_t stop_size, ltec_state *state, bool *past_end)
 {
     ltec_bits reader;
     size_t produced = 0U;
     uint32_t block_remaining = 0U;
 
-    if (stop_size == 0U) return true;
-    if (input_size == 0U) return false;
+    *past_end = false;
+    if (input_size == 0U) return produced;
 
-    ltec_bits_init(&reader, input, input_size);
-    if (!ltec_skip_bits(&reader, (uint32_t)LTEC_PRELUDE_BITS)) return false;
+    ltec_bits_init(&reader, input, input_size, slack_bits);
+    if (!ltec_skip_bits(&reader, (uint32_t)LTEC_PRELUDE_BITS)) return produced;
 
     ltec_reset_tree(&state->pre_tree);
     ltec_reset_tree(&state->literal_tree);
@@ -338,24 +341,24 @@ static bool ltec_decode_block(const uint8_t *input, size_t input_size, uint8_t *
             /* A block restates all three tables in-stream after each run of
              * symbols; the 16-bit count is how many symbols the run holds. */
             if (!ltec_read_bits(&reader, 16U, &block_remaining) || (block_remaining == 0U)) {
-                return false;
+                goto stop;
             }
             if (!ltec_read_pt_len(&reader, state, (uint32_t)LTEC_NT, (uint32_t)LTEC_TBIT, LTEC_PT_SPECIAL, &state->pre_tree) ||
                 !ltec_read_c_len(&reader, state, &state->literal_tree) ||
                 !ltec_read_pt_len(&reader, state, (uint32_t)LTEC_NP, (uint32_t)LTEC_PBIT, -1, &state->position_tree)) {
-                return false;
+                goto stop;
             }
         }
         --block_remaining;
 
         if (!ltec_decode_symbol(&reader, &state->literal_tree, &symbol)) {
-            return false;
+            goto stop;
         }
         if (symbol < 256U) {
             out[produced++] = (uint8_t)symbol;
             continue;
         }
-        if (symbol >= (uint32_t)LTEC_NC) return false;
+        if (symbol >= (uint32_t)LTEC_NC) goto stop;
 
         {
             uint32_t match_length = (symbol - 256U) + (uint32_t)LTEC_THRESHOLD;
@@ -365,12 +368,12 @@ static bool ltec_decode_block(const uint8_t *input, size_t input_size, uint8_t *
             uint32_t i;
 
             if (!ltec_decode_symbol(&reader, &state->position_tree, &position_symbol) || (position_symbol >= (uint32_t)LTEC_NP)) {
-                return false;
+                goto stop;
             }
             if (position_symbol > 0U) {
                 uint32_t extra = 0U;
                 if (!ltec_read_bits(&reader, position_symbol - 1U, &extra)) {
-                    return false;
+                    goto stop;
                 }
                 distance = (1U << (position_symbol - 1U)) + extra;
             }
@@ -378,7 +381,7 @@ static bool ltec_decode_block(const uint8_t *input, size_t input_size, uint8_t *
 
             /* A back-reference before the start of the block's plaintext is a
              * malformed stream, never a wrap: the reference fails here too. */
-            if ((uint64_t)distance > (uint64_t)produced) return false;
+            if ((uint64_t)distance > (uint64_t)produced) goto stop;
             source = produced - (size_t)distance;
             /* Overlapping matches are normal here, so the copy has to be
              * byte-by-byte: a block move would read bytes this run has not
@@ -391,13 +394,25 @@ static bool ltec_decode_block(const uint8_t *input, size_t input_size, uint8_t *
         }
     }
 
-    return produced >= stop_size;
+stop:
+    *past_end = reader.bit_pos > reader.size * 8U;
+    return produced;
+}
+
+/* The zero bits behind the input may only complete a block.  What they give to
+ * one that stays incomplete is not its text, so that is decoded without them. */
+static size_t ltec_decode_block(const uint8_t *input, size_t input_size, uint8_t *out, size_t stop_size, ltec_state *state)
+{
+    bool past_end;
+    size_t produced = ltec_decode_run(input, input_size, (uint32_t)LTEC_TAIL_SLACK_BITS, out, stop_size, state, &past_end);
+    if (produced < stop_size && past_end) produced = ltec_decode_run(input, input_size, 0U, out, stop_size, state, &past_end);
+    return produced;
 }
 
 bool xx_corelltec_decode_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written)
 {
     ltec_state *state;
-    bool result;
+    size_t produced;
 
     if (written) *written = 0U;
     if (!input && (input_size != 0U)) return false;
@@ -407,12 +422,11 @@ bool xx_corelltec_decode_memory(const uint8_t *input, size_t input_size, uint8_t
     state = (ltec_state *)xx_mem_alloc(sizeof(ltec_state));
     if (!state) return false;
 
-    result = ltec_decode_block(input, input_size, output, output_size, state);
+    produced = ltec_decode_block(input, input_size, output, output_size, state);
     xx_mem_free(state);
 
-    if (!result) return false;
-    if (written) *written = output_size;
-    return true;
+    if (written) *written = produced;
+    return produced == output_size;
 }
 
 bool xx_corelltec_decode_member(const uint8_t *input, size_t input_size, size_t offset_in_block, uint8_t *output, size_t output_size, size_t *written)
@@ -420,7 +434,7 @@ bool xx_corelltec_decode_member(const uint8_t *input, size_t input_size, size_t 
     ltec_state *state;
     uint8_t *block;
     size_t stop_size;
-    bool result;
+    size_t produced;
 
     if (written) *written = 0U;
     if (!input && (input_size != 0U)) return false;
@@ -440,13 +454,13 @@ bool xx_corelltec_decode_member(const uint8_t *input, size_t input_size, size_t 
         return false;
     }
 
-    result = ltec_decode_block(input, input_size, block, stop_size, state);
-    if (result) xx_rt_memcpy(output, block + offset_in_block, output_size);
+    produced = ltec_decode_block(input, input_size, block, stop_size, state);
+    produced = produced > offset_in_block ? produced - offset_in_block : 0U;
+    xx_rt_memcpy(output, block + offset_in_block, produced);
 
     xx_mem_free(state);
     xx_mem_free(block);
 
-    if (!result) return false;
-    if (written) *written = output_size;
-    return true;
+    if (written) *written = produced;
+    return produced == output_size;
 }

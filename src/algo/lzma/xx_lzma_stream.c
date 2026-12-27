@@ -518,7 +518,8 @@ static xx_lzma_stream_result xx_lzma_decode_stream_fast(xx_lzma_stream_decoder *
         if (!decoder->lenient) return XX_LZMA_STREAM_FAILED;
         mismatch = true;
     } else if (sdk->code != 0U) {
-        if (decoder->lenient) {
+        /* A stream of declared size 0 has decoded nothing that speaks for it. */
+        if (decoder->lenient && decoder->produced != 0U) {
             mismatch = true;
         } else {
             /* Known size reached with the coder not at rest: only an end
@@ -707,7 +708,7 @@ static xx_lzma_stream_result xx_lzma_decode_stream_data(xx_lzma_stream_decoder *
 
     if (decoder->in_failed || decoder->output_failed) return XX_LZMA_STREAM_FAILED;
     if (decoder->lenient && known && marker && decoder->produced != header->declared_size) mismatch = true;
-    if (decoder->lenient && !marker && decoder->code != 0U) mismatch = true;
+    if (decoder->lenient && !marker && decoder->produced != 0U && decoder->code != 0U) mismatch = true;
     if (!marker && decoder->code != 0U && !mismatch) {
         /* Known size reached with the coder not at rest: only an end
          * marker may follow. */

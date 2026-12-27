@@ -10,6 +10,8 @@
 extern "C" {
 #endif
 
+/* CAB folder: every block restarts the coder and goes on with the models and the output before it. A block that ends
+ * before its plain size is reached fails; the blocks before it are then complete and its last byte is not written. */
 XXFC_API bool xx_quantum_cab_decode(const uint8_t *const *blocks, const size_t *block_sizes, const size_t *plain_sizes, size_t block_count, unsigned window_bits,
                                     uint8_t *output, size_t output_size, size_t *written);
 

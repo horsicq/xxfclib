@@ -26,10 +26,12 @@
  */
 
 #include "xxfclib/algo/lz5/xx_lz5.h"
+#include "../entropy/xx_entropy.h"
 
 #include <stddef.h>
 #include <stdint.h>
 #include "xxfclib/data/xx_data.h"
+#include "xxfclib/rt/xx_rt.h"
 
 #define XX_LZ5_MAGIC UINT32_C(0x184D2205)
 #define XX_LZ5_SKIP_MAGIC UINT32_C(0x184D2A50)
@@ -65,10 +67,10 @@ static uint32_t xx_lz5_xxh32(const uint8_t *data, size_t size)
         uint32_t c = 0;
         uint32_t d = 0U - XX_LZ5_XXH_P1;
         do {
-            a = xx_lz5_xxh_round(a, xx_data_get_u32(cursor, 4, 0, false));
-            b = xx_lz5_xxh_round(b, xx_data_get_u32(cursor + 4, 4, 0, false));
-            c = xx_lz5_xxh_round(c, xx_data_get_u32(cursor + 8, 4, 0, false));
-            d = xx_lz5_xxh_round(d, xx_data_get_u32(cursor + 12, 4, 0, false));
+            a = xx_lz5_xxh_round(a, xx_data_get_le32(cursor));
+            b = xx_lz5_xxh_round(b, xx_data_get_le32(cursor + 4));
+            c = xx_lz5_xxh_round(c, xx_data_get_le32(cursor + 8));
+            d = xx_lz5_xxh_round(d, xx_data_get_le32(cursor + 12));
             cursor += 16;
         } while (cursor <= limit);
         hash = xx_lz5_rotl(a, 1) + xx_lz5_rotl(b, 7) + xx_lz5_rotl(c, 12) + xx_lz5_rotl(d, 18);
@@ -77,7 +79,7 @@ static uint32_t xx_lz5_xxh32(const uint8_t *data, size_t size)
     }
     hash += (uint32_t)size;
     while ((size_t)(end - cursor) >= 4U) {
-        hash += xx_data_get_u32(cursor, 4, 0, false) * XX_LZ5_XXH_P3;
+        hash += xx_data_get_le32(cursor) * XX_LZ5_XXH_P3;
         hash = xx_lz5_rotl(hash, 17) * XX_LZ5_XXH_P4;
         cursor += 4;
     }
@@ -119,7 +121,6 @@ static bool xx_lz5_decode_block(const uint8_t *source, size_t source_size, uint8
         size_t literal_length;
         size_t match_length;
         size_t distance;
-        size_t match;
 
         if ((token >> 6) != 0U) {
             literal_length = (size_t)((token >> 3) & 3U);
@@ -136,9 +137,7 @@ static bool xx_lz5_decode_block(const uint8_t *source, size_t source_size, uint8
         if (literal_length > (size_t)(end - input) || literal_length > destination_capacity - output) {
             return false;
         }
-        for (size_t index = 0; index < literal_length; ++index) {
-            destination[output + index] = input[index];
-        }
+        xx_lz_copy(destination + output, input, SIZE_MAX, literal_length);
         input += literal_length;
         output += literal_length;
         if (input == end) {
@@ -170,10 +169,8 @@ static bool xx_lz5_decode_block(const uint8_t *source, size_t source_size, uint8
         if (match_length > SIZE_MAX - 3U) return false;
         match_length += 3U;
         if (match_length > destination_capacity - output) return false;
-        match = output - distance;
-        for (size_t index = 0; index < match_length; ++index) {
-            destination[output++] = destination[match++];
-        }
+        xx_lz_copy(destination + output, destination + output - distance, distance, match_length);
+        output += match_length;
     }
 
     if (out_written) *out_written = output - history_size;
@@ -284,9 +281,7 @@ bool xx_lz5_decompress_memory(const void *source, size_t source_size, void *dest
 
             if (uncompressed) {
                 if (block_size > destination_size - output_position) return false;
-                for (size_t index = 0; index < block_size; ++index) {
-                    output[output_position + index] = block_data[index];
-                }
+                xx_rt_memcpy(output + output_position, block_data, block_size);
                 block_output = block_size;
             } else if (independent) {
                 if (!xx_lz5_decode_block(block_data, block_size, output + output_position, destination_size - output_position, 0, &block_output) ||

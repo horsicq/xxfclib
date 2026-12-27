@@ -45,7 +45,7 @@ static double xx_entropy_neon_finish(const uint32_t total_counts[256], size_t si
             sum += count * xx_rt_log(count);
         }
     }
-    return (xx_rt_log((double)size) - sum / (double)size) * 1.44269504088896340736;
+    return xx_entropy_from_sum(sum, (double)size);
 }
 
 static XX_ENTROPY_NEON_NOINLINE void xx_entropy_histogram_neon_large(const uint8_t *p, size_t size, uint32_t total_counts[256])

@@ -46,9 +46,9 @@ XXFC_API bool xx_tivoli_decode_memory(const uint8_t *input, size_t input_size, u
  * @param input       The whole container.
  * @param input_size  Length of @p input.
  * @param max_output  Refuse a container that would unwrap to more than this.
- * @param consumed    Receives the input bytes the chain occupies (the offset
- *                    of the end-of-chain marker, or of the trailing odd byte).
- *                    May be NULL.
+ * @param consumed    Receives the input bytes the chain occupies: the offset
+ *                    just past the end-of-chain marker, or that of a trailing
+ *                    odd byte.  May be NULL.
  * @param produced    Receives the unwrapped size.  May be NULL.
  * @return true when the whole chain unwrapped and verified within the limit.
  */

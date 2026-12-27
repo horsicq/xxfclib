@@ -27,7 +27,9 @@ extern "C" {
  * @param output      Destination buffer.
  * @param output_size Capacity; must be at least the header's unpacked size.
  * @param written     Receives the number of bytes produced (0 on failure).
- * @return true only when the full declared plaintext was produced.
+ * @return true only when the full declared plaintext was produced from bytes of
+ *         the stream; up to four missing bytes at its end read as zero.  The
+ *         format has no checksum, so a cut of a few bytes can go unnoticed.
  */
 XXFC_API bool xx_kolibrikpack_decode_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written);
 

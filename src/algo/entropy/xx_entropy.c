@@ -63,16 +63,8 @@ bool xx_reverse_bits_init(xx_reverse_bits *bits, const void *source, size_t sour
 
 bool xx_reverse_bits_peek_padded(const xx_reverse_bits *bits, unsigned count, uint32_t *value)
 {
-    size_t available;
-    uint32_t result = 0;
     if (!bits || !bits->data || !value || count > 32U) return false;
-    available = bits->bit_position < (size_t)count ? bits->bit_position : (size_t)count;
-    for (size_t index = 0; index < available; ++index) {
-        size_t position = bits->bit_position - index - 1U;
-        result = (result << 1) | ((uint32_t)(bits->data[position >> 3] >> (position & 7U)) & 1U);
-    }
-    if (available) result <<= (unsigned)((size_t)count - available);
-    *value = result;
+    *value = count ? (uint32_t)(xx_reverse_bits_window(bits) >> (64U - count)) : 0U;
     return true;
 }
 
@@ -132,6 +124,7 @@ bool xx_fse_build_table(const int16_t *normalized, unsigned maximum_symbol, unsi
         int count = normalized[symbol];
         if (count < -1) return false;
         total += count < 0 ? 1U : (unsigned)count;
+        if (total > table_size) return false;
         if (count == -1) {
             spread[high_threshold--] = (uint8_t)symbol;
             symbol_next[symbol] = 1;
@@ -142,6 +135,7 @@ bool xx_fse_build_table(const int16_t *normalized, unsigned maximum_symbol, unsi
     if (total != table_size) return false;
 
     step = (table_size >> 1) + (table_size >> 3) + 3U;
+    if ((step & 1U) == 0U) return false; /* Tables of 2 and 8 cells: the walk would stay on the first one. */
     for (unsigned symbol = 0; symbol <= maximum_symbol; ++symbol) {
         int count = normalized[symbol];
         for (int index = 0; index < count; ++index) {
@@ -201,17 +195,17 @@ bool xx_fse_read_table(const uint8_t *source, size_t source_size, unsigned maxim
                     break;
                 }
                 bits.bit_position += 16U;
-                if (zero_end > maximum_symbol - 24U) return false;
+                if (zero_end + 24U > maximum_symbol) return false;
                 zero_end += 24U;
             }
             for (;;) {
                 if (!xx_forward_peek(&bits, 2, &value)) return false;
                 if (value != 3U) break;
                 bits.bit_position += 2U;
-                if (zero_end > maximum_symbol - 3U) return false;
+                if (zero_end + 3U > maximum_symbol) return false;
                 zero_end += 3U;
             }
-            if (!xx_forward_read(&bits, 2, &value) || zero_end > maximum_symbol - value) {
+            if (!xx_forward_read(&bits, 2, &value) || zero_end + value > maximum_symbol) {
                 return false;
             }
             zero_end += value;
@@ -401,18 +395,21 @@ bool xx_huf_read_table(const uint8_t *source, size_t source_size, xx_huf_table *
 bool xx_huf_decode_1stream(const uint8_t *source, size_t source_size, const xx_huf_table *table, uint8_t *destination, size_t destination_size)
 {
     xx_reverse_bits bits;
+    size_t output = 0U;
+    unsigned shift;
     if (!source || !table || !destination || table->table_log == 0U || table->table_log > 12U || !xx_reverse_bits_init(&bits, source, source_size)) return false;
-    for (size_t index = 0; index < destination_size; ++index) {
-        uint32_t slot;
-        const xx_huf_entry *entry;
-        if (!xx_reverse_bits_peek_padded(&bits, table->table_log, &slot) || slot >= (1U << table->table_log)) {
-            return false;
+    shift = 64U - table->table_log;
+    while (output < destination_size) {
+        /* A window of 57 bits holds four codes of at most 12. */
+        uint64_t window = xx_reverse_bits_window(&bits);
+        unsigned codes = destination_size - output < 4U ? 1U : 4U;
+        for (; codes != 0U; --codes) {
+            const xx_huf_entry *entry = &table->entries[window >> shift];
+            if ((unsigned)entry->bit_count - 1U >= table->table_log || (size_t)entry->bit_count > bits.bit_position) return false;
+            destination[output++] = entry->symbol;
+            window <<= entry->bit_count;
+            bits.bit_position -= entry->bit_count;
         }
-        entry = &table->entries[slot];
-        if (entry->bit_count == 0U || !xx_reverse_bits_skip(&bits, entry->bit_count)) {
-            return false;
-        }
-        destination[index] = entry->symbol;
     }
     return bits.bit_position == 0U;
 }
@@ -585,11 +582,7 @@ double xx_entropy_calculate(const void *data, size_t size)
         }
     }
 
-    double dsize = (double)size;
-    double result = xx_rt_log(dsize) - (sum / dsize);
-    const double inv_log2 = 1.44269504088896340736; /* 1.0 / ln(2.0) */
-
-    return result * inv_log2;
+    return xx_entropy_from_sum(sum, (double)size);
 }
 
 double xx_entropy(const void *data, size_t size)
@@ -645,7 +638,7 @@ double xx_entropy_calculate_device(xx_io_device *dev, int64_t offset, int64_t si
             sum += count * xx_rt_log(count);
         }
     }
-    result = (xx_rt_log((double)size) - sum / (double)size) * 1.44269504088896340736;
+    result = xx_entropy_from_sum(sum, (double)size);
 finish:
     if (temporary) xx_io_close(temporary);
     return result;

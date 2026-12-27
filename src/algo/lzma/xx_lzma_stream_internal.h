@@ -47,8 +47,8 @@ size_t xx_lzma_stream_model_entries(const xx_lzma_stream_props *properties);
 xx_lzma_stream_decoder *xx_lzma_stream_decoder_create(xx_io_device *device, xx_io_device *destination, xx_pd_struct *pd);
 void xx_lzma_stream_decoder_free(xx_lzma_stream_decoder *decoder);
 /* Off by default. When on, a known-size stream may end with an end marker
- * before its declared size, or reach the declared size with the coder not at
- * rest (the output stops there, a match crossing it is cut); either is
+ * before its declared size, or reach a declared size above 0 with the coder
+ * not at rest (the output stops there, a match crossing it is cut); either is
  * reported through info->size_mismatch rather than failing. */
 void xx_lzma_stream_decoder_set_lenient(xx_lzma_stream_decoder *decoder, bool lenient);
 

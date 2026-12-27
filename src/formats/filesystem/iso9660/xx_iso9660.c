@@ -245,7 +245,10 @@ static char *xx_iso9660_output_key(const char *name)
  * table, or the free one where it belongs. */
 static const xx_iso9660_entry *xx_iso9660_output_find(const xx_iso9660_private *parsed, const char *key, size_t *slot)
 {
-    if (!parsed->output_capacity) return NULL;
+    if (!parsed->output_capacity) {
+        *slot = 0U;
+        return NULL;
+    }
     for (*slot = xx_iso9660_output_hash(key) & (parsed->output_capacity - 1U); parsed->output_slots[*slot]; *slot = (*slot + 1U) & (parsed->output_capacity - 1U)) {
         const xx_iso9660_entry *entry = &parsed->entries[parsed->output_slots[*slot] - 1U];
         if (!xx_rt_strcmp(entry->output_key, key)) return entry;

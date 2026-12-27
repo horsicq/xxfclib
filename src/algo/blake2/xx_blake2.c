@@ -6,6 +6,7 @@
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/blake2/xx_blake2.h"
+#include "xxfclib/data/xx_data.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "../../global/xx_read_buffer_internal.h"
@@ -66,7 +67,7 @@ static void xx_blake2_compress(xx_blake2sp_node *node, bool final, bool last_nod
     uint32_t message[16], work[16];
     unsigned i;
     for (i = 0; i < 16; ++i) {
-        message[i] = xx_mem_load32(node->pending + 4U * i);
+        message[i] = xx_data_get_le32(node->pending + 4U * i);
     }
     for (i = 0; i < 8; ++i) {
         work[i] = node->words[i];
@@ -127,7 +128,7 @@ static void xx_blake2_node_final(xx_blake2sp_node *node, bool last_node, uint8_t
     node->compressed_size += node->pending_size;
     xx_rt_memset(node->pending + node->pending_size, 0, sizeof(node->pending) - node->pending_size);
     xx_blake2_compress(node, true, last_node);
-    for (i = 0; i < 8; ++i) xx_mem_store32(digest + 4U * i, node->words[i]);
+    for (i = 0; i < 8; ++i) xx_data_set_le32(digest + 4U * i, node->words[i]);
 }
 
 bool xx_blake2sp_init(xx_blake2sp_context *context)

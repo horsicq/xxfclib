@@ -5,12 +5,13 @@
 #include "xxfclib/algo/nchash/xx_nchash.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/memory/xx_memory.h"
+#include "../../global/xx_read_buffer_internal.h"
 #include <string.h>
 
 /* Helper bit rotation functions */
 static inline uint32_t xx_nchash_rotl32(uint32_t x, unsigned r)
 {
-    return (x << r) | (x >> (32U - r));
+    return (x << (r & 31U)) | (x >> ((32U - r) & 31U));
 }
 
 static inline uint32_t xx_nchash_rotr32(uint32_t x, unsigned r)
@@ -190,9 +191,9 @@ uint32_t xx_nchash_ap(const void *data, size_t size)
     if (p) {
         for (size_t i = 0; i < size; ++i) {
             if ((i & 1) == 0) {
-                h ^= ((h << 7) ^ p[i] ^ (h >> 3));
+                h ^= ((h << 7) ^ (p[i] * (h >> 3)));
             } else {
-                h ^= (~((h << 11) ^ p[i] ^ (h >> 5)));
+                h ^= (~((h << 11) + (p[i] ^ (h >> 5))));
             }
         }
     }
@@ -258,6 +259,10 @@ uint32_t xx_nchash_oat(const void *data, size_t size)
 /* --- MurmurHash3                                                       --- */
 /* ========================================================================= */
 
+/* Multipliers of the x64_128 variant */
+#define MURMUR3_128_C1 0x87C37B91114253D5ULL
+#define MURMUR3_128_C2 0x4CF5AD432745937FULL
+
 static inline uint32_t xx_nchash_fmix32(uint32_t h)
 {
     h ^= h >> 16;
@@ -322,8 +327,8 @@ void xx_nchash_murmur3_128(const void *data, size_t size, uint64_t seed, uint8_t
     const uint8_t *p = (const uint8_t *)data;
     uint64_t h1 = seed;
     uint64_t h2 = seed;
-    const uint64_t c1 = 0x87C37B91114253D5ULL;
-    const uint64_t c2 = 0x4CF5AD4327459204ULL;
+    const uint64_t c1 = MURMUR3_128_C1;
+    const uint64_t c2 = MURMUR3_128_C2;
     size_t nblocks = size / 16;
 
     if (p) {
@@ -860,18 +865,31 @@ const char *xx_nchash_type_to_string(xx_nchash_type_t type)
     }
 }
 
-xx_nchash_type_t xx_nchash_string_to_type(const char *name)
+#define XX_NCHASH_NAME_SIZE 64
+
+/* Lower-case copy of name without separators and parentheses */
+static void xx_nchash_normalize_name(const char *name, char norm[XX_NCHASH_NAME_SIZE])
 {
-    if (!name) return XX_NCHASH_COUNT;
-    char norm[64];
     size_t pos = 0;
-    for (size_t i = 0; name[i] && pos + 1 < sizeof(norm); ++i) {
+    for (size_t i = 0; name[i] && pos + 1 < XX_NCHASH_NAME_SIZE; ++i) {
         char c = name[i];
         if (c >= 'A' && c <= 'Z') c = (char)(c + ('a' - 'A'));
-        if (c == '-' || c == '_' || c == ' ' || c == '/') continue;
+        if (c == '-' || c == '_' || c == ' ' || c == '/' || c == '(' || c == ')') continue;
         norm[pos++] = c;
     }
     norm[pos] = 0;
+}
+
+xx_nchash_type_t xx_nchash_string_to_type(const char *name)
+{
+    if (!name) return XX_NCHASH_COUNT;
+    char norm[XX_NCHASH_NAME_SIZE], known[XX_NCHASH_NAME_SIZE];
+    xx_nchash_normalize_name(name, norm);
+
+    for (int type = 0; type < XX_NCHASH_COUNT; ++type) {
+        xx_nchash_normalize_name(xx_nchash_type_to_string((xx_nchash_type_t)type), known);
+        if (!strcmp(norm, known)) return (xx_nchash_type_t)type;
+    }
 
     if (!strcmp(norm, "fnv132") || !strcmp(norm, "fnv1")) return XX_NCHASH_FNV1_32;
     if (!strcmp(norm, "fnv1a32") || !strcmp(norm, "fnv1a")) return XX_NCHASH_FNV1A_32;
@@ -1069,9 +1087,9 @@ void xx_nchash_context_update(xx_nchash_context *ctx, const void *data, size_t s
         case XX_NCHASH_AP:
             for (size_t i = 0; i < size; ++i) {
                 if ((ctx->u.ap.index & 1) == 0) {
-                    ctx->u.ap.state ^= ((ctx->u.ap.state << 7) ^ p[i] ^ (ctx->u.ap.state >> 3));
+                    ctx->u.ap.state ^= ((ctx->u.ap.state << 7) ^ (p[i] * (ctx->u.ap.state >> 3)));
                 } else {
-                    ctx->u.ap.state ^= (~((ctx->u.ap.state << 11) ^ p[i] ^ (ctx->u.ap.state >> 5)));
+                    ctx->u.ap.state ^= (~((ctx->u.ap.state << 11) + (p[i] ^ (ctx->u.ap.state >> 5))));
                 }
                 ctx->u.ap.index++;
             }
@@ -1134,7 +1152,7 @@ void xx_nchash_context_update(xx_nchash_context *ctx, const void *data, size_t s
         }
         case XX_NCHASH_MURMUR3_128: {
             xx_nchash_murmur3_128_ctx *m = &ctx->u.murmur3_128;
-            const uint64_t c1 = 0x87C37B91114253D5ULL, c2 = 0x4CF5AD4327459204ULL;
+            const uint64_t c1 = MURMUR3_128_C1, c2 = MURMUR3_128_C2;
             size_t offset = 0;
             if (m->buffered) {
                 while (m->buffered < 16 && offset < size) {
@@ -1332,7 +1350,7 @@ bool xx_nchash_context_final(xx_nchash_context *ctx, void *digest, size_t digest
         }
         case XX_NCHASH_MURMUR3_128: {
             xx_nchash_murmur3_128_ctx *m = &ctx->u.murmur3_128;
-            const uint64_t c1 = 0x87C37B91114253D5ULL, c2 = 0x4CF5AD4327459204ULL;
+            const uint64_t c1 = MURMUR3_128_C1, c2 = MURMUR3_128_C2;
             uint64_t k1 = 0, k2 = 0;
             switch (m->buffered) {
                 case 15: k2 ^= (uint64_t)m->buffer[14] << 48; /* fallthrough */
@@ -1495,7 +1513,7 @@ bool xx_nchash_context_final(xx_nchash_context *ctx, void *digest, size_t digest
 bool xx_nchash_device(xx_io_device *device, int64_t offset, int64_t size, xx_nchash_type_t type, const uint8_t *key_or_null, uint64_t seed, void *digest,
                       size_t digest_size, xx_pd_struct *pd)
 {
-    if (!device || !digest || type >= XX_NCHASH_COUNT) return false;
+    if (!device || !digest || type >= XX_NCHASH_COUNT || digest_size < xx_nchash_digest_size(type)) return false;
     int64_t dev_size = xx_io_total_size(device);
     if (offset < 0) offset = 0;
     if (dev_size >= 0 && offset > dev_size) return false;
@@ -1515,31 +1533,34 @@ bool xx_nchash_device(xx_io_device *device, int64_t offset, int64_t size, xx_nch
     if (seed) xx_nchash_context_set_seed(&ctx, seed);
     if (key_or_null) xx_nchash_context_set_key(&ctx, key_or_null);
 
-    const size_t chunk_size = 65536;
-    uint8_t buffer[65536];
+    uint8_t *buffer = NULL;
+    size_t capacity = 0;
     int64_t remaining = total;
     int pd_level = -1;
+    bool ok = false;
+
+    if (remaining > 0) {
+        buffer = (uint8_t *)xx_read_buffer_alloc((uint64_t)remaining, &capacity);
+        if (!buffer) return false;
+    }
 
     if (pd) {
         pd_level = xx_pd_enter_level(pd, (uint64_t)total, "Calculating Hash");
     }
 
     while (remaining > 0) {
-        if (pd && xx_pd_is_stopped(pd)) {
-            if (pd_level >= 0) xx_pd_leave_level(pd, pd_level);
-            return false;
-        }
-        size_t to_read = (uint64_t)remaining < chunk_size ? (size_t)remaining : chunk_size;
+        if (pd && xx_pd_is_stopped(pd)) goto cleanup;
+        size_t to_read = (uint64_t)remaining < capacity ? (size_t)remaining : capacity;
         ssize_t n = xx_io_read(device, buffer, to_read);
-        if (n <= 0 || (size_t)n > to_read) {
-            if (pd_level >= 0) xx_pd_leave_level(pd, pd_level);
-            return false;
-        }
+        if (n <= 0 || (size_t)n > to_read) goto cleanup;
         xx_nchash_context_update(&ctx, buffer, (size_t)n);
         remaining -= n;
         if (pd && pd_level >= 0) xx_pd_increment_current(pd, pd_level, (uint64_t)n);
     }
+    if (!xx_pd_is_stopped(pd)) ok = xx_nchash_context_final(&ctx, digest, digest_size);
 
+cleanup:
     if (pd_level >= 0) xx_pd_leave_level(pd, pd_level);
-    return xx_nchash_context_final(&ctx, digest, digest_size);
+    xx_mem_free(buffer);
+    return ok;
 }

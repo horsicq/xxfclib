@@ -28,6 +28,8 @@ XXFC_API bool xx_tarx2_encrypt_blocks(const uint8_t *source, uint8_t *destinatio
 /**
  * Decrypt the fixed-key Blowfish transport, unwrap its Gzip member, and emit
  * the ordinary TAR payload.  The source range includes the TARX2 header.
+ * The Gzip data is checked while it is written: after a failure destination
+ * may hold a part of the payload.
  */
 XXFC_API bool xx_tarx2_decode_device(xx_io_device *source, int64_t source_offset, int64_t source_size, xx_io_device *destination, int64_t *output_size, xx_pd_struct *pd);
 

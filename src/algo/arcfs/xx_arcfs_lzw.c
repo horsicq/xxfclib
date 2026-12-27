@@ -15,6 +15,9 @@
 
 #define ARCFS_LZW_CLEAR 0x100U
 #define ARCFS_LZW_FIRST_FREE 0x101U
+/* ARC's run filter reads at most two bytes for one byte of output (0x90 0x00).  Only runs of length one, which it never writes, read
+ * bytes without any output; this many bytes more than that are tolerated. */
+#define ARCFS_LZW_FILTER_MARGIN 4096U
 
 typedef struct arcfs_sink_s {
     uint8_t *output;
@@ -139,6 +142,7 @@ bool xx_arcfs_lzw_decode_memory(const uint8_t *input, size_t input_size, uint8_t
     uint32_t capacity;
     int32_t previous = -1;
     uint8_t previous_first = 0U;
+    size_t filter_budget;
     bool result = false;
 
     if (written) *written = 0U;
@@ -162,6 +166,7 @@ bool xx_arcfs_lzw_decode_memory(const uint8_t *input, size_t input_size, uint8_t
     sink.output = output;
     sink.output_size = output_size;
     sink.rle90 = apply_rle90;
+    filter_budget = output_size > (SIZE_MAX - ARCFS_LZW_FILTER_MARGIN) / 2U ? SIZE_MAX : output_size * 2U + ARCFS_LZW_FILTER_MARGIN;
 
     while (sink.position < output_size) {
         uint32_t code;
@@ -181,9 +186,10 @@ bool xx_arcfs_lzw_decode_memory(const uint8_t *input, size_t input_size, uint8_t
             previous_first = (uint8_t)code;
             continue;
         }
+        /* Entries from free_code on are not defined yet; only the next one can be named, by the KwKwK case. */
+        if (code > reader.free_code) goto done;
         current = code;
-        if (code >= reader.free_code) {
-            if (stack_size >= capacity) goto done;
+        if (code == reader.free_code) {
             stack[stack_size++] = previous_first;
             current = (uint32_t)previous;
         }
@@ -195,6 +201,10 @@ bool xx_arcfs_lzw_decode_memory(const uint8_t *input, size_t input_size, uint8_t
         first = current;
         if (stack_size >= capacity) goto done;
         stack[stack_size++] = (uint8_t)first;
+        if (apply_rle90) {
+            if (stack_size > filter_budget) goto done;
+            filter_budget -= stack_size;
+        }
         while (stack_size != 0U) {
             if (!arcfs_sink_push(&sink, stack[--stack_size])) goto done;
         }

@@ -4,7 +4,7 @@
 #include "xx_sha_neon.h"
 
 #ifdef XX_SHA_NEON
-#include "xxfclib/memory/xx_memory.h"
+#include "../xx_sha_internal.h"
 
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <arm64_neon.h>
@@ -167,7 +167,7 @@ void xx_sha1_blocks_neon(uint32_t state[5], const uint8_t *blocks, size_t block_
         xx_sha1_rounds_neon(state, words);
         blocks += 64U;
     }
-    xx_mem_zero(words, sizeof(words));
+    sha_clear(words, sizeof(words));
 }
 
 XX_SHA_NEON_NOINLINE
@@ -179,6 +179,6 @@ void xx_sha256_blocks_neon(uint32_t state[8], const uint8_t *blocks, size_t bloc
         xx_sha256_rounds_neon(state, words);
         blocks += 64U;
     }
-    xx_mem_zero(words, sizeof(words));
+    sha_clear(words, sizeof(words));
 }
 #endif /* XX_SHA_NEON */

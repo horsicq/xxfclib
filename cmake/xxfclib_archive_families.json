@@ -4823,6 +4823,7 @@
    "sort": false,
    "codepages": true,
    "codecs": [
+    "adler32",
     "crc",
     "lzo",
     "lzop"
@@ -4831,6 +4832,11 @@
     "archive/lzop"
    ],
    "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
     "src/algo/crc/platforms/xx_crc32_arm.c",
     "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
     "src/algo/crc/platforms/xx_crc32c_sse42.c",
@@ -9023,6 +9029,7 @@
    "sort": true,
    "codepages": false,
    "codecs": [
+    "adler32",
     "crc",
     "lzo",
     "lzop"
@@ -9033,6 +9040,11 @@
     "archive/tar_lzop"
    ],
    "sources": [
+    "src/algo/adler32/platforms/xx_adler32_arm_dotprod.c",
+    "src/algo/adler32/platforms/xx_adler32_avx2.c",
+    "src/algo/adler32/platforms/xx_adler32_neon.c",
+    "src/algo/adler32/platforms/xx_adler32_sse2.c",
+    "src/algo/adler32/xx_adler32.c",
     "src/algo/crc/platforms/xx_crc32_arm.c",
     "src/algo/crc/platforms/xx_crc32_arm_pmull.c",
     "src/algo/crc/platforms/xx_crc32c_sse42.c",
@@ -23245,12 +23257,14 @@
    "sort": false,
    "codepages": false,
    "codecs": [
+    "md5",
     "tivoli"
    ],
    "formats": [
     "installer/tivoli"
    ],
    "sources": [
+    "src/algo/md5/xx_md5.c",
     "src/algo/tivoli/xx_tivoli.c",
     "src/formats/installer/tivoli/xx_tivoli.c",
     "src/formats/installer/tivoli/xx_tivoli_extractor.c"

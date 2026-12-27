@@ -22,9 +22,14 @@
 #define XX_ZLIB_CM_DEFLATE 8U
 #define XX_ZLIB_FDICT 0x20U
 
+/* Data that does not compress goes into stored blocks with an overhead of 5
+ * bytes each. At levels 4 to 9 the encoder may start a new one after every
+ * 512 tokens, which cover at least 512 bytes, and with every new parse of up
+ * to 65000 tokens. */
 size_t xx_zlib_stream_compress_bound(size_t source_size)
 {
-    size_t overhead = (source_size >> 12) + (source_size >> 14) + (source_size >> 25) + 13U;
+    size_t stored_blocks = source_size / 512U + source_size / 16384U + 2U;
+    size_t overhead = XX_ZLIB_HEADER_SIZE + stored_blocks * 5U + XX_ZLIB_TRAILER_SIZE;
     if (source_size > SIZE_MAX - overhead) return SIZE_MAX;
     return source_size + overhead;
 }

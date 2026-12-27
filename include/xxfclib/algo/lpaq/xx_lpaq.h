@@ -24,10 +24,16 @@ XXFC_API uint64_t xx_lpaq_memory_required(unsigned version, unsigned level);
  * packed points at the whole stream including its header ("pQ", version,
  * level digit, big-endian size, and for LPAQ8 the method byte); version must
  * equal the header's version byte and out_size the header's size field.
- * Bytes after the coded data are ignored. The streams carry no checksum:
- * success means the header is valid, the coded data was not exhausted early
- * and (LPAQ8) the stored method agrees with the decoded data the way the
- * original decoder requires.
+ *
+ * The stream does not record where it ends, and the decoder reads up to three
+ * bytes behind it, so pass the exact size where it is known. Other data that
+ * follow the stream can change the end of the output. In most cases, but not in
+ * all, the stream then fails like a damaged one; so does a stream that is padded
+ * with the value of its own last byte.
+ * The streams carry no checksum: success means the header is valid, the coded
+ * data starts with the very bytes that the original encoder writes for this
+ * output, and (LPAQ8) the stored method agrees with the decoded data the way
+ * the original decoder requires.
  *
  * Returns false on any inconsistency, on allocation failure and when pd is
  * stopped; out may then hold partial data. Input and output must not overlap.

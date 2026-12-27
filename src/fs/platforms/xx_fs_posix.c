@@ -73,6 +73,11 @@ static bool xx_fs_posix_is_dot(const char *name)
 
 bool xx_fs_platform_enumerate(const char *path, xx_fs_platform_entry_fn callback, void *context)
 {
+    return xx_fs_platform_enumerate_ex(path, callback, context, true);
+}
+
+bool xx_fs_platform_enumerate_ex(const char *path, xx_fs_platform_entry_fn callback, void *context, bool follow_links)
+{
     DIR *directory;
     struct dirent *item;
     bool result = true;
@@ -103,6 +108,15 @@ bool xx_fs_platform_enumerate(const char *path, xx_fs_platform_entry_fn callback
             known_type = true;
         }
 #endif
+        if (!known_type && !follow_links) {
+            struct stat info;
+            if (fstatat(dirfd(directory), item->d_name, &info, AT_SYMLINK_NOFOLLOW) != 0 ||
+                (!S_ISREG(info.st_mode) && !S_ISDIR(info.st_mode))) {
+                continue;
+            }
+            is_dir = S_ISDIR(info.st_mode);
+            known_type = true;
+        }
         if (!known_type) {
             size_t path_length = xx_rt_strlen(path);
             size_t name_length = xx_rt_strlen(item->d_name);

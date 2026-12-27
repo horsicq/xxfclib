@@ -181,7 +181,10 @@ bool xx_wintersoft_ahuff_decode_memory(const uint8_t *input, size_t input_size, 
     if (!input && (input_size != 0)) {
         return false;
     }
-    if (!output || (output_size == 0)) {
+    if (output_size == 0) {
+        return true;
+    }
+    if (!output) {
         return false;
     }
 

@@ -26,7 +26,7 @@
 typedef struct xx_arj_decoder_s {
     const uint8_t *input;
     size_t input_size;
-    size_t input_pos;
+    size_t input_pos; /* also counts the zero bytes read past the end */
     uint16_t bit_buf;
     uint8_t sub_bit_buf;
     int bit_count;
@@ -42,6 +42,13 @@ typedef struct xx_arj_decoder_s {
     bool error;
 } xx_arj_decoder;
 
+/* True when a decoded bit lies behind the end of the input; the bits of bit_buf, sub_bit_buf and get_buf are not decoded yet.  A complete
+ * member holds every bit, and without this check method 4 decodes zero bits up to any declared size. */
+static bool xx_arj_is_overrun(const xx_arj_decoder *state)
+{
+    return state->input_pos > state->input_size && (state->input_pos - state->input_size) * 8U > XX_ARJ_CODE_BITS + (size_t)state->bit_count + (size_t)state->get_len;
+}
+
 static bool xx_arj_fill_bits(xx_arj_decoder *state, unsigned count)
 {
     if (!state || state->error || count > XX_ARJ_CODE_BITS) {
@@ -53,7 +60,8 @@ static bool xx_arj_fill_bits(xx_arj_decoder *state, unsigned count)
     while ((int)count > state->bit_count) {
         state->bit_buf |= (uint16_t)((uint16_t)state->sub_bit_buf << (count - (unsigned)state->bit_count));
         count -= (unsigned)state->bit_count;
-        state->sub_bit_buf = state->input_pos < state->input_size ? state->input[state->input_pos++] : 0U;
+        state->sub_bit_buf = state->input_pos < state->input_size ? state->input[state->input_pos] : 0U;
+        ++state->input_pos;
         state->bit_count = 8;
     }
     state->bit_buf |= (uint16_t)(state->sub_bit_buf >> (state->bit_count - (int)count));
@@ -365,7 +373,7 @@ static bool xx_arj_decode_compressed(uint8_t method, const uint8_t *input, size_
     state.input_size = input_size;
     if (!xx_arj_fill_bits(&state, XX_ARJ_CODE_BITS)) return false;
 
-    while (produced < output_size && !state.error) {
+    while (produced < output_size && !state.error && !xx_arj_is_overrun(&state)) {
         unsigned token = fastest ? xx_arj_decode_fast_value(&state, 0U, 7U) : xx_arj_decode_c(&state);
         bool literal = fastest ? token == 0U : token <= 255U;
         if (state.error) break;
@@ -410,7 +418,7 @@ static bool xx_arj_decode_compressed(uint8_t method, const uint8_t *input, size_
         }
     }
     if (written) *written = produced;
-    return !state.error && produced == output_size && state.input_pos == input_size && (fastest || state.block_size == 0U);
+    return !state.error && produced == output_size && state.input_pos >= input_size && !xx_arj_is_overrun(&state) && (fastest || state.block_size == 0U);
 }
 
 bool xx_arj_decode_memory(uint8_t method, const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written)

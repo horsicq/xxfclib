@@ -21,7 +21,6 @@
 
 #include "xxfclib/rt/xx_rt.h"
 #include "xx_lzma_internal.h"
-#include "platforms/xx_lzma_platform.h"
 #include "xx_lzma2_filters_internal.h"
 #include "asm/xx_lzma_asm.h"
 #include "../../io/xx_io_buffer.h"
@@ -65,7 +64,11 @@ static bool rd_refill(lzma_range_dec *rd)
             return false;
         }
     }
-    size_t want = rd->ibuf_capacity;
+    /* Start small and double: a caller that cannot tell where its stream ends
+     * passes the rest of its file, and a file of many small streams must not
+     * be read once for each of them. */
+    size_t want = rd->ibuf_len < 2048U ? 4096U : rd->ibuf_len * 2U;
+    if (want > rd->ibuf_capacity) want = rd->ibuf_capacity;
     if (rd->remaining >= 0) {
         if (rd->remaining == 0) {
             rd->eof = true;
@@ -96,45 +99,7 @@ static bool rd_refill(lzma_range_dec *rd)
     return true;
 }
 
-static XX_LZMA_INLINE uint8_t rd_byte(lzma_range_dec *rd)
-{
-    if (rd->ibuf_pos < rd->ibuf_len) {
-        return rd->ibuf[rd->ibuf_pos++];
-    }
-    if (!rd_refill(rd)) {
-        rd->error = true;
-        return 0;
-    }
-    return rd->ibuf[rd->ibuf_pos++];
-}
-
-static uint64_t rd_bytes_left(const lzma_range_dec *rd)
-{
-    uint64_t buffered = (uint64_t)(rd->ibuf_len - rd->ibuf_pos);
-    return buffered + (rd->remaining > 0 ? (uint64_t)rd->remaining : 0u);
-}
-
-static bool rd_read_exact(lzma_range_dec *rd, uint8_t *data, size_t size, xx_pd_struct *pd, const xx_lzma_platform *platform)
-{
-    while (size != 0) {
-        size_t amount;
-        if (pd && xx_pd_is_stopped(pd)) return false;
-        if (!rd_refill(rd)) {
-            rd->error = true;
-            return false;
-        }
-        amount = rd->ibuf_len - rd->ibuf_pos;
-        if (amount > size) amount = size;
-        if (pd && amount > 4096) amount = 4096;
-        platform->copy(data, rd->ibuf + rd->ibuf_pos, amount);
-        rd->ibuf_pos += amount;
-        data += amount;
-        size -= amount;
-    }
-    return true;
-}
-
-static bool lzma_rd_init_sized(lzma_range_dec *rd, xx_io_device *dev, const uint8_t *mem, size_t mem_size, int64_t remaining, size_t capacity)
+bool lzma_rd_init(lzma_range_dec *rd, xx_io_device *dev, const uint8_t *mem, size_t mem_size, int64_t remaining)
 {
     xx_rt_memset(rd, 0, sizeof(*rd));
     rd->dev = dev;
@@ -142,14 +107,9 @@ static bool lzma_rd_init_sized(lzma_range_dec *rd, xx_io_device *dev, const uint
     rd->mem_size = mem_size;
     rd->remaining = remaining;
     rd->range = 0xFFFFFFFFu;
-    rd->ibuf_capacity = capacity;
+    rd->ibuf_capacity = xx_get_file_buffer_size();
     if ((!dev && !mem) || (remaining >= 0 && remaining < 5) || (mem && (uint64_t)remaining > (uint64_t)mem_size)) return false;
     return true;
-}
-
-bool lzma_rd_init(lzma_range_dec *rd, xx_io_device *dev, const uint8_t *mem, size_t mem_size, int64_t remaining)
-{
-    return lzma_rd_init_sized(rd, dev, mem, mem_size, remaining, xx_get_file_buffer_size());
 }
 
 void lzma_rd_free(lzma_range_dec *rd)
@@ -243,7 +203,21 @@ static bool lzma_dict_flush(lzma_decoder *dec, lzma_out *o)
     return true;
 }
 
-lzma_decoder *lzma_dec_create(const lzma_props *props)
+/* The window need not hold more than the whole output: a stream may claim a
+ * dictionary of up to 1 GiB, whatever its size. */
+static SRes lzma_allocate(CLzmaDec *p, unsigned lclppb, uint32_t dict_size, uint64_t output_max)
+{
+    Byte raw_props[LZMA_PROPS_SIZE];
+    if (dict_size > output_max) dict_size = (uint32_t)output_max;
+    raw_props[0] = (Byte)lclppb;
+    raw_props[1] = (Byte)(dict_size);
+    raw_props[2] = (Byte)(dict_size >> 8);
+    raw_props[3] = (Byte)(dict_size >> 16);
+    raw_props[4] = (Byte)(dict_size >> 24);
+    return LzmaDec_Allocate(p, raw_props, LZMA_PROPS_SIZE, &g_xx_sz_alloc);
+}
+
+lzma_decoder *lzma_dec_create(const lzma_props *props, uint64_t output_max)
 {
     lzma_decoder *dec = (lzma_decoder *)xx_mem_alloc(sizeof(lzma_decoder));
     if (!dec) {
@@ -251,17 +225,9 @@ lzma_decoder *lzma_dec_create(const lzma_props *props)
         return NULL;
     }
     xx_rt_memset(dec, 0, sizeof(*dec));
-    dec->props = *props;
-
-    Byte raw_props[5];
-    raw_props[0] = (Byte)((props->pb * 5 + props->lp) * 9 + props->lc);
-    raw_props[1] = (Byte)(props->dict_size);
-    raw_props[2] = (Byte)(props->dict_size >> 8);
-    raw_props[3] = (Byte)(props->dict_size >> 16);
-    raw_props[4] = (Byte)(props->dict_size >> 24);
 
     LzmaDec_Construct(&dec->dec);
-    SRes res = LzmaDec_Allocate(&dec->dec, raw_props, 5, &g_xx_sz_alloc);
+    SRes res = lzma_allocate(&dec->dec, (unsigned)((props->pb * 5 + props->lp) * 9 + props->lc), props->dict_size, output_max);
     if (res != SZ_OK) {
         if (res == SZ_ERROR_MEM) xx_io_note_alloc_failure();
         LzmaDec_Free(&dec->dec, &g_xx_sz_alloc);
@@ -269,11 +235,6 @@ lzma_decoder *lzma_dec_create(const lzma_props *props)
         return NULL;
     }
     LzmaDec_Init(&dec->dec);
-
-    dec->dict_limit = props->dict_size;
-    dec->dict_mask = (dec->dec.dicBufSize & (dec->dec.dicBufSize - 1)) == 0 ? (uint32_t)(dec->dec.dicBufSize - 1) : UINT32_MAX;
-    dec->dict_flush_pos = 0;
-    dec->dict_filled = 0;
     return dec;
 }
 
@@ -288,9 +249,16 @@ void lzma_dec_free(lzma_decoder *dec)
  * LZMA block decompression
  * ========================================================================= */
 
+/* Output is handed over in steps that double from the first to the largest
+ * size: soon at the start, where a caller may only want to look at the data
+ * and refuses the rest, in large pieces later. */
+#define LZMA_FIRST_STEP ((size_t)64U * 1024U)
+#define LZMA_LAST_STEP ((size_t)1024U * 1024U)
+
 static bool lzma_decode_block(lzma_range_dec *rd, lzma_decoder *dec, int64_t uncomp_size, lzma_out *out, xx_pd_struct *pd)
 {
     CLzmaDec *p = &dec->dec;
+    size_t step = LZMA_FIRST_STEP;
     int64_t total_out = 0;
     bool finished_with_mark = false;
 
@@ -305,10 +273,7 @@ static bool lzma_decode_block(lzma_range_dec *rd, lzma_decoder *dec, int64_t unc
         }
 
         size_t dic_limit = p->dicBufSize;
-        {
-            const size_t max_span = 8u * 1024u * 1024u;
-            if (dic_limit - p->dicPos > max_span) dic_limit = p->dicPos + max_span;
-        }
+        if (dic_limit - p->dicPos > step) dic_limit = p->dicPos + step;
         if (uncomp_size >= 0) {
             int64_t rem = uncomp_size - total_out;
             size_t span = dic_limit - p->dicPos;
@@ -334,12 +299,10 @@ static bool lzma_decode_block(lzma_range_dec *rd, lzma_decoder *dec, int64_t unc
 
         size_t produced = p->dicPos - cur_dic_pos;
         total_out += produced;
-        dec->dict_filled += (uint32_t)produced;
-        if (dec->dict_filled > dec->dict_limit) dec->dict_filled = dec->dict_limit;
 
-        /* Direct Dictionary flush: threshold 4MB */
-        if (p->dicPos - dec->dict_flush_pos >= (4u * 1024u * 1024u)) {
+        if (p->dicPos - dec->dict_flush_pos >= step) {
             if (!lzma_dict_flush(dec, out)) return false;
+            if (step < LZMA_LAST_STEP) step *= 2U;
         }
 
         if (res != SZ_OK) return false;
@@ -358,14 +321,34 @@ static bool lzma_decode_block(lzma_range_dec *rd, lzma_decoder *dec, int64_t unc
     return !rd->error && !out->error && (uncomp_size >= 0 || finished_with_mark);
 }
 
+/* After the last byte of a known size: whether the stream ends there. */
+static bool lzma_ends_here(lzma_range_dec *rd, CLzmaDec *p)
+{
+    for (;;) {
+        SizeT in_size;
+        ELzmaStatus status;
+        if (rd->ibuf_pos >= rd->ibuf_len && !rd_refill(rd) && rd->error) return false;
+        in_size = rd->ibuf_len - rd->ibuf_pos;
+        /* Without room for output only an end marker can still be decoded. */
+        if (LzmaDec_DecodeToDic(p, p->dicPos, rd->ibuf + rd->ibuf_pos, &in_size, LZMA_FINISH_END, &status) != SZ_OK) return false;
+        rd->ibuf_pos += in_size;
+        if (status == LZMA_STATUS_FINISHED_WITH_MARK || status == LZMA_STATUS_MAYBE_FINISHED_WITHOUT_MARK) return true;
+        if (in_size == 0) return false;
+    }
+}
+
 /* =========================================================================
  * Public LZMA decompression entry point
  * ========================================================================= */
 
-bool xx_lzma_decompress_stream(lzma_range_dec *rd, const lzma_props *props, int64_t uncomp_size, xx_io_device *dst_dev, uint8_t *mem_dst, size_t mem_cap,
-                               size_t *out_written, xx_pd_struct *pd)
+static bool lzma_decompress(lzma_range_dec *rd, const lzma_props *props, int64_t uncomp_size, bool strict, xx_io_device *dst_dev, uint8_t *mem_dst, size_t mem_cap,
+                            size_t *out_written, xx_pd_struct *pd)
 {
-    lzma_decoder *dec = lzma_dec_create(props);
+    /* Every stream starts with a zero byte. Text files often pass for an LZMA
+     * header, so look at it before the window, up to 1 GiB, is allocated. */
+    if (uncomp_size != 0 && (rd->ibuf_pos < rd->ibuf_len || rd_refill(rd)) && rd->ibuf[rd->ibuf_pos] != 0U) return false;
+
+    lzma_decoder *dec = lzma_dec_create(props, uncomp_size >= 0 ? (uint64_t)uncomp_size : mem_dst ? (uint64_t)mem_cap : UINT64_MAX);
     if (!dec) return false;
 
     lzma_out out;
@@ -376,14 +359,27 @@ bool xx_lzma_decompress_stream(lzma_range_dec *rd, const lzma_props *props, int6
     out.pd = pd;
 
     bool ok = lzma_decode_block(rd, dec, uncomp_size, &out, pd);
+    if (ok && uncomp_size >= 0) ok = (int64_t)out.total_written == uncomp_size && (!strict || lzma_ends_here(rd, &dec->dec));
 
-    if (ok) ok = lzma_dict_flush(dec, &out);
-    else if (rd->eof && !out.error && !(pd && xx_pd_is_stopped(pd))) (void)lzma_dict_flush(dec, &out);
-    if (ok && uncomp_size >= 0 && (int64_t)out.total_written != uncomp_size) ok = false;
+    /* What was decoded before the end of a cut stream, or before damage,
+     * still reaches the output. */
+    if (!ok && !out.error && !(pd && xx_pd_is_stopped(pd))) (void)lzma_dict_flush(dec, &out);
     if (out_written) *out_written = ok ? (size_t)out.total_written : 0;
 
     lzma_dec_free(dec);
     return ok && !out.error;
+}
+
+bool xx_lzma_decompress_stream(lzma_range_dec *rd, const lzma_props *props, int64_t uncomp_size, xx_io_device *dst_dev, uint8_t *mem_dst, size_t mem_cap,
+                               size_t *out_written, xx_pd_struct *pd)
+{
+    return lzma_decompress(rd, props, uncomp_size, false, dst_dev, mem_dst, mem_cap, out_written, pd);
+}
+
+bool xx_lzma_decompress_stream_strict(lzma_range_dec *rd, const lzma_props *props, int64_t uncomp_size, xx_io_device *dst_dev, uint8_t *mem_dst, size_t mem_cap,
+                                      size_t *out_written, xx_pd_struct *pd)
+{
+    return lzma_decompress(rd, props, uncomp_size, true, dst_dev, mem_dst, mem_cap, out_written, pd);
 }
 
 /* =========================================================================
@@ -446,12 +442,13 @@ static bool lzma2_decode_units(lzma_range_dec *rd, uint8_t props2_byte, lzma_out
 
 bool xx_lzma2_decompress_stream(lzma_range_dec *rd, uint8_t props2_byte, xx_io_device *dst_dev, uint8_t *mem_dst, size_t mem_cap, size_t *out_written, xx_pd_struct *pd)
 {
+    uint32_t dict_size;
     if (out_written) *out_written = 0;
     if (!rd || (!dst_dev && !mem_dst && mem_cap != 0)) return false;
     if (rd->remaining == 0 && rd->ibuf_pos >= rd->ibuf_len) return false;
     /* A property beyond the decoder's dictionary cap is invalid input, not
      * an allocation failure. */
-    if (!xx_lzma2_parse_property(props2_byte, NULL)) return false;
+    if (!xx_lzma2_parse_property(props2_byte, &dict_size)) return false;
 
     lzma_out out;
     xx_rt_memset(&out, 0, sizeof(out));
@@ -469,7 +466,7 @@ bool xx_lzma2_decompress_stream(lzma_range_dec *rd, uint8_t props2_byte, xx_io_d
     CLzma2Dec dec;
     Lzma2Dec_Construct(&dec);
 
-    SRes res = Lzma2Dec_Allocate(&dec, props2_byte, &g_xx_sz_alloc);
+    SRes res = lzma_allocate(&dec.decoder, LZMA2_LCLP_MAX, dict_size, mem_dst ? (uint64_t)mem_cap : UINT64_MAX);
     if (res != SZ_OK) {
         if (res == SZ_ERROR_MEM) xx_io_note_alloc_failure();
         Lzma2Dec_Free(&dec, &g_xx_sz_alloc);
@@ -479,6 +476,7 @@ bool xx_lzma2_decompress_stream(lzma_range_dec *rd, uint8_t props2_byte, xx_io_d
     Lzma2Dec_Init(&dec);
 
     size_t dict_flush_pos = 0;
+    size_t step = LZMA_FIRST_STEP;
 
     while (!ok) {
         if (rd->error || out.error || (pd && xx_pd_is_stopped(pd))) goto cleanup;
@@ -492,12 +490,11 @@ bool xx_lzma2_decompress_stream(lzma_range_dec *rd, uint8_t props2_byte, xx_io_d
         }
         SizeT dicPos = dec.decoder.dicPos;
         SizeT dicLimit = dec.decoder.dicBufSize;
+        if (dicLimit - dicPos > step) dicLimit = dicPos + step;
 
-        if (rd->ibuf_pos >= rd->ibuf_len) {
-            if (!rd_refill(rd)) {
-                break;
-            }
-        }
+        /* As above: at input EOF the SDK can still hold the rest of a match
+         * that the last step cut off. */
+        if (rd->ibuf_pos >= rd->ibuf_len && !rd_refill(rd) && rd->error) break;
 
         SizeT inCur = rd->ibuf_len - rd->ibuf_pos;
         ELzmaStatus status = LZMA_STATUS_NOT_SPECIFIED;
@@ -506,10 +503,10 @@ bool xx_lzma2_decompress_stream(lzma_range_dec *rd, uint8_t props2_byte, xx_io_d
 
         size_t produced = dec.decoder.dicPos - dicPos;
 
-        /* Direct Dictionary flush: threshold 1MB */
-        if (dec.decoder.dicPos - dict_flush_pos >= 1048576) {
+        if (dec.decoder.dicPos - dict_flush_pos >= step) {
             if (!flush_direct(&out, dec.decoder.dic + dict_flush_pos, dec.decoder.dicPos - dict_flush_pos)) goto cleanup;
             dict_flush_pos = dec.decoder.dicPos;
+            if (step < LZMA_LAST_STEP) step *= 2U;
         }
 
         if (res != SZ_OK) {
@@ -537,9 +534,10 @@ bool xx_lzma2_decompress_stream(lzma_range_dec *rd, uint8_t props2_byte, xx_io_d
     }
 
 cleanup:
+    if (out.error) ok = false;
     if (out_written) *out_written = ok ? (size_t)out.total_written : 0;
     Lzma2Dec_Free(&dec, &g_xx_sz_alloc);
-    return ok && !out.error;
+    return ok;
 }
 
 #include "xx_lzma_mt.inc"

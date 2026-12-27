@@ -17,6 +17,8 @@
  */
 #include "xxfclib/algo/andpakk_cm/xx_andpakk_cm.h"
 
+#include "xxfclib/data/xx_data.h"
+
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -25,6 +27,10 @@
 #define XX_ANDPAKK_CM_MEMORY ((size_t)UINT32_C(0x1920000))
 #define XX_ANDPAKK_CM_MAX_OUTPUT ((size_t)UINT32_C(0x40000000))
 #define XX_ANDPAKK_CM_HEADER 12u
+/* The packer ends a stream with one byte of its range coder and puts 0xFF
+ * bytes behind it; the decoder holds four bytes, so it reads up to three of
+ * them. */
+#define XX_ANDPAKK_CM_MAX_PAST_END 3u
 
 /* addresses inside the emulated blob's address space */
 #define CM_A_OBJ  UINT32_C(0x100a408)
@@ -49,20 +55,32 @@
 #define CM_SQUASH    UINT32_C(0x1006000)
 #define CM_CTX       UINT32_C(0x18164a8)
 
+typedef struct xx_andpakk_input_s {
+    const uint8_t *data;
+    size_t size;
+    size_t pos;
+    uint32_t past_end; /* bytes taken from behind the end */
+} xx_andpakk_input;
+
+static uint8_t cm_next_byte(xx_andpakk_input *in)
+{
+    if (in->pos < in->size) return in->data[in->pos++];
+    in->past_end++;
+    return 0xff;
+}
+
 typedef struct xx_andpakk_cm_s {
-    uint8_t *mem;
-    const uint8_t *input;
-    size_t input_size;
-    size_t input_pos;
+    uint8_t *mem; /* 16 and 32-bit cells are little-endian, as in the blob */
+    xx_andpakk_input in;
 } xx_andpakk_cm;
 
 static uint8_t cm_u8(const xx_andpakk_cm *c, uint32_t a) { return c->mem[a]; }
 static void cm_set8(xx_andpakk_cm *c, uint32_t a, uint32_t v) { c->mem[a] = (uint8_t)v; }
-static uint16_t cm_r16(const xx_andpakk_cm *c, uint32_t a) { uint16_t v; memcpy(&v, c->mem + a, 2); return v; }
-static int16_t cm_s16(const xx_andpakk_cm *c, uint32_t a) { int16_t v; memcpy(&v, c->mem + a, 2); return v; }
-static void cm_w16(xx_andpakk_cm *c, uint32_t a, uint32_t v) { uint16_t t = (uint16_t)v; memcpy(c->mem + a, &t, 2); }
-static uint32_t cm_r32(const xx_andpakk_cm *c, uint32_t a) { uint32_t v; memcpy(&v, c->mem + a, 4); return v; }
-static void cm_w32(xx_andpakk_cm *c, uint32_t a, uint32_t v) { memcpy(c->mem + a, &v, 4); }
+static uint16_t cm_r16(const xx_andpakk_cm *c, uint32_t a) { return xx_data_get_le16(c->mem + a); }
+static int16_t cm_s16(const xx_andpakk_cm *c, uint32_t a) { return (int16_t)xx_data_get_le16(c->mem + a); }
+static void cm_w16(xx_andpakk_cm *c, uint32_t a, uint32_t v) { xx_data_set_le16(c->mem + a, (uint16_t)v); }
+static uint32_t cm_r32(const xx_andpakk_cm *c, uint32_t a) { return xx_data_get_le32(c->mem + a); }
+static void cm_w32(xx_andpakk_cm *c, uint32_t a, uint32_t v) { xx_data_set_le32(c->mem + a, v); }
 static int32_t cm_sar32(int32_t v, int n) { return v >> n; }
 static int32_t cm_s32(uint32_t v) { return (int32_t)v; }
 
@@ -160,7 +178,7 @@ static void cm_train_w(xx_andpakk_cm *c, uint32_t pin, uint32_t pw, uint32_t cou
         int32_t b;
         a = a * err;
         b = (int32_t)cm_s16(c, pw + 2 * i);
-        a = cm_sar32(a << 1, 16);
+        a = cm_sar32((int32_t)((uint32_t)a << 1), 16); /* a may be negative */
         a = cm_sar32(a + 1, 1);
         a = a + b;
         if (a < -0x8000) a = -0x8000;
@@ -560,8 +578,7 @@ static uint32_t cm_getbit(xx_andpakk_cm *c)
         cm_w32(c, CM_X1, x1);
         eax <<= 8;
         cc = cm_r32(c, CM_CODE) << 8;
-        if (c->input_pos >= c->input_size) return bit;
-        b = c->input[c->input_pos++];
+        b = cm_next_byte(&c->in);
         eax += 0xff;
         cc += b;
         cm_w32(c, CM_CODE, cc);
@@ -580,15 +597,15 @@ XXFC_API bool xx_andpakk_cm_decompress(const uint8_t *input, size_t input_size, 
     int k;
     if (written) *written = 0;
     if (!input || !output || input_size < XX_ANDPAKK_CM_HEADER || !output_capacity || output_capacity > XX_ANDPAKK_CM_MAX_OUTPUT) return false;
-    memcpy(&size, input, 4);
-    memcpy(&code, input + 8, 4);
+    size = xx_data_get_le32(input);
+    code = xx_data_get_le32(input + 8);
     if (!size || (size_t)size > output_capacity) return false;
     memset(&ctx, 0, sizeof(ctx));
     ctx.mem = (uint8_t *)calloc(1, XX_ANDPAKK_CM_MEMORY);
     if (!ctx.mem) return false;
-    ctx.input = input;
-    ctx.input_size = input_size;
-    ctx.input_pos = XX_ANDPAKK_CM_HEADER;
+    ctx.in.data = input;
+    ctx.in.size = input_size;
+    ctx.in.pos = XX_ANDPAKK_CM_HEADER;
     cm_init_obj(&ctx, CM_A_OBJ, 0x200, 0x410, 8, 0x80);
     cm_init_obj(&ctx, CM_B_OBJ, 8, 1, 1, 0x7fff);
     cm_init_model(&ctx, CM_M1);
@@ -602,6 +619,10 @@ XXFC_API bool xx_andpakk_cm_decompress(const uint8_t *input, size_t input_size, 
     for (i = 0; i < size; ++i) {
         uint32_t bl = 0;
         for (k = 0; k < 8; ++k) bl = (bl << 1) | cm_getbit(&ctx);
+        if (ctx.in.past_end > XX_ANDPAKK_CM_MAX_PAST_END) {
+            free(ctx.mem);
+            return false;
+        }
         output[i] = (uint8_t)bl;
     }
     /* E8/E9 post-filter (blob 0x1001d87..0x1001dcc) */
@@ -612,12 +633,11 @@ XXFC_API bool xx_andpakk_cm_decompress(const uint8_t *input, size_t input_size, 
             if (cc == 0xe8 || cc == 0xe9) {
                 uint8_t c4 = output[i2 + 4];
                 if (c4 == 0 || c4 == 0xff) {
-                    uint32_t v;
-                    memcpy(&v, output + i2 + 1, 4);
+                    uint32_t v = xx_data_get_le32(output + i2 + 1);
                     v = v - i2;
                     v = (v << 7) - 0x80;
                     v = (uint32_t)cm_sar32((int32_t)v, 7);
-                    memcpy(output + i2 + 1, &v, 4);
+                    xx_data_set_le32(output + i2 + 1, v);
                 }
             }
         }
@@ -633,19 +653,16 @@ XXFC_API bool xx_andpakk_cm_decompress(const uint8_t *input, size_t input_size, 
  * The blob keeps its range coder, 25 context models, two mixer layers and
  * MMX-equivalent dot/training loops in a 0xE944B0-byte state arena. */
 typedef struct cm18_ctx {
-    uint8_t *mem;
-    const uint8_t *input;
-    size_t input_size;
-    size_t input_pos;
-    int failed;
+    uint8_t *mem; /* little-endian, and partly read byte by byte */
+    xx_andpakk_input in;
 } cm18_ctx;
 #define CM18_MEMSIZE 0xE944B0u
 static uint8_t cr8(const cm18_ctx *c, uint32_t a){ return c->mem[a]; }
-static uint16_t cr16(const cm18_ctx *c, uint32_t a){ uint16_t v; memcpy(&v, c->mem+a, 2); return v; }
-static uint32_t cr32(const cm18_ctx *c, uint32_t a){ uint32_t v; memcpy(&v, c->mem+a, 4); return v; }
+static uint16_t cr16(const cm18_ctx *c, uint32_t a){ return xx_data_get_le16(c->mem+a); }
+static uint32_t cr32(const cm18_ctx *c, uint32_t a){ return xx_data_get_le32(c->mem+a); }
 static void cw8(cm18_ctx *c, uint32_t a, uint8_t v){ c->mem[a]=v; }
-static void cw16(cm18_ctx *c, uint32_t a, uint16_t v){ memcpy(c->mem+a,&v,2); }
-static void cw32(cm18_ctx *c, uint32_t a, uint32_t v){ memcpy(c->mem+a,&v,4); }
+static void cw16(cm18_ctx *c, uint32_t a, uint16_t v){ xx_data_set_le16(c->mem+a, v); }
+static void cw32(cm18_ctx *c, uint32_t a, uint32_t v){ xx_data_set_le32(c->mem+a, v); }
 static int32_t cm18_s32(uint32_t v){ return (int32_t)v; }
 static uint32_t cm18_sar32(uint32_t v, int n){ return (uint32_t)((int32_t)v >> n); }
 static void init_mem(cm18_ctx *c) {
@@ -1042,7 +1059,7 @@ static uint32_t getbit(cm18_ctx *c, uint32_t B) {
         uint32_t sp = cr32(c, B + 0x428);
         uint32_t x1v = cr32(c, B) << 8;
         cw32(c, B, x1v);
-        uint8_t dl; if (c->input_pos < c->input_size) dl = c->input[c->input_pos++]; else { c->failed = 1; dl = 0; }
+        uint8_t dl = cm_next_byte(&c->in);
         x2v = (x2v << 8) + 0xff;
         sp++;
         cw32(c, B + 0x428, sp);
@@ -1061,13 +1078,13 @@ XXFC_API bool xx_andpakk18_cm_decompress(const uint8_t *input, size_t input_size
     uint32_t size = 0, code = 0;
     if (written) *written = 0;
     if (!input || !output || input_size < 12 || !output_capacity || output_capacity > XX_ANDPAKK_CM_MAX_OUTPUT) return false;
-    memcpy(&size, input, 4);
-    memcpy(&code, input + 8, 4);
+    size = xx_data_get_le32(input);
+    code = xx_data_get_le32(input + 8);
     if (!size || (size_t)size > output_capacity) return false;
     memset(&c, 0, sizeof(c));
-    c.input = input;
-    c.input_size = input_size;
-    c.input_pos = 12;
+    c.in.data = input;
+    c.in.size = input_size;
+    c.in.pos = XX_ANDPAKK_CM_HEADER;
     c.mem = (uint8_t *)calloc(1, CM18_MEMSIZE);
     if (!c.mem) return false;
     init_mem(&c);
@@ -1077,8 +1094,8 @@ XXFC_API bool xx_andpakk18_cm_decompress(const uint8_t *input, size_t input_size
         for (int k = 0; k < 8; ++k) {
             uint32_t bit = getbit(&c, 0);
             bl = bit + bl * 2;
-            if (c.failed) { free(c.mem); return false; }
         }
+        if (c.in.past_end > XX_ANDPAKK_CM_MAX_PAST_END) { free(c.mem); return false; }
         output[i] = (uint8_t)bl;
     }
     free(c.mem);

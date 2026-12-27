@@ -60,8 +60,9 @@ XXFC_API bool xx_lzw15v_decode_memory(const uint8_t *input, size_t input_size, u
  * @brief Measure an LZW15V stream, which stores no plaintext length.
  *
  * Neither container using this codec records a decoded size, so a reader
- * cannot allocate without this.  It runs the SAME core routine with no output
- * buffer and adds the strict grammar that headerless detection needs: the
+ * cannot allocate without this.  It adds up string lengths without expanding
+ * the strings, so its cost follows @p input_size and not the decoded size, and
+ * it applies the strict grammar that headerless detection needs: the
  * opening code of every segment is a literal (< 0x100), BUMP never fires past
  * 15 bits, a used code is never more than one past the next assignable one,
  * the next assignable code never outruns the current width, and the stream

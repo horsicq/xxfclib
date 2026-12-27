@@ -87,7 +87,8 @@ XXFC_API bool xx_imp_decode_memory(const uint8_t *input, size_t input_size, uint
  * @param directory       Bytes starting at the first "IMPDE\0".
  * @param directory_size  Length of @p directory.
  * @param records         Record count from the archive header; the walk
- *                        stops once that many records' worth of bytes exist.
+ *                        stops with the chunk that completes that many
+ *                        records.
  * @param output          Receives the decoded chunks, back to back.
  * @param output_size     Capacity of @p output.
  * @param chunk_sizes     Receives one decoded size per chunk, in order.

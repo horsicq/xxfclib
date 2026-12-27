@@ -5,6 +5,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/../xxfclib_family_console.cmake")
 xxfclib_add_family_console(tivoli
     FORMATS TIVOLI
     SOURCES
+        src/algo/md5/xx_md5.c
         src/algo/tivoli/xx_tivoli.c
         src/formats/installer/tivoli/xx_tivoli.c
         src/formats/installer/tivoli/xx_tivoli_extractor.c)

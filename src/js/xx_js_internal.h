@@ -317,6 +317,7 @@ struct JSCtx {
     JSDebugFrameState *pDebugFrame;
     int bDebugInHook;
     int bDebugAborted;
+    uint32_t nDebugBudget; /* statements js_debug_evaluate may still run; 0 = no limit */
 
     /* Cached empty string. */
     JSStr *pEmptyStr;
@@ -411,6 +412,9 @@ int js_array_unshift_dense(JSCtx *pCtx, JSObj *pObj, int nArgc, JSVal *pArgv);
 size_t js_skip_number_space(const char *pData, size_t nSize);
 double js_parse_digits(const char *pData, size_t nSize, int nRadix, size_t *pnUsed);
 double js_string_to_number(const char *pData, size_t nSize);
+/* Runs a parsed program in frame nFrame of the paused activation; the value
+ * of a final expression statement, owned. */
+JSVal js_debug_run(JSCtx *pCtx, JSNode *pProgram, size_t nFrame);
 int js_is_array_index(const char *pKey, size_t nKeySize, int64_t *pnIndex);
 JSVal js_concat_str(JSCtx *pCtx, JSVal left, JSVal right);
 /* js_concat_str for operands that need no conversion call: strings and

@@ -11,7 +11,8 @@
 extern "C" {
 #endif
 
-/** Decodes one or more standard LZ5 frames into an exact-size buffer. */
+/** Decodes one or more standard LZ5 frames into an exact-size buffer that does
+ * not overlap the source. */
 XXFC_API bool xx_lz5_decompress_memory(const void *source, size_t source_size, void *destination, size_t destination_size, size_t *out_written);
 
 #ifdef __cplusplus

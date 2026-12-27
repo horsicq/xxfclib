@@ -122,6 +122,7 @@ bool xx_lzv1_decompress_memory(const uint8_t *input, size_t input_size, uint8_t 
     uint8_t *result = NULL;
     size_t result_size = 0U;
     size_t capacity = 0U;
+    uint16_t index;
     bool finished = false;
     bool ok = false;
     if (!output || !output_size) return false;
@@ -138,6 +139,12 @@ bool xx_lzv1_decompress_memory(const uint8_t *input, size_t input_size, uint8_t 
     xx_rt_memset(&reader, 0, sizeof(reader));
     reader.data = input + XX_LZV1_HEADER_SIZE;
     reader.size = input_size - XX_LZV1_HEADER_SIZE;
+    /* A full dictionary is dropped down to these entries, which never change. */
+    for (index = 0U; index < XX_LZV1_ROOT_CODES; ++index) {
+        prefix[index] = UINT16_MAX;
+        suffix[index] = (uint8_t)index;
+        first[index] = (uint8_t)index;
+    }
     while (!finished) {
         uint16_t next = XX_LZV1_ROOT_CODES;
         uint16_t limit = XX_LZV1_ROOT_CODES;
@@ -145,12 +152,6 @@ bool xx_lzv1_decompress_memory(const uint8_t *input, size_t input_size, uint8_t 
         uint16_t previous;
         uint32_t first_code;
         size_t unused_stack_size = 0U;
-        uint16_t index;
-        for (index = 0U; index < XX_LZV1_ROOT_CODES; ++index) {
-            prefix[index] = UINT16_MAX;
-            suffix[index] = (uint8_t)index;
-            first[index] = (uint8_t)index;
-        }
         if (!xx_lzv1_read_bits(&reader, 8U, &first_code)) break;
         current = (uint16_t)first_code;
         previous = current;

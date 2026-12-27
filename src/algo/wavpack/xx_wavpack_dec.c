@@ -41,48 +41,23 @@ static char *xx_wv_strcpy(char *d, const char *s) {
 #ifdef ENABLE_DSD
 #undef ENABLE_DSD
 #endif
-/* XArchive amalgamation of WavPack 5.9.0 -- decoder only.
+/* Amalgamation of the WavPack 5.9.0 decoder.
  *
- * The ten decoder translation units folded into one, verbatim; only the file
- * boundaries are gone. Section markers name the original file each block came
- * from. Emitted directly as C++, replacing the vendored 3rdparty/wavpack tree.
+ * The ten decoder translation units folded into one. Section markers name the
+ * original file each block came from.
  *
- * Decoder only. WinZip's ZIP method 97 stores a complete WavPack stream that is
- * only ever read back, so the encoder (pack*.c, extra1/2.c, write_words.c), the
- * WavPack 3 legacy reader (unpack3*.c, open_legacy.c), APEv2 tags (tags.c,
- * tag_utils.c) and open_raw.c are all left out -- 13631 of the upstream
- * library's 19736 lines. decorr_tables.h goes with them: it holds the encoder's
- * decorrelation search tables and pack.c was its only consumer. The retained
- * set is link-complete -- it resolves every symbol it references apart from
- * libc, and defines the whole API XWavPackDecoder calls.
+ * WinZip's ZIP method 97 stores a complete WavPack stream that is only ever read
+ * back, so the encoder (pack*.c, extra1/2.c, write_words.c), the WavPack 3 legacy
+ * reader (unpack3*.c, open_legacy.c), APEv2 tags (tags.c, tag_utils.c), open_raw.c
+ * and the library functions that xx_wavpack.c does not need are left out.
  *
- * wavpack.h stays a real header in Algos/include, as bzlib.h and zlib.h do, and
- * is what XWavPackDecoder includes. It wraps the public API in extern "C", so
- * the eleven entry points keep C language linkage and plain symbol names; the
- * internal helpers declared by wavpack_local.h take C++ linkage, which is
- * invisible outside this translation unit because nothing links to them.
- *
- * Upstream code is adapted with three explicit casts that C accepts
- * implicitly and C++ does not: void pointers assigned to `unsigned char` and
- * `uint16_t` pointers in read_channel_identities() and bs_open_read(). Each is
- * marked XARCHIVE-C++ at the site. Bit-mask tables use unsigned 32-bit
- * constants to preserve their value under the C++ narrowing rules.
+ * Only the functions declared in xx_wavpack_internal.h are visible to the linker.
+ * Everything else is static: names like get_word or sample_rates belong to the
+ * programs that link the static library, and libwavpack uses the same ones.
  *
  * WavPack is BSD-3-Clause, Copyright (c) 1998-2025 David Bryant; the text is
- * reproduced in Algos/licenses/wavpack/LICENSE.
- *
- * This file is generated -- do not edit by hand. Reproducible local patches
- * are maintained in _mylibs/warning_fixes/2026-09-nfd.
+ * in the LICENSE file of this directory.
  */
-
-/* Upstream's own trim for the APEv2 tag reader. tags.c and tag_utils.c define
- * load_tag/free_tag/valid_tag/editable_tag, and open_utils.c and common_utils.c
- * call them from three #ifndef NO_TAGS blocks; without this the amalgamation
- * leaves those four symbols unresolved and XArchive fails to link. A WavPack
- * stream inside a ZIP member carries no APEv2 tag, and the only mode bit the
- * decoder consults is MODE_LOSSLESS, which this does not touch -- it drops only
- * MODE_VALID_TAG / MODE_APETAG and the tag accessors. */
-#define NO_TAGS 1
 
 /* ===================== src/wavpack_version.h ===================== */
 ////////////////////////////////////////////////////////////////////////////
@@ -492,7 +467,7 @@ struct xx_wv_Context {
     int metacount;
 
     unsigned char *wrapper_data;
-    uint32_t wrapper_bytes;
+    uint32_t wrapper_bytes, wrapper_size;
 
     xx_wv_BlockOutput blockout;
     void *wv_out, *wvc_out;
@@ -525,7 +500,6 @@ struct xx_wv_Context {
     wp_mutex_t mutex;
 #endif
 
-    void (*close_callback)(void *wpc);
     char error_message [80];
 };
 
@@ -539,44 +513,29 @@ struct xx_wv_Context {
 
 // #define SKIP_DECORRELATION   // experimental switch to disable all decorrelation on encode
 
+// Sums and products of samples and weights wrap around at 32 bits, as they do in
+// the encoder. A damaged block gets there easily, because its CRC is only checked
+// after it has been decoded.
+
+static __inline int32_t wrap_add (int32_t a, int32_t b) { return (int32_t) ((uint32_t) a + (uint32_t) b); }
+static __inline int32_t wrap_sub (int32_t a, int32_t b) { return (int32_t) ((uint32_t) a - (uint32_t) b); }
+static __inline int32_t wrap_mul (int32_t a, int32_t b) { return (int32_t) ((uint32_t) a * (uint32_t) b); }
+
 // These macros implement the weight application and update operations
-// that are at the heart of the decorrelation loops. Note that there are
-// sometimes two and even three versions of each macro. These should be
-// equivalent and produce identical results, but some may perform better
-// or worse on a given architecture.
+// that are at the heart of the decorrelation loops. apply_weight_i() is
+// for samples that fit in 16 bits; the other version splits the product
+// so that it also has room for the largest samples of a valid file.
 
-#if 1   // PERFCOND - apply decorrelation weight when no 32-bit overflow possible
-#define apply_weight_i(weight, sample) ((weight * sample + 512) >> 10)
-#else
-#define apply_weight_i(weight, sample) ((((weight * sample) >> 8) + 2) >> 2)
-#endif
+#define apply_weight_i(weight, sample) (wrap_add (wrap_mul (weight, sample), 512) >> 10)
 
-#if 1   // PERFCOND - apply decorrelation weight when 32-bit overflow is possible
-#define apply_weight_f(weight, sample) (((((sample & 0xffff) * weight) >> 9) + \
-    (((sample & ~0xffff) >> 9) * weight) + 1) >> 1)
-#elif 1
-#define apply_weight_f(weight, sample) ((int32_t)((weight * (int64_t) sample + 512) >> 10))
-#else
-#define apply_weight_f(weight, sample) ((int32_t)floor(((double) weight * sample + 512.0) / 1024.0))
-#endif
+#define apply_weight_f(weight, sample) (wrap_add (wrap_add (wrap_mul (sample & 0xffff, weight) >> 9, \
+    wrap_mul ((sample & ~0xffff) >> 9, weight)), 1) >> 1)
 
-#if 1   // PERFCOND - universal version that checks input magnitude or always uses long version
 #define apply_weight(weight, sample) (sample != (int16_t) sample ? \
     apply_weight_f (weight, sample) : apply_weight_i (weight, sample))
-#else
-#define apply_weight(weight, sample) (apply_weight_f (weight, sample))
-#endif
 
-#if 1   // PERFCOND
 #define update_weight(weight, delta, source, result) \
-    if (source && result) { int32_t s = (int32_t) (source ^ result) >> 31; weight = (delta ^ s) + (weight - s); }
-#elif 1
-#define update_weight(weight, delta, source, result) \
-    if (source && result) weight += (((source ^ result) >> 30) | 1) * delta;
-#else
-#define update_weight(weight, delta, source, result) \
-    if (source && result) (source ^ result) < 0 ? (weight -= delta) : (weight += delta);
-#endif
+    if (source && result) { int32_t s = (int32_t) (source ^ result) >> 31; weight = wrap_add (delta ^ s, wrap_sub (weight, s)); }
 
 #define update_weight_clip(weight, delta, source, result) \
     if (source && result) { \
@@ -585,43 +544,31 @@ struct xx_wv_Context {
         weight = (weight ^ s) - s; \
     }
 
-void pack_init (xx_wv_Stream *wps);
-int pack_block (xx_wv_Stream *wps, int32_t *buffer);
-void send_general_metadata (xx_wv_Stream *wps);
-void send_pending_metadata (xx_wv_Stream *wps);
-void free_metadata (xx_wv_Metadata *wpmd);
-int copy_metadata (xx_wv_Metadata *wpmd, unsigned char *buffer_start, unsigned char *buffer_end);
-double xx_wv_GetEncodedNoise (xx_wv_Context *wpc, double *peak);
-int unpack_init (xx_wv_Context *wpc, int stream);
-int read_decorr_terms (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
-int read_decorr_weights (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
-int read_decorr_samples (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
-int read_shaping_info (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
-int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_count);
-int scan_float_data (xx_wv_Stream *wps, f32 *values, int32_t num_values);
-void send_float_data (xx_wv_Stream *wps, f32 *values, int32_t num_values);
-void float_values (xx_wv_Stream *wps, int32_t *values, int32_t num_values);
-void dynamic_noise_shaping (xx_wv_Stream *wps, const int32_t *buffer, int shortening_allowed);
-void execute_stereo (xx_wv_Stream *wps, int32_t *samples, int no_history, int do_samples);
-void execute_mono (xx_wv_Stream *wps, int32_t *samples, int no_history, int do_samples);
+static int unpack_init (xx_wv_Context *wpc, int stream);
+static int read_decorr_terms (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
+static int read_decorr_weights (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
+static int read_decorr_samples (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
+static int read_shaping_info (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
+static int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_count);
+static void float_values (xx_wv_Stream *wps, int32_t *values, int32_t num_values);
 
 ////////////////////////// DSD related (including decimation) //////////////////////////
-// modules: pack_dsd.c unpack_dsd.c
+// module: unpack_dsd.c
 
-void pack_dsd_init (xx_wv_Stream *wps);
-int pack_dsd_block (xx_wv_Stream *wps, int32_t *buffer);
-int init_dsd_block (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
-int32_t unpack_dsd_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_count);
+#ifdef ENABLE_DSD
+static int init_dsd_block (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
+static int32_t unpack_dsd_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_count);
+static void free_dsd_tables (xx_wv_Stream *wps);
 
-void *decimate_dsd_init (int num_channels);
-void decimate_dsd_reset (void *decimate_context);
-void decimate_dsd_run (void *decimate_context, int32_t *samples, int num_samples);
-void decimate_dsd_destroy (void *decimate_context);
+static void *decimate_dsd_init (int num_channels);
+static void decimate_dsd_reset (void *decimate_context);
+static void decimate_dsd_run (void *decimate_context, int32_t *samples, int num_samples);
+static void decimate_dsd_destroy (void *decimate_context);
+#endif
 
 ///////////////////////////////// CPU feature detection ////////////////////////////////
 
 int ASMCALL unpack_cpu_has_feature_x86 (int findex);
-int ASMCALL pack_cpu_has_feature_x86 (int findex);
 
 #define CPU_FEATURE_MMX     23
 
@@ -631,14 +578,12 @@ int ASMCALL pack_cpu_has_feature_x86 (int findex);
 xx_wv_Context *open_file3 (xx_wv_Context *wpc, char *error);
 int32_t unpack_samples3 (xx_wv_Context *wpc, int32_t *buffer, uint32_t sample_count);
 int seek_sample3 (xx_wv_Context *wpc, uint32_t desired_index);
-uint32_t get_sample_index3 (xx_wv_Context *wpc);
 void free_stream3 (xx_wv_Context *wpc);
-int get_version3 (xx_wv_Context *wpc);
 
 ////////////////////////////// bitstream macros & functions /////////////////////////////
 
 #define bs_is_open(bs) ((bs)->ptr != NULL)
-uint32_t bs_close_read (Bitstream *bs);
+static uint32_t bs_close_read (Bitstream *bs);
 
 #define getbit(bs) ( \
     (((bs)->bc) ? \
@@ -700,7 +645,7 @@ uint32_t bs_close_read (Bitstream *bs);
 } while (0)
 
 ///////////////////////////// entropy encoder / decoder ////////////////////////////
-// modules: entropy_utils.c, read_words.c, write_words.c
+// modules: entropy_utils.c, read_words.c
 
 // these control the time constant "slow_level" which is used for hybrid mode
 // that controls bitrate as a function of residual level (HYBRID_BITRATE).
@@ -756,53 +701,64 @@ static __inline int count_bits (uint32_t av) { unsigned long res; return _BitSca
 )
 #endif
 
-void init_words (xx_wv_Stream *wps);
-void write_entropy_vars (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
-void write_hybrid_profile (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
-int read_entropy_vars (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
-int read_hybrid_profile (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
-int32_t FASTCALL send_word (xx_wv_Stream *wps, int32_t value, int chan);
-void send_words_lossless (xx_wv_Stream *wps, int32_t *buffer, int32_t nsamples);
-int32_t FASTCALL get_word (xx_wv_Stream *wps, int chan, int32_t *correction);
-int32_t get_words_lossless (xx_wv_Stream *wps, int32_t *buffer, int32_t nsamples);
-void flush_word (xx_wv_Stream *wps);
-int32_t nosend_word (xx_wv_Stream *wps, int32_t value, int chan);
-void scan_word (xx_wv_Stream *wps, int32_t *samples, uint32_t num_samples, int dir);
-void update_error_limit (xx_wv_Stream *wps);
+static int read_entropy_vars (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
+static int read_hybrid_profile (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
+static int32_t FASTCALL get_word (xx_wv_Stream *wps, int chan, int32_t *correction);
+static int32_t get_words_lossless (xx_wv_Stream *wps, int32_t *buffer, int32_t nsamples);
+static void update_error_limit (xx_wv_Stream *wps);
 
-extern const uint32_t bitset [32];
-extern const uint32_t bitmask [32];
-extern const char nbits_table [256];
+static const uint32_t bitset [] = {
+    UINT32_C(1) << 0, UINT32_C(1) << 1, UINT32_C(1) << 2, UINT32_C(1) << 3,
+    UINT32_C(1) << 4, UINT32_C(1) << 5, UINT32_C(1) << 6, UINT32_C(1) << 7,
+    UINT32_C(1) << 8, UINT32_C(1) << 9, UINT32_C(1) << 10, UINT32_C(1) << 11,
+    UINT32_C(1) << 12, UINT32_C(1) << 13, UINT32_C(1) << 14, UINT32_C(1) << 15,
+    UINT32_C(1) << 16, UINT32_C(1) << 17, UINT32_C(1) << 18, UINT32_C(1) << 19,
+    UINT32_C(1) << 20, UINT32_C(1) << 21, UINT32_C(1) << 22, UINT32_C(1) << 23,
+    UINT32_C(1) << 24, UINT32_C(1) << 25, UINT32_C(1) << 26, UINT32_C(1) << 27,
+    UINT32_C(1) << 28, UINT32_C(1) << 29, UINT32_C(1) << 30, UINT32_C(1) << 31
+};
 
-int wp_log2s (int32_t value);
-int32_t wp_exp2s (int log);
-int FASTCALL wp_log2 (uint32_t avalue);
+static const uint32_t bitmask [] = {
+    (UINT32_C(1) << 0) - 1, (UINT32_C(1) << 1) - 1, (UINT32_C(1) << 2) - 1, (UINT32_C(1) << 3) - 1,
+    (UINT32_C(1) << 4) - 1, (UINT32_C(1) << 5) - 1, (UINT32_C(1) << 6) - 1, (UINT32_C(1) << 7) - 1,
+    (UINT32_C(1) << 8) - 1, (UINT32_C(1) << 9) - 1, (UINT32_C(1) << 10) - 1, (UINT32_C(1) << 11) - 1,
+    (UINT32_C(1) << 12) - 1, (UINT32_C(1) << 13) - 1, (UINT32_C(1) << 14) - 1, (UINT32_C(1) << 15) - 1,
+    (UINT32_C(1) << 16) - 1, (UINT32_C(1) << 17) - 1, (UINT32_C(1) << 18) - 1, (UINT32_C(1) << 19) - 1,
+    (UINT32_C(1) << 20) - 1, (UINT32_C(1) << 21) - 1, (UINT32_C(1) << 22) - 1, (UINT32_C(1) << 23) - 1,
+    (UINT32_C(1) << 24) - 1, (UINT32_C(1) << 25) - 1, (UINT32_C(1) << 26) - 1, (UINT32_C(1) << 27) - 1,
+    (UINT32_C(1) << 28) - 1, (UINT32_C(1) << 29) - 1, (UINT32_C(1) << 30) - 1, 0x7fffffff
+};
 
-#ifdef OPT_ASM_X86
-#define LOG2BUFFER log2buffer_x86
-#elif defined(OPT_ASM_X64) && (defined (_WIN64) || defined(__CYGWIN__) || defined(__MINGW64__) || defined(__midipix__))
-#define LOG2BUFFER log2buffer_x64win
-#elif defined(OPT_ASM_X64)
-#define LOG2BUFFER log2buffer_x64
-#else
-#define LOG2BUFFER log2buffer
-#endif
+static const char nbits_table [] = {
+    0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4,     // 0 - 15
+    5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,     // 16 - 31
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,     // 32 - 47
+    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,     // 48 - 63
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,     // 64 - 79
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,     // 80 - 95
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,     // 96 - 111
+    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,     // 112 - 127
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 128 - 143
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 144 - 159
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 160 - 175
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 176 - 191
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 192 - 207
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 208 - 223
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 224 - 239
+    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8      // 240 - 255
+};
 
-uint32_t ASMCALL LOG2BUFFER (int32_t *samples, uint32_t num_samples, int limit);
+static int32_t wp_exp2s (int log);
+static int FASTCALL wp_log2 (uint32_t avalue);
 
-signed char store_weight (int weight);
-int restore_weight (signed char weight);
+static int restore_weight (signed char weight);
 
 #define WORD_EOF ((int32_t)(1U << 31))
 
-void xx_wv_FloatNormalize (int32_t *values, int32_t num_values, int delta_exp);
+static void xx_wv_FloatNormalize (int32_t *values, int32_t num_values, int delta_exp);
 
 /////////////////////////// high-level unpacking API and support ////////////////////////////
 // modules: open_utils.c, unpack_utils.c, unpack_seek.c, unpack_floats.c
-
-xx_wv_Context *xx_wv_OpenFileInputEx64 (xx_wv_StreamReader64 *reader, void *wv_id, void *wvc_id, char *error, int flags, int norm_offset);
-xx_wv_Context *xx_wv_OpenFileInputEx (xx_wv_StreamReader *reader, void *wv_id, void *wvc_id, char *error, int flags, int norm_offset);
-xx_wv_Context *xx_wv_OpenFileInput (const char *infilename, char *error, int flags, int norm_offset);
 
 #define OPEN_WVC        0x1     // open/read "correction" file
 #define OPEN_TAGS       0x2     // read ID3v1 / APEv2 tags (seekable file)
@@ -823,87 +779,32 @@ xx_wv_Context *xx_wv_OpenFileInput (const char *infilename, char *error, int fla
                                 // (just affects retrieving wrappers & MD5 checksums)
 #define OPEN_NO_CHECKSUM 0x800  // don't verify block checksums before decoding
 
-int xx_wv_GetMode (xx_wv_Context *wpc);
-
-int xx_wv_GetQualifyMode (xx_wv_Context *wpc);
-int xx_wv_GetVersion (xx_wv_Context *wpc);
-uint32_t xx_wv_UnpackSamples (xx_wv_Context *wpc, int32_t *buffer, uint32_t samples);
+#ifndef NO_SEEKING
 int xx_wv_SeekSample (xx_wv_Context *wpc, uint32_t sample);
 int xx_wv_SeekSample64 (xx_wv_Context *wpc, int64_t sample);
-int xx_wv_GetMD5Sum (xx_wv_Context *wpc, unsigned char data [16]);
+#endif
 
-int xx_wv_VerifySingleBlock (unsigned char *buffer, int verify_checksum);
-uint32_t read_next_header (xx_wv_StreamReader64 *reader, void *id, xx_wv_Header *wphdr);
-int read_wvc_block (xx_wv_Context *wpc, int stream);
-
-/////////////////////////// high-level packing API and support ////////////////////////////
-// modules: pack_utils.c, pack_floats.c
-
-xx_wv_Context *xx_wv_OpenFileOutput (xx_wv_BlockOutput blockout, void *wv_id, void *wvc_id);
-int xx_wv_SetConfiguration (xx_wv_Context *wpc, xx_wv_Config *config, uint32_t total_samples);
-int xx_wv_SetConfiguration64 (xx_wv_Context *wpc, xx_wv_Config *config, int64_t total_samples, const unsigned char *chan_ids);
-int xx_wv_PackInit (xx_wv_Context *wpc);
-int xx_wv_AddWrapper (xx_wv_Context *wpc, void *data, uint32_t bcount);
-int xx_wv_PackSamples (xx_wv_Context *wpc, int32_t *sample_buffer, uint32_t sample_count);
-int xx_wv_FlushSamples (xx_wv_Context *wpc);
-int xx_wv_StoreMD5Sum (xx_wv_Context *wpc, unsigned char data [16]);
-void xx_wv_SeekTrailingWrapper (xx_wv_Context *wpc);
-void xx_wv_UpdateNumSamples (xx_wv_Context *wpc, void *first_block);
-void *xx_wv_GetWrapperLocation (void *first_block, uint32_t *size);
+static int xx_wv_VerifySingleBlock (unsigned char *buffer, int verify_checksum);
+static uint32_t read_next_header (xx_wv_StreamReader64 *reader, void *id, xx_wv_Header *wphdr);
+static int read_wvc_block (xx_wv_Context *wpc, int stream);
 
 /////////////////////////////////// common utilities ////////////////////////////////////
 // module: common_utils.c
 
-extern const uint32_t sample_rates [16];
-uint32_t xx_wv_GetLibraryVersion (void);
-const char *xx_wv_GetLibraryVersionString (void);
-uint32_t xx_wv_GetSampleRate (xx_wv_Context *wpc);
-int xx_wv_GetBitsPerSample (xx_wv_Context *wpc);
-int xx_wv_GetBytesPerSample (xx_wv_Context *wpc);
-int xx_wv_GetNumChannels (xx_wv_Context *wpc);
-int xx_wv_GetChannelMask (xx_wv_Context *wpc);
-int xx_wv_GetReducedChannels (xx_wv_Context *wpc);
-int xx_wv_GetFloatNormExp (xx_wv_Context *wpc);
-uint32_t xx_wv_GetNumSamples (xx_wv_Context *wpc);
-int64_t xx_wv_GetNumSamples64 (xx_wv_Context *wpc);
-uint32_t xx_wv_GetSampleIndex (xx_wv_Context *wpc);
-int64_t xx_wv_GetSampleIndex64 (xx_wv_Context *wpc);
-char *xx_wv_GetErrorMessage (xx_wv_Context *wpc);
-int xx_wv_GetNumErrors (xx_wv_Context *wpc);
-int xx_wv_LossyBlocks (xx_wv_Context *wpc);
-uint32_t xx_wv_GetWrapperBytes (xx_wv_Context *wpc);
-unsigned char *xx_wv_GetWrapperData (xx_wv_Context *wpc);
-void xx_wv_FreeWrapper (xx_wv_Context *wpc);
-double xx_wv_GetProgress (xx_wv_Context *wpc);
-uint32_t xx_wv_GetFileSize (xx_wv_Context *wpc);
-int64_t xx_wv_GetFileSize64 (xx_wv_Context *wpc);
-double xx_wv_GetRatio (xx_wv_Context *wpc);
-double xx_wv_GetAverageBitrate (xx_wv_Context *wpc, int count_wvc);
-double xx_wv_GetInstantBitrate (xx_wv_Context *wpc);
-xx_wv_Context *xx_wv_CloseFile (xx_wv_Context *wpc);
-void xx_wv_LittleEndianToNative (void *data, char *format);
-void xx_wv_NativeToLittleEndian (void *data, char *format);
-void xx_wv_BigEndianToNative (void *data, char *format);
-void xx_wv_NativeToBigEndian (void *data, char *format);
+static const uint32_t sample_rates [] = { 6000, 8000, 9600, 11025, 12000, 16000, 22050,
+    24000, 32000, 44100, 48000, 64000, 88200, 96000, 192000 };
 
-void install_close_callback (xx_wv_Context *wpc, void cb_func (void *wpc));
-void free_single_stream (xx_wv_Stream *wps);
-void free_dsd_tables (xx_wv_Stream *wps);
-void free_streams (xx_wv_Context *wpc);
+static void xx_wv_LittleEndianToNative (void *data, char *format);
+#ifndef BITSTREAM_SHORTS
+static void xx_wv_NativeToLittleEndian (void *data, char *format);
+#endif
+
+static void free_single_stream (xx_wv_Stream *wps);
+static void free_streams (xx_wv_Context *wpc);
 
 /////////////////////////////////// tag utilities ////////////////////////////////////
 // modules: tags.c, tag_utils.c
 
-int xx_wv_GetNumTagItems (xx_wv_Context *wpc);
-int xx_wv_GetTagItem (xx_wv_Context *wpc, const char *item, char *value, int size);
-int xx_wv_GetTagItemIndexed (xx_wv_Context *wpc, int index, char *item, int size);
-int xx_wv_GetNumBinaryTagItems (xx_wv_Context *wpc);
-int xx_wv_GetBinaryTagItem (xx_wv_Context *wpc, const char *item, char *value, int size);
-int xx_wv_GetBinaryTagItemIndexed (xx_wv_Context *wpc, int index, char *item, int size);
-int xx_wv_AppendTagItem (xx_wv_Context *wpc, const char *item, const char *value, int vsize);
-int xx_wv_AppendBinaryTagItem (xx_wv_Context *wpc, const char *item, const char *value, int vsize);
-int xx_wv_DeleteTagItem (xx_wv_Context *wpc, const char *item);
-int xx_wv_WriteTag (xx_wv_Context *wpc);
 int load_tag (xx_wv_Context *wpc);
 void free_tag (M_Tag *m_tag);
 int valid_tag (M_Tag *m_tag);
@@ -941,7 +842,7 @@ int editable_tag (M_Tag *m_tag);
 // function which handles the correction file transparently, in this case it
 // is the responsibility of the caller to be aware of correction files.
 
-static int seek_eof_information (xx_wv_Context *wpc, int64_t *final_index, int get_wrapper);
+static int seek_eof_information (xx_wv_Context *wpc, int64_t *final_index);
 
 xx_wv_Context *xx_wv_OpenFileInputEx64 (xx_wv_StreamReader64 *reader, void *wv_id, void *wvc_id, char *error, int flags, int norm_offset)
 {
@@ -1055,7 +956,7 @@ xx_wv_Context *xx_wv_OpenFileInputEx64 (xx_wv_StreamReader64 *reader, void *wv_i
                     if (wpc->reader->can_seek (wpc->wv_in)) {
                         int64_t final_index = -1;
 
-                        seek_eof_information (wpc, &final_index, FALSE);
+                        seek_eof_information (wpc, &final_index);
 
                         if (final_index != -1)
                             wpc->total_samples = final_index - wpc->initial_index;
@@ -1166,45 +1067,6 @@ xx_wv_Context *xx_wv_OpenFileInputEx64 (xx_wv_StreamReader64 *reader, void *wv_i
     return wpc;
 }
 
-// This function returns the major version number of the WavPack program
-// (or library) that created the open file. Currently, this can be 1 to 5.
-// Minor versions are not recorded in WavPack files.
-
-int xx_wv_GetVersion (xx_wv_Context *wpc)
-{
-    if (wpc) {
-#ifdef ENABLE_LEGACY
-        if (wpc->stream3)
-            return get_version3 (wpc);
-#endif
-        return wpc->version_five ? 5 : 4;
-    }
-
-    return 0;
-}
-
-// Return the file format specified in the call to xx_wv_SetFileInformation()
-// when the file was created. For all files created prior to WavPack 5.0 this
-// will 0 (WP_FORMAT_WAV).
-
-unsigned char xx_wv_GetFileFormat (xx_wv_Context *wpc)
-{
-    return wpc->file_format;
-}
-
-// Return a string representing the recommended file extension for the open
-// WavPack file. For all files created prior to WavPack 5.0 this will be "wav",
-// even for raw files with no RIFF into. This string is specified in the
-// call to xx_wv_SetFileInformation() when the file was created.
-
-char *xx_wv_GetFileExtension (xx_wv_Context *wpc)
-{
-    if (wpc && wpc->file_extension [0])
-        return wpc->file_extension;
-    else
-        return (char *)"wav";
-}
-
 // This function initializes everything required to unpack a WavPack block
 // and must be called before unpack_samples() is called to obtain audio data.
 // It is assumed that the xx_wv_Header has been read into the wps->wphdr
@@ -1219,7 +1081,7 @@ static int read_metadata_buff (xx_wv_Metadata *wpmd, unsigned char *blockbuff, u
 static int process_metadata (xx_wv_Context *wpc, xx_wv_Metadata *wpmd, int stream);
 static void bs_open_read (Bitstream *bs, void *buffer_start, void *buffer_end);
 
-int unpack_init (xx_wv_Context *wpc, int stream)
+static int unpack_init (xx_wv_Context *wpc, int stream)
 {
     xx_wv_Stream *wps = wpc->streams [stream];
     unsigned char *blockptr, *block2ptr;
@@ -1272,6 +1134,9 @@ int unpack_init (xx_wv_Context *wpc, int stream)
         wps->mute_error = TRUE;
         return FALSE;
     }
+
+    if (wps->wphdr.block_samples && (wps->wphdr.flags & HYBRID_FLAG) && !wps->block2buff)
+        wpc->lossy_blocks = TRUE;
 
     if (wps->wphdr.block_samples && !bs_is_open (&wps->wvxbits)) {
         if ((wps->wphdr.flags & INT32_DATA) && wps->int32_sent_bits)
@@ -1463,7 +1328,7 @@ static int read_channel_info (xx_wv_Context *wpc, xx_wv_Metadata *wpmd)
 
 static int read_channel_identities (xx_wv_Context *wpc, xx_wv_Metadata *wpmd)
 {
-    unsigned char *idents = (unsigned char *) wpmd->data;  /* XARCHIVE-C++ */
+    unsigned char *idents = (unsigned char *) wpmd->data;
     int i;
 
     if (!wpmd->data || !wpmd->byte_length)
@@ -1617,16 +1482,26 @@ static int read_sample_rate (xx_wv_Context *wpc, xx_wv_Metadata *wpmd)
 static int read_wrapper_data (xx_wv_Context *wpc, xx_wv_Metadata *wpmd)
 {
     if ((wpc->open_flags & OPEN_WRAPPER) && wpmd->byte_length) {
-        unsigned char *replacement;
+        uint32_t needed;
         if (wpc->wrapper_bytes > MAX_WRAPPER_BYTES || wpmd->byte_length < 0 ||
             (uint32_t)wpmd->byte_length > MAX_WRAPPER_BYTES - wpc->wrapper_bytes)
             return FALSE;
-        replacement = (unsigned char *)realloc (wpc->wrapper_data, wpc->wrapper_bytes + wpmd->byte_length);
-        if (!replacement)
-            return FALSE;
-        wpc->wrapper_data = replacement;
+        needed = wpc->wrapper_bytes + wpmd->byte_length;
+
+        // The buffer at least doubles, because a wrapper can arrive in millions of chunks
+        // and an allocator may have to copy a large block each time it grows.
+
+        if (needed > wpc->wrapper_size) {
+            uint32_t size = needed > wpc->wrapper_size * 2 ? needed : wpc->wrapper_size * 2;
+            unsigned char *replacement = (unsigned char *)realloc (wpc->wrapper_data, size);
+            if (!replacement)
+                return FALSE;
+            wpc->wrapper_data = replacement;
+            wpc->wrapper_size = size;
+        }
+
         memcpy (wpc->wrapper_data + wpc->wrapper_bytes, wpmd->data, wpmd->byte_length);
-        wpc->wrapper_bytes += wpmd->byte_length;
+        wpc->wrapper_bytes = needed;
     }
 
     return TRUE;
@@ -1796,8 +1671,8 @@ static void bs_read (Bitstream *bs);
 static void bs_open_read (Bitstream *bs, void *buffer_start, void *buffer_end)
 {
     bs->error = bs->sr = bs->bc = 0;
-    bs->ptr = (bs->buf = buffer_start) - 1;  /* XARCHIVE-C++ */
-    bs->end = buffer_end;  /* XARCHIVE-C++ */
+    bs->ptr = (bs->buf = buffer_start) - 1;
+    bs->end = buffer_end;
     bs->wrap = bs_read;
 }
 
@@ -1815,7 +1690,7 @@ static void bs_read (Bitstream *bs)
 // This function is called to close the bitstream. It returns the number of
 // full bytes actually read as bits.
 
-uint32_t bs_close_read (Bitstream *bs)
+static uint32_t bs_close_read (Bitstream *bs)
 {
     uint32_t bytes_read;
 
@@ -1831,46 +1706,13 @@ uint32_t bs_close_read (Bitstream *bs)
     return bytes_read;
 }
 
-// Normally the trailing wrapper will not be available when a WavPack file is first
-// opened for reading because it is stored in the final block of the file. This
-// function forces a seek to the end of the file to pick up any trailing wrapper
-// stored there (then use WavPackGetWrapper**() to obtain). This can obviously only
-// be used for seekable files (not pipes) and is not available for pre-4.0 WavPack
-// files.
-
-void xx_wv_SeekTrailingWrapper (xx_wv_Context *wpc)
-{
-    if ((wpc->open_flags & OPEN_WRAPPER) &&
-        wpc->reader->can_seek (wpc->wv_in) && !wpc->stream3)
-            seek_eof_information (wpc, NULL, TRUE);
-}
-
-// Get any MD5 checksum stored in the metadata (should be called after reading
-// last sample or an extra seek will occur). A return value of FALSE indicates
-// that no MD5 checksum was stored.
-
-int xx_wv_GetMD5Sum (xx_wv_Context *wpc, unsigned char data [16])
-{
-    if (wpc->config.flags & CONFIG_MD5_CHECKSUM) {
-        if (!wpc->config.md5_read && wpc->reader->can_seek (wpc->wv_in))
-            seek_eof_information (wpc, NULL, FALSE);
-
-        if (wpc->config.md5_read) {
-            memcpy (data, wpc->config.md5_checksum, 16);
-            return TRUE;
-        }
-    }
-
-    return FALSE;
-}
-
 // Read from current file position until a valid 32-byte WavPack 4.0 header is
 // found and read into the specified pointer. The number of bytes skipped is
 // returned. If no WavPack header is found within 1 meg, then a -1 is returned
 // to indicate the error. No additional bytes are read past the header and it
 // is returned in the processor's native endian mode. Seeking is not required.
 
-uint32_t read_next_header (xx_wv_StreamReader64 *reader, void *id, xx_wv_Header *wphdr)
+static uint32_t read_next_header (xx_wv_StreamReader64 *reader, void *id, xx_wv_Header *wphdr)
 {
     unsigned char buffer [sizeof (*wphdr)], *sp = buffer + sizeof (*wphdr), *ep = sp;
     uint32_t bytes_skipped = 0;
@@ -1951,7 +1793,7 @@ static int match_wvc_header (xx_wv_Header *wv_hdr, xx_wv_Header *wvc_hdr)
 // we flag this as an error). A return of FALSE indicates a serious
 // error (not just that we missed one wvc block).
 
-int read_wvc_block (xx_wv_Context *wpc, int stream)
+static int read_wvc_block (xx_wv_Context *wpc, int stream)
 {
     xx_wv_Stream *wps = wpc->streams [stream];
     int64_t bcount, file2pos;
@@ -2022,17 +1864,15 @@ int read_wvc_block (xx_wv_Context *wpc, int stream)
 
 // This function is used to seek to end of a file to obtain certain information
 // that is stored there at the file creation time because it is not known at
-// the start. This includes the MD5 sum and and trailing part of the file
-// wrapper, and in some rare cases may include the total number of samples in
-// the file (although we usually try to back up and write that at the front of
-// the file). Note this function restores the file position to its original
-// location (and obviously requires a seekable file). The normal return value
-// is TRUE indicating no errors, although this does not actually mean that any
-// information was retrieved. An error return of FALSE usually means the file
-// terminated unexpectedly. Note that this could be used to get all three
-// types of information in one go, but it's not actually used that way now.
+// the start. This includes the MD5 sum, and in some rare cases may include the
+// total number of samples in the file (although we usually try to back up and
+// write that at the front of the file). Note this function restores the file
+// position to its original location (and obviously requires a seekable file).
+// The normal return value is TRUE indicating no errors, although this does not
+// actually mean that any information was retrieved. An error return of FALSE
+// usually means the file terminated unexpectedly.
 
-static int seek_eof_information (xx_wv_Context *wpc, int64_t *final_index, int get_wrapper)
+static int seek_eof_information (xx_wv_Context *wpc, int64_t *final_index)
 {
     int64_t restore_pos, last_pos = -1;
     xx_wv_StreamReader64 *reader = wpc->reader;
@@ -2099,8 +1939,7 @@ static int seek_eof_information (xx_wv_Context *wpc, int64_t *final_index, int g
         // to go back some more.
 
         if (wphdr.block_samples) {
-            if (final_index)
-                *final_index = GET_BLOCK_INDEX (wphdr) + wphdr.block_samples;
+            *final_index = GET_BLOCK_INDEX (wphdr) + wphdr.block_samples;
 
             audio_blocks++;
         }
@@ -2114,13 +1953,13 @@ static int seek_eof_information (xx_wv_Context *wpc, int64_t *final_index, int g
         }
 
         // at this point we have seen at least one block with audio, so we parse the
-        // entire block looking for MD5 metadata or (conditionally) trailing wrappers
+        // entire block looking for MD5 metadata
 
         bcount = wphdr.ckSize - sizeof (xx_wv_Header) + 8;
 
         while (bcount >= 2) {
             unsigned char meta_id, c1, c2;
-            uint32_t meta_bc, meta_size;
+            uint32_t meta_bc;
 
             if (reader->read_bytes (id, &meta_id, 1) != 1 ||
                 reader->read_bytes (id, &c1, 1) != 1) {
@@ -2142,31 +1981,9 @@ static int seek_eof_information (xx_wv_Context *wpc, int64_t *final_index, int g
                 bcount -= 2;
             }
 
-            meta_size = (meta_id & ID_ODD_SIZE) ? meta_bc - 1 : meta_bc;
             meta_id &= ID_UNIQUE;
 
-            if (get_wrapper && (meta_id == ID_RIFF_TRAILER || (alt_types && meta_id == ID_ALT_TRAILER)) && meta_bc) {
-                unsigned char *replacement;
-                if (wpc->wrapper_bytes > MAX_WRAPPER_BYTES ||
-                    meta_bc > MAX_WRAPPER_BYTES - wpc->wrapper_bytes) {
-                    reader->set_pos_abs (id, restore_pos);
-                    return FALSE;
-                }
-                replacement = (unsigned char *)realloc (wpc->wrapper_data, wpc->wrapper_bytes + meta_bc);
-                if (!replacement) {
-                    reader->set_pos_abs (id, restore_pos);
-                    return FALSE;
-                }
-                wpc->wrapper_data = replacement;
-
-                if ((uint32_t) reader->read_bytes (id, wpc->wrapper_data + wpc->wrapper_bytes, meta_bc) == meta_bc)
-                    wpc->wrapper_bytes += meta_size;
-                else {
-                    reader->set_pos_abs (id, restore_pos);
-                    return FALSE;
-                }
-            }
-            else if (meta_id == ID_MD5_CHECKSUM || (alt_types && meta_id == ID_ALT_MD5_CHECKSUM)) {
+            if (meta_id == ID_MD5_CHECKSUM || (alt_types && meta_id == ID_ALT_MD5_CHECKSUM)) {
                 if (meta_bc == 16 && bcount >= 16) {
                     if (reader->read_bytes (id, wpc->config.md5_checksum, 16) == 16)
                         wpc->config.md5_read = TRUE;
@@ -2193,11 +2010,19 @@ static int seek_eof_information (xx_wv_Context *wpc, int64_t *final_index, int g
 // then it is checked, otherwise we just check that all the metadata blocks are formatted
 // correctly (without looking at their contents). Returns FALSE for bad block.
 
-int xx_wv_VerifySingleBlock (unsigned char *buffer, int verify_checksum)
+static int xx_wv_VerifySingleBlock (unsigned char *buffer, int verify_checksum)
 {
     xx_wv_Header *wphdr = (xx_wv_Header *) buffer;
-    uint32_t checksum_passed = 0, bcount, meta_bc;
+    uint32_t checksum_passed = 0, bcount, meta_bc, csum = (uint32_t) -1;
     unsigned char *dp, meta_id, c1, c2;
+
+    // csum covers everything before csptr, so that a block with many checksums is still read once
+
+#ifdef BITSTREAM_SHORTS
+    uint16_t *csptr = (uint16_t*) buffer;
+#else
+    unsigned char *csptr = buffer;
+#endif
 
     if (strncmp (wphdr->ckID, "wvpk", 4) || wphdr->ckSize + 8 < sizeof (xx_wv_Header))
         return FALSE;
@@ -2226,13 +2051,7 @@ int xx_wv_VerifySingleBlock (unsigned char *buffer, int verify_checksum)
             return FALSE;
 
         if (verify_checksum && (meta_id & ID_UNIQUE) == ID_BLOCK_CHECKSUM) {
-#ifdef BITSTREAM_SHORTS
-            uint16_t *csptr = (uint16_t*) buffer;
-#else
-            unsigned char *csptr = buffer;
-#endif
-            int wcount = (int)(dp - 2 - buffer) >> 1;
-            uint32_t csum = (uint32_t) -1;
+            int wcount = (int)(dp - 2 - (unsigned char *) csptr) >> 1;
 
             if ((meta_id & ID_ODD_SIZE) || meta_bc < 2 || meta_bc > 4)
                 return FALSE;
@@ -2256,9 +2075,9 @@ int xx_wv_VerifySingleBlock (unsigned char *buffer, int verify_checksum)
                     return FALSE;
             }
             else {
-                csum ^= csum >> 16;
+                uint32_t folded = csum ^ (csum >> 16);
 
-                if (*dp != (csum & 0xff) || dp[1] != ((csum >> 8) & 0xff))
+                if (*dp != (folded & 0xff) || dp[1] != ((folded >> 8) & 0xff))
                     return FALSE;
             }
 
@@ -2293,13 +2112,6 @@ int xx_wv_VerifySingleBlock (unsigned char *buffer, int verify_checksum)
 
 
 
-#ifndef LIBWAVPACK_VERSION_STRING
-#endif
-
-///////////////////////////// local table storage ////////////////////////////
-
-const uint32_t sample_rates [] = { 6000, 8000, 9600, 11025, 12000, 16000, 22050,
-    24000, 32000, 44100, 48000, 64000, 88200, 96000, 192000 };
 
 ///////////////////////////// executable code ////////////////////////////////
 
@@ -2380,72 +2192,11 @@ int xx_wv_GetMode (xx_wv_Context *wpc)
     return mode;
 }
 
-// This function obtains information about specific file features that were
-// added for version 5.0, specifically qualifications added to support CAF
-// and DSD files. Except for indicating the presence of DSD data, these
-// bits are meant to simply indicate the format of the data in the original
-// source file and do NOT indicate how the library will return the data to
-// the application (which is always the same). This means that in general an
-// application that simply wants to play or process the audio data need not
-// be concerned about these. If the file is DSD audio, then either of the
-// QMDOE_DSD_LSB_FIRST or QMODE_DSD_MSB_FIRST bits will be set (but the
-// DSD audio is always returned to the caller MSB first).
-
-// QMODE_BIG_ENDIAN        0x1     // big-endian data format (opposite of WAV format)
-// QMODE_SIGNED_BYTES      0x2     // 8-bit audio data is signed (opposite of WAV format)
-// QMODE_UNSIGNED_WORDS    0x4     // audio data (other than 8-bit) is unsigned (opposite of WAV format)
-// QMODE_REORDERED_CHANS   0x8     // source channels were not Microsoft order, so they were reordered
-// QMODE_DSD_LSB_FIRST     0x10    // DSD bytes, LSB first (most Sony .dsf files)
-// QMODE_DSD_MSB_FIRST     0x20    // DSD bytes, MSB first (Philips .dff files)
-// QMODE_DSD_IN_BLOCKS     0x40    // DSD data is blocked by channels (Sony .dsf only)
-
-int xx_wv_GetQualifyMode (xx_wv_Context *wpc)
-{
-    return wpc->config.qmode & 0xFF;
-}
-
-// This function returns a pointer to a string describing the last error
-// generated by WavPack.
-
-char *xx_wv_GetErrorMessage (xx_wv_Context *wpc)
-{
-    return wpc->error_message;
-}
-
 // Get total number of samples contained in the WavPack file, or -1 if unknown
-
-uint32_t xx_wv_GetNumSamples (xx_wv_Context *wpc)
-{
-    return (uint32_t) xx_wv_GetNumSamples64 (wpc);
-}
 
 int64_t xx_wv_GetNumSamples64 (xx_wv_Context *wpc)
 {
     return wpc ? wpc->total_samples : -1;
-}
-
-// Get the current sample index position, or -1 if unknown
-
-uint32_t xx_wv_GetSampleIndex (xx_wv_Context *wpc)
-{
-    return (uint32_t) xx_wv_GetSampleIndex64 (wpc);
-}
-
-int64_t xx_wv_GetSampleIndex64 (xx_wv_Context *wpc)
-{
-    if (wpc) {
-#ifdef ENABLE_LEGACY
-        if (wpc->stream3)
-            return get_sample_index3 (wpc);
-        else if (wpc->streams && wpc->streams [0])
-            return wpc->streams [0]->sample_index;
-#else
-        if (wpc->streams && wpc->streams [0])
-            return wpc->streams [0]->sample_index;
-#endif
-    }
-
-    return -1;
 }
 
 // Get the number of errors encountered so far
@@ -2460,122 +2211,6 @@ int xx_wv_GetNumErrors (xx_wv_Context *wpc)
 int xx_wv_LossyBlocks (xx_wv_Context *wpc)
 {
     return wpc ? wpc->lossy_blocks : 0;
-}
-
-// Calculate the progress through the file as a double from 0.0 (for begin)
-// to 1.0 (for done). A return value of -1.0 indicates that the progress is
-// unknown.
-
-
-
-// Return the total size of the WavPack file(s) in bytes.
-
-uint32_t xx_wv_GetFileSize (xx_wv_Context *wpc)
-{
-    return (uint32_t) (wpc ? wpc->filelen + wpc->file2len : 0);
-}
-
-int64_t xx_wv_GetFileSize64 (xx_wv_Context *wpc)
-{
-    return wpc ? wpc->filelen + wpc->file2len : 0;
-}
-
-// Get the actual number of total samples, or if writing a file this returns the number of
-// samples written so far. This allows xx_wv_GetRatio() and xx_wv_GetAverageBitrate() to
-// work during writing and specifically in cases where the initial length was unknown.
-
-static XXFC_MAYBE_UNUSED int64_t actual_total_samples (xx_wv_Context *wpc)
-{
-    int64_t total_samples = wpc->total_samples;
-
-    if (wpc->wv_out && wpc->streams && wpc->streams [0] && wpc->streams [0]->sample_index)
-        total_samples = wpc->streams [0]->sample_index;
-
-    return total_samples;
-}
-
-// Calculate the ratio of the specified WavPack file size to the size of the
-// original audio data as a double greater than 0.0 and (usually) smaller than
-// 1.0. A value greater than 1.0 represents "negative" compression and a
-// return value of 0.0 indicates that the ratio cannot be determined.
-
-
-
-// Calculate the average bitrate of the WavPack file in bits per second. A
-// return of 0.0 indicates that the bitrate cannot be determined. An option is
-// provided to use (or not use) any attendant .wvc file.
-
-
-
-// Calculate the bitrate of the current WavPack file block in bits per second.
-// This can be used for an "instant" bit display and gets updated from about
-// 1 to 4 times per second. A return of 0.0 indicates that the bitrate cannot
-// be determined.
-
-
-
-// This function allows retrieving the Core Audio File channel layout, many of which do not
-// conform to the Microsoft ordering standard that WavPack requires internally (at least for
-// those channels present in the "channel mask"). In addition to the layout tag, this function
-// returns the reordering string (if stored in the file) to allow the unpacker to reorder the
-// channels back to the specified layout (if it wants to restore the CAF order). The number of
-// channels in the layout is determined from the lower nybble of the layout word (and should
-// probably match the number of channels in the file), and if a reorder string is requested
-// then that much space must be allocated. Note that all the reordering is actually done
-// outside of this library, and that if reordering is done then the appropriate qmode bit
-// will be set.
-//
-// Note: Normally this function would not be used by an application unless it specifically
-// wanted to restore a non-standard channel order (to check an MD5, for example) or obtain
-// the Core Audio channel layout ID. For simple file decoding for playback, the channel_mask
-// should provide all the information required unless there are non-Microsoft channels
-// involved, in which case xx_wv_GetChannelIdentities() will provide the identities of
-// the other channels (if they are known).
-
-uint32_t xx_wv_GetChannelLayout (xx_wv_Context *wpc, unsigned char *reorder)
-{
-    if ((wpc->channel_layout & 0xff) && wpc->channel_reordering && reorder)
-        memcpy (reorder, wpc->channel_reordering, wpc->channel_layout & 0xff);
-
-    return wpc->channel_layout;
-}
-
-// This function provides the identities of ALL the channels in the file, including the
-// standard Microsoft channels (which come first, in order, and are numbered 1-18) and also
-// any non-Microsoft channels (which can be in any order and have values from 33-254). The
-// value 0x00 is invalid and 0xFF indicates an "unknown" or "unassigned" channel. The
-// string is NULL terminated so the caller must supply enough space for the number
-// of channels indicated by xx_wv_GetNumChannels(), plus one.
-//
-// Note that this function returns the actual order of the channels in the xx_wv_ file
-// (i.e., the order returned by xx_wv_UnpackSamples()). If the file includes a "reordering"
-// string because the source file was not in Microsoft order that is NOT taken into account
-// here and really only needs to be considered if doing an MD5 verification or if it's
-// required to restore the original order/file (like wvunpack does).
-
-void xx_wv_GetChannelIdentities (xx_wv_Context *wpc, unsigned char *identities)
-{
-    int num_channels = wpc->config.num_channels, index = 1;
-    uint32_t channel_mask = wpc->config.channel_mask;
-    unsigned char *src = wpc->channel_identities;
-
-    while (num_channels--) {
-        if (channel_mask) {
-            while (!(channel_mask & 1)) {
-                channel_mask >>= 1;
-                index++;
-            }
-
-            *identities++ = (unsigned char) index++;
-            channel_mask >>= 1;
-        }
-        else if (src && *src)
-            *identities++ = *src++;
-        else
-            *identities++ = 0xff;
-    }
-
-    *identities = 0;
 }
 
 #ifdef ENABLE_THREADS
@@ -2603,22 +2238,11 @@ static void worker_threads_destroy (xx_wv_Context *wpc)
 
 #endif
 
-// For local use only. Install a callback to be executed when xx_wv_CloseFile() is called,
-// usually used to dump some statistics accumulated during encode or decode.
-
-void install_close_callback (xx_wv_Context *wpc, void cb_func (void *wpc))
-{
-    wpc->close_callback = cb_func;
-}
-
 // Close the specified WavPack file and release all resources used by it.
 // Returns NULL.
 
 xx_wv_Context *xx_wv_CloseFile (xx_wv_Context *wpc)
 {
-    if (wpc->close_callback)
-        wpc->close_callback (wpc);
-
     if (wpc->streams) {
         free_streams (wpc);
 
@@ -2695,24 +2319,8 @@ void xx_wv_FreeWrapper (xx_wv_Context *wpc)
     if (wpc && wpc->wrapper_data) {
         free (wpc->wrapper_data);
         wpc->wrapper_data = NULL;
-        wpc->wrapper_bytes = 0;
+        wpc->wrapper_bytes = wpc->wrapper_size = 0;
     }
-}
-
-// Returns the sample rate of the specified WavPack file
-
-uint32_t xx_wv_GetSampleRate (xx_wv_Context *wpc)
-{
-    return wpc ? (wpc->dsd_multiplier ? wpc->config.sample_rate * wpc->dsd_multiplier : (uint32_t) wpc->config.sample_rate) : 44100;
-}
-
-// Returns the native sample rate of the specified WavPack file
-// (provides the native rate for DSD files rather than the "byte" rate that's used for
-//   seeking, duration, etc. and would generally be used just for user facing reports)
-
-uint32_t xx_wv_GetNativeSampleRate (xx_wv_Context *wpc)
-{
-    return wpc ? (wpc->dsd_multiplier ? wpc->config.sample_rate * wpc->dsd_multiplier * 8 : (uint32_t) wpc->config.sample_rate) : 44100;
 }
 
 // Returns the number of channels of the specified WavPack file. Note that
@@ -2722,40 +2330,6 @@ uint32_t xx_wv_GetNativeSampleRate (xx_wv_Context *wpc)
 int xx_wv_GetNumChannels (xx_wv_Context *wpc)
 {
     return wpc ? wpc->config.num_channels : 2;
-}
-
-// Returns the standard Microsoft channel mask for the specified WavPack
-// file. A value of zero indicates that there is no speaker assignment
-// information.
-
-int xx_wv_GetChannelMask (xx_wv_Context *wpc)
-{
-    return wpc ? wpc->config.channel_mask : 0;
-}
-
-// Return the normalization value for floating point data (valid only
-// if floating point data is present). A value of 127 indicates that
-// the floating point range is +/- 1.0. Higher values indicate a
-// larger floating point range. Note that if the client specified
-// OPEN_NORMALIZE we return the normalized value (i.e., 127 + offset)
-// rather than what's in the file (which isn't really relevant).
-
-int xx_wv_GetFloatNormExp (xx_wv_Context *wpc)
-{
-    return (wpc->open_flags & OPEN_NORMALIZE) ? 127 + wpc->norm_offset : wpc->config.float_norm_exp;
-}
-
-// Returns the actual number of valid bits per sample contained in the
-// original file, which may or may not be a multiple of 8. Floating data
-// always has 32 bits, integers may be from 1 to 32 bits each. When this
-// value is not a multiple of 8, then the "extra" bits are located in the
-// LSBs of the results. That is, values are right justified when unpacked
-// into ints, but are left justified in the number of bytes used by the
-// original data.
-
-int xx_wv_GetBitsPerSample (xx_wv_Context *wpc)
-{
-    return wpc ? wpc->config.bits_per_sample : 16;
 }
 
 // Returns the number of bytes used for each sample (1 to 4) in the original
@@ -2768,25 +2342,11 @@ int xx_wv_GetBytesPerSample (xx_wv_Context *wpc)
     return wpc ? wpc->config.bytes_per_sample : 2;
 }
 
-// If the OPEN_2CH_MAX flag is specified when opening the file, this function
-// will return the actual number of channels decoded from the file (which may
-// or may not be less than the actual number of channels, but will always be
-// 1 or 2). Normally, this will be the front left and right channels of a
-// multichannel file.
-
-int xx_wv_GetReducedChannels (xx_wv_Context *wpc)
-{
-    if (wpc)
-        return wpc->reduced_channels ? wpc->reduced_channels : wpc->config.num_channels;
-    else
-        return 2;
-}
-
 // Free all memory allocated for raw WavPack blocks (for all allocated streams)
 // and free all additional streams. This does not free the default stream ([0])
 // which is always kept around.
 
-void free_streams (xx_wv_Context *wpc)
+static void free_streams (xx_wv_Context *wpc)
 {
     int si = wpc->num_streams;
 
@@ -2803,7 +2363,7 @@ void free_streams (xx_wv_Context *wpc)
 
 // Free all resources associated with the specified stream
 
-void free_single_stream (xx_wv_Stream *wps)
+static void free_single_stream (xx_wv_Stream *wps)
 {
     if (!wps)
         return;
@@ -2837,9 +2397,11 @@ void free_single_stream (xx_wv_Stream *wps)
 #endif
 }
 
+#ifdef ENABLE_DSD
+
 // Free all DSD-related resources associated with the specified stream
 
-void free_dsd_tables (xx_wv_Stream *wps)
+static void free_dsd_tables (xx_wv_Stream *wps)
 {
     if (wps->dsd.probabilities) {
         free (wps->dsd.probabilities);
@@ -2867,7 +2429,9 @@ void free_dsd_tables (xx_wv_Stream *wps)
     }
 }
 
-void xx_wv_FloatNormalize (int32_t *values, int32_t num_values, int delta_exp)
+#endif
+
+static void xx_wv_FloatNormalize (int32_t *values, int32_t num_values, int delta_exp)
 {
     f32 *fvalues = (f32 *) values;
     int exp;
@@ -2889,7 +2453,7 @@ void xx_wv_FloatNormalize (int32_t *values, int32_t num_values, int delta_exp)
     }
 }
 
-void xx_wv_LittleEndianToNative (void *data, char *format)
+static void xx_wv_LittleEndianToNative (void *data, char *format)
 {
     unsigned char *cp = (unsigned char *) data;
     int64_t temp64;
@@ -2928,7 +2492,9 @@ void xx_wv_LittleEndianToNative (void *data, char *format)
     }
 }
 
-void xx_wv_NativeToLittleEndian (void *data, char *format)
+#ifndef BITSTREAM_SHORTS
+
+static void xx_wv_NativeToLittleEndian (void *data, char *format)
 {
     unsigned char *cp = (unsigned char *) data;
     int64_t temp64;
@@ -2974,102 +2540,7 @@ void xx_wv_NativeToLittleEndian (void *data, char *format)
     }
 }
 
-void xx_wv_BigEndianToNative (void *data, char *format)
-{
-    unsigned char *cp = (unsigned char *) data;
-    int64_t temp64;
-    int32_t temp32;
-    int16_t temp16;
-
-    while (*format) {
-        switch (*format) {
-            case 'D':
-                temp64 = cp [7] + ((int64_t) cp [6] << 8) + ((int64_t) cp [5] << 16) + ((int64_t) cp [4] << 24) +
-                    ((int64_t) cp [3] << 32) + ((int64_t) cp [2] << 40) + ((int64_t) cp [1] << 48) + ((uint64_t) cp [0] << 56);
-                memcpy (cp, &temp64, 8);
-                cp += 8;
-                break;
-
-            case 'L':
-                temp32 = cp [3] + ((int32_t) cp [2] << 8) + ((int32_t) cp [1] << 16) + ((int64_t) cp [0] << 24);
-                memcpy (cp, &temp32, 4);
-                cp += 4;
-                break;
-
-            case 'S':
-                temp16 = cp [1] + (cp [0] << 8);
-                memcpy (cp, &temp16, 2);
-                cp += 2;
-                break;
-
-            default:
-                if (isdigit (*format))
-                    cp += *format - '0';
-
-                break;
-        }
-
-        format++;
-    }
-}
-
-void xx_wv_NativeToBigEndian (void *data, char *format)
-{
-    unsigned char *cp = (unsigned char *) data;
-    int64_t temp64;
-    int32_t temp32;
-    int16_t temp16;
-
-    while (*format) {
-        switch (*format) {
-            case 'D':
-                memcpy (&temp64, cp, sizeof (temp64));
-                *cp++ = (unsigned char) (temp64 >> 56);
-                *cp++ = (unsigned char) (temp64 >> 48);
-                *cp++ = (unsigned char) (temp64 >> 40);
-                *cp++ = (unsigned char) (temp64 >> 32);
-                *cp++ = (unsigned char) (temp64 >> 24);
-                *cp++ = (unsigned char) (temp64 >> 16);
-                *cp++ = (unsigned char) (temp64 >> 8);
-                *cp++ = (unsigned char) temp64;
-                break;
-
-            case 'L':
-                memcpy (&temp32, cp, sizeof (temp32));
-                *cp++ = (unsigned char) (temp32 >> 24);
-                *cp++ = (unsigned char) (temp32 >> 16);
-                *cp++ = (unsigned char) (temp32 >> 8);
-                *cp++ = (unsigned char) temp32;
-                break;
-
-            case 'S':
-                memcpy (&temp16, cp, sizeof (temp16));
-                *cp++ = (unsigned char) (temp16 >> 8);
-                *cp++ = (unsigned char) temp16;
-                break;
-
-            default:
-                if (isdigit (*format))
-                    cp += *format - '0';
-
-                break;
-        }
-
-        format++;
-    }
-}
-
-uint32_t xx_wv_GetLibraryVersion (void)
-{
-    return (LIBWAVPACK_MAJOR<<16)
-          |(LIBWAVPACK_MINOR<<8)
-          |(LIBWAVPACK_MICRO<<0);
-}
-
-const char *xx_wv_GetLibraryVersionString (void)
-{
-    return LIBWAVPACK_VERSION_STRING;
-}
+#endif
 
 
 /* ===================== src/unpack.c ===================== */
@@ -3143,10 +2614,17 @@ static void decorr_stereo_pass (struct decorr_pass *dpp, int32_t *buffer, int32_
 static void decorr_mono_pass (struct decorr_pass *dpp, int32_t *buffer, int32_t sample_count);
 static void fixup_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_count);
 
-int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_count)
+// Every sample exceeds the negative limit that results from the largest magnitudes.
+
+static __inline int exceeds_limit (int32_t sample, int32_t mute_limit)
+{
+    return sample > mute_limit || sample < -mute_limit;
+}
+
+static int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_count)
 {
     uint32_t flags = wps->wphdr.flags, crc = wps->crc, i;
-    int32_t mute_limit = (1L << ((flags & MAG_MASK) >> MAG_LSB)) + 2;
+    int32_t mute_limit = (int32_t) ((UINT32_C(1) << ((flags & MAG_MASK) >> MAG_LSB)) + 2);
     int32_t correction [2], read_word, *bptr;
     struct decorr_pass *dpp;
     int tcount, m = 0;
@@ -3171,7 +2649,7 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
     }
 
     if ((flags & HYBRID_FLAG) && !wps->block2buff)
-        mute_limit = (mute_limit * 2) + 128;
+        mute_limit = wrap_add (wrap_mul (mute_limit, 2), 128);
 
     //////////////// handle lossless or hybrid lossy mono data /////////////////
 
@@ -3215,7 +2693,7 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
         if (!(flags & HYBRID_FLAG))
 #endif
         for (bptr = buffer; bptr < eptr; ++bptr) {
-            if (labs (bptr [0]) > mute_limit) {
+            if (exceeds_limit (bptr [0], mute_limit)) {
                 i = (uint32_t)(bptr - buffer);
                 break;
             }
@@ -3275,7 +2753,8 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
 
         if (flags & JOINT_STEREO)
             for (bptr = buffer; bptr < eptr; bptr += 2) {
-                bptr [0] += (bptr [1] -= (bptr [0] >> 1));
+                bptr [1] = wrap_sub (bptr [1], bptr [0] >> 1);
+                bptr [0] = wrap_add (bptr [0], bptr [1]);
                 crc += (crc << 3) + ((uint32_t) bptr [0] << 1) + bptr [0] + bptr [1];
             }
         else
@@ -3286,7 +2765,7 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
         if (!(flags & HYBRID_FLAG))
 #endif
         for (bptr = buffer; bptr < eptr; bptr += 16)
-            if (labs (bptr [0]) > mute_limit || labs (bptr [1]) > mute_limit) {
+            if (exceeds_limit (bptr [0], mute_limit) || exceeds_limit (bptr [1], mute_limit)) {
                 i = (uint32_t)(bptr - buffer) / 2;
                 break;
             }
@@ -3306,9 +2785,9 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
 
                 if (dpp->term > MAX_TERM) {
                     if (dpp->term & 1)
-                        sam = 2 * dpp->samples_A [0] - dpp->samples_A [1];
+                        sam = wrap_sub (wrap_mul (2, dpp->samples_A [0]), dpp->samples_A [1]);
                     else
-                        sam = (3 * dpp->samples_A [0] - dpp->samples_A [1]) >> 1;
+                        sam = wrap_sub (wrap_mul (3, dpp->samples_A [0]), dpp->samples_A [1]) >> 1;
 
                     dpp->samples_A [1] = dpp->samples_A [0];
                     k = 0;
@@ -3318,7 +2797,7 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
                     k = (m + dpp->term) & (MAX_TERM - 1);
                 }
 
-                temp = apply_weight (dpp->weight_A, sam) + read_word;
+                temp = wrap_add (apply_weight (dpp->weight_A, sam), read_word);
                 update_weight (dpp->weight_A, dpp->delta, sam, read_word);
                 dpp->samples_A [k] = read_word = temp;
             }
@@ -3326,26 +2805,26 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
             m = (m + 1) & (MAX_TERM - 1);
 
             if (flags & HYBRID_SHAPE) {
-                int shaping_weight = (wps->dc.shaping_acc [0] += wps->dc.shaping_delta [0]) >> 16;
+                int shaping_weight = (wps->dc.shaping_acc [0] = wrap_add (wps->dc.shaping_acc [0], wps->dc.shaping_delta [0])) >> 16;
                 int32_t temp = -apply_weight (shaping_weight, wps->dc.error [0]);
 
                 if ((flags & NEW_SHAPING) && shaping_weight < 0 && temp) {
                     if (temp == wps->dc.error [0])
                         temp = (temp < 0) ? temp + 1 : temp - 1;
 
-                    wps->dc.error [0] = temp - correction [0];
+                    wps->dc.error [0] = wrap_sub (temp, correction [0]);
                 }
                 else
-                    wps->dc.error [0] = -correction [0];
+                    wps->dc.error [0] = wrap_sub (0, correction [0]);
 
-                read_word += correction [0] - temp;
+                read_word = wrap_add (read_word, wrap_sub (correction [0], temp));
             }
             else
-                read_word += correction [0];
+                read_word = wrap_add (read_word, correction [0]);
 
             crc += (crc << 1) + read_word;
 
-            if (labs (read_word) > mute_limit)
+            if (exceeds_limit (read_word, mute_limit))
                 break;
 
             *bptr++ = read_word;
@@ -3363,8 +2842,8 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
                     break;
 
             if (flags & CROSS_DECORR) {
-                left_c = left + correction [0];
-                right_c = right + correction [1];
+                left_c = wrap_add (left, correction [0]);
+                right_c = wrap_add (right, correction [1]);
 
                 for (tcount = wps->num_terms, dpp = wps->decorr_passes; tcount--; dpp++) {
                     int32_t sam_A, sam_B;
@@ -3372,12 +2851,12 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
                     if (dpp->term > 0) {
                         if (dpp->term > MAX_TERM) {
                             if (dpp->term & 1) {
-                                sam_A = 2 * dpp->samples_A [0] - dpp->samples_A [1];
-                                sam_B = 2 * dpp->samples_B [0] - dpp->samples_B [1];
+                                sam_A = wrap_sub (wrap_mul (2, dpp->samples_A [0]), dpp->samples_A [1]);
+                                sam_B = wrap_sub (wrap_mul (2, dpp->samples_B [0]), dpp->samples_B [1]);
                             }
                             else {
-                                sam_A = (3 * dpp->samples_A [0] - dpp->samples_A [1]) >> 1;
-                                sam_B = (3 * dpp->samples_B [0] - dpp->samples_B [1]) >> 1;
+                                sam_A = wrap_sub (wrap_mul (3, dpp->samples_A [0]), dpp->samples_A [1]) >> 1;
+                                sam_B = wrap_sub (wrap_mul (3, dpp->samples_B [0]), dpp->samples_B [1]) >> 1;
                             }
                         }
                         else {
@@ -3385,25 +2864,27 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
                             sam_B = dpp->samples_B [m];
                         }
 
-                        left_c += apply_weight (dpp->weight_A, sam_A);
-                        right_c += apply_weight (dpp->weight_B, sam_B);
+                        left_c = wrap_add (left_c, apply_weight (dpp->weight_A, sam_A));
+                        right_c = wrap_add (right_c, apply_weight (dpp->weight_B, sam_B));
                     }
                     else if (dpp->term == -1) {
-                        left_c += apply_weight (dpp->weight_A, dpp->samples_A [0]);
-                        right_c += apply_weight (dpp->weight_B, left_c);
+                        left_c = wrap_add (left_c, apply_weight (dpp->weight_A, dpp->samples_A [0]));
+                        right_c = wrap_add (right_c, apply_weight (dpp->weight_B, left_c));
                     }
                     else {
-                        right_c += apply_weight (dpp->weight_B, dpp->samples_B [0]);
+                        right_c = wrap_add (right_c, apply_weight (dpp->weight_B, dpp->samples_B [0]));
 
                         if (dpp->term == -3)
-                            left_c += apply_weight (dpp->weight_A, dpp->samples_A [0]);
+                            left_c = wrap_add (left_c, apply_weight (dpp->weight_A, dpp->samples_A [0]));
                         else
-                            left_c += apply_weight (dpp->weight_A, right_c);
+                            left_c = wrap_add (left_c, apply_weight (dpp->weight_A, right_c));
                     }
                 }
 
-                if (flags & JOINT_STEREO)
-                    left_c += (right_c -= (left_c >> 1));
+                if (flags & JOINT_STEREO) {
+                    right_c = wrap_sub (right_c, left_c >> 1);
+                    left_c = wrap_add (left_c, right_c);
+                }
             }
 
             for (tcount = wps->num_terms, dpp = wps->decorr_passes; tcount--; dpp++) {
@@ -3414,12 +2895,12 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
 
                     if (dpp->term > MAX_TERM) {
                         if (dpp->term & 1) {
-                            sam_A = 2 * dpp->samples_A [0] - dpp->samples_A [1];
-                            sam_B = 2 * dpp->samples_B [0] - dpp->samples_B [1];
+                            sam_A = wrap_sub (wrap_mul (2, dpp->samples_A [0]), dpp->samples_A [1]);
+                            sam_B = wrap_sub (wrap_mul (2, dpp->samples_B [0]), dpp->samples_B [1]);
                         }
                         else {
-                            sam_A = (3 * dpp->samples_A [0] - dpp->samples_A [1]) >> 1;
-                            sam_B = (3 * dpp->samples_B [0] - dpp->samples_B [1]) >> 1;
+                            sam_A = wrap_sub (wrap_mul (3, dpp->samples_A [0]), dpp->samples_A [1]) >> 1;
+                            sam_B = wrap_sub (wrap_mul (3, dpp->samples_B [0]), dpp->samples_B [1]) >> 1;
                         }
 
                         dpp->samples_A [1] = dpp->samples_A [0];
@@ -3432,8 +2913,8 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
                         k = (m + dpp->term) & (MAX_TERM - 1);
                     }
 
-                    left2 = apply_weight (dpp->weight_A, sam_A) + left;
-                    right2 = apply_weight (dpp->weight_B, sam_B) + right;
+                    left2 = wrap_add (apply_weight (dpp->weight_A, sam_A), left);
+                    right2 = wrap_add (apply_weight (dpp->weight_B, sam_B), right);
 
                     update_weight (dpp->weight_A, dpp->delta, sam_A, left);
                     update_weight (dpp->weight_B, dpp->delta, sam_B, right);
@@ -3442,15 +2923,15 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
                     dpp->samples_B [k] = right = right2;
                 }
                 else if (dpp->term == -1) {
-                    left2 = left + apply_weight (dpp->weight_A, dpp->samples_A [0]);
+                    left2 = wrap_add (left, apply_weight (dpp->weight_A, dpp->samples_A [0]));
                     update_weight_clip (dpp->weight_A, dpp->delta, dpp->samples_A [0], left);
                     left = left2;
-                    right2 = right + apply_weight (dpp->weight_B, left2);
+                    right2 = wrap_add (right, apply_weight (dpp->weight_B, left2));
                     update_weight_clip (dpp->weight_B, dpp->delta, left2, right);
                     dpp->samples_A [0] = right = right2;
                 }
                 else {
-                    right2 = right + apply_weight (dpp->weight_B, dpp->samples_B [0]);
+                    right2 = wrap_add (right, apply_weight (dpp->weight_B, dpp->samples_B [0]));
                     update_weight_clip (dpp->weight_B, dpp->delta, dpp->samples_B [0], right);
                     right = right2;
 
@@ -3459,7 +2940,7 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
                         dpp->samples_A [0] = right;
                     }
 
-                    left2 = left + apply_weight (dpp->weight_A, right2);
+                    left2 = wrap_add (left, apply_weight (dpp->weight_A, right2));
                     update_weight_clip (dpp->weight_A, dpp->delta, right2, left);
                     dpp->samples_B [0] = left = left2;
                 }
@@ -3468,55 +2949,59 @@ int32_t unpack_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_coun
             m = (m + 1) & (MAX_TERM - 1);
 
             if (!(flags & CROSS_DECORR)) {
-                left_c = left + correction [0];
-                right_c = right + correction [1];
+                left_c = wrap_add (left, correction [0]);
+                right_c = wrap_add (right, correction [1]);
 
-                if (flags & JOINT_STEREO)
-                    left_c += (right_c -= (left_c >> 1));
+                if (flags & JOINT_STEREO) {
+                    right_c = wrap_sub (right_c, left_c >> 1);
+                    left_c = wrap_add (left_c, right_c);
+                }
             }
 
-            if (flags & JOINT_STEREO)
-                left += (right -= (left >> 1));
+            if (flags & JOINT_STEREO) {
+                right = wrap_sub (right, left >> 1);
+                left = wrap_add (left, right);
+            }
 
             if (flags & HYBRID_SHAPE) {
                 int shaping_weight;
                 int32_t temp;
 
-                correction [0] = left_c - left;
-                shaping_weight = (wps->dc.shaping_acc [0] += wps->dc.shaping_delta [0]) >> 16;
+                correction [0] = wrap_sub (left_c, left);
+                shaping_weight = (wps->dc.shaping_acc [0] = wrap_add (wps->dc.shaping_acc [0], wps->dc.shaping_delta [0])) >> 16;
                 temp = -apply_weight (shaping_weight, wps->dc.error [0]);
 
                 if ((flags & NEW_SHAPING) && shaping_weight < 0 && temp) {
                     if (temp == wps->dc.error [0])
                         temp = (temp < 0) ? temp + 1 : temp - 1;
 
-                    wps->dc.error [0] = temp - correction [0];
+                    wps->dc.error [0] = wrap_sub (temp, correction [0]);
                 }
                 else
-                    wps->dc.error [0] = -correction [0];
+                    wps->dc.error [0] = wrap_sub (0, correction [0]);
 
-                left = left_c - temp;
-                correction [1] = right_c - right;
-                shaping_weight = (wps->dc.shaping_acc [1] += wps->dc.shaping_delta [1]) >> 16;
+                left = wrap_sub (left_c, temp);
+                correction [1] = wrap_sub (right_c, right);
+                shaping_weight = (wps->dc.shaping_acc [1] = wrap_add (wps->dc.shaping_acc [1], wps->dc.shaping_delta [1])) >> 16;
                 temp = -apply_weight (shaping_weight, wps->dc.error [1]);
 
                 if ((flags & NEW_SHAPING) && shaping_weight < 0 && temp) {
                     if (temp == wps->dc.error [1])
                         temp = (temp < 0) ? temp + 1 : temp - 1;
 
-                    wps->dc.error [1] = temp - correction [1];
+                    wps->dc.error [1] = wrap_sub (temp, correction [1]);
                 }
                 else
-                    wps->dc.error [1] = -correction [1];
+                    wps->dc.error [1] = wrap_sub (0, correction [1]);
 
-                right = right_c - temp;
+                right = wrap_sub (right_c, temp);
             }
             else {
                 left = left_c;
                 right = right_c;
             }
 
-            if (labs (left) > mute_limit || labs (right) > mute_limit)
+            if (exceeds_limit (left, mute_limit) || exceeds_limit (right, mute_limit))
                 break;
 
             crc += (crc << 3) + ((uint32_t) left << 1) + left + right;
@@ -3602,9 +3087,9 @@ static void decorr_mono_pass (struct decorr_pass *dpp, int32_t *buffer, int32_t 
 
         case 17:
             for (bptr = buffer; bptr < eptr; bptr++) {
-                sam_A = 2 * dpp->samples_A [0] - dpp->samples_A [1];
+                sam_A = wrap_sub (wrap_mul (2, dpp->samples_A [0]), dpp->samples_A [1]);
                 dpp->samples_A [1] = dpp->samples_A [0];
-                dpp->samples_A [0] = apply_weight (weight_A, sam_A) + bptr [0];
+                dpp->samples_A [0] = wrap_add (apply_weight (weight_A, sam_A), bptr [0]);
                 update_weight (weight_A, delta, sam_A, bptr [0]);
                 bptr [0] = dpp->samples_A [0];
             }
@@ -3613,9 +3098,9 @@ static void decorr_mono_pass (struct decorr_pass *dpp, int32_t *buffer, int32_t 
 
         case 18:
             for (bptr = buffer; bptr < eptr; bptr++) {
-                sam_A = (3 * dpp->samples_A [0] - dpp->samples_A [1]) >> 1;
+                sam_A = wrap_sub (wrap_mul (3, dpp->samples_A [0]), dpp->samples_A [1]) >> 1;
                 dpp->samples_A [1] = dpp->samples_A [0];
-                dpp->samples_A [0] = apply_weight (weight_A, sam_A) + bptr [0];
+                dpp->samples_A [0] = wrap_add (apply_weight (weight_A, sam_A), bptr [0]);
                 update_weight (weight_A, delta, sam_A, bptr [0]);
                 bptr [0] = dpp->samples_A [0];
             }
@@ -3625,7 +3110,7 @@ static void decorr_mono_pass (struct decorr_pass *dpp, int32_t *buffer, int32_t 
         default:
             for (m = 0, k = dpp->term & (MAX_TERM - 1), bptr = buffer; bptr < eptr; bptr++) {
                 sam_A = dpp->samples_A [m];
-                dpp->samples_A [k] = apply_weight (weight_A, sam_A) + bptr [0];
+                dpp->samples_A [k] = wrap_add (apply_weight (weight_A, sam_A), bptr [0]);
                 update_weight (weight_A, delta, sam_A, bptr [0]);
                 bptr [0] = dpp->samples_A [k];
                 m = (m + 1) & (MAX_TERM - 1);
@@ -3664,14 +3149,14 @@ static void decorr_stereo_pass (struct decorr_pass *dpp, int32_t *buffer, int32_
             for (bptr = buffer; bptr < eptr; bptr += 2) {
                 int32_t sam, tmp;
 
-                sam = 2 * dpp->samples_A [0] - dpp->samples_A [1];
+                sam = wrap_sub (wrap_mul (2, dpp->samples_A [0]), dpp->samples_A [1]);
                 dpp->samples_A [1] = dpp->samples_A [0];
-                bptr [0] = dpp->samples_A [0] = apply_weight (dpp->weight_A, sam) + (tmp = bptr [0]);
+                bptr [0] = dpp->samples_A [0] = wrap_add (apply_weight (dpp->weight_A, sam), tmp = bptr [0]);
                 update_weight (dpp->weight_A, dpp->delta, sam, tmp);
 
-                sam = 2 * dpp->samples_B [0] - dpp->samples_B [1];
+                sam = wrap_sub (wrap_mul (2, dpp->samples_B [0]), dpp->samples_B [1]);
                 dpp->samples_B [1] = dpp->samples_B [0];
-                bptr [1] = dpp->samples_B [0] = apply_weight (dpp->weight_B, sam) + (tmp = bptr [1]);
+                bptr [1] = dpp->samples_B [0] = wrap_add (apply_weight (dpp->weight_B, sam), tmp = bptr [1]);
                 update_weight (dpp->weight_B, dpp->delta, sam, tmp);
             }
 
@@ -3681,14 +3166,14 @@ static void decorr_stereo_pass (struct decorr_pass *dpp, int32_t *buffer, int32_
             for (bptr = buffer; bptr < eptr; bptr += 2) {
                 int32_t sam, tmp;
 
-                sam = dpp->samples_A [0] + ((dpp->samples_A [0] - dpp->samples_A [1]) >> 1);
+                sam = wrap_add (dpp->samples_A [0], wrap_sub (dpp->samples_A [0], dpp->samples_A [1]) >> 1);
                 dpp->samples_A [1] = dpp->samples_A [0];
-                bptr [0] = dpp->samples_A [0] = apply_weight (dpp->weight_A, sam) + (tmp = bptr [0]);
+                bptr [0] = dpp->samples_A [0] = wrap_add (apply_weight (dpp->weight_A, sam), tmp = bptr [0]);
                 update_weight (dpp->weight_A, dpp->delta, sam, tmp);
 
-                sam = dpp->samples_B [0] + ((dpp->samples_B [0] - dpp->samples_B [1]) >> 1);
+                sam = wrap_add (dpp->samples_B [0], wrap_sub (dpp->samples_B [0], dpp->samples_B [1]) >> 1);
                 dpp->samples_B [1] = dpp->samples_B [0];
-                bptr [1] = dpp->samples_B [0] = apply_weight (dpp->weight_B, sam) + (tmp = bptr [1]);
+                bptr [1] = dpp->samples_B [0] = wrap_add (apply_weight (dpp->weight_B, sam), tmp = bptr [1]);
                 update_weight (dpp->weight_B, dpp->delta, sam, tmp);
             }
 
@@ -3699,12 +3184,12 @@ static void decorr_stereo_pass (struct decorr_pass *dpp, int32_t *buffer, int32_
                 int32_t sam;
 
                 sam = dpp->samples_A [m];
-                dpp->samples_A [k] = apply_weight (dpp->weight_A, sam) + bptr [0];
+                dpp->samples_A [k] = wrap_add (apply_weight (dpp->weight_A, sam), bptr [0]);
                 update_weight (dpp->weight_A, dpp->delta, sam, bptr [0]);
                 bptr [0] = dpp->samples_A [k];
 
                 sam = dpp->samples_B [m];
-                dpp->samples_B [k] = apply_weight (dpp->weight_B, sam) + bptr [1];
+                dpp->samples_B [k] = wrap_add (apply_weight (dpp->weight_B, sam), bptr [1]);
                 update_weight (dpp->weight_B, dpp->delta, sam, bptr [1]);
                 bptr [1] = dpp->samples_B [k];
 
@@ -3718,10 +3203,10 @@ static void decorr_stereo_pass (struct decorr_pass *dpp, int32_t *buffer, int32_
             for (bptr = buffer; bptr < eptr; bptr += 2) {
                 int32_t sam;
 
-                sam = bptr [0] + apply_weight (dpp->weight_A, dpp->samples_A [0]);
+                sam = wrap_add (bptr [0], apply_weight (dpp->weight_A, dpp->samples_A [0]));
                 update_weight_clip (dpp->weight_A, dpp->delta, dpp->samples_A [0], bptr [0]);
                 bptr [0] = sam;
-                dpp->samples_A [0] = bptr [1] + apply_weight (dpp->weight_B, sam);
+                dpp->samples_A [0] = wrap_add (bptr [1], apply_weight (dpp->weight_B, sam));
                 update_weight_clip (dpp->weight_B, dpp->delta, sam, bptr [1]);
                 bptr [1] = dpp->samples_A [0];
             }
@@ -3732,10 +3217,10 @@ static void decorr_stereo_pass (struct decorr_pass *dpp, int32_t *buffer, int32_
             for (bptr = buffer; bptr < eptr; bptr += 2) {
                 int32_t sam;
 
-                sam = bptr [1] + apply_weight (dpp->weight_B, dpp->samples_B [0]);
+                sam = wrap_add (bptr [1], apply_weight (dpp->weight_B, dpp->samples_B [0]));
                 update_weight_clip (dpp->weight_B, dpp->delta, dpp->samples_B [0], bptr [1]);
                 bptr [1] = sam;
-                dpp->samples_B [0] = bptr [0] + apply_weight (dpp->weight_A, sam);
+                dpp->samples_B [0] = wrap_add (bptr [0], apply_weight (dpp->weight_A, sam));
                 update_weight_clip (dpp->weight_A, dpp->delta, sam, bptr [0]);
                 bptr [0] = dpp->samples_B [0];
             }
@@ -3746,9 +3231,9 @@ static void decorr_stereo_pass (struct decorr_pass *dpp, int32_t *buffer, int32_
             for (bptr = buffer; bptr < eptr; bptr += 2) {
                 int32_t sam_A, sam_B;
 
-                sam_A = bptr [0] + apply_weight (dpp->weight_A, dpp->samples_A [0]);
+                sam_A = wrap_add (bptr [0], apply_weight (dpp->weight_A, dpp->samples_A [0]));
                 update_weight_clip (dpp->weight_A, dpp->delta, dpp->samples_A [0], bptr [0]);
-                sam_B = bptr [1] + apply_weight (dpp->weight_B, dpp->samples_B [0]);
+                sam_B = wrap_add (bptr [1], apply_weight (dpp->weight_B, dpp->samples_B [0]));
                 update_weight_clip (dpp->weight_B, dpp->delta, dpp->samples_B [0], bptr [1]);
                 bptr [0] = dpp->samples_B [0] = sam_A;
                 bptr [1] = dpp->samples_A [0] = sam_B;
@@ -3812,9 +3297,9 @@ static void fixup_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_c
                 if (zeros)
                     *(uint32_t*)dptr <<= zeros;
                 else if (ones)
-                    *dptr = ((uint32_t)(*dptr + 1) << ones) - 1;
+                    *dptr = (((uint32_t) *dptr + 1) << ones) - 1;
                 else if (dups)
-                    *dptr = ((uint32_t)(*dptr + (*dptr & 1)) << dups) - (*dptr & 1);
+                    *dptr = (((uint32_t) *dptr + (*dptr & 1)) << dups) - (*dptr & 1);
 
                 crc = crc * 9 + (*dptr & 0xffff) * 3 + ((*dptr >> 16) & 0xffff);
                 dptr++;
@@ -3840,9 +3325,9 @@ static void fixup_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_c
                 if (zeros)
                     *(uint32_t*)dptr <<= zeros;
                 else if (ones)
-                    *dptr = ((uint32_t)(*dptr + 1) << ones) - 1;
+                    *dptr = (((uint32_t) *dptr + 1) << ones) - 1;
                 else if (dups)
-                    *dptr = ((uint32_t)(*dptr + (*dptr & 1)) << dups) - (*dptr & 1);
+                    *dptr = (((uint32_t) *dptr + (*dptr & 1)) << dups) - (*dptr & 1);
 
                 dptr++;
             }
@@ -4052,8 +3537,16 @@ uint32_t xx_wv_UnpackSamples (xx_wv_Context *wpc, int32_t *buffer, uint32_t samp
 
                 wps->blockbuff = (unsigned char *)malloc (wps->wphdr.ckSize + 8);
 
-                if (!wps->blockbuff)
+                // without its data the block must not look decodable: init_done and the bitstream
+                // pointers still belong to the previous block, which has just been freed
+
+                if (!wps->blockbuff) {
+                    strcpy (wpc->error_message, "can't allocate memory");
+                    wps->wphdr.block_samples = 0;
+                    wps->wphdr.ckSize = 24;
+                    wpc->crc_errors++;
                     break;
+                }
 
                 memcpy (wps->blockbuff, &wps->wphdr, 32);
 
@@ -4231,6 +3724,12 @@ uint32_t xx_wv_UnpackSamples (xx_wv_Context *wpc, int32_t *buffer, uint32_t samp
 
                     memcpy (wps->blockbuff, &wps->wphdr, 32);
 
+                    // all blocks of a multichannel sequence must cover the same samples
+
+                    if (GET_BLOCK_INDEX (wps->wphdr) != GET_BLOCK_INDEX (wpc->streams [0]->wphdr) ||
+                        wps->wphdr.block_samples != wpc->streams [0]->wphdr.block_samples)
+                            wpc->crc_errors++;
+
                     // if this block has audio, and we're in hybrid lossless mode, read the matching wvc block
 
                     if (wpc->wvc_flag)
@@ -4355,6 +3854,11 @@ uint32_t xx_wv_UnpackSamples (xx_wv_Context *wpc, int32_t *buffer, uint32_t samp
                 unpack_samples (wps, bptr, samples_to_unpack);
 
             if (wps->sample_index == GET_BLOCK_INDEX (wps->wphdr) + wps->wphdr.block_samples && wps->mute_error)
+                wpc->crc_errors++;
+
+            // a single block must hold all the channels
+
+            if (!wpc->reduced_channels && num_channels != (wps->wphdr.flags & MONO_FLAG ? 1 : 2))
                 wpc->crc_errors++;
         }
 
@@ -4627,7 +4131,7 @@ static __inline uint32_t read_code (Bitstream *bs, uint32_t maxcode);
 // of WORD_EOF indicates that the end of the bitstream was reached (all 1s) or
 // some other error occurred.
 
-int32_t FASTCALL get_word (xx_wv_Stream *wps, int chan, int32_t *correction)
+static int32_t FASTCALL get_word (xx_wv_Stream *wps, int chan, int32_t *correction)
 {
     struct entropy_data *c = wps->w.c + chan;
     uint32_t ones_count, low, mid, high;
@@ -4889,7 +4393,7 @@ int32_t FASTCALL get_word (xx_wv_Stream *wps, int chan, int32_t *correction)
 // (error_limit == 0). Also, rather than obtaining a single sample, it can be
 // used to obtain an entire buffer of either mono or stereo samples.
 
-int32_t get_words_lossless (xx_wv_Stream *wps, int32_t *buffer, int32_t nsamples)
+static int32_t get_words_lossless (xx_wv_Stream *wps, int32_t *buffer, int32_t nsamples)
 {
     struct entropy_data *c = wps->w.c;
     uint32_t ones_count, low, high;
@@ -5155,7 +4659,7 @@ static __inline uint32_t read_code (Bitstream *bs, uint32_t maxcode)
         if (++(bs->ptr) == bs->end)
             bs->wrap (bs);
 
-        local_sr |= (long)*(bs->ptr) << bs->bc;
+        local_sr |= (unsigned long)*(bs->ptr) << bs->bc;
         bs->bc += sizeof (*(bs->ptr)) * 8;
     }
 
@@ -5203,47 +4707,6 @@ static __inline uint32_t read_code (Bitstream *bs, uint32_t maxcode)
 
 ///////////////////////////// local table storage ////////////////////////////
 
-const uint32_t bitset [] = {
-    UINT32_C(1) << 0, UINT32_C(1) << 1, UINT32_C(1) << 2, UINT32_C(1) << 3,
-    UINT32_C(1) << 4, UINT32_C(1) << 5, UINT32_C(1) << 6, UINT32_C(1) << 7,
-    UINT32_C(1) << 8, UINT32_C(1) << 9, UINT32_C(1) << 10, UINT32_C(1) << 11,
-    UINT32_C(1) << 12, UINT32_C(1) << 13, UINT32_C(1) << 14, UINT32_C(1) << 15,
-    UINT32_C(1) << 16, UINT32_C(1) << 17, UINT32_C(1) << 18, UINT32_C(1) << 19,
-    UINT32_C(1) << 20, UINT32_C(1) << 21, UINT32_C(1) << 22, UINT32_C(1) << 23,
-    UINT32_C(1) << 24, UINT32_C(1) << 25, UINT32_C(1) << 26, UINT32_C(1) << 27,
-    UINT32_C(1) << 28, UINT32_C(1) << 29, UINT32_C(1) << 30, UINT32_C(1) << 31
-};
-
-const uint32_t bitmask [] = {
-    (UINT32_C(1) << 0) - 1, (UINT32_C(1) << 1) - 1, (UINT32_C(1) << 2) - 1, (UINT32_C(1) << 3) - 1,
-    (UINT32_C(1) << 4) - 1, (UINT32_C(1) << 5) - 1, (UINT32_C(1) << 6) - 1, (UINT32_C(1) << 7) - 1,
-    (UINT32_C(1) << 8) - 1, (UINT32_C(1) << 9) - 1, (UINT32_C(1) << 10) - 1, (UINT32_C(1) << 11) - 1,
-    (UINT32_C(1) << 12) - 1, (UINT32_C(1) << 13) - 1, (UINT32_C(1) << 14) - 1, (UINT32_C(1) << 15) - 1,
-    (UINT32_C(1) << 16) - 1, (UINT32_C(1) << 17) - 1, (UINT32_C(1) << 18) - 1, (UINT32_C(1) << 19) - 1,
-    (UINT32_C(1) << 20) - 1, (UINT32_C(1) << 21) - 1, (UINT32_C(1) << 22) - 1, (UINT32_C(1) << 23) - 1,
-    (UINT32_C(1) << 24) - 1, (UINT32_C(1) << 25) - 1, (UINT32_C(1) << 26) - 1, (UINT32_C(1) << 27) - 1,
-    (UINT32_C(1) << 28) - 1, (UINT32_C(1) << 29) - 1, (UINT32_C(1) << 30) - 1, 0x7fffffff
-};
-
-const char nbits_table [] = {
-    0, 1, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4,     // 0 - 15
-    5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5,     // 16 - 31
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,     // 32 - 47
-    6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 6,     // 48 - 63
-    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,     // 64 - 79
-    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,     // 80 - 95
-    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,     // 96 - 111
-    7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,     // 112 - 127
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 128 - 143
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 144 - 159
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 160 - 175
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 176 - 191
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 192 - 207
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 208 - 223
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8,     // 224 - 239
-    8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8, 8      // 240 - 255
-};
-
 static const unsigned char log2_table [] = {
     0x00, 0x01, 0x03, 0x04, 0x06, 0x07, 0x09, 0x0a, 0x0b, 0x0d, 0x0e, 0x10, 0x11, 0x12, 0x14, 0x15,
     0x16, 0x18, 0x19, 0x1a, 0x1c, 0x1d, 0x1e, 0x20, 0x21, 0x22, 0x24, 0x25, 0x26, 0x28, 0x29, 0x2a,
@@ -5288,7 +4751,7 @@ static const unsigned char exp2_table [] = {
 // them back to 32-bit unsigned values and store them. If length is not
 // exactly correct then we flag and return an error.
 
-int read_entropy_vars (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
+static int read_entropy_vars (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 {
     unsigned char *byteptr = (unsigned char *)wpmd->data;
 
@@ -5313,13 +4776,16 @@ int read_entropy_vars (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 // stuff is not implemented yet, so return an error if we get more data than
 // we know what to do with.
 
-int read_hybrid_profile (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
+static int read_hybrid_profile (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 {
     unsigned char *byteptr = (unsigned char *)wpmd->data;
     unsigned char *endptr = byteptr + wpmd->byte_length;
 
+    if (!wpmd->byte_length)
+        return FALSE;
+
     if (wps->wphdr.flags & HYBRID_BITRATE) {
-        if (byteptr + (wps->wphdr.flags & MONO_DATA ? 2 : 4) > endptr)
+        if (endptr - byteptr < (wps->wphdr.flags & MONO_DATA ? 2 : 4))
             return FALSE;
 
         wps->w.c [0].slow_level = wp_exp2s (byteptr [0] + (byteptr [1] << 8));
@@ -5331,7 +4797,7 @@ int read_hybrid_profile (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
         }
     }
 
-    if (byteptr + (wps->wphdr.flags & MONO_DATA ? 2 : 4) > endptr)
+    if (endptr - byteptr < (wps->wphdr.flags & MONO_DATA ? 2 : 4))
         return FALSE;
 
     wps->w.bitrate_acc [0] = (uint32_t)(byteptr [0] + (byteptr [1] << 8)) << 16;
@@ -5343,7 +4809,7 @@ int read_hybrid_profile (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
     }
 
     if (byteptr < endptr) {
-        if (byteptr + (wps->wphdr.flags & MONO_DATA ? 2 : 4) > endptr)
+        if (endptr - byteptr < (wps->wphdr.flags & MONO_DATA ? 2 : 4))
             return FALSE;
 
         wps->w.bitrate_delta [0] = wp_exp2s ((int16_t)(byteptr [0] + (byteptr [1] << 8)));
@@ -5369,7 +4835,7 @@ int read_hybrid_profile (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 // currently implemented) this is calculated from the slow_level values and the
 // bitrate accumulators. Note that the bitrate accumulators can be changing.
 
-void update_error_limit (xx_wv_Stream *wps)
+static void update_error_limit (xx_wv_Stream *wps)
 {
     int bitrate_0 = (wps->w.bitrate_acc [0] += wps->w.bitrate_delta [0]) >> 16;
 
@@ -5441,7 +4907,7 @@ void update_error_limit (xx_wv_Stream *wps)
 // This function returns the log2 for the specified 32-bit unsigned value.
 // The maximum value allowed is about 0xff800000 and returns 8447.
 
-int FASTCALL wp_log2 (uint32_t avalue)
+static int FASTCALL wp_log2 (uint32_t avalue)
 {
     int dbits;
 
@@ -5461,61 +4927,12 @@ int FASTCALL wp_log2 (uint32_t avalue)
     }
 }
 
-// This function scans a buffer of longs and accumulates the total log2 value
-// of all the samples. This is useful for determining maximum compression
-// because the bitstream storage required for entropy coding is proportional
-// to the base 2 log of the samples. On some platforms there is an assembly
-// version of this.
-
-#if !defined(OPT_ASM_X86) && !defined(OPT_ASM_X64)
-
-uint32_t log2buffer (int32_t *samples, uint32_t num_samples, int limit)
-{
-    uint32_t result = 0, avalue;
-    int dbits;
-
-    while (num_samples--) {
-        avalue = abs (*samples++);
-
-        if ((avalue += avalue >> 9) < (1 << 8)) {
-            dbits = nbits_table [avalue];
-            result += (dbits << 8) + log2_table [(avalue << (9 - dbits)) & 0xff];
-        }
-        else {
-            if (avalue < (1L << 16))
-                dbits = nbits_table [avalue >> 8] + 8;
-            else if (avalue < (1L << 24))
-                dbits = nbits_table [avalue >> 16] + 16;
-            else
-                dbits = nbits_table [avalue >> 24] + 24;
-
-            result += dbits = (dbits << 8) + log2_table [(avalue >> (dbits - 9)) & 0xff];
-
-            if (limit && dbits >= limit)
-                return (uint32_t) -1;
-        }
-    }
-
-    return result;
-}
-
-#endif
-
-// This function returns the log2 for the specified 32-bit signed value.
-// All input values are valid and the return values are in the range of
-// +/- 8192.
-
-int wp_log2s (int32_t value)
-{
-    return (value < 0) ? -wp_log2 (-value) : wp_log2 (value);
-}
-
 // This function returns the original integer represented by the supplied
 // logarithm (at least within the provided accuracy). The log is signed,
 // but since a full 32-bit value is returned this can be used for unsigned
 // conversions as well (i.e. the input range is -8192 to +8447).
 
-int32_t wp_exp2s (int log)
+static int32_t wp_exp2s (int log)
 {
     uint32_t value;
 
@@ -5530,24 +4947,10 @@ int32_t wp_exp2s (int log)
         return value << ((log - 9) & 0x1f);
 }
 
-// These two functions convert internal weights (which are normally +/-1024)
-// to and from an 8-bit signed character version for storage in metadata. The
-// weights are clipped here in the case that they are outside that range.
+// This function converts the 8-bit signed character version of a weight that is
+// stored in the metadata back to the internal weight (which is normally +/-1024).
 
-signed char store_weight (int weight)
-{
-    if (weight > 1024)
-        weight = 1024;
-    else if (weight < -1024)
-        weight = -1024;
-
-    if (weight > 0)
-        weight -= (weight + 64) >> 7;
-
-    return (signed char) ((weight + 4) >> 3);
-}
-
-int restore_weight (signed char weight)
+static int restore_weight (signed char weight)
 {
     int result;
 
@@ -5586,7 +4989,7 @@ int restore_weight (signed char weight)
 // stored in the opposite order in the decorr_passes array compared
 // to packing.
 
-int read_decorr_terms (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
+static int read_decorr_terms (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 {
     int termcnt = wpmd->byte_length;
     unsigned char *byteptr = (unsigned char *)wpmd->data;
@@ -5615,7 +5018,7 @@ int read_decorr_terms (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 // separate for the two channels and are specified from the "last" term
 // (first during encode). Unspecified weights are set to zero.
 
-int read_decorr_weights (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
+static int read_decorr_weights (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 {
     int termcnt = wpmd->byte_length, tcount;
     char *byteptr = (char *)wpmd->data;
@@ -5648,7 +5051,7 @@ int read_decorr_weights (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 // number of samples stored varies with the actual term value, so
 // those must obviously come first in the metadata.
 
-int read_decorr_samples (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
+static int read_decorr_samples (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 {
     unsigned char *byteptr = (unsigned char *)wpmd->data;
     unsigned char *endptr = byteptr + wpmd->byte_length;
@@ -5661,7 +5064,7 @@ int read_decorr_samples (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
     }
 
     if (wps->wphdr.version == 0x402 && (wps->wphdr.flags & HYBRID_FLAG)) {
-        if (byteptr + (wps->wphdr.flags & MONO_DATA ? 2 : 4) > endptr)
+        if (wpmd->byte_length < (wps->wphdr.flags & MONO_DATA ? 2 : 4))
             return FALSE;
 
         wps->dc.error [0] = wp_exp2s ((int16_t)(byteptr [0] + (byteptr [1] << 8)));
@@ -5675,7 +5078,7 @@ int read_decorr_samples (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 
     while (dpp-- > wps->decorr_passes && byteptr < endptr)
         if (dpp->term > MAX_TERM) {
-            if (byteptr + (wps->wphdr.flags & MONO_DATA ? 4 : 8) > endptr)
+            if (endptr - byteptr < (wps->wphdr.flags & MONO_DATA ? 4 : 8))
                 return FALSE;
 
             dpp->samples_A [0] = wp_exp2s ((int16_t)(byteptr [0] + (byteptr [1] << 8)));
@@ -5689,7 +5092,7 @@ int read_decorr_samples (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
             }
         }
         else if (dpp->term < 0) {
-            if (byteptr + 4 > endptr)
+            if (endptr - byteptr < 4)
                 return FALSE;
 
             dpp->samples_A [0] = wp_exp2s ((int16_t)(byteptr [0] + (byteptr [1] << 8)));
@@ -5700,7 +5103,7 @@ int read_decorr_samples (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
             int m = 0, cnt = dpp->term;
 
             while (cnt--) {
-                if (byteptr + (wps->wphdr.flags & MONO_DATA ? 2 : 4) > endptr)
+                if (endptr - byteptr < (wps->wphdr.flags & MONO_DATA ? 2 : 4))
                     return FALSE;
 
                 dpp->samples_A [m] = wp_exp2s ((int16_t)(byteptr [0] + (byteptr [1] << 8)));
@@ -5725,7 +5128,7 @@ int read_decorr_samples (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 // the "correction" file and are used for lossless reconstruction of
 // hybrid data.
 
-int read_shaping_info (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
+static int read_shaping_info (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 {
     if (wpmd->byte_length == 2) {
         char *byteptr = (char *)wpmd->data;
@@ -5780,7 +5183,7 @@ int read_shaping_info (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 
 static void float_values_nowvx (xx_wv_Stream *wps, int32_t *values, int32_t num_values);
 
-void float_values (xx_wv_Stream *wps, int32_t *values, int32_t num_values)
+static void float_values (xx_wv_Stream *wps, int32_t *values, int32_t num_values)
 {
     int min_shifted_zeros = wps->float_min_shifted_zeros;
     int max_shifted_ones = wps->float_max_shifted_ones;
@@ -5817,7 +5220,7 @@ void float_values (xx_wv_Stream *wps, int32_t *values, int32_t num_values)
             *(uint32_t*)values <<= (wps->float_shift & 0x1f);
 
             if (*values < 0) {
-                *values = -*values;
+                *values = wrap_sub (0, *values);
                 set_sign (outval, 1);
             }
 
@@ -5879,7 +5282,7 @@ static void float_values_nowvx (xx_wv_Stream *wps, int32_t *values, int32_t num_
             *(uint32_t*)values <<= (wps->float_shift & 0x1f);
 
             if (*values < 0) {
-                *values = -*values;
+                *values = wrap_sub (0, *values);
                 set_sign (outval, 1);
             }
 
@@ -5934,7 +5337,7 @@ static int init_dsd_block_high (xx_wv_Stream *wps, xx_wv_Metadata *wpmd);
 static int decode_fast (xx_wv_Stream *wps, int32_t *output, int sample_count);
 static int decode_high (xx_wv_Stream *wps, int32_t *output, int sample_count);
 
-int init_dsd_block (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
+static int init_dsd_block (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
 {
     if (wpmd->byte_length < 2)
         return FALSE;
@@ -5970,7 +5373,7 @@ int init_dsd_block (xx_wv_Stream *wps, xx_wv_Metadata *wpmd)
         return FALSE;
 }
 
-int32_t unpack_dsd_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_count)
+static int32_t unpack_dsd_samples (xx_wv_Stream *wps, int32_t *buffer, uint32_t sample_count)
 {
     uint32_t flags = wps->wphdr.flags;
 
@@ -6423,7 +5826,7 @@ typedef struct {
 
 static void extrapolate_pcm (int32_t *samples, int samples_to_extrapolate, int samples_visible, int num_channels);
 
-void *decimate_dsd_init (int num_channels)
+static void *decimate_dsd_init (int num_channels)
 {
     DecimationContext *context = (DecimationContext *)malloc (sizeof (DecimationContext));
     double filter_sum = 0, filter_scale;
@@ -6463,7 +5866,7 @@ void *decimate_dsd_init (int num_channels)
     return context;
 }
 
-void decimate_dsd_reset (void *decimate_context)
+static void decimate_dsd_reset (void *decimate_context)
 {
     DecimationContext *context = (DecimationContext *) decimate_context;
     int chan = 0, i;
@@ -6478,7 +5881,7 @@ void decimate_dsd_reset (void *decimate_context)
     context->reset = 1;
 }
 
-void decimate_dsd_run (void *decimate_context, int32_t *samples, int num_samples)
+static void decimate_dsd_run (void *decimate_context, int32_t *samples, int num_samples)
 {
     DecimationContext *context = (DecimationContext *) decimate_context;
     int chan = 0, scount = num_samples;
@@ -6579,7 +5982,7 @@ static void extrapolate_pcm (int32_t *samples, int samples_to_extrapolate, int s
     }
 }
 
-void decimate_dsd_destroy (void *decimate_context)
+static void decimate_dsd_destroy (void *decimate_context)
 {
     DecimationContext *context = (DecimationContext *) decimate_context;
 

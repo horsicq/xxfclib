@@ -646,13 +646,15 @@ int Z7_FASTCALL LZMA_DECODE_REAL(CLzmaDec *p, SizeT limit, const Byte *bufLimit)
 #else
           if (curLen > 8)
           {
-            size_t dist = (size_t)(-src);
-            if (src < 0 && dist == 1)
+            if (src == -1)
             {
               memset(dest, *(dest - 1), curLen);
               continue;
             }
-            if (src > 0 || dist >= curLen)
+            /* The source is ahead of dest once the window has wrapped, and
+               can be closer than curLen on either side. The byte loop copies
+               forward, which is right for both. */
+            if ((size_t)(src < 0 ? -src : src) >= curLen)
             {
               memcpy(dest, dest + src, curLen);
               continue;

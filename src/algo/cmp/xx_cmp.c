@@ -39,10 +39,9 @@
 #define CMP_LZW_WIDTH_BIAS 1U
 
 typedef struct cmp_lzw_ctx_s {
-    uint32_t *prefix;    /* CMP_LZW_CAPACITY entries                           */
-    uint8_t *suffix;     /* CMP_LZW_CAPACITY entries                           */
-    uint8_t *stack;      /* CMP_LZW_STACK_SIZE entries                         */
-    uint32_t high_water; /* highest slot ever written since the last clear  */
+    uint32_t *prefix; /* CMP_LZW_CAPACITY entries   */
+    uint8_t *suffix;  /* CMP_LZW_CAPACITY entries   */
+    uint8_t *stack;   /* CMP_LZW_STACK_SIZE entries */
 } cmp_lzw_ctx;
 
 typedef struct cmp_lzw_reader_s {
@@ -89,15 +88,18 @@ static bool cmp_lzw_next(cmp_lzw_reader *reader, uint32_t *code)
 }
 
 /*
- * Decode one LZW frame.  Returns false only for the reference's two hard
- * failures, which discard the frame's output entirely and let the caller move
- * on to the next frame (XSharedLZWDecoder::decode returns before assigning
- * its result, leaving the caller with an empty chunk).  Every other stop -
- * end code, exhausted bits - is a normal break that keeps what was produced.
+ * Decode one LZW frame.  Returns false for a stream no packer can write: a
+ * frame that starts with a phrase code, or a code above the slot that is about
+ * to be filled.  Every other stop - end code, exhausted bits - is a normal
+ * break that keeps what was produced.
+ *
+ * DELIBERATE DIVERGENCE FROM THE REFERENCE, which takes a code above the free
+ * slot for that slot.  Such a code then becomes the prefix of a later slot, so
+ * slots can point to themselves and to slots that were never filled.
  *
  * @p limit is the frame's own ceiling - the full declared plaintext size, as
  * the reference passes it, because how far the frame runs decides whether it
- * reaches a hard failure at all.  @p room is how much of that the caller can
+ * reaches a failure at all.  @p room is how much of that the caller can
  * still keep; bytes past it are counted but not stored, which is exactly the
  * reference's "append the whole chunk, truncate the member at the end".
  */
@@ -109,22 +111,11 @@ static bool cmp_lzw_decode_frame(cmp_lzw_ctx *ctx, const uint8_t *input, size_t 
     size_t index;
     uint32_t code = 0U;
     uint32_t current;
-    uint32_t guard;
     uint32_t previous = 0U;
     uint8_t previous_first = 0U;
     bool has_previous = false;
 
     *written = 0U;
-
-    /* Slots written by earlier frames must read back as zero, exactly as the
-     * reference's per-frame zeroed prefix vector does: a malformed stream can
-     * store a forward code and later walk into a slot it never wrote. */
-    if (ctx->high_water > CMP_LZW_FIRST_FREE) {
-        size_t stale = (size_t)(ctx->high_water - CMP_LZW_FIRST_FREE);
-        xx_rt_memset(ctx->prefix + CMP_LZW_FIRST_FREE, 0, stale * sizeof(uint32_t));
-        xx_rt_memset(ctx->suffix + CMP_LZW_FIRST_FREE, 0, stale);
-    }
-    ctx->high_water = CMP_LZW_FIRST_FREE;
 
     if (input_size > (SIZE_MAX / 8U)) return false;
     reader.data = input;
@@ -140,7 +131,7 @@ static bool cmp_lzw_decode_frame(cmp_lzw_ctx *ctx, const uint8_t *input, size_t 
             cmp_lzw_reader_reset(&reader);
             if (!cmp_lzw_next(&reader, &code)) break;
             /* A non-literal straight after a clear is a normal break here,
-             * NOT the hard failure the has_previous branch below uses.  The
+             * NOT the failure the has_previous branch below uses.  The
              * reference distinguishes the two; keep them distinct. */
             if (code > 0xffU) break;
             previous = code;
@@ -152,7 +143,7 @@ static bool cmp_lzw_decode_frame(cmp_lzw_ctx *ctx, const uint8_t *input, size_t 
         }
 
         if (!has_previous) {
-            if (code > 0xffU) return false; /* hard failure: frame discarded */
+            if (code > 0xffU) return false;
             previous = code;
             previous_first = (uint8_t)code;
             has_previous = true;
@@ -161,9 +152,11 @@ static bool cmp_lzw_decode_frame(cmp_lzw_ctx *ctx, const uint8_t *input, size_t 
             continue;
         }
 
+        if (code > reader.free_slot) return false;
+
         stack_size = 0U;
         current = code;
-        if (code >= reader.free_slot) {
+        if (code == reader.free_slot) {
             /* KwKwK appends the PREVIOUS PHRASE's first byte, not the low
              * byte of the previous code.  The two agree whenever the previous
              * code was a literal, which is why the usual mistake survives
@@ -171,9 +164,8 @@ static bool cmp_lzw_decode_frame(cmp_lzw_ctx *ctx, const uint8_t *input, size_t 
             ctx->stack[stack_size++] = previous_first;
             current = previous;
         }
-        guard = 0U;
+        /* The prefix of a slot is a literal or a lower slot of this frame. */
         while (current > 0xffU) {
-            if ((current >= CMP_LZW_CAPACITY) || (++guard > CMP_LZW_CAPACITY)) return false; /* hard failure: frame discarded */
             ctx->stack[stack_size++] = ctx->suffix[current];
             current = ctx->prefix[current];
         }
@@ -187,7 +179,6 @@ static bool cmp_lzw_decode_frame(cmp_lzw_ctx *ctx, const uint8_t *input, size_t 
         if (reader.free_slot < CMP_LZW_CAPACITY) {
             ctx->prefix[reader.free_slot] = previous;
             ctx->suffix[reader.free_slot] = (uint8_t)current;
-            if (reader.free_slot >= ctx->high_water) ctx->high_water = reader.free_slot + 1U;
             ++reader.free_slot;
         }
         previous = code;
@@ -217,7 +208,6 @@ bool xx_cmp_lzw_decode_memory(const uint8_t *input, size_t input_size, uint8_t *
     ctx.prefix = (uint32_t *)xx_mem_calloc(CMP_LZW_CAPACITY, sizeof(uint32_t));
     ctx.suffix = (uint8_t *)xx_mem_calloc(CMP_LZW_CAPACITY, sizeof(uint8_t));
     ctx.stack = (uint8_t *)xx_mem_calloc(CMP_LZW_STACK_SIZE, sizeof(uint8_t));
-    ctx.high_water = CMP_LZW_FIRST_FREE;
     if (!ctx.prefix || !ctx.suffix || !ctx.stack) {
         xx_mem_free(ctx.prefix);
         xx_mem_free(ctx.suffix);
@@ -241,9 +231,9 @@ bool xx_cmp_lzw_decode_memory(const uint8_t *input, size_t input_size, uint8_t *
              * so the per-frame room is only a ceiling, never the stopping
              * rule.  An empty frame is not the end of the member either: the
              * frame count is what ends the loop, and offset always moves
-             * forward. */
-            produced = 0U;
-            if (!cmp_lzw_decode_frame(&ctx, input + offset, frame, output + out_pos, remaining, output_size, &produced)) produced = 0U;
+             * forward.  A damaged frame is the end: the declared size is
+             * exact, so a member that lost a frame cannot be right. */
+            if (!cmp_lzw_decode_frame(&ctx, input + offset, frame, output + out_pos, remaining, output_size, &produced)) break;
             out_pos += (produced < remaining) ? produced : remaining;
         }
 
@@ -270,7 +260,9 @@ bool xx_cmp_lzw_decode_memory(const uint8_t *input, size_t input_size, uint8_t *
  * MSB-first reader over a 32-bit accumulator, matching the reference bit
  * reader exactly: it keeps feeding ONE zero byte once the input is exhausted
  * and only fails a byte later, which is what lets a truncated stream produce
- * the same prefix the original implementation writes.  DELIBERATE.
+ * the same prefix the original implementation writes.  DELIBERATE.  A member
+ * that took bits from that byte is still reported as failed: a complete stream
+ * holds every bit of its tokens.
  */
 typedef struct cmp_lzss_bits_s {
     const uint8_t *data;
@@ -412,5 +404,5 @@ bool xx_cmp_lzss_decode_memory(const uint8_t *input, size_t input_size, uint8_t 
     }
 
     if (written) *written = out_pos;
-    return out_pos == output_size;
+    return (out_pos == output_size) && (reader.position <= reader.size);
 }

@@ -40,8 +40,8 @@ static const uint32_t imp_windows[3][8] = {{0x8000, 0x10000, 0x12000, 0x18000, 0
                                            {0x8000, 0x20000, 0x30000, 0x40000, 0x50000, 0x60000, 0x70000, 0x80000}};
 
 /* ------------------------------------------------------------ bit reader -- */
-/* LSB first over a 32-bit window, refilled to 25 bits at a time, reading
- * zeros past the end of the buffer. */
+/* LSB first over a 32-bit window, refilled to 25 bits at a time.  Peeking past
+ * the end of the buffer shows zeros, consuming one of them is an error. */
 typedef struct imp_bits {
     const uint8_t *data;
     int64_t size;
@@ -49,6 +49,7 @@ typedef struct imp_bits {
     uint32_t buffer;
     int32_t count;
     bool error;
+    bool ended; /* the error is that the input ran out */
 } imp_bits;
 
 static void imp_bits_init(imp_bits *r, const uint8_t *data, int64_t size, int64_t position)
@@ -59,6 +60,7 @@ static void imp_bits_init(imp_bits *r, const uint8_t *data, int64_t size, int64_
     r->buffer = 0;
     r->count = 0;
     r->error = false;
+    r->ended = false;
     if ((r->position < 0) || (r->position > r->size)) {
         r->position = r->size;
         r->error = true;
@@ -89,6 +91,10 @@ static void imp_drop(imp_bits *r, int32_t bits)
     if (bits >= 32) r->buffer = 0;
     else r->buffer >>= bits;
     if (r->count < 0) r->error = true;
+    if ((r->position > r->size) && ((int64_t)r->count < ((r->position - r->size) * 8))) {
+        r->error = true;
+        r->ended = true;
+    }
 }
 
 static uint32_t imp_get(imp_bits *r, int32_t bits)
@@ -501,7 +507,8 @@ typedef struct imp_lz_tables {
 } imp_lz_tables;
 
 /* Decodes into buffer[start .. start + block_length).  *produced gets the
- * number of bytes actually produced. */
+ * number of bytes actually produced; input that ends inside the block leaves
+ * r->ended set and the bytes decoded up to there. */
 static bool imp_lz_decode(imp_bits *r, uint8_t *buffer, int64_t buffer_size, int64_t start, int64_t block_length, imp_records *recs, bool apply_filter, int64_t *produced)
 {
     imp_lz_tables *tables;
@@ -517,6 +524,7 @@ static bool imp_lz_decode(imp_bits *r, uint8_t *buffer, int64_t buffer_size, int
     int64_t pointer;
     int64_t recent0;
     int64_t recent1;
+    int64_t idle;
     int32_t symbol;
     bool dist_ready[3];
     bool literal_ready;
@@ -563,6 +571,10 @@ static bool imp_lz_decode(imp_bits *r, uint8_t *buffer, int64_t buffer_size, int
     dist_ready[2] = false;
     literal_ready = false;
     ok = true;
+    /* Filter records and matches that reach past the start of the buffer
+     * write nothing, and in mode 1 they may not even use up input.  A block
+     * has no use for more of them than it has bytes. */
+    idle = block_length + 64;
 
     while (out < end) {
         int64_t length_index;
@@ -651,7 +663,7 @@ static bool imp_lz_decode(imp_bits *r, uint8_t *buffer, int64_t buffer_size, int
         } else {
             /* 0x11f: a delta post-filter record, not a match */
             int32_t distance3 = (int32_t)imp_get(r, 3);
-            if (!imp_records_append(recs, out, distance3)) {
+            if (r->error || (--idle < 0) || !imp_records_append(recs, out, distance3)) {
                 ok = false;
                 break;
             }
@@ -720,12 +732,15 @@ static bool imp_lz_decode(imp_bits *r, uint8_t *buffer, int64_t buffer_size, int
                 buffer[out] = buffer[out - distance];
                 ++out;
             }
+        } else if (--idle < 0) {
+            ok = false;
+            break;
         }
     }
 
     xx_mem_free(tables);
     xx_mem_free(lengths);
-    if (!ok) return false;
+    if (!ok && !r->ended) return false;
 
     if (apply_filter) imp_delta_apply(recs, buffer, buffer_size, start + block_length);
     if (produced) *produced = out - start;
@@ -981,6 +996,7 @@ typedef struct imp_stream {
     int64_t position;
     int64_t dict_length;
     int64_t block_length;
+    int64_t block_filled; /* smaller when the input ended inside the block */
     int64_t out_base;
     bool first;
     bool eof;
@@ -1043,6 +1059,7 @@ static bool imp_stream_next_block(imp_stream *s)
     s->dict_length += s->block_length;
     s->out_base += s->block_length;
     s->block_length = unpacked;
+    s->block_filled = unpacked;
 
     if ((method == 1) || (method == 3)) {
         int64_t produced = 0;
@@ -1062,9 +1079,10 @@ static bool imp_stream_next_block(imp_stream *s)
         }
         if (!imp_stream_grow(s, s->dict_length + unpacked + IMP_SLACK)) return false;
         if (!imp_lz_decode(&r, s->dict, s->dict_capacity, s->dict_length, unpacked, &s->recs, true, &produced)) return false;
+        s->block_filled = produced;
         /* A block that fell short is the last one - the reference trusts the
          * decoder, not the header. */
-        if (produced < unpacked) {
+        if ((produced < unpacked) && !r.ended) {
             s->block_length = produced;
             last = 1;
         }
@@ -1094,7 +1112,7 @@ static bool imp_stream_next_block(imp_stream *s)
             available = s->data_size - source;
             if (available > unpacked) available = unpacked;
             if (available > 0) xx_rt_memcpy(s->dict + s->dict_length, s->data + source, (size_t)available);
-            if (available < unpacked) xx_rt_memset(s->dict + s->dict_length + available, 0, (size_t)(unpacked - available));
+            s->block_filled = available;
         }
     }
 
@@ -1122,6 +1140,7 @@ static bool imp_stream_read(imp_stream *s, int64_t from, int64_t length, uint8_t
             int64_t available = s->block_length - (position - s->out_base);
             int64_t wanted = length - got;
             if (available > wanted) available = wanted;
+            if (((position - s->out_base) + available) > s->block_filled) return false;
             if ((low < 0) || ((low + available) > s->dict_capacity)) return false;
             if (available > 0) xx_rt_memcpy(dest + got, s->dict + low, (size_t)available);
             got += available;
@@ -1171,13 +1190,34 @@ XXFC_API bool xx_imp_decode_memory(const uint8_t *input, size_t input_size, uint
     return true;
 }
 
+/* The records in one decoded chunk: 0x26 bytes, then the name, the extra bytes
+ * and the auxiliary bytes.  A tail too short for a record is padding. */
+static uint32_t imp_directory_records(const uint8_t *chunk, int64_t size)
+{
+    int64_t position = 0;
+    uint32_t count = 0;
+
+    while ((size - position) >= XX_IMP_DIRECTORY_RECORD_SIZE) {
+        const uint8_t *record = chunk + position;
+        int64_t name = (int64_t)((uint32_t)record[0x1a] | ((uint32_t)record[0x1b] << 8));
+        int64_t extra = (int64_t)record[0x0a];
+        int64_t aux = (int64_t)((uint32_t)record[0x18] | ((uint32_t)record[0x19] << 8));
+
+        position += XX_IMP_DIRECTORY_RECORD_SIZE + name + extra + aux;
+        if (position > size) break;
+        ++count;
+    }
+
+    return count;
+}
+
 XXFC_API bool xx_imp_decode_directory(const uint8_t *directory, size_t directory_size, uint32_t records, uint8_t *output, size_t output_size, uint32_t *chunk_sizes,
                                       size_t chunk_capacity, size_t *chunk_count, size_t *written)
 {
     static const uint8_t tag[6] = {'I', 'M', 'P', 'D', 'E', 0};
     int64_t offset;
-    int64_t total;
     int64_t size;
+    uint64_t found;
     size_t chunks;
     size_t produced_total;
 
@@ -1187,7 +1227,7 @@ XXFC_API bool xx_imp_decode_directory(const uint8_t *directory, size_t directory
     if (directory_size > 0x7fffffff) return false;
 
     offset = 0;
-    total = 0;
+    found = 0;
     size = (int64_t)directory_size;
     chunks = 0;
     produced_total = 0;
@@ -1217,29 +1257,28 @@ XXFC_API bool xx_imp_decode_directory(const uint8_t *directory, size_t directory
             bool ok;
             xx_rt_memset(&recs, 0, sizeof(recs));
             imp_drop(&r, 5);
+            /* A match at distance 0 and a chunk that ends early leave bytes
+             * unwritten; they count as zero, as in the reference. */
+            xx_rt_memset(output + produced_total, 0, (size_t)unpacked);
             /* The directory chunks are decoded with the filter records
              * collected but never applied, exactly as in the reference. */
             ok = imp_lz_decode(&r, output + produced_total, unpacked, 0, unpacked, &recs, false, &produced);
             imp_records_release(&recs);
-            if (!ok) return false;
+            if (!ok || r.ended) return false;
         } else {
             int64_t source = imp_byte_position(&r);
-            int64_t available;
-            if ((source < 0) || (source > size)) return false;
-            available = size - source;
-            if (available > unpacked) available = unpacked;
-            if (available > 0) xx_rt_memcpy(output + produced_total, directory + source, (size_t)available);
-            if (available < unpacked) xx_rt_memset(output + produced_total + available, 0, (size_t)(unpacked - available));
+            if ((source < 0) || (source > size) || (unpacked > (size - source))) return false;
+            if (unpacked > 0) xx_rt_memcpy(output + produced_total, directory + source, (size_t)unpacked);
         }
 
         chunk_sizes[chunks] = (uint32_t)unpacked;
         ++chunks;
+        found += imp_directory_records(output + produced_total, unpacked);
         produced_total += (size_t)unpacked;
-        total += unpacked;
 
         if (packed <= 0) break;
         offset += packed + 6;
-        if ((total >= ((int64_t)records * XX_IMP_DIRECTORY_RECORD_SIZE)) || (offset >= size)) break;
+        if ((found >= records) || (offset >= size)) break;
     }
 
     if (chunks == 0) return false;

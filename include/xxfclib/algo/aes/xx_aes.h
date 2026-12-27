@@ -85,10 +85,11 @@ XXFC_API bool xx_rar3_aes_derive(const uint8_t *password_utf16le, size_t passwor
 
 /**
  * Derive RAR5 AES-256 key, checksum key and eight-byte password verifier.
- * Password bytes are UTF-8. kdf_log is a base-2 PBKDF2 iteration exponent;
- * values greater than 24 are rejected. Cancellation is checked throughout.
- * Empty passwords are permitted. Output buffers must be disjoint from each
- * other and the inputs; all outputs are cleared on failure.
+ * Password bytes are UTF-8 without a terminator; as in RAR only the first 127
+ * characters are used. kdf_log is a base-2 PBKDF2 iteration exponent; values
+ * greater than 24 are rejected. Cancellation is checked throughout. Empty
+ * passwords are permitted. Output buffers must be disjoint from each other
+ * and the inputs; all outputs are cleared on failure.
  */
 XXFC_API bool xx_rar5_aes_derive(const uint8_t *password_utf8, size_t password_size, const uint8_t salt16[16], uint8_t kdf_log, uint8_t key32[32], uint8_t hash_key32[32],
                                  uint8_t check8[8], xx_pd_struct *pd);

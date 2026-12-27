@@ -1,19 +1,18 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * IBM TERSE (TRSMAIN / AMATERSE): a port of XTERSEDecoder / TerseWalker,
- * keeping its exact ring-recycling arithmetic.  See xx_terse.h for the format.
+ * IBM TERSE (TRSMAIN / AMATERSE): recycles the pair tree's nodes in the same
+ * order as XTERSEDecoder / TerseWalker.  See xx_terse.h for the format.
  */
 #include "xxfclib/algo/terse/xx_terse.h"
 
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/rt/xx_rt.h"
 
-#define TERSE_NODES 4096U       /* 0x000 .. 0xFFF                            */
-#define TERSE_RING_FIRST 0x101  /* first recyclable node                     */
-#define TERSE_RING_LAST 0xffe   /* last recyclable node                      */
-#define TERSE_MAX_DEPTH 0x1000  /* the reference expansion guard             */
-#define TERSE_STACK_SIZE 0x1010 /* one push in, two out per expansion       */
+#define TERSE_NODES 4096U      /* 0x000 .. 0xFFF                            */
+#define TERSE_MARK 0x100       /* record mark, stands for no output         */
+#define TERSE_FIRST_NODE 0x101 /* first recyclable node                     */
+#define TERSE_LAST_NODE 0xffe  /* last recyclable node                      */
 
 /* The whole decoder state.  It lives in a heap block owned by the call, never
  * in a module-level array: this decoder is called from several threads. */
@@ -26,14 +25,18 @@ typedef struct terse_state {
     uint8_t *output; /* NULL when only measuring                          */
     size_t limit;
     size_t count;
-    bool overflow;
-    int head;
-    uint16_t weights[TERSE_NODES];
-    uint16_t next[TERSE_NODES];
-    uint16_t prev[TERSE_NODES];
+    int symbols; /* the defined ones are 0 .. symbols - 1 */
+    /* What a node stands for, as the output range of the two codes it was
+     * linked from. */
+    size_t start[TERSE_NODES];
+    size_t length[TERSE_NODES];
     uint16_t left[TERSE_NODES];
     uint16_t right[TERSE_NODES];
-    int stack[TERSE_STACK_SIZE];
+    uint16_t weights[TERSE_NODES]; /* how many children point at the node */
+    /* The zero-weight nodes in the order they were released, a circular list
+     * through node 0. */
+    uint16_t next[TERSE_NODES];
+    uint16_t prev[TERSE_NODES];
 } terse_state;
 
 /* The reference sanity probe over the first five 12-bit codes.  Even and odd
@@ -41,11 +44,12 @@ typedef struct terse_state {
  * one byte and then by two: a pair of 12-bit MSB-first codes spans three bytes,
  * so the even code is (b[p] << 4) | (b[p+1] >> 4) and the odd one is
  * ((b[p] & 0x0F) << 8) | b[p+1].  This really is reading codes 0..4, and the
- * rising limits (0x100, 0x100, 0x102, 0x103, 0x104) are the largest symbol the
- * pair tree can possibly have defined by that point. */
+ * rising limits (0x101, 0x101, 0x102, 0x103, 0x104) are the number of symbols
+ * that can be defined by that point: the record mark always is, and the second
+ * code links the first node. */
 static bool terse_probe(const uint8_t *data, size_t size, size_t offset)
 {
-    static const int limits[5] = {0x100, 0x100, 0x102, 0x103, 0x104};
+    static const int limits[5] = {0x101, 0x101, 0x102, 0x103, 0x104};
     size_t position = offset;
     int i;
 
@@ -99,16 +103,6 @@ bool xx_terse_detect(const uint8_t *input, size_t input_size, size_t *header_siz
     return true;
 }
 
-static void terse_put(terse_state *state, uint8_t value)
-{
-    if (state->count >= state->limit) {
-        state->overflow = true;
-        return;
-    }
-    if (state->output) state->output[state->count] = value;
-    state->count++;
-}
-
 /* 12 bits, MSB first, out of a 32-bit MSB-aligned accumulator. */
 static bool terse_get_code(terse_state *state, int *code)
 {
@@ -126,58 +120,55 @@ static bool terse_get_code(terse_state *state, int *code)
     return true;
 }
 
-/* Pre-order walk of the pair tree.  Pushing RT before LT makes LT pop first. */
-static bool terse_expand(terse_state *state, int code)
+/* Append what a symbol stands for.  The two codes of a node were written next
+ * to each other, so its bytes are still there to be copied.  Fails for a node
+ * that was never linked: like the probe, this tells damaged data and streams of
+ * another kind from real ones, which nothing else in the format does. */
+static bool terse_emit(terse_state *state, int symbol)
 {
-    int depth = 0;
-    int top = 0;
+    size_t length = (symbol < TERSE_MARK) ? 1U : state->length[symbol];
 
-    state->stack[top++] = code;
-    while (top > 0) {
-        int node = state->stack[--top];
-        if (node < 0x100) {
-            terse_put(state, (uint8_t)node);
-            if (state->overflow) return false;
-        } else if (node != 0x100) {
-            depth++;
-            if (depth > TERSE_MAX_DEPTH) return false;
-            if ((top + 2) > TERSE_STACK_SIZE) return false;
-            if (node < 0 || node >= (int)TERSE_NODES) return false;
-            state->stack[top++] = (int)state->right[node];
-            state->stack[top++] = (int)state->left[node];
+    if (symbol >= state->symbols || length > state->limit - state->count) return false;
+    if (state->output) {
+        uint8_t *target = state->output + state->count;
+
+        if (symbol < TERSE_MARK) {
+            *target = (uint8_t)symbol;
+        } else {
+            xx_rt_memcpy(target, state->output + state->start[symbol], length);
         }
     }
+    state->count += length;
     return true;
 }
 
-/* Unlink the node and re-insert it right in front of the head, i.e. at the MRU
- * tail of the circular list. */
-static void terse_touch(terse_state *state, int node)
+static void terse_free_append(terse_state *state, int node)
+{
+    int tail = (int)state->prev[0];
+
+    state->next[tail] = (uint16_t)node;
+    state->prev[node] = (uint16_t)tail;
+    state->next[node] = 0U;
+    state->prev[0] = (uint16_t)node;
+}
+
+static void terse_free_remove(terse_state *state, int node)
 {
     int before = (int)state->prev[node];
     int after = (int)state->next[node];
-    int head;
-    int tail;
 
     state->next[before] = (uint16_t)after;
     state->prev[after] = (uint16_t)before;
-
-    head = state->head;
-    tail = (int)state->prev[head];
-    state->next[tail] = (uint16_t)node;
-    state->prev[node] = (uint16_t)tail;
-    state->prev[head] = (uint16_t)node;
-    state->next[node] = (uint16_t)head;
 }
 
-static void terse_bump(terse_state *state, int node, int delta)
+static void terse_ref(terse_state *state, int symbol)
 {
-    if (node > 0x100) {
-        /* 16-bit wrap-around is intentional: a zero weight decremented becomes
-         * 0xFFFF and the node stops being a recycling candidate. */
-        state->weights[node] = (uint16_t)(state->weights[node] + delta);
-        terse_touch(state, node);
-    }
+    if (symbol > TERSE_MARK && state->weights[symbol]++ == 0U) terse_free_remove(state, symbol);
+}
+
+static void terse_unref(terse_state *state, int symbol)
+{
+    if (symbol > TERSE_MARK && --state->weights[symbol] == 0U) terse_free_append(state, symbol);
 }
 
 static void terse_init(terse_state *state, const uint8_t *input, size_t input_size, size_t header_size, uint8_t *output, size_t limit)
@@ -190,58 +181,51 @@ static void terse_init(terse_state *state, const uint8_t *input, size_t input_si
     state->position = header_size;
     state->output = output;
     state->limit = limit;
-    state->head = TERSE_RING_FIRST;
+    state->symbols = TERSE_FIRST_NODE;
 
-    for (i = TERSE_RING_FIRST; i <= TERSE_RING_LAST; ++i) {
-        state->next[i] = (uint16_t)(i + 1);
-        state->prev[i] = (uint16_t)(i - 1);
-    }
-    state->next[TERSE_RING_LAST] = (uint16_t)TERSE_RING_FIRST;
-    state->prev[TERSE_RING_FIRST] = (uint16_t)TERSE_RING_LAST;
+    for (i = TERSE_FIRST_NODE; i <= TERSE_LAST_NODE; ++i) terse_free_append(state, i);
 }
 
 /* The decode loop, shared by both entry points.  With state->output NULL
- * nothing is kept and only the length accumulates; no window is needed because
- * an expansion reads the node tables only, never the bytes already emitted. */
+ * nothing is kept and only the lengths are added up. */
 static bool terse_run(terse_state *state)
 {
     int code = 0;
     int previous;
+    size_t previous_start = 0U;
 
     if (!terse_get_code(state, &code)) return false;
     if (code == 0) return true;
-    code--;
-    if (code >= 0x100) return false;
-    terse_put(state, (uint8_t)code);
-    if (state->overflow) return false;
-
-    previous = code;
+    previous = code - 1;
+    if (!terse_emit(state, previous)) return false;
 
     for (;;) {
+        size_t start = state->count;
         int node;
-        int steps = 0;
 
         if (!terse_get_code(state, &code)) return false;
         if (code == 0) return true;
         code--;
-        if (!terse_expand(state, code)) return false;
+        if (!terse_emit(state, code)) return false;
 
-        while (state->weights[state->head] != 0U) {
-            state->head = (int)state->next[state->head];
-            steps++;
-            if (steps > TERSE_MAX_DEPTH) return false;
-        }
-
-        node = state->head;
-        terse_bump(state, (int)state->left[node], -1);
-        terse_bump(state, (int)state->right[node], -1);
+        /* Never empty: the node linked last has no references yet. */
+        node = (int)state->next[0];
+        /* It would become its own child, so nothing but the end code can follow. */
+        if (code == node) return terse_get_code(state, &code) && code == 0;
+        if (node == state->symbols) state->symbols++;
+        terse_free_remove(state, node);
+        terse_unref(state, (int)state->left[node]);
+        terse_unref(state, (int)state->right[node]);
         state->left[node] = (uint16_t)previous;
         state->right[node] = (uint16_t)code;
-        terse_bump(state, previous, 1);
-        terse_bump(state, code, 1);
+        terse_ref(state, previous);
+        terse_ref(state, code);
+        terse_free_append(state, node);
+        state->start[node] = previous_start;
+        state->length[node] = state->count - previous_start;
+
         previous = code;
-        state->head = (int)state->next[node];
-        terse_touch(state, node);
+        previous_start = start;
     }
 }
 

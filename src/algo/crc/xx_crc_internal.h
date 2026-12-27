@@ -59,6 +59,8 @@ uint16_t xx_crc16_fast(xx_crc_type_t type, const void *data, size_t size);
 
 bool xx_crc32_has_fast(xx_crc_type_t type);
 uint32_t xx_crc32_fast(xx_crc_type_t type, const void *data, size_t size);
+/* Unreflected polynomial 0x04C11DB7; takes and returns the bare register. */
+uint32_t xx_crc32_mpeg2_raw(uint32_t reg, const void *data, size_t size);
 
 bool xx_crc64_has_fast(xx_crc_type_t type);
 uint64_t xx_crc64_fast(xx_crc_type_t type, const void *data, size_t size);

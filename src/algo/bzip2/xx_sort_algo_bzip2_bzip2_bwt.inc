@@ -27,45 +27,75 @@ static void xx_bzip2_bwt_insertion_sort(uint32_t *arr, uint32_t len, const uint3
     }
 }
 
-static void xx_bzip2_bwt_quicksort_group(uint32_t *arr, int32_t left, int32_t right, const uint32_t *classes_at, uint32_t span, uint32_t n)
+static inline uint32_t xx_bzip2_bwt_second_class(uint32_t index, const uint32_t *classes_at, uint32_t span, uint32_t n)
 {
-    if (right - left <= 16) {
-        xx_bzip2_bwt_insertion_sort(arr + left, (uint32_t)(right - left + 1), classes_at, span, n);
-        return;
-    }
-    int32_t mid = left + (right - left) / 2;
-    uint32_t pivot_idx = arr[mid];
-    uint32_t ps2 = pivot_idx + span;
-    uint32_t pivot_key;
-    int32_t i = left, j = right;
-    if (ps2 >= n) ps2 -= n;
-    pivot_key = classes_at[ps2];
+    index += span;
+    return classes_at[index >= n ? index - n : index];
+}
 
-    while (i <= j) {
-        uint32_t is2 = arr[i] + span;
-        if (is2 >= n) is2 -= n;
-        while (classes_at[is2] < pivot_key) {
-            i++;
-            is2 = arr[i] + span;
-            if (is2 >= n) is2 -= n;
+static void xx_bzip2_bwt_heapsort_group(uint32_t *arr, uint32_t len, const uint32_t *classes_at, uint32_t span, uint32_t n)
+{
+    uint32_t start = len / 2U;
+    uint32_t end = len;
+    while (end > 1U) {
+        uint32_t root, value, key;
+        if (start > 0U) {
+            value = arr[--start];
+        } else {
+            value = arr[--end];
+            arr[end] = arr[0];
         }
-        uint32_t js2 = arr[j] + span;
-        if (js2 >= n) js2 -= n;
-        while (classes_at[js2] > pivot_key) {
-            j--;
-            js2 = arr[j] + span;
-            if (js2 >= n) js2 -= n;
+        key = xx_bzip2_bwt_second_class(value, classes_at, span, n);
+        root = start;
+        for (;;) {
+            uint32_t child = 2U * root + 1U;
+            if (child >= end) break;
+            if (child + 1U < end &&
+                xx_bzip2_bwt_second_class(arr[child], classes_at, span, n) < xx_bzip2_bwt_second_class(arr[child + 1U], classes_at, span, n)) {
+                child++;
+            }
+            if (xx_bzip2_bwt_second_class(arr[child], classes_at, span, n) <= key) break;
+            arr[root] = arr[child];
+            root = child;
         }
-        if (i <= j) {
-            uint32_t tmp = arr[i];
-            arr[i] = arr[j];
-            arr[j] = tmp;
-            i++;
-            j--;
+        arr[root] = value;
+    }
+}
+
+/* Orders one tied group by the class of its second half. Entries with equal keys stay in one class, so their order does not matter.
+ * depth limits the nesting of partitions: beyond it, as with input built against the middle pivot, heapsort takes over. */
+static void xx_bzip2_bwt_quicksort_group(uint32_t *arr, int32_t left, int32_t right, uint32_t depth, const uint32_t *classes_at, uint32_t span, uint32_t n)
+{
+    while (right - left > 16) {
+        uint32_t pivot_key = xx_bzip2_bwt_second_class(arr[left + (right - left) / 2], classes_at, span, n);
+        int32_t i = left, j = right;
+
+        if (depth == 0U) {
+            xx_bzip2_bwt_heapsort_group(arr + left, (uint32_t)(right - left + 1), classes_at, span, n);
+            return;
+        }
+        depth--;
+        while (i <= j) {
+            while (xx_bzip2_bwt_second_class(arr[i], classes_at, span, n) < pivot_key) i++;
+            while (xx_bzip2_bwt_second_class(arr[j], classes_at, span, n) > pivot_key) j--;
+            if (i <= j) {
+                uint32_t tmp = arr[i];
+                arr[i] = arr[j];
+                arr[j] = tmp;
+                i++;
+                j--;
+            }
+        }
+        /* Recursion into the smaller part only keeps the stack at log2(n) frames. */
+        if (j - left < right - i) {
+            if (left < j) xx_bzip2_bwt_quicksort_group(arr, left, j, depth, classes_at, span, n);
+            left = i;
+        } else {
+            if (i < right) xx_bzip2_bwt_quicksort_group(arr, i, right, depth, classes_at, span, n);
+            right = j;
         }
     }
-    if (left < j) xx_bzip2_bwt_quicksort_group(arr, left, j, classes_at, span, n);
-    if (i < right) xx_bzip2_bwt_quicksort_group(arr, i, right, classes_at, span, n);
+    if (left < right) xx_bzip2_bwt_insertion_sort(arr + left, (uint32_t)(right - left + 1), classes_at, span, n);
 }
 
 bool xx_bzip2_bwt_transform(const uint8_t *src, int length, uint8_t *bwt, int *orig_ptr)
@@ -74,10 +104,12 @@ bool xx_bzip2_bwt_transform(const uint8_t *src, int length, uint8_t *bwt, int *o
     uint32_t *workspace;
     uint32_t *order, *classes_at, *temporary, *counts;
     uint32_t n, classes, span, i;
+    uint32_t depth = 0; /* twice the bit length of n */
     size_t scratch_size;
 
     if (!src || !bwt || !orig_ptr || length <= 0 || length > BZ2_MAX_BLOCK_SIZE) return false;
     n = (uint32_t)length;
+    for (i = n; i != 0U; i >>= 1U) depth += 2U;
     scratch_size = (size_t)n * 4U * sizeof(uint32_t);
 
     for (i = 0; i < n; ++i) histogram[src[i]]++;
@@ -116,7 +148,7 @@ bool xx_bzip2_bwt_transform(const uint8_t *src, int length, uint8_t *bwt, int *o
             for (i = 1U; i <= n; ++i) {
                 if (i == n || classes_at[order[i]] != classes_at[order[grp_start]]) {
                     if (i - grp_start > 1U) {
-                        xx_bzip2_bwt_quicksort_group(order, (int32_t)grp_start, (int32_t)(i - 1U), classes_at, span, n);
+                        xx_bzip2_bwt_quicksort_group(order, (int32_t)grp_start, (int32_t)(i - 1U), depth, classes_at, span, n);
                     }
                     grp_start = i;
                 }

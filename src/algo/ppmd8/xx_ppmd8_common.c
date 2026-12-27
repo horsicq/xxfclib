@@ -860,7 +860,7 @@ void Ppmd8_UpdateBin(CPpmd8 *p)
 {
     p->FoundState->Freq = (uint8_t)(p->FoundState->Freq + (p->FoundState->Freq < 196));
     p->PrevSuccess = 1;
-    p->RunLength++;
+    p->RunLength = (int32_t)((uint32_t)p->RunLength + 1U); /* wraps in a run of 2^31 symbols */
     NextContext(p);
 }
 

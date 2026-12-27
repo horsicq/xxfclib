@@ -225,6 +225,10 @@ void js_debug_exception(JSCtx *pCtx)
 static int debug_checkpoint(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
 {
     if (pCtx->bDebugAborted) return 0;
+    if (pCtx->nDebugBudget && !--pCtx->nDebugBudget) {
+        debug_abort(pCtx);
+        return 0;
+    }
     if (!pCtx->pDebugHook) return 1;
     pFrame->pDebug->pNode = pNode;
     pFrame->pDebug->pScope = pFrame->pScope;
@@ -3858,6 +3862,79 @@ static JSCompletion exec_body(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
 }
 
 /* ---------------------------------------------------------------- driver  */
+
+JSVal js_debug_run(JSCtx *pCtx, JSNode *pProgram, size_t nFrame)
+{
+    JSDebugFrameState *pTarget = debug_frame_at(pCtx, nFrame);
+    JSFrame frame;
+    JSDebugFrameState debug;
+    JSVal result = js_undefined();
+    size_t i;
+
+    if (!pTarget) return result;
+    frame.pScope = pTarget->pScope;
+    frame.thisVal = js_dup(pTarget->thisVal);
+    frame.pFunction = pTarget->pFunction;
+    frame.pDebug = &debug;
+    debug_push(pCtx, &debug, frame.pScope, frame.pFunction, frame.thisVal, pProgram);
+    hoist_prepared(pCtx, pProgram->u1.pHoistPlan, pProgram, &frame);
+    for (i = 0; i < pProgram->nList && !pCtx->bException && !pCtx->bDebugAborted; i++) {
+        JSNode *pStatement = pProgram->ppList[i];
+        if (i + 1 == pProgram->nList && pStatement->type == N_EXPRSTMT) result = eval_expr(pCtx, pStatement->a, &frame);
+        else {
+            JSCompletion completion = exec_stmt(pCtx, pStatement, &frame);
+            js_release(pCtx, completion.value);
+            if (completion.type != CT_NORMAL) break;
+        }
+    }
+    pCtx->pDebugFrame = debug.pPrevious;
+    js_release(pCtx, frame.thisVal);
+    return result;
+}
+
+size_t js_debug_property_count(JSCtx *pCtx, JSVal object)
+{
+    size_t i, nCount = 0;
+    if (!pCtx || object.tag != JT_OBJ) return 0;
+    if (js_is_array(object)) nCount = (size_t)js_array_length(pCtx, object);
+    for (i = 0; i < object.u.o->props.nSize; i++) {
+        JSProp *pProp = &object.u.o->props.pEntries[i];
+        int64_t nIndex;
+        if (!pProp->bDeleted && !(js_is_array(object) && js_is_array_index(pProp->pKey, pProp->nKeySize, &nIndex))) nCount++;
+    }
+    return nCount;
+}
+
+int js_debug_property(JSCtx *pCtx, JSVal object, size_t nProperty, char *pName, size_t nNameSize, JSVal *pValue)
+{
+    size_t i;
+    if (pName && nNameSize) pName[0] = 0;
+    if (pValue) *pValue = js_undefined();
+    if (!pCtx || object.tag != JT_OBJ) return 0;
+    if (js_is_array(object)) {
+        size_t nLength = (size_t)js_array_length(pCtx, object);
+        if (nProperty < nLength) {
+            if (pName && nNameSize) xx_rt_snprintf(pName, nNameSize, "%llu", (unsigned long long)nProperty);
+            if (pValue) *pValue = js_get_index(pCtx, object, (int64_t)nProperty);
+            return 1;
+        }
+        nProperty -= nLength;
+    }
+    for (i = 0; i < object.u.o->props.nSize; i++) {
+        JSProp *pProp = &object.u.o->props.pEntries[i];
+        int64_t nIndex;
+        if (pProp->bDeleted || (js_is_array(object) && js_is_array_index(pProp->pKey, pProp->nKeySize, &nIndex))) continue;
+        if (nProperty--) continue;
+        if (pName && nNameSize) {
+            size_t nCopy = pProp->nKeySize < nNameSize - 1 ? pProp->nKeySize : nNameSize - 1;
+            xx_rt_memcpy(pName, pProp->pKey, nCopy);
+            pName[nCopy] = 0;
+        }
+        if (pValue) *pValue = js_dup(pProp->value);
+        return 1;
+    }
+    return 0;
+}
 
 JSVal js_run_program(JSCtx *pCtx, JSNode *pProgram, JSScope *pScope, JSVal thisVal)
 {

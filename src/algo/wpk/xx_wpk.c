@@ -42,7 +42,8 @@ typedef struct xx_wpk_entry_s {
  * byte count the original reader would have taken - that is what the
  * directory's CRC-32 is computed over, and the last real token of a member
  * routinely needs those pad bits to be peekable.  Deliberate: do not turn the
- * padding in xx_wpk_bits_fill() into an end-of-input failure. */
+ * padding in xx_wpk_bits_fill() into an end-of-input failure.  A token that
+ * actually takes pad bits shows as consumed() > size. */
 typedef struct xx_wpk_bits_s {
     const uint8_t *data;
     size_t size;
@@ -247,7 +248,10 @@ bool xx_wpk_decode_method_a_memory(const uint8_t *input, size_t input_size, int 
     if (!input && (input_size != 0)) {
         return false;
     }
-    if (!output || (output_size == 0)) {
+    if (output_size == 0) {
+        return true;
+    }
+    if (!output) {
         return false;
     }
 
@@ -372,6 +376,12 @@ bool xx_wpk_decode_method_a_memory(const uint8_t *input, size_t input_size, int 
                 source = (source + 1) & (XX_WPK_WINDOW - 1);
             }
         }
+
+        /* Peeking past the end is fine, decoding from there is not. */
+        if ((bits.position > input_size) && (xx_wpk_bits_consumed(&bits) > input_size)) {
+            ok = false;
+            break;
+        }
     }
 
     if (ok && (produced == output_size)) {
@@ -408,7 +418,10 @@ bool xx_wpk_decode_method_b_memory(const uint8_t *input, size_t input_size, uint
     if (!input && (input_size != 0)) {
         return false;
     }
-    if (!output || (output_size == 0)) {
+    if (output_size == 0) {
+        return true;
+    }
+    if (!output) {
         return false;
     }
 

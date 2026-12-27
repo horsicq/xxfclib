@@ -58,7 +58,10 @@ extern "C" {
  * @param input_size  Length of @p input.
  * @param output      Destination, at least @p output_size bytes.
  * @param output_size How much of the block's plaintext to produce.
- * @param written     Receives the produced byte count.  Set on every path.
+ * @param written     Receives the produced byte count.  Set on every path; on a
+ *                    failure it counts what was decoded from the input until
+ *                    the damage was noticed.  That is never too much for a cut
+ *                    stream, but changed bytes can be noticed late.
  * @return true only when exactly @p output_size bytes were produced.
  */
 XXFC_API bool xx_corelltec_decode_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written);
@@ -75,7 +78,9 @@ XXFC_API bool xx_corelltec_decode_memory(const uint8_t *input, size_t input_size
  * @param offset_in_block The member's offset in the block's plaintext.
  * @param output          Destination, at least @p output_size bytes.
  * @param output_size     The member's uncompressed size.
- * @param written         Receives the produced byte count.  Set on every path.
+ * @param written         Receives the produced byte count.  Set on every path; on
+ *                        a failure it counts what was decoded of the member
+ *                        until the damage was noticed (see above).
  * @return true only when exactly @p output_size bytes were produced.
  */
 XXFC_API bool xx_corelltec_decode_member(const uint8_t *input, size_t input_size, size_t offset_in_block, uint8_t *output, size_t output_size, size_t *written);

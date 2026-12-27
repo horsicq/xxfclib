@@ -25,6 +25,11 @@ extern "C" {
  * emulator. output_capacity is a ceiling and must cover the size named by
  * the header; *written receives the decoded size on success and zero on
  * failure. Input and output must not overlap.
+ *
+ * The stream has neither a length of its own nor a checksum: input may reach
+ * beyond it, and decoding fails when the output needs more bytes than there
+ * are. The packer puts 0xFF bytes behind its last byte for the four-byte
+ * window of the decoder; up to three of them may be missing.
  */
 XXFC_API bool xx_andpakk_cm_decompress(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_capacity, size_t *written);
 
@@ -34,7 +39,8 @@ XXFC_API bool xx_andpakk_cm_decompress(const uint8_t *input, size_t input_size, 
  * different compiler build: it owns a 0xE944B0-byte arena with 25 context
  * models, a four-row sub-mixer and a final mixer with MMX-equivalent dot
  * training. The decoded stage-3 image is returned in output; *written
- * receives its size on success.
+ * receives its size on success. The end of the input is treated as in the
+ * 0.06 decoder.
  */
 XXFC_API bool xx_andpakk18_cm_decompress(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_capacity, size_t *written);
 

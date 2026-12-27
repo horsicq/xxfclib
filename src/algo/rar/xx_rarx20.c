@@ -308,7 +308,9 @@ static bool xx_rarx20_read_tables(xx_rarx20_ctx *ctx)
             return xx_rarx20_fail(ctx, XX_RARX_STATUS_CORRUPT);
         }
     }
-    xx_rt_memcpy(state->levels, new_levels, sizeof(state->levels));
+    /* The lengths behind the end of this record stay for a later record that is
+     * longer and refers to them. */
+    xx_rt_memcpy(state->levels, new_levels, table_size);
 
     if (state->audio_block) {
         for (i = 0; i < state->channels; ++i) {
@@ -561,38 +563,48 @@ static bool xx_rarx20_decode_lz_symbol(xx_rarx20_ctx *ctx)
 
 /* Consume a trailing block marker and its following tables when they reside
  * in the current member.  This is what makes a later solid member able to
- * begin directly with symbols encoded by those tables. */
-static bool xx_rarx20_read_trailing_tables(xx_rarx20_ctx *ctx)
+ * begin directly with symbols encoded by those tables.  An empty member at the
+ * start of a chain also holds the tables that every chain begins with.  The
+ * output is complete here: other bytes behind it are padding and cannot fail
+ * the member.  A marker without valid tables leaves none for a solid successor,
+ * unless fewer than 16 bytes are left: these can be the padding of a block
+ * cipher that only looks like a marker, and the tables stay in use. */
+static void xx_rarx20_read_trailing_tables(xx_rarx20_ctx *ctx)
 {
     xx_rarx20_state *state = ctx->state;
-    size_t saved_pos;
+    size_t saved_pos = ctx->bits.bit_pos;
     size_t symbol;
-    bool marker;
-    if (!state->in_block || xx_rarx20_remaining_bits(&ctx->bits) < 40) return true;
-    saved_pos = ctx->bits.bit_pos;
-    if (state->audio_block) {
-        if (state->current_channel >= state->channels || !xx_rarx20_huffman_symbol(ctx, &state->audio_table[state->current_channel], &symbol)) return false;
-        marker = symbol == 256;
-    } else {
-        if (!xx_rarx20_huffman_symbol(ctx, &state->main_table, &symbol)) return false;
-        marker = symbol == 269;
+    bool marker = false;
+    if (!state->in_block) {
+        state->in_block = xx_rarx20_read_tables(ctx);
+        if (state->in_block) saved_pos = ctx->bits.bit_pos;
     }
-    if (!marker) {
+    if (state->in_block && xx_rarx20_remaining_bits(&ctx->bits) >= 40) {
+        if (state->audio_block) {
+            marker = state->current_channel < state->channels && xx_rarx20_huffman_symbol(ctx, &state->audio_table[state->current_channel], &symbol) && symbol == 256;
+        } else {
+            marker = xx_rarx20_huffman_symbol(ctx, &state->main_table, &symbol) && symbol == 269;
+        }
+    }
+    if (marker) {
+        const xx_rarx20_state saved = *state;
+        state->in_block = xx_rarx20_read_tables(ctx);
+        if (state->in_block) return;
         ctx->bits.bit_pos = saved_pos;
-        return true;
+        if (xx_rarx20_remaining_bits(&ctx->bits) < 128) *state = saved;
     }
-    state->in_block = false;
-    if (!xx_rarx20_read_tables(ctx)) return false;
-    state->in_block = true;
-    return true;
+    ctx->bits.bit_pos = saved_pos;
+    ctx->bits.status = XX_RARX_STATUS_OK;
+    ctx->status = XX_RARX_STATUS_OK;
 }
 
+/* The window keeps its bytes until it is freed: a match that reaches back
+ * further than history_size gives zeros, so they cannot be read. */
 static void xx_rarx20_reset_non_solid(xx_rarx20_state *state)
 {
     uint8_t *window;
     if (!state) return;
     window = state->window;
-    xx_mem_zero(window, XX_RARX20_WINDOW_SIZE);
     xx_mem_zero(state, sizeof(*state));
     state->window = window;
     state->channels = 1;
@@ -629,6 +641,9 @@ xx_rarx_status_t xx_rarx20_decode(xx_rarx20_state *state, const uint8_t *source,
     xx_rarx20_ctx ctx;
     if (source_used) *source_used = 0;
     if (!state || !state->window || (!source && source_size != 0) || (!destination && destination_size != 0) || window_size == 0) return XX_RARX_STATUS_INVALID_ARGUMENT;
+    /* The bit reader counts bits in a size_t: refuse inputs whose bit count
+     * would not fit (packed members near 512 MiB on 32-bit builds). */
+    if (source_size > (SIZE_MAX - 128u) / 8u) return XX_RARX_STATUS_LIMIT;
     if (progress && xx_pd_is_stopped(progress)) return XX_RARX_STATUS_CANCELLED;
     if (!solid) xx_rarx20_reset_non_solid(state);
 
@@ -659,9 +674,7 @@ xx_rarx_status_t xx_rarx20_decode(xx_rarx20_state *state, const uint8_t *source,
             break;
         }
     }
-    if (ctx.status == XX_RARX_STATUS_OK && ctx.output_pos == destination_size && !xx_rarx20_read_trailing_tables(&ctx)) {
-        /* status is set by the failed helper */
-    }
+    if (ctx.status == XX_RARX_STATUS_OK && ctx.output_pos == destination_size) xx_rarx20_read_trailing_tables(&ctx);
     if (source_used) *source_used = xx_rarx20_used_bytes(&ctx.bits);
     if (ctx.status == XX_RARX_STATUS_OK && ctx.bits.status != XX_RARX_STATUS_OK) ctx.status = ctx.bits.status;
     if (ctx.status == XX_RARX_STATUS_OK && ctx.output_pos != destination_size) ctx.status = XX_RARX_STATUS_CORRUPT;

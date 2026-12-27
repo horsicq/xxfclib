@@ -125,7 +125,14 @@ bool ppmd8_sqx_decode(CPpmd8 *p, bool *ready, const uint8_t *src, size_t packed_
     unsigned params[3] = {0, 0, 0};
     static const unsigned widths[3] = {1, 8, 10};
     size_t i;
-    if (!p || !ready || !src || !dst || packed_size < 4U || (pd && xx_pd_is_stopped(pd))) return false;
+    bool continuable;
+    if (!p || !ready) return false;
+    /* Only a member decoded to its end leaves a model that can be continued:
+     * after any failure the model lacks data, a failed allocation leaves none,
+     * and an end mark leaves the order count out of step with the contexts. */
+    continuable = *ready;
+    *ready = false;
+    if (!src || !dst || packed_size < 4U || (pd && xx_pd_is_stopped(pd))) return false;
     xx_rt_memset(&rd, 0, sizeof(rd));
     rd.sqx = true;
     rd.mem = src;
@@ -146,7 +153,7 @@ bool ppmd8_sqx_decode(CPpmd8 *p, bool *ready, const uint8_t *src, size_t packed_
         }
     }
     if (params[0]) {
-        if (!*ready || !p->SqxTables) return false;
+        if (!continuable || !p->SqxTables) return false;
     } else {
         /* Never let a damaged ten-bit memory parameter request a GiB. */
         if (params[1] < PPMD8_MIN_ORDER || params[1] > PPMD8_MAX_ORDER || params[2] < 1U || params[2] > 64U) return false;
@@ -156,7 +163,6 @@ bool ppmd8_sqx_decode(CPpmd8 *p, bool *ready, const uint8_t *src, size_t packed_
         }
         p->SqxTables = true;
         Ppmd8_Init(p, params[1], 0U);
-        *ready = true;
     }
     for (i = 0; i < raw_size; ++i) {
         int symbol;
@@ -165,6 +171,7 @@ bool ppmd8_sqx_decode(CPpmd8 *p, bool *ready, const uint8_t *src, size_t packed_
         if (rd.error || symbol < 0) return false;
         dst[i] = (uint8_t)symbol;
     }
+    *ready = true;
     return true;
 }
 
@@ -176,8 +183,8 @@ int Ppmd8_DecodeSymbol(CPpmd8 *p, ppmd8_range_dec *rd)
     if (p->MinContext->NumStats != 0) {
         CPpmd_State *s = Ppmd8_GetStats(p, p->MinContext);
         unsigned i;
-        uint32_t count, hiCnt;
-        if ((count = RangeDec_GetThreshold(p, p->MinContext->SummFreq)) < (hiCnt = s->Freq)) {
+        uint32_t count, hiCnt, total = Ppmd8_LimitTotal(p, p->MinContext->SummFreq);
+        if ((count = RangeDec_GetThreshold(p, total)) < (hiCnt = s->Freq)) {
             uint8_t symbol;
             RangeDec_Decode(p, rd, 0, s->Freq);
             p->FoundState = s;
@@ -198,8 +205,8 @@ int Ppmd8_DecodeSymbol(CPpmd8 *p, ppmd8_range_dec *rd)
             }
         } while (--i);
 
-        if (count >= p->MinContext->SummFreq) return -2;
-        RangeDec_Decode(p, rd, hiCnt, p->MinContext->SummFreq - hiCnt);
+        if (count >= total) return -2;
+        RangeDec_Decode(p, rd, hiCnt, total - hiCnt);
         PPMD_SetAllBitsIn256Bytes(charMask);
         MASK(s->Symbol) = 0;
         i = p->MinContext->NumStats;
@@ -226,7 +233,7 @@ int Ppmd8_DecodeSymbol(CPpmd8 *p, ppmd8_range_dec *rd)
 
     for (;;) {
         CPpmd_State *ps[256], *s;
-        uint32_t freqSum, count, hiCnt;
+        uint32_t freqSum, total, count, hiCnt;
         CPpmd_See *see;
         unsigned i, num, numMasked = p->MinContext->NumStats;
         do {
@@ -248,7 +255,8 @@ int Ppmd8_DecodeSymbol(CPpmd8 *p, ppmd8_range_dec *rd)
 
         see = Ppmd8_MakeEscFreq(p, numMasked, &freqSum);
         freqSum += hiCnt;
-        count = RangeDec_GetThreshold(p, freqSum);
+        total = Ppmd8_LimitTotal(p, freqSum);
+        count = RangeDec_GetThreshold(p, total);
 
         if (count < hiCnt) {
             uint8_t symbol;
@@ -263,9 +271,9 @@ int Ppmd8_DecodeSymbol(CPpmd8 *p, ppmd8_range_dec *rd)
             return (int)symbol;
         }
 
-        if (count >= freqSum) return -2;
+        if (count >= total) return -2;
 
-        RangeDec_Decode(p, rd, hiCnt, freqSum - hiCnt);
+        RangeDec_Decode(p, rd, hiCnt, total - hiCnt);
         see->Summ = (uint16_t)(see->Summ + freqSum);
         do {
             MASK(ps[--i]->Symbol) = 0;
@@ -276,14 +284,20 @@ int Ppmd8_DecodeSymbol(CPpmd8 *p, ppmd8_range_dec *rd)
 bool xx_ppmd8_decompress_stream(ppmd8_range_dec *rd, int64_t uncomp_size, int order, uint32_t mem_mb, int restore_method, xx_io_device *dst_dev, uint8_t *mem_dst,
                                 size_t mem_cap, size_t *out_written, xx_pd_struct *pd)
 {
+    const uint64_t room = mem_cap;
+    if (out_written) *out_written = 0;
     if (order < PPMD8_MIN_ORDER || order > PPMD8_MAX_ORDER) return false;
     if (restore_method < 0 || restore_method > 1) return false;
     if (mem_mb < XX_PPMD8_MIN_MEM_MB) mem_mb = XX_PPMD8_MIN_MEM_MB;
     if (mem_mb > XX_PPMD8_MAX_MEM_MB) mem_mb = XX_PPMD8_MAX_MEM_MB;
+    if (!dst_dev && uncomp_size >= 0 && (uint64_t)uncomp_size > room) return false;
 
+    /* A memory destination also ends a stream of undeclared size. */
+    int64_t limit = uncomp_size;
+    if (limit < 0 && !dst_dev) limit = room > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)room;
     int pd_level = -1;
     if (pd) {
-        pd_level = xx_pd_enter_level(pd, uncomp_size > 0 ? (uint64_t)uncomp_size : 0, "Decompressing PPMd8");
+        pd_level = xx_pd_enter_level(pd, limit > 0 ? (uint64_t)limit : 0, "Decompressing PPMd8");
     }
 
     CPpmd8 ppmd;
@@ -302,15 +316,15 @@ bool xx_ppmd8_decompress_stream(ppmd8_range_dec *rd, int64_t uncomp_size, int or
 
     Ppmd8_Init(&ppmd, (unsigned)order, (unsigned)restore_method);
 
-    size_t opos = 0, tot = 0;
+    size_t opos = 0;
+    int64_t tot = 0;
     size_t io_capacity = rd->io_capacity;
     /* Input staging holds no more than the stream has left, output staging
      * no more than the declared size or the memory destination. */
     size_t in_capacity = io_capacity, out_capacity = io_capacity;
     if (rd->remaining >= 0) in_capacity = xx_io_buffer_size_for(in_capacity, (uint64_t)rd->remaining);
     if (!rd->dev && rd->mem && rd->mem_pos <= rd->mem_size) in_capacity = xx_io_buffer_size_for(in_capacity, (uint64_t)(rd->mem_size - rd->mem_pos));
-    if (uncomp_size >= 0) out_capacity = xx_io_buffer_size_for(out_capacity, (uint64_t)uncomp_size);
-    if (mem_dst) out_capacity = xx_io_buffer_size_for(out_capacity, (uint64_t)mem_cap);
+    if (limit >= 0) out_capacity = xx_io_buffer_size_for(out_capacity, (uint64_t)limit);
     uint8_t *staging = in_capacity <= (size_t)-1 - out_capacity ? (uint8_t *)xx_mem_alloc(in_capacity + out_capacity) : NULL;
     uint8_t *outbuf;
     if (!staging) {
@@ -331,7 +345,7 @@ bool xx_ppmd8_decompress_stream(ppmd8_range_dec *rd, int64_t uncomp_size, int or
             break;
         }
 
-        if (uncomp_size >= 0 && (int64_t)tot + (int64_t)opos >= uncomp_size) {
+        if (limit >= 0 && tot + (int64_t)opos >= limit) {
             break;
         }
 
@@ -348,41 +362,35 @@ bool xx_ppmd8_decompress_stream(ppmd8_range_dec *rd, int64_t uncomp_size, int or
         outbuf[opos++] = (uint8_t)sym;
         if (opos >= out_capacity) {
             if (dst_dev) {
-                ssize_t w = xx_io_write(dst_dev, outbuf, opos);
-                if (w < 0 || (size_t)w != opos) {
+                if (!ppmd8_write_all(dst_dev, outbuf, opos)) {
+                    opos = 0;
                     ok = false;
                     break;
                 }
-            } else if (mem_dst) {
-                if (tot + opos > mem_cap) {
-                    ok = false;
-                    break;
-                }
-                xx_rt_memcpy(mem_dst + tot, outbuf, opos);
+            } else {
+                xx_rt_memcpy(mem_dst + (size_t)tot, outbuf, opos);
             }
-            tot += opos;
+            tot += (int64_t)opos;
             opos = 0;
             if (pd && pd_level >= 0) xx_pd_set_current(pd, pd_level, (uint64_t)tot);
         }
-
-        if (mem_dst && (tot + opos >= mem_cap)) {
-            break;
-        }
     }
 
-    if (ok && opos > 0) {
-        if (dst_dev) {
-            ssize_t w = xx_io_write(dst_dev, outbuf, opos);
-            if (w < 0 || (size_t)w != opos) ok = false;
-        } else if (mem_dst) {
-            if (tot + opos <= mem_cap) xx_rt_memcpy(mem_dst + tot, outbuf, opos);
-            else ok = false;
+    /* What was decoded before the end of a cut stream, or before damage,
+     * still reaches the output. */
+    if (opos > 0 && (ok || !(pd && xx_pd_is_stopped(pd)))) {
+        if (dst_dev && !ppmd8_write_all(dst_dev, outbuf, opos)) {
+            ok = false;
+        } else {
+            if (!dst_dev) xx_rt_memcpy(mem_dst + (size_t)tot, outbuf, opos);
+            tot += (int64_t)opos;
+            if (pd && pd_level >= 0) xx_pd_set_current(pd, pd_level, (uint64_t)tot);
         }
-        tot += opos;
-        if (pd && pd_level >= 0) xx_pd_set_current(pd, pd_level, (uint64_t)tot);
     }
+    /* An end mark before the declared size leaves the output short. */
+    if (uncomp_size >= 0 && tot != uncomp_size) ok = false;
 
-    if (out_written) *out_written = tot;
+    if (out_written) *out_written = (size_t)tot;
     Ppmd8_Free(&ppmd);
     xx_mem_free(staging);
     rd->ibuf = &rd->input_byte;

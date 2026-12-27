@@ -22,15 +22,6 @@ static const uint8_t PCS_PC1[56] = {57, 49, 41, 33, 25, 17, 9,  1, 58, 50, 42, 3
 static const uint8_t PCS_PC2[48] = {14, 17, 11, 24, 1,  5,  3,  28, 15, 6,  21, 10, 23, 19, 12, 4,  26, 8,  16, 7,  27, 20, 13, 2,
                                     41, 52, 31, 37, 47, 55, 30, 40, 51, 45, 33, 48, 44, 49, 39, 56, 34, 53, 46, 42, 50, 36, 29, 32};
 
-static const uint8_t PCS_IP[64] = {58, 50, 42, 34, 26, 18, 10, 2, 60, 52, 44, 36, 28, 20, 12, 4, 62, 54, 46, 38, 30, 22, 14, 6, 64, 56, 48, 40, 32, 24, 16, 8,
-                                   57, 49, 41, 33, 25, 17, 9,  1, 59, 51, 43, 35, 27, 19, 11, 3, 61, 53, 45, 37, 29, 21, 13, 5, 63, 55, 47, 39, 31, 23, 15, 7};
-
-static const uint8_t PCS_FP[64] = {40, 8, 48, 16, 56, 24, 64, 32, 39, 7, 47, 15, 55, 23, 63, 31, 38, 6, 46, 14, 54, 22, 62, 30, 37, 5, 45, 13, 53, 21, 61, 29,
-                                   36, 4, 44, 12, 52, 20, 60, 28, 35, 3, 43, 11, 51, 19, 59, 27, 34, 2, 42, 10, 50, 18, 58, 26, 33, 1, 41, 9,  49, 17, 57, 25};
-
-static const uint8_t PCS_E[48] = {32, 1,  2,  3,  4,  5,  4,  5,  6,  7,  8,  9,  8,  9,  10, 11, 12, 13, 12, 13, 14, 15, 16, 17,
-                                  16, 17, 18, 19, 20, 21, 20, 21, 22, 23, 24, 25, 24, 25, 26, 27, 28, 29, 28, 29, 30, 31, 32, 1};
-
 static const uint8_t PCS_P[32] = {16, 7, 20, 21, 29, 12, 28, 17, 1, 15, 23, 26, 5, 18, 31, 10, 2, 8, 24, 14, 32, 27, 3, 9, 19, 13, 30, 6, 22, 11, 4, 25};
 
 static const uint8_t PCS_SHIFTS[16] = {1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1};
@@ -68,6 +59,11 @@ static const uint8_t PCS_VERIFIER_KEY[8] = {0xc1, 0xb0, 0xdc, 0x21, 0xb0, 0x96, 
 
 /* ---------------------------------------------------------------- DES --- */
 
+typedef struct pcs_des {
+    uint32_t sp[8][64];     /* S-box output, already through the permutation P */
+    uint8_t subkeys[16][8]; /* six bits for each S-box */
+} pcs_des;
+
 static uint64_t pcs_permute(uint64_t value, int32_t input_bits, const uint8_t *table, int32_t output_bits)
 {
     uint64_t result = 0U;
@@ -87,12 +83,27 @@ static uint32_t pcs_rotate28(uint32_t value, int32_t count)
     return ((value << count) | (value >> (28 - count))) & 0x0fffffffU;
 }
 
-static void pcs_subkeys(const uint8_t key[8], uint64_t *subkeys)
+static void pcs_des_init(pcs_des *des)
+{
+    int32_t box;
+    uint32_t six;
+
+    for (box = 0; box < 8; ++box) {
+        for (six = 0U; six < 64U; ++six) {
+            const uint32_t row = ((six >> 4) & 0x02U) | (six & 0x01U);
+            const uint32_t column = (six >> 1) & 0x0fU;
+            const uint32_t value = (uint32_t)PCS_SBOX[box][row * 16U + column] << (28 - box * 4);
+            des->sp[box][six] = (uint32_t)pcs_permute((uint64_t)value, 32, PCS_P, 32);
+        }
+    }
+}
+
+static void pcs_des_set_key(pcs_des *des, const uint8_t key[8])
 {
     uint64_t packed = 0U;
     uint64_t permuted;
     uint32_t c, d;
-    int32_t i;
+    int32_t i, box;
 
     for (i = 0; i < 8; ++i) packed = (packed << 8) | (uint64_t)key[i];
 
@@ -103,25 +114,34 @@ static void pcs_subkeys(const uint8_t key[8], uint64_t *subkeys)
         uint64_t cd;
         c = pcs_rotate28(c, (int32_t)PCS_SHIFTS[i]);
         d = pcs_rotate28(d, (int32_t)PCS_SHIFTS[i]);
-        cd = ((uint64_t)c << 28) | (uint64_t)d;
-        subkeys[i] = pcs_permute(cd, 56, PCS_PC2, 48);
+        cd = pcs_permute(((uint64_t)c << 28) | (uint64_t)d, 56, PCS_PC2, 48);
+        for (box = 0; box < 8; ++box) des->subkeys[i][box] = (uint8_t)((cd >> (42 - box * 6)) & 0x3fU);
     }
 }
 
-static uint32_t pcs_feistel(uint32_t right, uint64_t subkey)
+/* The expansion E hands S-box n the six bits that a left rotation by 4n + 5
+ * brings to the bottom. */
+static uint32_t pcs_feistel(const pcs_des *des, uint32_t right, int32_t round)
 {
-    const uint64_t expanded = pcs_permute((uint64_t)right, 32, PCS_E, 48) ^ subkey;
-    uint32_t merged = 0U;
-    int32_t i;
+    uint32_t result = 0U;
+    int32_t box;
 
-    for (i = 0; i < 8; ++i) {
-        const uint32_t six = (uint32_t)((expanded >> (42 - i * 6)) & 0x3fU);
-        const uint32_t row = ((six >> 4) & 0x02U) | (six & 0x01U);
-        const uint32_t column = (six >> 1) & 0x0fU;
-        merged |= (uint32_t)PCS_SBOX[i][row * 16U + column] << (28 - i * 4);
+    for (box = 0; box < 8; ++box) {
+        const int32_t turn = (box * 4 + 5) & 31;
+        const uint32_t six = (right << turn) | (right >> (32 - turn));
+        result |= des->sp[box][(six ^ des->subkeys[round][box]) & 0x3fU];
     }
 
-    return (uint32_t)pcs_permute((uint64_t)merged, 32, PCS_P, 32);
+    return result;
+}
+
+/* Exchange the bits of `high` under mask << shift with those of `low` under mask. */
+static void pcs_exchange(uint32_t *high, uint32_t *low, int32_t shift, uint32_t mask)
+{
+    const uint32_t difference = ((*high >> shift) ^ *low) & mask;
+
+    *low ^= difference;
+    *high ^= difference << shift;
 }
 
 /* One decrypting block pass.
@@ -132,29 +152,76 @@ static uint32_t pcs_feistel(uint32_t right, uint64_t subkey)
  * so skipping is exactly equivalent.  Running standard IP/FP at 2 rounds turns
  * most of the corpus into garbage.  Note also that the halves are swapped into
  * the result unconditionally - at 0 rounds that swap is the entire transform. */
-static void pcs_decrypt_block(const uint8_t *in, uint8_t *out, const uint64_t *subkeys, int32_t rounds)
+static void pcs_decrypt_block(const pcs_des *des, const uint8_t *in, uint8_t *out, int32_t rounds)
 {
-    uint64_t block = 0U;
-    uint64_t result;
-    uint32_t left, right;
+    uint32_t left = ((uint32_t)in[0] << 24) | ((uint32_t)in[1] << 16) | ((uint32_t)in[2] << 8) | (uint32_t)in[3];
+    uint32_t right = ((uint32_t)in[4] << 24) | ((uint32_t)in[5] << 16) | ((uint32_t)in[6] << 8) | (uint32_t)in[7];
     int32_t i;
 
-    for (i = 0; i < 8; ++i) block = (block << 8) | (uint64_t)in[i];
-    if (rounds >= 3) block = pcs_permute(block, 64, PCS_IP, 64);
+    if (rounds >= 3) { /* IP */
+        pcs_exchange(&left, &right, 4, 0x0f0f0f0fU);
+        pcs_exchange(&left, &right, 16, 0x0000ffffU);
+        pcs_exchange(&right, &left, 2, 0x33333333U);
+        pcs_exchange(&right, &left, 8, 0x00ff00ffU);
+        pcs_exchange(&left, &right, 1, 0x55555555U);
+    }
 
-    left = (uint32_t)(block >> 32);
-    right = (uint32_t)(block & 0xffffffffU);
     for (i = rounds - 1; i >= 0; --i) {
-        const uint32_t next = left ^ pcs_feistel(right, subkeys[i]);
+        const uint32_t next = left ^ pcs_feistel(des, right, i);
         left = right;
         right = next;
     }
 
-    result = ((uint64_t)right << 32) | (uint64_t)left;
-    if (rounds >= 3) result = pcs_permute(result, 64, PCS_FP, 64);
-    for (i = 0; i < 8; ++i) {
-        out[i] = (uint8_t)((result >> (56 - i * 8)) & 0xffU);
+    if (rounds >= 3) { /* FP: the same steps backwards, on the swapped halves */
+        pcs_exchange(&right, &left, 1, 0x55555555U);
+        pcs_exchange(&left, &right, 8, 0x00ff00ffU);
+        pcs_exchange(&left, &right, 2, 0x33333333U);
+        pcs_exchange(&right, &left, 16, 0x0000ffffU);
+        pcs_exchange(&right, &left, 4, 0x0f0f0f0fU);
     }
+
+    for (i = 0; i < 4; ++i) {
+        out[i] = (uint8_t)((right >> (24 - i * 8)) & 0xffU);
+        out[4 + i] = (uint8_t)((left >> (24 - i * 8)) & 0xffU);
+    }
+}
+
+/* The payload is decrypted block by block while it is read, so the work
+ * follows what the member uses and not what lies behind it in the file. */
+typedef struct pcs_reader {
+    const pcs_des *des;
+    int32_t rounds;
+    const uint8_t *data;
+    size_t size;  /* all of the payload, which decides what its last block is */
+    size_t limit; /* the part that belongs to the member */
+    size_t position;
+    uint8_t block[XX_PCSECURE_BLOCK_SIZE]; /* the decrypted block position lies in */
+} pcs_reader;
+
+/* ECB over whole 8-byte blocks; a short tail is carried through untouched,
+ * exactly as the reference's block stream does. */
+static void pcs_load_block(pcs_reader *reader)
+{
+    const uint8_t *in = reader->data + reader->position;
+    const size_t rest = reader->size - reader->position;
+
+    if (rest >= (size_t)XX_PCSECURE_BLOCK_SIZE) pcs_decrypt_block(reader->des, in, reader->block, reader->rounds);
+    else xx_rt_memcpy(reader->block, in, rest);
+}
+
+/* Bring `width` bits, 9..14, into an LSB-first buffer. */
+static bool pcs_need_bits(pcs_reader *reader, uint32_t *buffer, int32_t *bits, int32_t width)
+{
+    while (*bits < width) {
+        const size_t at = reader->position % (size_t)XX_PCSECURE_BLOCK_SIZE;
+        if (reader->position >= reader->limit) return false;
+        if (at == 0U) pcs_load_block(reader);
+        *buffer |= (uint32_t)reader->block[at] << *bits;
+        *bits += 8;
+        ++reader->position;
+    }
+
+    return true;
 }
 
 /* ------------------------------------------------------------- endian --- */
@@ -197,10 +264,9 @@ typedef struct pcs_lzw_tables {
 /* LSB-first LZW, 9..14 bits, CLEAR = 0x100 and NO end code, first assignable
  * code 0x101.  Transcribed from pcsLzw(); the quirks kept verbatim are marked
  * inline.  Returns true only when exactly `limit` bytes came out. */
-static bool pcs_lzw(const uint8_t *data, size_t size, size_t limit, uint8_t *output, size_t *written)
+static bool pcs_lzw(pcs_reader *reader, size_t limit, uint8_t *output, size_t *written)
 {
     pcs_lzw_tables *t;
-    size_t pos = 0U;
     size_t out_pos = 0U;
     uint32_t buffer = 0U;
     int32_t bits = 0;
@@ -233,13 +299,7 @@ static bool pcs_lzw(const uint8_t *data, size_t size, size_t limit, uint8_t *out
             ++width;
             max_code = (width == PCS_LZW_MAX_BITS) ? PCS_LZW_MAX_CODES : ((1 << width) - 1);
         }
-        while (bits < width) {
-            if (pos >= size) break;
-            buffer |= (uint32_t)data[pos] << bits;
-            ++pos;
-            bits += 8;
-        }
-        if (bits < width) break;
+        if (!pcs_need_bits(reader, &buffer, &bits, width)) break;
         code = (int32_t)(buffer & ((1U << width) - 1U));
         buffer >>= width;
         bits -= width;
@@ -267,13 +327,7 @@ static bool pcs_lzw(const uint8_t *data, size_t size, size_t limit, uint8_t *out
                 ++width;
                 max_code = (width == PCS_LZW_MAX_BITS) ? PCS_LZW_MAX_CODES : ((1 << width) - 1);
             }
-            while (bits < width) {
-                if (pos >= size) break;
-                buffer |= (uint32_t)data[pos] << bits;
-                ++pos;
-                bits += 8;
-            }
-            if (bits < width) break;
+            if (!pcs_need_bits(reader, &buffer, &bits, width)) break;
             seed = (int32_t)(buffer & ((1U << width) - 1U));
             buffer >>= width;
             bits -= width;
@@ -341,22 +395,21 @@ static bool pcs_is_known_signature(uint32_t signature)
 /* Decrypts the header's encrypted region with `key` at `rounds` rounds and
  * reports whether the "SeaHawks" verifier came out.  `plain` receives the
  * 68-byte header with the byte-order fixups applied. */
-static bool pcs_try_header(const uint8_t *header, const uint8_t key[8], int32_t rounds, uint8_t *plain)
+static bool pcs_try_header(pcs_des *des, const uint8_t *header, const uint8_t key[8], int32_t rounds, uint8_t *plain)
 {
-    uint64_t subkeys[16];
     uint32_t high, low;
     uint16_t payload_rounds, swapped;
     int32_t i;
 
     if ((rounds < 0) || (rounds > XX_PCSECURE_MAX_ROUNDS)) return false;
 
-    pcs_subkeys(key, subkeys);
+    pcs_des_set_key(des, key);
 
     for (i = 0; i < XX_PCSECURE_HEADER_SIZE; ++i) plain[i] = header[i];
     /* Bytes 4..59 are the encrypted region: seven blocks.  0..3 is the ASCII
      * signature and 60..67 the plaintext password verifier. */
     for (i = 0; i < 7; ++i) {
-        pcs_decrypt_block(header + 4 + i * 8, plain + 4 + i * 8, subkeys, rounds);
+        pcs_decrypt_block(des, header + 4 + i * 8, plain + 4 + i * 8, rounds);
     }
 
     high = xx_data_get_u32(plain + 0x28, 4, 0, false) ^ xx_data_get_u32(plain + 0x30, 4, 0, false);
@@ -379,8 +432,7 @@ bool xx_pcsecure_parse_header(const uint8_t *input, size_t input_size, xx_pcsecu
 {
     uint8_t candidates[5][8];
     uint8_t plain[XX_PCSECURE_HEADER_SIZE];
-    uint8_t verifier_plain[8];
-    uint64_t verifier_subkeys[16];
+    pcs_des des;
     uint32_t signature;
     uint32_t uncompressed, compressed;
     size_t data_size;
@@ -397,6 +449,7 @@ bool xx_pcsecure_parse_header(const uint8_t *input, size_t input_size, xx_pcsecu
     if (!pcs_is_known_signature(signature)) return false;
 
     data_size = input_size - (size_t)XX_PCSECURE_HEADER_SIZE;
+    pcs_des_init(&des);
 
     for (i = 0; i < 8; ++i) {
         if (input[60 + i] != 0) verifier_nonzero = true;
@@ -406,9 +459,8 @@ bool xx_pcsecure_parse_header(const uint8_t *input, size_t input_size, xx_pcsecu
          * rounds, and its plaintext IS the file key.  No corpus sample carries
          * a non-zero verifier, so this branch mirrors the reference but is not
          * corpus-verified. */
-        pcs_subkeys(PCS_VERIFIER_KEY, verifier_subkeys);
-        pcs_decrypt_block(input + 60, verifier_plain, verifier_subkeys, 16);
-        for (i = 0; i < 8; ++i) candidates[candidate_count][i] = verifier_plain[i];
+        pcs_des_set_key(&des, PCS_VERIFIER_KEY);
+        pcs_decrypt_block(&des, input + 60, candidates[candidate_count], 16);
         ++candidate_count;
     }
     for (j = 0; j < 4; ++j) {
@@ -417,9 +469,9 @@ bool xx_pcsecure_parse_header(const uint8_t *input, size_t input_size, xx_pcsecu
     }
 
     for (i = 0; (i < candidate_count) && (found < 0); ++i) {
-        if (pcs_try_header(input, candidates[i], 16, plain)) {
+        if (pcs_try_header(&des, input, candidates[i], 16, plain)) {
             found = i;
-        } else if ((signature == 0x37544350U) && pcs_try_header(input, candidates[i], 3, plain)) {
+        } else if ((signature == 0x37544350U) && pcs_try_header(&des, input, candidates[i], 3, plain)) {
             /* PCT7 additionally allows a 3-round header. */
             found = i;
         }
@@ -453,13 +505,9 @@ bool xx_pcsecure_parse_header(const uint8_t *input, size_t input_size, xx_pcsecu
 bool xx_pcsecure_decode_payload(const uint8_t *payload, size_t payload_size, const uint8_t key[8], int32_t rounds, uint8_t flags, uint64_t compressed_size,
                                 uint64_t uncompressed_size, uint8_t *output, size_t output_size, size_t *written)
 {
-    uint64_t subkeys[16];
-    uint8_t *plain;
-    size_t blocks;
-    size_t i;
+    pcs_des des;
+    pcs_reader reader;
     size_t produced = 0U;
-    size_t input_bytes;
-    bool result;
 
     if (written) *written = 0U;
     if (!key) return false;
@@ -470,36 +518,29 @@ bool xx_pcsecure_decode_payload(const uint8_t *payload, size_t payload_size, con
     if ((uint64_t)output_size < uncompressed_size) return false;
     if (!output) return false;
 
-    pcs_subkeys(key, subkeys);
-
-    /* ECB over whole 8-byte blocks; a short tail is carried through untouched,
-     * exactly as the reference's block stream does. */
-    plain = (uint8_t *)xx_mem_alloc(payload_size ? payload_size : 1U);
-    if (!plain) return false;
-    if (payload_size != 0U) xx_rt_memcpy(plain, payload, payload_size);
-    blocks = payload_size / (size_t)XX_PCSECURE_BLOCK_SIZE;
-    for (i = 0U; i < blocks; ++i) {
-        pcs_decrypt_block(payload + i * XX_PCSECURE_BLOCK_SIZE, plain + i * XX_PCSECURE_BLOCK_SIZE, subkeys, rounds);
-    }
+    pcs_des_init(&des);
+    pcs_des_set_key(&des, key);
+    reader.des = &des;
+    reader.rounds = rounds;
+    reader.data = payload;
+    reader.size = payload_size;
+    reader.limit = payload_size;
+    reader.position = 0U;
 
     if (flags & 0x01U) {
-        input_bytes = (size_t)compressed_size;
-        if ((compressed_size == 0U) || (compressed_size > (uint64_t)payload_size)) {
-            input_bytes = payload_size;
-        }
-        result = pcs_lzw(plain, input_bytes, (size_t)uncompressed_size, output, &produced);
+        if ((compressed_size != 0U) && (compressed_size < (uint64_t)payload_size)) reader.limit = (size_t)compressed_size;
+        if (!pcs_lzw(&reader, (size_t)uncompressed_size, output, &produced)) return false;
     } else {
-        if ((uint64_t)payload_size < uncompressed_size) {
-            xx_mem_free(plain);
-            return false;
+        if ((uint64_t)payload_size < uncompressed_size) return false;
+        while (produced < (size_t)uncompressed_size) {
+            size_t count = (size_t)uncompressed_size - produced;
+            if (count > (size_t)XX_PCSECURE_BLOCK_SIZE) count = (size_t)XX_PCSECURE_BLOCK_SIZE;
+            reader.position = produced;
+            pcs_load_block(&reader);
+            xx_rt_memcpy(output + produced, reader.block, count);
+            produced += count;
         }
-        xx_rt_memcpy(output, plain, (size_t)uncompressed_size);
-        produced = (size_t)uncompressed_size;
-        result = true;
     }
-
-    xx_mem_free(plain);
-    if (!result) return false;
     if (written) *written = produced;
 
     return true;

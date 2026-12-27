@@ -27,15 +27,15 @@ enum {
     XX_LZMA2_CALC_ALL = 7U
 };
 
-/* Compute only requested checks. Unrequested digest fields remain zero. */
+/* Decode a raw LZMA2 extent, optionally reversing a Delta filter (distance
+ * 1..256; zero disables it). Enforce the expected decoded size and compute
+ * the requested checks over the final output; unrequested digest fields
+ * remain zero. A NULL destination validates only. Devices are borrowed; a
+ * failed call may leave partial output in the destination. Container framing
+ * and checksum comparison belong to the format reader. */
 bool xx_lzma2_unpack_filtered_checked_device(xx_io_device *source, int64_t offset, int64_t compressed_size, uint8_t property, uint16_t delta_distance,
                                              uint64_t expected_size, xx_io_device *destination, unsigned check_mask, xx_lzma2_decoded_info *info, xx_pd_struct *pd);
 
-/* Decode a raw LZMA2 extent, optionally reversing a Delta filter (distance
- * 1..256; zero disables it). Enforce the expected decoded size and compute
- * checksums over the final output. A NULL destination validates only. Devices
- * are borrowed; a failed call may leave partial output in the destination.
- * Container framing and checksum comparison belong to the format reader. */
 /* As xx_lzma2_unpack_device / xx_lzma2_unpack_filtered_checked_device, for a
  * caller that says how the stream may be decoded: threads 0 leaves it to the
  * library (xx_lzma_mt_threads), 1 decodes on the calling thread alone, which
@@ -45,8 +45,5 @@ bool xx_lzma2_unpack_device_threads(xx_io_device *source, int64_t offset, int64_
 bool xx_lzma2_unpack_filtered_checked_device_threads(xx_io_device *source, int64_t offset, int64_t compressed_size, uint8_t property, uint16_t delta_distance,
                                                      uint64_t expected_size, xx_io_device *destination, unsigned check_mask, xx_lzma2_decoded_info *info,
                                                      xx_pd_struct *pd, unsigned threads);
-
-bool xx_lzma2_unpack_filtered_device(xx_io_device *source, int64_t offset, int64_t compressed_size, uint8_t property, uint16_t delta_distance, uint64_t expected_size,
-                                     xx_io_device *destination, xx_lzma2_decoded_info *info, xx_pd_struct *pd);
 
 #endif /* XXFCLIB_LZMA2_FILTERS_INTERNAL_H */

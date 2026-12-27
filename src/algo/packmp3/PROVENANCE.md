@@ -4,7 +4,7 @@ The method 94 decoder is a native C adaptation of packMP3 v1.0g (22 January
 Source: https://github.com/packjpg/packMP3
 Reference revision: e61c11941552f4ffe6e219a847f441d9520d2e50
 Original files: packmp3.cpp, aricoder.cpp/.h, bitops.cpp/.h, huffmp3.cpp/.h,
-huffmp3tbl.h, pmp3tbl.h and pmp3bitlen.h.
+huffmp3tbl.h and pmp3tbl.h.
 
 The original package permits use under LGPL version 3 or any later version.
 COPYING.LESSER contains LGPLv3; COPYING contains the incorporated GPLv3 text

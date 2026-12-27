@@ -3,40 +3,34 @@
  */
 
 #include "xxfclib/algo/pkcs7/xx_pkcs7.h"
+#include "../pki/xx_pki_der_internal.h"
 
 #include <string.h>
-#include <stdio.h>
 
-static bool require_sequence(const xx_asn1_tlv *tlv)
+/* Upstream compares only the number of a tag: an element that has the expected
+ * one gets the class and the form of its type here. */
+static bool has_tag(xx_asn1_tlv *tlv, uint32_t number)
 {
-    return tlv != NULL && xx_asn1_is_universal(tlv, (uint32_t)XX_ASN1_TAG_SEQUENCE) && tlv->constructed;
-}
-
-/* ContentInfo converts to const_oid::ObjectIdentifier immediately: malformed
- * root/length/unterminated arcs reject the structure. Unlike AlgorithmIdentifier
- * this field cannot retain an invalid OID for certificate display. */
-static bool content_type_oid_text(const uint8_t *der, size_t size, char *out, size_t capacity)
-{
-    size_t i = 1U, written;
-    int n;
-    if (!der || !size || size > 39U || der[0] > 119U || !out || !capacity) return false;
-    n = snprintf(out, capacity, "%u.%u", (unsigned)(der[0] / 40U), (unsigned)(der[0] % 40U));
-    if (n < 0 || (size_t)n >= capacity) return false;
-    written = (size_t)n;
-    while (i < size) {
-        uint32_t arc = 0U;
-        uint8_t byte;
-        do {
-            if (i >= size) return false;
-            byte = der[i++];
-            arc = (arc << 7U) | (uint32_t)(byte & 0x7fU);
-        } while (byte & 0x80U);
-        n = snprintf(out + written, capacity - written, ".%u", (unsigned)arc);
-        if (n < 0 || (size_t)n >= capacity - written) return false;
-        written += (size_t)n;
-    }
+    if (tlv->tag != number) return false;
+    tlv->tag_class = XX_ASN1_CLASS_UNIVERSAL;
+    tlv->constructed = number == (uint32_t)XX_ASN1_TAG_SEQUENCE || number == (uint32_t)XX_ASN1_TAG_SET;
     return true;
 }
+
+/* contentType and attrType become const_oid::ObjectIdentifier upstream, and an
+ * OID that cannot rejects the structure. Readers identify them by the text, so
+ * one with padded arcs or a text that does not fit gets a text no OID has. */
+static bool content_type_oid_text(const uint8_t *der, size_t size, char *out, size_t capacity)
+{
+    static const char invalid[] = "invalid";
+    bool nonminimal = false;
+    if (!pki_oid_valid(der, size) || !out || capacity < sizeof(invalid)) return false;
+    if (!xx_asn1_oid_to_text(der, size, out, capacity, &nonminimal) || nonminimal) memcpy(out, invalid, sizeof(invalid));
+    return true;
+}
+
+/* Upstream reads the fields it knows from the front of each SEQUENCE and never
+ * looks at what follows them, so the readers below do not either. */
 
 /* ----------------------------------------------------------- ContentInfo -- */
 
@@ -44,16 +38,15 @@ bool xx_pkcs7_parse_content_info(const uint8_t *der, size_t size, xx_pkcs7_conte
 {
     xx_asn1_tlv outer, oid_tlv;
     xx_asn1_cursor cursor;
-    size_t used;
 
     if (!der || !out) return false;
     memset(out, 0, sizeof(*out));
 
-    if (!xx_asn1_parse_tlv(der, size, &outer, &used)) return false;
-    if (!require_sequence(&outer)) return false;
+    if (pki_ber_take(&der, &size, XX_ASN1_MAX_DEPTH, -1, &outer) <= 0) return false;
+    if (!has_tag(&outer, (uint32_t)XX_ASN1_TAG_SEQUENCE)) return false;
     if (!xx_asn1_cursor_init(&cursor, &outer, 1U)) return false;
 
-    if (!xx_asn1_cursor_next(&cursor, &oid_tlv)) return false;
+    if (!pki_ber_next(&cursor, &oid_tlv) || !has_tag(&oid_tlv, (uint32_t)XX_ASN1_TAG_OID)) return false;
     if (!xx_asn1_read_oid_raw(&oid_tlv, &out->content_type_oid_der, &out->content_type_oid_der_size)) return false;
     if (!content_type_oid_text(out->content_type_oid_der, out->content_type_oid_der_size, out->content_type_oid, sizeof(out->content_type_oid))) return false;
 
@@ -64,10 +57,10 @@ bool xx_pkcs7_parse_content_info(const uint8_t *der, size_t size, xx_pkcs7_conte
     {
         xx_asn1_tlv explicit0, content_tlv;
         xx_asn1_cursor inner;
-        if (!xx_asn1_cursor_next(&cursor, &explicit0) || !xx_asn1_cursor_at_end(&cursor)) return false;
-        if (explicit0.tag_class != XX_ASN1_CLASS_CONTEXT || explicit0.tag != 0U || !explicit0.constructed) return false;
+        if (!pki_ber_next(&cursor, &explicit0)) return false;
+        if (explicit0.tag_class == XX_ASN1_CLASS_UNIVERSAL || explicit0.tag != 0U || !explicit0.constructed) return false;
         if (!xx_asn1_cursor_init(&inner, &explicit0, 2U)) return false;
-        if (!xx_asn1_cursor_next(&inner, &content_tlv) || !xx_asn1_cursor_at_end(&inner)) return false;
+        if (!pki_ber_next(&inner, &content_tlv)) return false;
         out->content_tlv = content_tlv.header;
         out->content_tlv_size = content_tlv.total_size;
         out->has_content = true;
@@ -77,16 +70,16 @@ bool xx_pkcs7_parse_content_info(const uint8_t *der, size_t size, xx_pkcs7_conte
 
 /* ------------------------------------------------- EncapsulatedContentInfo -- */
 
-static bool parse_encap_content_info(const xx_asn1_tlv *seq, xx_pkcs7_encap_content_info *out)
+static bool parse_encap_content_info(xx_asn1_tlv *seq, xx_pkcs7_encap_content_info *out)
 {
     xx_asn1_cursor cursor;
     xx_asn1_tlv oid_tlv;
 
     memset(out, 0, sizeof(*out));
-    if (!require_sequence(seq)) return false;
+    if (!has_tag(seq, (uint32_t)XX_ASN1_TAG_SEQUENCE)) return false;
     if (!xx_asn1_cursor_init(&cursor, seq, 2U)) return false;
 
-    if (!xx_asn1_cursor_next(&cursor, &oid_tlv)) return false;
+    if (!pki_ber_next(&cursor, &oid_tlv) || !has_tag(&oid_tlv, (uint32_t)XX_ASN1_TAG_OID)) return false;
     if (!xx_asn1_read_oid_raw(&oid_tlv, &out->content_type_oid_der, &out->content_type_oid_der_size)) return false;
     if (!content_type_oid_text(out->content_type_oid_der, out->content_type_oid_der_size, out->content_type_oid, sizeof(out->content_type_oid))) return false;
 
@@ -97,10 +90,10 @@ static bool parse_encap_content_info(const xx_asn1_tlv *seq, xx_pkcs7_encap_cont
     {
         xx_asn1_tlv explicit0, content_tlv;
         xx_asn1_cursor inner;
-        if (!xx_asn1_cursor_next(&cursor, &explicit0) || !xx_asn1_cursor_at_end(&cursor)) return false;
-        if (explicit0.tag_class != XX_ASN1_CLASS_CONTEXT || explicit0.tag != 0U || !explicit0.constructed) return false;
+        if (!pki_ber_next(&cursor, &explicit0)) return false;
+        if (explicit0.tag_class == XX_ASN1_CLASS_UNIVERSAL || explicit0.tag != 0U || !explicit0.constructed) return false;
         if (!xx_asn1_cursor_init(&inner, &explicit0, 3U)) return false;
-        if (!xx_asn1_cursor_next(&inner, &content_tlv) || !xx_asn1_cursor_at_end(&inner)) return false;
+        if (!pki_ber_next(&inner, &content_tlv)) return false;
         out->content_tlv = content_tlv.header;
         out->content_tlv_size = content_tlv.total_size;
         out->content_data = content_tlv.content;
@@ -117,62 +110,119 @@ static bool parse_encap_content_info(const xx_asn1_tlv *seq, xx_pkcs7_encap_cont
 
 /* ----------------------------------------------------------------- SignerInfo -- */
 
+/* The next attribute, with the results of pki_ber_take(). Of the tags only the
+ * number is compared, and that of the type before its content. */
+static int take_attribute(const uint8_t **data, size_t *size, xx_pkcs7_attribute *out)
+{
+    xx_asn1_tlv attr, type, values, value;
+    int status = pki_ber_take(data, size, XX_ASN1_MAX_DEPTH, -1, &attr);
+    if (status <= 0) return status;
+    if (attr.tag != (uint32_t)XX_ASN1_TAG_SEQUENCE) return -1;
+    status = pki_ber_take(&attr.content, &attr.content_size, XX_ASN1_MAX_DEPTH, 0, &type);
+    if (type.header && type.tag != (uint32_t)XX_ASN1_TAG_OID) return -1;
+    if (status <= 0) return status;
+    status = pki_ber_take(&attr.content, &attr.content_size, XX_ASN1_MAX_DEPTH, -1, &values);
+    if (status <= 0) return status;
+    if (values.tag != (uint32_t)XX_ASN1_TAG_SET || !content_type_oid_text(type.content, type.content_size, out->oid_text, sizeof(out->oid_text))) return -1;
+    out->oid_der = type.content;
+    out->oid_der_size = type.content_size;
+    out->values_der = values.content;
+    out->values_der_size = values.content_size;
+    while (values.content_size != 0U)
+        if (pki_ber_take(&values.content, &values.content_size, XX_ASN1_MAX_DEPTH, 0, &value) <= 0) return -1;
+    return 1;
+}
+
+/* Upstream reads the attributes together with the SignerInfo: a malformed one
+ * rejects it, but where the data ends within a header or within the type the
+ * list just ends. */
+static bool attributes_valid(const uint8_t *attrs, size_t size)
+{
+    xx_pkcs7_attribute attr;
+    int status;
+    do status = take_attribute(&attrs, &size, &attr);
+    while (status > 0);
+    return status == 0;
+}
+
+/* Upstream takes a version as i32: no content is 0, leading zeros do not count,
+ * and four bytes are taken as they are. */
+static bool read_version(xx_asn1_tlv *tlv, int64_t *out)
+{
+    const uint8_t *p = tlv->content;
+    size_t n = tlv->content_size;
+    int64_t value = 0;
+    if (!has_tag(tlv, (uint32_t)XX_ASN1_TAG_INTEGER)) return false;
+    if (n != 0U && (p[0] & 0x80U) != 0U && n <= 4U) return xx_asn1_read_int64(tlv, out);
+    while (n != 0U && *p == 0U) {
+        ++p;
+        --n;
+    }
+    if (n > 4U) return false;
+    while (n-- != 0U) value = value * 256 + *p++;
+    *out = value > INT32_MAX ? value - ((int64_t)1 << 32) : value;
+    return true;
+}
+
 bool xx_pkcs7_parse_signer_info(const uint8_t *der, size_t size, xx_pkcs7_signer_info *out)
 {
     xx_asn1_tlv seq;
     xx_asn1_cursor cursor;
-    size_t used;
     xx_asn1_tlv version_tlv, sid_tlv, digest_alg_tlv, next_tlv, sig_tlv;
 
     if (!der || !out) return false;
     memset(out, 0, sizeof(*out));
 
-    if (!xx_asn1_parse_tlv(der, size, &seq, &used) || used != size) return false;
-    if (!require_sequence(&seq)) return false;
+    if (pki_ber_take(&der, &size, XX_ASN1_MAX_DEPTH, -1, &seq) <= 0 || size != 0U) return false;
+    if (!has_tag(&seq, (uint32_t)XX_ASN1_TAG_SEQUENCE)) return false;
     if (!xx_asn1_cursor_init(&cursor, &seq, 1U)) return false;
 
-    if (!xx_asn1_cursor_next(&cursor, &version_tlv) || !xx_asn1_read_int64(&version_tlv, &out->version)) return false;
+    if (!pki_ber_next(&cursor, &version_tlv) || !read_version(&version_tlv, &out->version)) return false;
 
-    if (!xx_asn1_cursor_next(&cursor, &sid_tlv)) return false;
-    if (xx_asn1_is_universal(&sid_tlv, (uint32_t)XX_ASN1_TAG_SEQUENCE) && sid_tlv.constructed) {
+    if (!pki_ber_next(&cursor, &sid_tlv)) return false;
+    if (has_tag(&sid_tlv, (uint32_t)XX_ASN1_TAG_SEQUENCE)) {
         /* issuerAndSerialNumber ::= SEQUENCE { issuer Name, serialNumber INTEGER } */
         xx_asn1_cursor sid_cursor;
         xx_asn1_tlv issuer_tlv, serial_tlv;
         if (!xx_asn1_cursor_init(&sid_cursor, &sid_tlv, 2U)) return false;
-        if (!xx_asn1_cursor_next(&sid_cursor, &issuer_tlv) || !require_sequence(&issuer_tlv)) return false;
-        if (!xx_asn1_cursor_next(&sid_cursor, &serial_tlv) || !xx_asn1_read_integer(&serial_tlv, &out->sid.serial, &out->sid.serial_size)) return false;
-        if (!xx_asn1_cursor_at_end(&sid_cursor)) return false;
+        /* upstream reads the name with the reader for certificates */
+        if (!pki_ber_next(&sid_cursor, &issuer_tlv) || issuer_tlv.tag != (uint32_t)XX_ASN1_TAG_SEQUENCE || issuer_tlv.indefinite) return false;
+        if (!pki_ber_next(&sid_cursor, &serial_tlv) || !has_tag(&serial_tlv, (uint32_t)XX_ASN1_TAG_INTEGER)) return false;
+        out->sid.serial = serial_tlv.content; /* without content it is 0 */
+        out->sid.serial_size = serial_tlv.content_size;
         out->sid.kind = XX_PKCS7_SID_ISSUER_AND_SERIAL;
         out->sid.issuer.der = issuer_tlv.header;
         out->sid.issuer.der_size = issuer_tlv.total_size;
     } else {
         return false; /* YARA-X only accepts issuerAndSerialNumber. */
     }
-    if (out->version < INT32_MIN || out->version > INT32_MAX) return false;
+    if (!pki_ber_next(&cursor, &digest_alg_tlv)) return false;
+    if (!pki_ber_algorithm(&digest_alg_tlv, &out->digest_algorithm)) return false;
 
-    if (!xx_asn1_cursor_next(&cursor, &digest_alg_tlv)) return false;
-    if (!xx_x509_parse_algorithm_identifier(&digest_alg_tlv, &out->digest_algorithm)) return false;
-
-    if (!xx_asn1_cursor_next(&cursor, &next_tlv)) return false;
-    if (next_tlv.tag_class == XX_ASN1_CLASS_CONTEXT && next_tlv.tag == 0U && next_tlv.constructed) {
+    if (!pki_ber_next(&cursor, &next_tlv)) return false;
+    if (next_tlv.tag == 0U) {
+        if (next_tlv.tag_class != XX_ASN1_CLASS_CONTEXT) return false;
         out->has_signed_attrs = true;
         out->signed_attrs_content = next_tlv.content;
         out->signed_attrs_content_size = next_tlv.content_size;
-        if (!xx_asn1_cursor_next(&cursor, &next_tlv)) return false;
+        if (!attributes_valid(next_tlv.content, next_tlv.content_size)) return false;
+        if (!pki_ber_next(&cursor, &next_tlv)) return false;
     }
-    if (!xx_x509_parse_algorithm_identifier(&next_tlv, &out->signature_algorithm)) return false;
+    if (!pki_ber_algorithm(&next_tlv, &out->signature_algorithm)) return false;
 
-    if (!xx_asn1_cursor_next(&cursor, &sig_tlv)) return false;
+    if (!pki_ber_next(&cursor, &sig_tlv) || !has_tag(&sig_tlv, (uint32_t)XX_ASN1_TAG_OCTET_STRING)) return false;
     if (!xx_asn1_read_octet_string_primitive(&sig_tlv, &out->signature, &out->signature_size)) return false;
 
     if (!xx_asn1_cursor_at_end(&cursor)) {
-        xx_asn1_tlv unsigned_tlv;
-        if (!xx_asn1_cursor_next(&cursor, &unsigned_tlv)) return false;
-        if (unsigned_tlv.tag_class != XX_ASN1_CLASS_CONTEXT || unsigned_tlv.tag != 1U || !unsigned_tlv.constructed) return false;
-        out->has_unsigned_attrs = true;
-        out->unsigned_attrs_content = unsigned_tlv.content;
-        out->unsigned_attrs_content_size = unsigned_tlv.content_size;
-        if (!xx_asn1_cursor_at_end(&cursor)) return false;
+        /* Another tag number here means that unsignedAttrs is absent. */
+        if (!pki_ber_next(&cursor, &next_tlv)) return false;
+        if (next_tlv.tag == 1U) {
+            if (next_tlv.tag_class != XX_ASN1_CLASS_CONTEXT) return false;
+            out->has_unsigned_attrs = true;
+            out->unsigned_attrs_content = next_tlv.content;
+            out->unsigned_attrs_content_size = next_tlv.content_size;
+            if (!attributes_valid(next_tlv.content, next_tlv.content_size)) return false;
+        }
     }
     return true;
 }
@@ -182,33 +232,32 @@ bool xx_pkcs7_parse_signer_info(const uint8_t *der, size_t size, xx_pkcs7_signer
 bool xx_pkcs7_parse_signed_data(const uint8_t *der, size_t size, xx_pkcs7_signed_data *out)
 {
     xx_asn1_tlv seq;
-    size_t used;
     xx_asn1_cursor cursor;
     xx_asn1_tlv version_tlv, digest_algs_tlv, encap_tlv;
 
     if (!der || !out) return false;
     memset(out, 0, sizeof(*out));
 
-    if (!xx_asn1_parse_tlv(der, size, &seq, &used) || used != size) return false;
-    if (!require_sequence(&seq)) return false;
+    if (pki_ber_take(&der, &size, XX_ASN1_MAX_DEPTH, -1, &seq) <= 0 || size != 0U) return false;
+    if (!has_tag(&seq, (uint32_t)XX_ASN1_TAG_SEQUENCE)) return false;
     out->der = seq.header;
     out->der_size = seq.total_size;
     if (!xx_asn1_cursor_init(&cursor, &seq, 1U)) return false;
 
-    if (!xx_asn1_cursor_next(&cursor, &version_tlv) || !xx_asn1_read_int64(&version_tlv, &out->version)) return false;
+    if (!pki_ber_next(&cursor, &version_tlv) || !read_version(&version_tlv, &out->version)) return false;
 
-    if (!xx_asn1_cursor_next(&cursor, &digest_algs_tlv)) return false;
-    if (!xx_asn1_is_universal(&digest_algs_tlv, (uint32_t)XX_ASN1_TAG_SET) || !digest_algs_tlv.constructed) return false;
+    if (!pki_ber_next(&cursor, &digest_algs_tlv)) return false;
+    if (!has_tag(&digest_algs_tlv, (uint32_t)XX_ASN1_TAG_SET)) return false;
     out->digest_algorithms_der = digest_algs_tlv.content;
     out->digest_algorithms_der_size = digest_algs_tlv.content_size;
 
-    if (!xx_asn1_cursor_next(&cursor, &encap_tlv)) return false;
+    if (!pki_ber_next(&cursor, &encap_tlv)) return false;
     if (!parse_encap_content_info(&encap_tlv, &out->content_info)) return false;
 
     for (;;) {
         xx_asn1_tlv field;
-        if (!xx_asn1_cursor_next(&cursor, &field)) return false; /* signerInfos is mandatory */
-        if (field.tag_class == XX_ASN1_CLASS_CONTEXT && field.constructed) {
+        if (!pki_ber_next(&cursor, &field)) return false; /* signerInfos is mandatory */
+        if (field.tag_class == XX_ASN1_CLASS_CONTEXT && field.tag <= 1U) {
             if (field.tag == 0U) {
                 if (out->has_certificates || out->has_crls) return false;
                 out->certificates_der = field.content;
@@ -217,20 +266,23 @@ bool xx_pkcs7_parse_signed_data(const uint8_t *der, size_t size, xx_pkcs7_signed
                 continue;
             }
             if (field.tag == 1U) {
-                if (out->has_crls) return false;
+                /* Upstream reads one element.  It also refuses values that are
+                 * malformed for their universal type, which is not checked here. */
+                xx_asn1_tlv first;
+                const uint8_t *at = field.content;
+                size_t left = field.content_size;
+                if (out->has_crls || pki_ber_take(&at, &left, XX_ASN1_MAX_DEPTH, -1, &first) <= 0) return false;
                 out->crls_der = field.content;
                 out->crls_der_size = field.content_size;
                 out->has_crls = true;
                 continue;
             }
-            return false; /* no other context-tagged field is legal here */
         }
-        if (!xx_asn1_is_universal(&field, (uint32_t)XX_ASN1_TAG_SET) || !field.constructed) return false;
+        if (!has_tag(&field, (uint32_t)XX_ASN1_TAG_SET)) return false;
         out->signer_infos_der = field.content;
         out->signer_infos_der_size = field.content_size;
         break;
     }
-    if (!xx_asn1_cursor_at_end(&cursor)) return false;
     return true;
 }
 
@@ -251,8 +303,7 @@ bool xx_pkcs7_digest_algorithms_begin(const xx_pkcs7_signed_data *sd, xx_asn1_cu
 bool xx_pkcs7_digest_algorithms_next(xx_asn1_cursor *cursor, xx_x509_algorithm_id *out)
 {
     xx_asn1_tlv alg_seq;
-    if (!xx_asn1_cursor_next(cursor, &alg_seq)) return false;
-    return xx_x509_parse_algorithm_identifier(&alg_seq, out);
+    return out && pki_ber_next(cursor, &alg_seq) && pki_ber_algorithm(&alg_seq, out);
 }
 
 bool xx_pkcs7_certificates_begin(const xx_pkcs7_signed_data *sd, xx_asn1_cursor *cursor)
@@ -285,67 +336,65 @@ bool xx_pkcs7_signer_infos_begin(const xx_pkcs7_signed_data *sd, xx_asn1_cursor 
 bool xx_pkcs7_signer_infos_next(xx_asn1_cursor *cursor, xx_pkcs7_signer_info *out)
 {
     xx_asn1_tlv si_seq;
-    if (!xx_asn1_cursor_next(cursor, &si_seq)) return false;
+    if (!pki_ber_next(cursor, &si_seq)) return false;
     return xx_pkcs7_parse_signer_info(si_seq.header, si_seq.total_size, out);
 }
 
 /* ----------------------------------------------------------------- Attributes -- */
 
+/* The cursor ends where upstream's list does: in front of the attribute that
+ * ends within its header or type. */
+static bool attributes_begin(const uint8_t *attrs, size_t size, xx_asn1_cursor *cursor)
+{
+    const uint8_t *next = attrs;
+    size_t left = size, read;
+    xx_pkcs7_attribute attr;
+    int status;
+    if (!attrs && size) return false;
+    do {
+        read = size - left;
+        status = take_attribute(&next, &left, &attr);
+    } while (status > 0);
+    return xx_asn1_cursor_init_span(cursor, attrs, status == 0 ? read : size, 1U);
+}
+
 bool xx_pkcs7_attrs_begin_signed(const xx_pkcs7_signer_info *si, xx_asn1_cursor *cursor)
 {
-    if (!si || !si->has_signed_attrs) return false;
-    return xx_asn1_cursor_init_span(cursor, si->signed_attrs_content, si->signed_attrs_content_size, 1U);
+    return si && si->has_signed_attrs && attributes_begin(si->signed_attrs_content, si->signed_attrs_content_size, cursor);
 }
 
 bool xx_pkcs7_attrs_begin_unsigned(const xx_pkcs7_signer_info *si, xx_asn1_cursor *cursor)
 {
-    if (!si || !si->has_unsigned_attrs) return false;
-    return xx_asn1_cursor_init_span(cursor, si->unsigned_attrs_content, si->unsigned_attrs_content_size, 1U);
+    return si && si->has_unsigned_attrs && attributes_begin(si->unsigned_attrs_content, si->unsigned_attrs_content_size, cursor);
 }
 
 bool xx_pkcs7_attrs_next(xx_asn1_cursor *cursor, xx_pkcs7_attribute *out)
 {
-    xx_asn1_tlv attr_seq, oid_tlv, values_tlv;
-    xx_asn1_cursor attr_cursor;
-
-    if (!out || !xx_asn1_cursor_next(cursor, &attr_seq)) return false;
-    if (!require_sequence(&attr_seq)) return false;
-    if (!xx_asn1_cursor_init(&attr_cursor, &attr_seq, 2U)) return false;
-
-    if (!xx_asn1_cursor_next(&attr_cursor, &oid_tlv)) return false;
-    if (!xx_asn1_read_oid_raw(&oid_tlv, &out->oid_der, &out->oid_der_size)) return false;
-    if (!content_type_oid_text(out->oid_der, out->oid_der_size, out->oid_text, sizeof(out->oid_text))) return false;
-
-    if (!xx_asn1_cursor_next(&attr_cursor, &values_tlv)) return false;
-    if (!xx_asn1_is_universal(&values_tlv, (uint32_t)XX_ASN1_TAG_SET) || !values_tlv.constructed) return false;
-    if (values_tlv.content_size == 0U) return false;
-    if (!xx_asn1_cursor_at_end(&attr_cursor)) return false;
-    out->values_der = values_tlv.content;
-    out->values_der_size = values_tlv.content_size;
-    return true;
+    size_t left;
+    if (!out || xx_asn1_cursor_at_end(cursor)) return false;
+    left = (size_t)(cursor->limit - cursor->pos);
+    return take_attribute(&cursor->pos, &left, out) > 0;
 }
 
 bool xx_pkcs7_attr_values_begin(const xx_pkcs7_attribute *attr, xx_asn1_cursor *cursor)
 {
     if (!attr) return false;
-    return xx_asn1_cursor_init_span(cursor, attr->values_der, attr->values_der_size, 2U);
+    return xx_asn1_cursor_init_span(cursor, attr->values_der, attr->values_der_size, 1U);
 }
 
+/* The list ends where xx_pkcs7_attrs_next() fails; xx_pkcs7_parse_signer_info()
+ * refused the malformed ones. */
 static bool find_attr(const uint8_t *content, size_t content_size, const char *oid_text, xx_pkcs7_attribute *out)
 {
     xx_asn1_cursor cursor;
-    bool found = false;
+    xx_pkcs7_attribute attr;
     if (!xx_asn1_cursor_init_span(&cursor, content, content_size, 1U)) return false;
-    while (!xx_asn1_cursor_at_end(&cursor)) {
-        xx_pkcs7_attribute attr;
-        if (!xx_pkcs7_attrs_next(&cursor, &attr)) return false;
-        if (strcmp(attr.oid_text, oid_text) == 0) {
-            if (found) return false;
-            *out = attr;
-            found = true;
-        }
+    while (xx_pkcs7_attrs_next(&cursor, &attr)) {
+        if (strcmp(attr.oid_text, oid_text) != 0) continue;
+        *out = attr;
+        return true;
     }
-    return found;
+    return false;
 }
 
 bool xx_pkcs7_find_attr_signed(const xx_pkcs7_signer_info *si, const char *oid_text, xx_pkcs7_attribute *out)
@@ -386,8 +435,7 @@ bool xx_pkcs7_find_signer_certificate(const xx_pkcs7_signed_data *sd, const xx_p
 
         if (si->sid.kind == XX_PKCS7_SID_ISSUER_AND_SERIAL) {
             if (xx_x509_serial_equal(choice.certificate.serial, choice.certificate.serial_size, si->sid.serial, si->sid.serial_size) &&
-                choice.certificate.issuer.der_size == si->sid.issuer.der_size &&
-                memcmp(choice.certificate.issuer.der, si->sid.issuer.der, si->sid.issuer.der_size) == 0) {
+                xx_x509_name_equal(&choice.certificate.issuer, &si->sid.issuer)) {
                 *out = choice.certificate;
                 return true;
             }
@@ -416,16 +464,23 @@ bool xx_pkcs7_find_signer_certificate(const xx_pkcs7_signed_data *sd, const xx_p
 
 bool xx_pkcs7_check_message_digest(const xx_pkcs7_signer_info *si, const uint8_t *content_digest, size_t content_digest_size)
 {
-    xx_pkcs7_attribute attr;
-    xx_asn1_cursor values_cursor;
+    xx_pkcs7_attribute attr, digest_attr;
+    xx_asn1_cursor cursor;
     xx_asn1_tlv value_tlv;
     const uint8_t *attr_digest;
     size_t attr_digest_size;
+    bool found = false;
 
-    if (!si || !content_digest || content_digest_size == 0U) return false;
-    if (!xx_pkcs7_find_attr_signed(si, XX_PKCS9_OID_MESSAGE_DIGEST, &attr)) return false;
-    if (!xx_pkcs7_attr_values_begin(&attr, &values_cursor)) return false;
-    if (!xx_asn1_cursor_next(&values_cursor, &value_tlv) || !xx_asn1_cursor_at_end(&values_cursor)) return false; /* exactly one value */
+    if (!content_digest || content_digest_size == 0U || !xx_pkcs7_attrs_begin_signed(si, &cursor)) return false;
+    /* RFC 5652, 11.2: the attribute occurs once and has one value. */
+    while (xx_pkcs7_attrs_next(&cursor, &attr)) {
+        if (strcmp(attr.oid_text, XX_PKCS9_OID_MESSAGE_DIGEST) != 0) continue;
+        if (found) return false;
+        digest_attr = attr;
+        found = true;
+    }
+    if (!found || !xx_pkcs7_attr_values_begin(&digest_attr, &cursor)) return false;
+    if (!pki_ber_next(&cursor, &value_tlv) || !xx_asn1_cursor_at_end(&cursor)) return false;
     if (!xx_asn1_read_octet_string_primitive(&value_tlv, &attr_digest, &attr_digest_size)) return false;
     if (attr_digest_size != content_digest_size) return false;
     return memcmp(attr_digest, content_digest, content_digest_size) == 0;
@@ -438,14 +493,7 @@ bool xx_pkcs7_verify_signer_info(const xx_pkcs7_signer_info *si, const xx_x509_c
     size_t digest_size;
 
     if (!si || !signer_cert) return false;
-    if (si->digest_algorithm.oid_der_size) {
-        char canonical[96];
-        bool nonminimal = false;
-        if (!xx_asn1_oid_to_text(si->digest_algorithm.oid_der, si->digest_algorithm.oid_der_size, canonical, sizeof(canonical), &nonminimal) || nonminimal ||
-            strcmp(canonical, si->digest_algorithm.oid_text))
-            return false;
-    }
-    alg = xx_pki_hash_from_oid(si->digest_algorithm.oid_text);
+    alg = xx_pki_hash_from_oid(pki_algorithm_oid(&si->digest_algorithm));
     if (alg == XX_PKI_HASH_NONE) return false;
     digest_size = xx_pki_hash_size(alg);
     if (digest_size == 0U || digest_size > sizeof(digest)) return false;

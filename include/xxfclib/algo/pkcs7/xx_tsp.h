@@ -49,14 +49,16 @@ typedef struct xx_tsp_tst_info {
     const uint8_t *policy_oid_der;
     size_t policy_oid_der_size;
     xx_tsp_message_imprint message_imprint;
-    const uint8_t *serial;
+    const uint8_t *serial; /**< Raw big-endian two's complement bytes; may be negative. */
     size_t serial_size;
-    int64_t gen_time; /**< Unix seconds; GeneralizedTime fractional seconds, if any, are dropped. */
+    int64_t gen_time; /**< Unix seconds; GeneralizedTime fractional seconds, any number of digits, are dropped. */
     xx_tsp_accuracy accuracy;
 } xx_tsp_tst_info;
 
 /** Parses only version, policy ANY, and messageImprint, ignoring the remaining
- * fields as YARA-X does. Does not require serialNumber/genTime or version 1. */
+ * fields as YARA-X does. Does not require serialNumber/genTime or version 1. The
+ * version is given as 0 unless it is a primitive universal INTEGER of one to
+ * eight bytes, the policy as "" unless it is a universal OID. */
 XXFC_API bool xx_tsp_parse_tst_info_prefix(const uint8_t *der, size_t size, xx_tsp_tst_info *out);
 
 XXFC_API bool xx_tsp_parse_tst_info(const uint8_t *der, size_t size, xx_tsp_tst_info *out);
@@ -82,7 +84,8 @@ XXFC_API bool xx_tsp_parse_timestamp_token_into(const uint8_t *der, size_t size,
 /** Iterate RFC 3161 token values from either supported unsigned attribute:
  * XX_PKCS9_OID_TIMESTAMP_TOKEN or "1.3.6.1.4.1.311.3.3.1" (Microsoft).
  * _next uses the zero-copy parser; constructed tokens can instead be read
- * with xx_asn1_cursor_next and parsed using the _into function. */
+ * with xx_asn1_cursor_next, which takes only 00 00 as the end of an indefinite
+ * length, and parsed using the _into function. */
 XXFC_API bool xx_tsp_timestamp_tokens_begin(const xx_pkcs7_signer_info *si, const char *attribute_oid, xx_asn1_cursor *cursor);
 XXFC_API bool xx_tsp_timestamp_tokens_next(xx_asn1_cursor *cursor, xx_tsp_timestamp_token *out);
 

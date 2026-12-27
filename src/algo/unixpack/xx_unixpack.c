@@ -9,8 +9,8 @@
 #include "xxfclib/memory/xx_memory.h"
 
 #define XX_PACK_MAX_LEVEL 24U
-#define XX_PACK_MAX_SYMBOLS 257U
 #define XX_PACK_MAX_NODES 514U
+#define XX_PACK_FAST_BITS 11U
 
 typedef struct xx_pack_node_s {
     int16_t child[2];
@@ -44,12 +44,14 @@ static bool xx_pack_insert(xx_pack_node *nodes, size_t *node_count, uint32_t cod
 
 static bool xx_pack_decode_modern(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written, bool require_end_code)
 {
-    uint8_t counts[XX_PACK_MAX_LEVEL];
+    uint16_t counts[XX_PACK_MAX_LEVEL];
     xx_pack_node nodes[XX_PACK_MAX_NODES];
+    uint16_t fast[1U << XX_PACK_FAST_BITS]; /* symbol << 4 | length for each short code, else 0 */
     size_t input_pos = 0U;
     size_t output_pos = 0U;
     size_t node_count = 1U;
-    size_t bit_pos;
+    uint64_t acc = 0U; /* the next input bits from the top down, zero below them */
+    unsigned have = 0U;
     uint32_t code = UINT32_C(0x01000000);
     unsigned max_level;
     unsigned level;
@@ -58,12 +60,11 @@ static bool xx_pack_decode_modern(const uint8_t *input, size_t input_size, uint8
     if ((!input && input_size != 0U) || (!output && output_size != 0U) || input_size < 2U) return false;
     max_level = input[input_pos++];
     if (max_level == 0U || max_level > XX_PACK_MAX_LEVEL || input_size - input_pos < max_level) return false;
-    xx_rt_memset(counts, 0, sizeof(counts));
-    xx_rt_memcpy(counts, input + input_pos, max_level);
-    input_pos += max_level;
-    if (counts[max_level - 1U] > 253U) return false;
-    counts[max_level - 1U] = (uint8_t)(counts[max_level - 1U] + 2U);
+    for (level = 0U; level < max_level; ++level) counts[level] = input[input_pos++];
+    /* The last level always has two leaves or more, so two are not stored. */
+    counts[max_level - 1U] = (uint16_t)(counts[max_level - 1U] + 2U);
 
+    xx_rt_memset(fast, 0, sizeof(fast));
     nodes[0].child[0] = -1;
     nodes[0].child[1] = -1;
     nodes[0].symbol = -1;
@@ -82,40 +83,50 @@ static bool xx_pack_decode_modern(const uint8_t *input, size_t input_size, uint8
                 symbol = input[input_pos++];
             }
             if (!xx_pack_insert(nodes, &node_count, bits, level + 1U, symbol)) return false;
+            if (level < XX_PACK_FAST_BITS) {
+                unsigned shift = XX_PACK_FAST_BITS - 1U - level;
+                uint32_t slot;
+                for (slot = bits << shift; slot < (bits + 1U) << shift; ++slot) fast[slot] = (uint16_t)(((unsigned)symbol << 4U) | (level + 1U));
+            }
             code += step;
         }
         code -= (uint32_t)counts[level] * step;
     }
 
-    bit_pos = input_pos * 8U;
-    while (output_pos < output_size) {
-        size_t node = 0U;
-        while (nodes[node].symbol < 0) {
-            unsigned bit;
-            int16_t next;
-            if (bit_pos >= input_size * 8U) return false;
-            bit = (input[bit_pos >> 3U] >> (7U - (bit_pos & 7U))) & 1U;
-            ++bit_pos;
-            next = nodes[node].child[bit];
-            if (next < 0) return false;
-            node = (size_t)next;
+    while (output_pos < output_size || require_end_code) {
+        unsigned entry;
+        unsigned length;
+        int symbol;
+        while (have <= 56U && input_pos < input_size) {
+            acc |= (uint64_t)input[input_pos++] << (56U - have);
+            have += 8U;
         }
-        if (nodes[node].symbol == 256) return false;
-        output[output_pos++] = (uint8_t)nodes[node].symbol;
-    }
-    if (require_end_code) {
-        size_t node = 0U;
-        while (nodes[node].symbol < 0) {
-            unsigned bit;
-            int16_t next;
-            if (bit_pos >= input_size * 8U) return false;
-            bit = (input[bit_pos >> 3U] >> (7U - (bit_pos & 7U))) & 1U;
-            ++bit_pos;
-            next = nodes[node].child[bit];
-            if (next < 0) return false;
-            node = (size_t)next;
+        entry = fast[(size_t)(acc >> (64U - XX_PACK_FAST_BITS))];
+        length = entry & 15U;
+        if (length != 0U && length <= have) {
+            symbol = (int)(entry >> 4U);
+            acc <<= length;
+            have -= length;
+        } else {
+            /* A longer code, an unused one, or the end of the input. */
+            size_t node = 0U;
+            while (nodes[node].symbol < 0) {
+                int16_t next;
+                if (have == 0U) return false;
+                next = nodes[node].child[acc >> 63U];
+                acc <<= 1U;
+                --have;
+                if (next < 0) return false;
+                node = (size_t)next;
+            }
+            symbol = nodes[node].symbol;
         }
-        if (nodes[node].symbol != 256) return false;
+        if (symbol == 256) {
+            if (output_pos < output_size) return false;
+            break;
+        }
+        if (output_pos == output_size) return false;
+        output[output_pos++] = (uint8_t)symbol;
     }
     if (written) *written = output_pos;
     return true;

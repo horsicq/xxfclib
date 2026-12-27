@@ -28,6 +28,7 @@
 
 #include "xxfclib/algo/brotli/xx_brotli.h"
 #include "xxfclib/memory/xx_memory.h"
+#include "xxfclib/rt/xx_rt.h"
 #include "xx_brotli_data.h"
 
 #include <limits.h>
@@ -40,6 +41,10 @@
 #define XX_BR_BLOCK_LENGTH_SYMBOLS 26U
 #define XX_BR_MAX_BLOCK_TYPES 256U
 #define XX_BR_MAX_HUFFMAN_BITS 15U
+#define XX_BR_ROOT_BITS 8U
+/* The most table slots that a complete code can need: XX_BR_COMMAND_SYMBOLS symbols, the largest alphabet, all with
+ * codes longer than XX_BR_ROOT_BITS. */
+#define XX_BR_MAX_SLOTS 1080U
 #define XX_BR_SHORT_DISTANCE_CODES 16U
 #define XX_BR_DICTIONARY_SIZE 122784U
 #define XX_BR_DICTIONARY_TRANSFORMS 121U
@@ -52,15 +57,17 @@ typedef struct xx_br_bits {
     size_t position;
 } xx_br_bits;
 
-typedef struct xx_br_huff_node {
-    int16_t child[2];
-    int16_t symbol;
-} xx_br_huff_node;
+/* The next root_bits bits of the input select a slot of the decoding table. It holds a symbol and the length of its
+ * code or, when index_bits is not 0, where a second table starts, in which the next index_bits bits select the slot. */
+typedef struct xx_br_huff_slot {
+    uint16_t value;
+    uint8_t length;
+    uint8_t index_bits;
+} xx_br_huff_slot;
 
 typedef struct xx_br_huff {
-    xx_br_huff_node *nodes;
-    uint16_t node_count;
-    uint16_t capacity;
+    xx_br_huff_slot *slots;
+    unsigned root_bits;
 } xx_br_huff;
 
 typedef struct xx_br_block {
@@ -95,9 +102,10 @@ typedef struct xx_br_decoder {
     bool grow_output;
     size_t maximum_output_capacity;
     unsigned window_bits;
+    bool large_window;
     size_t maximum_backward_distance;
     int32_t distances[4];
-    int distance_index;
+    unsigned distance_index;
 } xx_br_decoder;
 
 static bool xx_br_reserve_output(xx_br_decoder *decoder, size_t additional)
@@ -131,35 +139,25 @@ static bool xx_br_reserve_output(xx_br_decoder *decoder, size_t additional)
     return true;
 }
 
-static bool xx_br_read_bits(xx_br_bits *bits, unsigned count, uint32_t *result)
+/* The next bits of the input, at least 57; zeros follow its end. */
+static inline uint64_t xx_br_peek_bits(const xx_br_bits *bits)
 {
-    uint32_t value = 0U;
-    if (!bits || !result || count > 32U || count > bits->bit_count - bits->position) {
-        return false;
+    size_t at = bits->position >> 3;
+    size_t size = bits->bit_count >> 3;
+    uint64_t value = 0U;
+    if (size - at >= sizeof(value)) {
+        value = xx_data_get_le64(bits->data + at);
+    } else {
+        for (unsigned shift = 0U; at < size; ++at, shift += 8U) value |= (uint64_t)bits->data[at] << shift;
     }
-    for (unsigned index = 0; index < count; ++index) {
-        size_t position = bits->position + index;
-        value |= (uint32_t)((bits->data[position >> 3] >> (position & 7U)) & 1U) << index;
-    }
-    bits->position += count;
-    *result = value;
-    return true;
+    return value >> (bits->position & 7U);
 }
 
-static bool xx_br_peek_padded(const xx_br_bits *bits, unsigned count, uint32_t *result, unsigned *available)
+static inline bool xx_br_read_bits(xx_br_bits *bits, unsigned count, uint32_t *result)
 {
-    size_t left;
-    unsigned actual;
-    uint32_t value = 0U;
-    if (!bits || !result || count > 32U) return false;
-    left = bits->bit_count - bits->position;
-    actual = left < count ? (unsigned)left : count;
-    for (unsigned index = 0; index < actual; ++index) {
-        size_t position = bits->position + index;
-        value |= (uint32_t)((bits->data[position >> 3] >> (position & 7U)) & 1U) << index;
-    }
-    *result = value;
-    if (available) *available = actual;
+    if (count > bits->bit_count - bits->position) return false;
+    *result = (uint32_t)(xx_br_peek_bits(bits) & ((UINT64_C(1) << count) - 1U));
+    bits->position += count;
     return true;
 }
 
@@ -173,129 +171,110 @@ static bool xx_br_align_to_byte(xx_br_bits *bits)
 
 static void xx_br_huff_free(xx_br_huff *tree)
 {
-    if (!tree) return;
-    xx_mem_free(tree->nodes);
-    tree->nodes = NULL;
-    tree->node_count = 0U;
-    tree->capacity = 0U;
+    xx_mem_free(tree->slots);
+    tree->slots = NULL;
 }
 
-static void xx_br_node_init(xx_br_huff_node *node)
+/* Adds one to a code of `length` bits that is stored as it arrives, its highest bit lowest. */
+static unsigned xx_br_huff_next_code(unsigned code, unsigned length)
 {
-    node->child[0] = -1;
-    node->child[1] = -1;
-    node->symbol = -1;
-}
-
-static bool xx_br_huff_add_node(xx_br_huff *tree, int16_t *index)
-{
-    if (!tree || !index || tree->node_count >= tree->capacity || tree->node_count > INT16_MAX) {
-        return false;
+    unsigned bit = (1U << length) >> 1U;
+    while ((code & bit) != 0U) {
+        code ^= bit;
+        bit >>= 1U;
     }
-    *index = (int16_t)tree->node_count++;
-    xx_br_node_init(&tree->nodes[(unsigned)*index]);
+    return code | bit;
+}
+
+/* The index bits of the second table that starts with a code of `length` bits: enough for all codes that fill it. */
+static unsigned xx_br_huff_second_bits(const uint16_t *counts, unsigned length, unsigned root_bits)
+{
+    unsigned index_bits = length - root_bits;
+    int room = 1 << index_bits;
+    while ((room -= (int)counts[root_bits + index_bits]) > 0) {
+        room *= 2;
+        ++index_bits;
+    }
+    return index_bits;
+}
+
+/* Makes the table of a complete code. `counts` holds the number of codes of each length and is used up, `sorted` their
+ * symbols by length and then by value. */
+static bool xx_br_huff_fill(xx_br_huff *tree, uint16_t counts[XX_BR_MAX_HUFFMAN_BITS + 1U], const uint16_t *sorted)
+{
+    unsigned longest = XX_BR_MAX_HUFFMAN_BITS;
+    unsigned root_bits;
+    unsigned root_size;
+    unsigned end;
+    unsigned code = 0U;
+
+    while (longest != 0U && counts[longest] == 0U) --longest;
+    root_bits = longest < XX_BR_ROOT_BITS ? longest : XX_BR_ROOT_BITS;
+    root_size = 1U << root_bits;
+    end = root_size;
+    tree->root_bits = root_bits;
+    tree->slots = (xx_br_huff_slot *)xx_mem_alloc((longest > root_bits ? XX_BR_MAX_SLOTS : root_size) * sizeof(*tree->slots));
+    if (!tree->slots) return false;
+    for (unsigned length = 0U; length <= longest; ++length) {
+        for (; counts[length] != 0U; --counts[length]) {
+            xx_br_huff_slot slot = {*sorted++, (uint8_t)length, 0U};
+            if (length <= root_bits) {
+                for (unsigned at = code; at < root_size; at += 1U << length) tree->slots[at] = slot;
+            } else {
+                xx_br_huff_slot *root = &tree->slots[code & (root_size - 1U)];
+                unsigned rest = code >> root_bits;
+                if (rest == 0U) { /* the first code with these root bits */
+                    root->value = (uint16_t)end;
+                    root->length = 0U;
+                    root->index_bits = (uint8_t)xx_br_huff_second_bits(counts, length, root_bits);
+                    end += 1U << root->index_bits;
+                }
+                for (unsigned at = rest; at < (1U << root->index_bits); at += 1U << (length - root_bits)) tree->slots[root->value + at] = slot;
+            }
+            code = xx_br_huff_next_code(code, length);
+        }
+    }
     return true;
 }
 
-static bool xx_br_huff_build(xx_br_huff *tree, const uint8_t *lengths, unsigned alphabet_size, bool allow_single)
+/* Makes the table from the code length of each symbol, 0 for unused ones. A single symbol takes no bits. */
+static bool xx_br_huff_build(xx_br_huff *tree, const uint8_t *lengths, unsigned symbol_count, bool allow_single)
 {
     uint16_t counts[XX_BR_MAX_HUFFMAN_BITS + 1U] = {0};
-    uint32_t next_code[XX_BR_MAX_HUFFMAN_BITS + 1U] = {0};
+    uint16_t next[XX_BR_MAX_HUFFMAN_BITS + 1U];
+    uint16_t sorted[XX_BR_COMMAND_SYMBOLS];
     unsigned used = 0U;
-    unsigned single = 0U;
     int left = 1;
-    uint32_t code = 0U;
-    int16_t root;
 
-    if (!tree || !lengths || alphabet_size == 0U || alphabet_size > 16383U || alphabet_size > (UINT16_MAX - 1U) / 2U) {
-        return false;
-    }
-    xx_br_huff_free(tree);
-    for (unsigned symbol = 0; symbol < alphabet_size; ++symbol) {
-        unsigned length = lengths[symbol];
-        if (length > XX_BR_MAX_HUFFMAN_BITS) return false;
-        if (length != 0U) {
-            ++counts[length];
-            ++used;
-            single = symbol;
-        }
-    }
-    if (used == 0U || (used == 1U && !allow_single)) return false;
-    tree->capacity = (uint16_t)(alphabet_size * 2U + 1U);
-    tree->nodes = (xx_br_huff_node *)xx_mem_alloc((size_t)tree->capacity * sizeof(*tree->nodes));
-    if (!tree->nodes || !xx_br_huff_add_node(tree, &root) || root != 0) {
-        xx_br_huff_free(tree);
-        return false;
-    }
-    if (used == 1U) {
-        tree->nodes[0].symbol = (int16_t)single;
-        return true;
-    }
-
+    for (unsigned symbol = 0U; symbol < symbol_count; ++symbol) ++counts[lengths[symbol]];
+    counts[0] = 0U;
     for (unsigned length = 1U; length <= XX_BR_MAX_HUFFMAN_BITS; ++length) {
-        left <<= 1;
-        left -= counts[length];
-        if (left < 0) {
-            xx_br_huff_free(tree);
-            return false;
-        }
+        next[length] = (uint16_t)used;
+        used += counts[length];
+        left = left * 2 - (int)counts[length];
+        if (left < 0) return false;
     }
-    if (left != 0) {
-        xx_br_huff_free(tree);
+    for (unsigned symbol = 0U; symbol < symbol_count; ++symbol) {
+        if (lengths[symbol] != 0U) sorted[next[lengths[symbol]]++] = (uint16_t)symbol;
+    }
+    if (used == 1U && allow_single) {
+        counts[lengths[sorted[0]]] = 0U;
+        counts[0] = 1U;
+    } else if (left != 0) {
         return false;
     }
-    for (unsigned length = 1U; length <= XX_BR_MAX_HUFFMAN_BITS; ++length) {
-        code = (code + counts[length - 1U]) << 1;
-        next_code[length] = code;
-    }
-    for (unsigned symbol = 0; symbol < alphabet_size; ++symbol) {
-        unsigned length = lengths[symbol];
-        uint32_t symbol_code;
-        int16_t node = 0;
-        if (length == 0U) continue;
-        symbol_code = next_code[length]++;
-        for (unsigned depth = 0U; depth < length; ++depth) {
-            unsigned bit = (unsigned)((symbol_code >> (length - depth - 1U)) & 1U);
-            int16_t child = tree->nodes[(unsigned)node].child[bit];
-            if (tree->nodes[(unsigned)node].symbol >= 0) {
-                xx_br_huff_free(tree);
-                return false;
-            }
-            if (child < 0) {
-                if (!xx_br_huff_add_node(tree, &child)) {
-                    xx_br_huff_free(tree);
-                    return false;
-                }
-                tree->nodes[(unsigned)node].child[bit] = child;
-            }
-            node = child;
-        }
-        if (tree->nodes[(unsigned)node].symbol >= 0 || tree->nodes[(unsigned)node].child[0] >= 0 || tree->nodes[(unsigned)node].child[1] >= 0) {
-            xx_br_huff_free(tree);
-            return false;
-        }
-        tree->nodes[(unsigned)node].symbol = (int16_t)symbol;
-    }
-    return true;
+    return xx_br_huff_fill(tree, counts, sorted);
 }
 
-static bool xx_br_huff_decode(xx_br_bits *bits, const xx_br_huff *tree, unsigned *symbol)
+static inline bool xx_br_huff_decode(xx_br_bits *bits, const xx_br_huff *tree, unsigned *symbol)
 {
-    int16_t node = 0;
-    if (!bits || !tree || !tree->nodes || !symbol) return false;
-    for (unsigned depth = 0U; depth <= XX_BR_MAX_HUFFMAN_BITS; ++depth) {
-        const xx_br_huff_node *entry = &tree->nodes[(unsigned)node];
-        uint32_t bit;
-        if (entry->symbol >= 0) {
-            *symbol = (unsigned)entry->symbol;
-            return true;
-        }
-        if (depth == XX_BR_MAX_HUFFMAN_BITS || !xx_br_read_bits(bits, 1U, &bit) || entry->child[bit] < 0) {
-            return false;
-        }
-        node = entry->child[bit];
-    }
-    return false;
+    unsigned window = (unsigned)xx_br_peek_bits(bits) & ((1U << XX_BR_MAX_HUFFMAN_BITS) - 1U);
+    const xx_br_huff_slot *slot = &tree->slots[window & ((1U << tree->root_bits) - 1U)];
+    if (slot->index_bits != 0U) slot = &tree->slots[slot->value + ((window >> tree->root_bits) & ((1U << slot->index_bits) - 1U))];
+    if (slot->length > bits->bit_count - bits->position) return false;
+    bits->position += slot->length;
+    *symbol = slot->value;
+    return true;
 }
 
 static unsigned xx_br_symbol_bits(unsigned alphabet_size)
@@ -315,59 +294,41 @@ static bool xx_br_read_huffman(xx_br_bits *bits, unsigned alphabet_max, unsigned
     static const uint8_t prefix_length[16] = {2, 2, 2, 3, 2, 2, 2, 4, 2, 2, 2, 3, 2, 2, 2, 4};
     static const uint8_t prefix_value[16] = {0, 4, 3, 2, 0, 4, 3, 1, 0, 4, 3, 2, 0, 4, 3, 5};
     uint8_t code_length_lengths[18] = {0};
-    uint8_t *lengths = NULL;
+    uint8_t lengths[XX_BR_COMMAND_SYMBOLS];
     xx_br_huff code_length_tree = {0};
     uint32_t mode;
     bool success = false;
 
-    if (!bits || !tree || alphabet_max == 0U || alphabet_limit == 0U || alphabet_limit > alphabet_max || !xx_br_read_bits(bits, 2U, &mode)) {
-        return false;
-    }
-    lengths = (uint8_t *)xx_mem_calloc(alphabet_limit, sizeof(*lengths));
-    if (!lengths) return false;
+    if (alphabet_limit > XX_BR_COMMAND_SYMBOLS || alphabet_limit > alphabet_max || !xx_br_read_bits(bits, 2U, &mode)) return false;
 
     if (mode == 1U) {
-        uint32_t size_code;
-        unsigned symbols[4];
-        unsigned count;
+        /* One to four symbols, which come in the order of their code lengths. */
+        static const uint8_t simple_lengths[5][4] = {{0}, {1, 1}, {1, 2, 2}, {2, 2, 2, 2}, {1, 2, 3, 3}};
+        uint16_t counts[XX_BR_MAX_HUFFMAN_BITS + 1U] = {0};
+        uint16_t symbols[4];
+        const uint8_t *symbol_lengths;
         unsigned symbol_bits = xx_br_symbol_bits(alphabet_max);
-        if (!xx_br_read_bits(bits, 2U, &size_code)) goto cleanup;
-        count = (unsigned)size_code + 1U;
-        for (unsigned index = 0U; index < count; ++index) {
+        uint32_t last;
+        uint32_t selector = 0U;
+        if (!xx_br_read_bits(bits, 2U, &last)) return false;
+        for (unsigned index = 0U; index <= last; ++index) {
             uint32_t value;
-            if (!xx_br_read_bits(bits, symbol_bits, &value) || value >= alphabet_limit) {
-                goto cleanup;
-            }
-            symbols[index] = (unsigned)value;
+            if (!xx_br_read_bits(bits, symbol_bits, &value) || value >= alphabet_limit) return false;
+            symbols[index] = (uint16_t)value;
             for (unsigned previous = 0U; previous < index; ++previous) {
-                if (symbols[previous] == symbols[index]) goto cleanup;
+                if (symbols[previous] == symbols[index]) return false;
             }
         }
-        if (count == 1U) {
-            lengths[symbols[0]] = 1U;
-        } else if (count == 2U) {
-            lengths[symbols[0]] = 1U;
-            lengths[symbols[1]] = 1U;
-        } else if (count == 3U) {
-            lengths[symbols[0]] = 1U;
-            lengths[symbols[1]] = 2U;
-            lengths[symbols[2]] = 2U;
-        } else {
-            uint32_t selector;
-            if (!xx_br_read_bits(bits, 1U, &selector)) goto cleanup;
-            if (selector == 0U) {
-                for (unsigned index = 0U; index < 4U; ++index) {
-                    lengths[symbols[index]] = 2U;
-                }
-            } else {
-                lengths[symbols[0]] = 1U;
-                lengths[symbols[1]] = 2U;
-                lengths[symbols[2]] = 3U;
-                lengths[symbols[3]] = 3U;
-            }
+        if (last == 3U && !xx_br_read_bits(bits, 1U, &selector)) return false;
+        symbol_lengths = simple_lengths[last + selector];
+        for (unsigned index = 0U; index <= last; ++index) {
+            uint16_t symbol = symbols[index];
+            unsigned at = index;
+            for (; at != 0U && symbol_lengths[at - 1U] == symbol_lengths[index] && symbols[at - 1U] > symbol; --at) symbols[at] = symbols[at - 1U];
+            symbols[at] = symbol;
+            ++counts[symbol_lengths[index]];
         }
-        success = xx_br_huff_build(tree, lengths, alphabet_limit, count == 1U);
-        goto cleanup;
+        return xx_br_huff_fill(tree, counts, symbols);
     }
 
     {
@@ -375,16 +336,10 @@ static bool xx_br_read_huffman(xx_br_bits *bits, unsigned alphabet_max, unsigned
         unsigned nonzero = 0U;
         unsigned start = (unsigned)mode;
         for (unsigned index = start; index < 18U; ++index) {
+            unsigned next = (unsigned)xx_br_peek_bits(bits) & 15U;
+            unsigned value = prefix_value[next];
             uint32_t prefix;
-            unsigned available;
-            unsigned length;
-            unsigned value;
-            if (!xx_br_peek_padded(bits, 4U, &prefix, &available)) goto cleanup;
-            length = prefix_length[prefix & 15U];
-            value = prefix_value[prefix & 15U];
-            if (length > available || !xx_br_read_bits(bits, length, &prefix)) {
-                goto cleanup;
-            }
+            if (!xx_br_read_bits(bits, prefix_length[next], &prefix)) goto cleanup;
             code_length_lengths[order[index]] = (uint8_t)value;
             if (value != 0U) {
                 space -= 32 >> value;
@@ -400,7 +355,7 @@ static bool xx_br_read_huffman(xx_br_bits *bits, unsigned alphabet_max, unsigned
     }
 
     {
-        size_t position = 0U;
+        unsigned position = 0U;
         unsigned previous_length = 8U;
         unsigned repeat = 0U;
         unsigned repeat_length = 0U;
@@ -445,12 +400,11 @@ static bool xx_br_read_huffman(xx_br_bits *bits, unsigned alphabet_max, unsigned
             }
         }
         if (space != 0) goto cleanup;
+        success = xx_br_huff_build(tree, lengths, position, false);
     }
-    success = xx_br_huff_build(tree, lengths, alphabet_limit, false);
 
 cleanup:
     xx_br_huff_free(&code_length_tree);
-    xx_mem_free(lengths);
     return success;
 }
 
@@ -547,9 +501,9 @@ static bool xx_br_block_prepare(xx_br_bits *bits, xx_br_block *block)
     return block->remaining != 0U;
 }
 
-static void xx_br_block_consume(xx_br_block *block)
+static void xx_br_block_consume(xx_br_block *block, size_t count)
 {
-    if (block->count > 1U && block->remaining != 0U) --block->remaining;
+    if (block->count > 1U) block->remaining -= count;
 }
 
 static bool xx_br_decode_context_map(xx_br_bits *bits, size_t map_size, uint8_t **out_map, unsigned *out_tree_count)
@@ -743,7 +697,7 @@ static bool xx_br_meta_read(xx_br_decoder *decoder, xx_br_meta *meta)
         !xx_br_decode_context_map(&decoder->bits, (size_t)meta->blocks[2].count * 4U, &meta->distance_map, &meta->distance_tree_count)) {
         return false;
     }
-    if (decoder->window_bits <= 24U) {
+    if (!decoder->large_window) {
         meta->distance_alphabet = XX_BR_SHORT_DISTANCE_CODES + meta->direct_codes + (24U << (meta->postfix_bits + 1U));
         distance_limit = meta->distance_alphabet;
     } else {
@@ -759,11 +713,11 @@ static bool xx_br_meta_read(xx_br_decoder *decoder, xx_br_meta *meta)
 
 static bool xx_br_command(unsigned symbol, xx_br_bits *bits, size_t *insert_length, size_t *copy_length, unsigned *distance_context, bool *implicit_distance)
 {
+    static const uint16_t insert_offsets[24] = {0, 1, 2, 3, 4, 5, 6, 8, 10, 14, 18, 26, 34, 50, 66, 98, 130, 194, 322, 578, 1090, 2114, 6210, 22594};
     static const uint8_t insert_extra[24] = {0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 12, 14, 24};
+    static const uint16_t copy_offsets[24] = {2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 18, 22, 30, 38, 54, 70, 102, 134, 198, 326, 582, 1094, 2118};
     static const uint8_t copy_extra[24] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 7, 8, 9, 10, 24};
     static const uint8_t cell_position[11] = {0, 1, 0, 1, 8, 9, 2, 16, 10, 17, 18};
-    uint32_t insert_offsets[24];
-    uint32_t copy_offsets[24];
     unsigned cell;
     unsigned position;
     unsigned insert_code;
@@ -773,12 +727,6 @@ static bool xx_br_command(unsigned symbol, xx_br_bits *bits, size_t *insert_leng
 
     if (!bits || !insert_length || !copy_length || !distance_context || !implicit_distance || symbol >= XX_BR_COMMAND_SYMBOLS) {
         return false;
-    }
-    insert_offsets[0] = 0U;
-    copy_offsets[0] = 2U;
-    for (unsigned index = 0U; index < 23U; ++index) {
-        insert_offsets[index + 1U] = insert_offsets[index] + (UINT32_C(1) << insert_extra[index]);
-        copy_offsets[index + 1U] = copy_offsets[index] + (UINT32_C(1) << copy_extra[index]);
     }
     cell = symbol >> 6U;
     position = cell_position[cell];
@@ -794,12 +742,44 @@ static bool xx_br_command(unsigned symbol, xx_br_bits *bits, size_t *insert_leng
     return true;
 }
 
-static unsigned xx_br_literal_context(const xx_br_decoder *decoder, unsigned mode)
+/* Decodes `count` literals of the current literal block, for which the output has room. */
+static bool xx_br_decode_literals(xx_br_decoder *decoder, const xx_br_meta *meta, size_t count)
 {
-    uint8_t previous = decoder->output_position == 0U ? 0U : decoder->output[decoder->output_position - 1U];
-    uint8_t before_previous = decoder->output_position < 2U ? 0U : decoder->output[decoder->output_position - 2U];
-    size_t offset = (size_t)(mode & 3U) << 9U;
-    return (unsigned)(xx_brotli_context_table[offset + previous] | xx_brotli_context_table[offset + 256U + before_previous]);
+    xx_br_bits bits = decoder->bits;
+    const unsigned type = meta->blocks[0].current;
+    const uint8_t *map = meta->literal_map + (size_t)type * 64U;
+    const uint8_t *context = xx_brotli_context_table + ((size_t)meta->context_modes[type] << 9U);
+    uint8_t *to = decoder->output + decoder->output_position;
+    const uint8_t *end = to + count;
+    unsigned previous = decoder->output_position == 0U ? 0U : to[-1];
+    unsigned before_previous = decoder->output_position < 2U ? 0U : to[-2];
+    while (to != end) {
+        unsigned literal;
+        if (!xx_br_huff_decode(&bits, &meta->literal_trees[map[context[previous] | context[256U + before_previous]]], &literal)) return false;
+        *to++ = (uint8_t)literal;
+        before_previous = previous;
+        previous = literal;
+    }
+    decoder->bits = bits;
+    decoder->output_position += count;
+    return true;
+}
+
+/* Copies a match to `to`, the end of the output, which has `room` bytes left. The bytes behind the match that a last
+ * step of 8 fills are written again later. */
+static void xx_br_copy_match(uint8_t *to, size_t distance, size_t length, size_t room)
+{
+    const uint8_t *from = to - distance;
+    const uint8_t *end = to + length;
+    if (distance >= 8U && room - length >= 8U) {
+        do {
+            xx_data_set_le64(to, xx_data_get_le64(from));
+            to += 8;
+            from += 8;
+        } while (to < end);
+    } else {
+        while (to != end) *to++ = *from++;
+    }
 }
 
 static int xx_br_uppercase(uint8_t *text, size_t length)
@@ -925,7 +905,7 @@ static bool xx_br_copy_dictionary(xx_br_decoder *decoder, size_t distance, size_
     for (size_t index = 0U; index < transformed_size; ++index) {
         decoder->output[decoder->output_position++] = transformed[index];
     }
-    decoder->distance_index += (int)distance_context;
+    decoder->distance_index += distance_context;
     *produced = transformed_size;
     return true;
 }
@@ -938,7 +918,7 @@ static bool xx_br_resolve_distance(xx_br_decoder *decoder, xx_br_meta *meta, uns
     *restore_context = 0U;
     if (implicit_distance) {
         --decoder->distance_index;
-        resolved = decoder->distances[(unsigned)decoder->distance_index & 3U];
+        resolved = decoder->distances[decoder->distance_index & 3U];
         *restore_context = 1U;
     } else {
         xx_br_block *block = &meta->blocks[2];
@@ -948,18 +928,17 @@ static bool xx_br_resolve_distance(xx_br_decoder *decoder, xx_br_meta *meta, uns
         if (tree_index >= meta->distance_tree_count || !xx_br_huff_decode(&decoder->bits, &meta->distance_trees[tree_index], &code)) {
             return false;
         }
-        xx_br_block_consume(block);
+        xx_br_block_consume(block, 1U);
         if (code < 16U) {
             if (code <= 3U) {
-                int offset = (int)code - 3;
                 *restore_context = 1U >> code;
-                resolved = decoder->distances[(unsigned)(decoder->distance_index - offset) & 3U];
-                decoder->distance_index -= (int)*restore_context;
+                resolved = decoder->distances[(decoder->distance_index + 3U - code) & 3U];
+                decoder->distance_index -= *restore_context;
             } else {
-                int index_delta = code < 10U ? 3 : 2;
+                unsigned index_delta = code < 10U ? 3U : 2U;
                 int base = code < 10U ? (int)code - 4 : (int)code - 10;
                 int delta = (int)((UINT32_C(0x605142) >> (4 * base)) & 15U) - 3;
-                resolved = decoder->distances[(unsigned)(decoder->distance_index + index_delta) & 3U] + delta;
+                resolved = decoder->distances[(decoder->distance_index + index_delta) & 3U] + delta;
             }
         } else if (code < 16U + meta->direct_codes) {
             resolved = (int32_t)(code - 15U);
@@ -1004,28 +983,20 @@ static bool xx_br_decode_compressed_meta(xx_br_decoder *decoder, size_t meta_len
         if (!xx_br_block_prepare(&decoder->bits, command_block) || !xx_br_huff_decode(&decoder->bits, &meta.command_trees[command_block->current], &command_symbol)) {
             goto cleanup;
         }
-        xx_br_block_consume(command_block);
+        xx_br_block_consume(command_block, 1U);
         if (!xx_br_command(command_symbol, &decoder->bits, &insert_length, &copy_length, &distance_context, &implicit_distance) || insert_length > remaining ||
             !xx_br_reserve_output(decoder, insert_length)) {
             goto cleanup;
         }
         remaining -= insert_length;
-        for (size_t inserted = 0U; inserted < insert_length; ++inserted) {
+        while (insert_length != 0U) {
             xx_br_block *literal_block = &meta.blocks[0];
-            unsigned context;
-            unsigned tree_index;
-            unsigned literal;
-            if (!xx_br_block_prepare(&decoder->bits, literal_block)) {
-                goto cleanup;
-            }
-            context = xx_br_literal_context(decoder, meta.context_modes[literal_block->current]);
-            tree_index = meta.literal_map[(size_t)literal_block->current * 64U + context];
-            if (tree_index >= meta.literal_tree_count || !xx_br_huff_decode(&decoder->bits, &meta.literal_trees[tree_index], &literal) ||
-                literal >= XX_BR_LITERAL_SYMBOLS) {
-                goto cleanup;
-            }
-            xx_br_block_consume(literal_block);
-            decoder->output[decoder->output_position++] = (uint8_t)literal;
+            size_t count;
+            if (!xx_br_block_prepare(&decoder->bits, literal_block)) goto cleanup;
+            count = insert_length < literal_block->remaining ? insert_length : literal_block->remaining;
+            if (!xx_br_decode_literals(decoder, &meta, count)) goto cleanup;
+            xx_br_block_consume(literal_block, count);
+            insert_length -= count;
         }
         if (remaining == 0U) break;
         {
@@ -1042,15 +1013,12 @@ static bool xx_br_decode_compressed_meta(xx_br_decoder *decoder, size_t meta_len
                 }
                 remaining -= produced;
             } else {
-                size_t source_position;
                 if (copy_length > remaining || !xx_br_reserve_output(decoder, copy_length) || distance == 0U || distance > decoder->output_position) {
                     goto cleanup;
                 }
-                source_position = decoder->output_position - distance;
-                for (size_t copied = 0U; copied < copy_length; ++copied) {
-                    decoder->output[decoder->output_position++] = decoder->output[source_position++];
-                }
-                decoder->distances[(unsigned)decoder->distance_index & 3U] = (int32_t)distance;
+                xx_br_copy_match(decoder->output + decoder->output_position, distance, copy_length, decoder->output_capacity - decoder->output_position);
+                decoder->output_position += copy_length;
+                decoder->distances[decoder->distance_index & 3U] = (int32_t)distance;
                 ++decoder->distance_index;
                 remaining -= copy_length;
             }
@@ -1067,6 +1035,7 @@ static bool xx_br_decode_window(xx_br_decoder *decoder)
 {
     uint32_t first;
     uint32_t value;
+    decoder->large_window = false;
     if (!xx_br_read_bits(&decoder->bits, 1U, &first)) return false;
     if (first == 0U) {
         decoder->window_bits = 16U;
@@ -1081,6 +1050,8 @@ static bool xx_br_decode_window(xx_br_decoder *decoder)
                 if (!xx_br_read_bits(&decoder->bits, 1U, &reserved) || reserved != 0U || !xx_br_read_bits(&decoder->bits, 6U, &value) || value < 10U || value > 30U) {
                     return false;
                 }
+                /* The marker selects the larger distance alphabet, whatever window size follows it. */
+                decoder->large_window = true;
                 decoder->window_bits = (unsigned)value;
             } else if (value != 0U) {
                 decoder->window_bits = 8U + (unsigned)value;
@@ -1172,7 +1143,7 @@ static bool xx_br_decode_raw(const uint8_t *source, size_t source_size, uint8_t 
     decoder.distances[1] = 15;
     decoder.distances[2] = 11;
     decoder.distances[3] = 4;
-    decoder.distance_index = 0;
+    decoder.distance_index = 0U;
 
     if (!xx_br_decode_window(&decoder)) return false;
     while (!finished) {
@@ -1199,9 +1170,7 @@ static bool xx_br_decode_raw(const uint8_t *source, size_t source_size, uint8_t 
                 if (!xx_br_reserve_output(&decoder, meta_length)) {
                     return false;
                 }
-                for (size_t index = 0U; index < meta_length; ++index) {
-                    decoder.output[decoder.output_position + index] = source[byte_position + index];
-                }
+                xx_rt_memcpy(decoder.output + decoder.output_position, source + byte_position, meta_length);
                 decoder.output_position += meta_length;
                 decoder.bits.position += meta_length * 8U;
             }
@@ -1249,7 +1218,7 @@ static bool xx_br_decode_raw_alloc(const uint8_t *source, size_t source_size, si
     decoder.distances[1] = 15;
     decoder.distances[2] = 11;
     decoder.distances[3] = 4;
-    decoder.distance_index = 0;
+    decoder.distance_index = 0U;
 
     if (!xx_br_decode_window(&decoder)) goto error;
     while (!finished) {
@@ -1273,11 +1242,8 @@ static bool xx_br_decode_raw_alloc(const uint8_t *source, size_t source_size, si
             if (is_metadata) {
                 decoder.bits.position += meta_length * 8U;
             } else {
-                size_t index;
                 if (!xx_br_reserve_output(&decoder, meta_length)) goto error;
-                for (index = 0U; index < meta_length; ++index) {
-                    decoder.output[decoder.output_position + index] = source[byte_position + index];
-                }
+                xx_rt_memcpy(decoder.output + decoder.output_position, source + byte_position, meta_length);
                 decoder.output_position += meta_length;
                 decoder.bits.position += meta_length * 8U;
             }

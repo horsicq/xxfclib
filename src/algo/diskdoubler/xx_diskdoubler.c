@@ -267,7 +267,9 @@ static bool ddn_read_code(const uint8_t *input, size_t input_size, size_t start,
         return false;
     }
 
-    dd_bits_init(&reader, input, input_size, start + 4U);
+    /* The codes begin after byte_count bytes, so the lengths cannot reach further. */
+    *end_offset = start + 4U + (size_t)byte_count;
+    dd_bits_init(&reader, input, *end_offset, start + 4U);
     zero_coding = (header & 4U) != 0U;
     for (i = 0; i < code_count; ++i) {
         lengths[i] = 0;
@@ -276,11 +278,7 @@ static bool ddn_read_code(const uint8_t *input, size_t input_size, size_t start,
         }
         if (!reader.ok || lengths[i] > maximum_length) return false;
     }
-    if (!dd_prefix_build(code, lengths, code_count, maximum_length)) {
-        return false;
-    }
-    *end_offset = start + 4U + (size_t)byte_count;
-    return true;
+    return dd_prefix_build(code, lengths, code_count, maximum_length);
 }
 
 bool xx_diskdoubler_ddn_decode_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written)
@@ -332,6 +330,10 @@ bool xx_diskdoubler_ddn_decode_memory(const uint8_t *input, size_t input_size, u
         }
         flags = input[start + 14U];
         data_start = start + 22U;
+        /* Every literal and every offset makes at least one byte, so more of them than bytes cannot be used.  Decoding them all the same
+         * would cost up to 131070 symbols for a block of one byte. */
+        if (literal_count > uncompressed_size) literal_count = uncompressed_size;
+        if (offset_count > uncompressed_size) offset_count = uncompressed_size;
 
         if (flags & 0x40U) {
             next_block = data_start + uncompressed_size;
@@ -354,11 +356,14 @@ bool xx_diskdoubler_ddn_decode_memory(const uint8_t *input, size_t input_size, u
             break;
         }
 
-        if (!ddn_read_code(input, input_size, data_start, &scratch->code, lengths, &code_end) || code_end > literal_start) {
-            result = false;
-            break;
+        /* The table of offsets or literals of a block that has none is empty and not looked at. */
+        if (offset_count != 0U) {
+            if (!ddn_read_code(input, input_size, data_start, &scratch->code, lengths, &code_end) || code_end > literal_start) {
+                result = false;
+                break;
+            }
+            dd_bits_init(&reader, input, input_size, code_end);
         }
-        dd_bits_init(&reader, input, input_size, code_end);
         for (i = 0; result && i < (int)offset_count; ++i) {
             int32_t slot = dd_prefix_symbol(&scratch->code, &reader);
             uint32_t offset;
@@ -381,7 +386,7 @@ bool xx_diskdoubler_ddn_decode_memory(const uint8_t *input, size_t input_size, u
         }
         if (!result) break;
 
-        if (flags & 0x80U) {
+        if (literal_count != 0U && (flags & 0x80U)) {
             if (!ddn_read_code(input, input_size, literal_start, &scratch->code, lengths, &code_end) || code_end > length_start) {
                 result = false;
                 break;
@@ -499,29 +504,22 @@ static int32_t dd_lzw_read(dd_lzw_bits *reader, int32_t code_bits)
     return code;
 }
 
-static bool dd_lzw_skip(dd_lzw_bits *reader, uint64_t count)
-{
-    if (reader->position + count > reader->total_bits) return false;
-    reader->position += count;
-    return true;
-}
-
 /* compress emits codes in groups of eight.  A width change or a CLEAR leaves
  * the tail of the current group as padding; the next code starts at the
  * following group boundary.  Deliberate: dropping this desynchronises every
- * real .Z stream. */
-static bool dd_lzw_align(dd_lzw_bits *reader, int32_t code_bits, uint64_t *group_start)
+ * real .Z stream.  The last group may be cut short; the next read then finds
+ * no code, which is the end of the stream. */
+static void dd_lzw_align(dd_lzw_bits *reader, int32_t code_bits, uint64_t *group_start)
 {
-    uint64_t group_bits, used_bits, skip_bits;
-    if (code_bits < DD_LZW_MINBITS || code_bits > DD_LZW_MAXBITS || reader->position < *group_start) {
-        return false;
+    const uint64_t group_bits = (uint64_t)code_bits * 8U;
+    const uint64_t used_bits = reader->position - *group_start;
+    const uint64_t skip_bits = (group_bits - (used_bits % group_bits)) % group_bits;
+    if (skip_bits > reader->total_bits - reader->position) {
+        reader->position = reader->total_bits;
+    } else {
+        reader->position += skip_bits;
     }
-    group_bits = (uint64_t)code_bits * 8U;
-    used_bits = reader->position - *group_start;
-    skip_bits = (group_bits - (used_bits % group_bits)) % group_bits;
-    if (!dd_lzw_skip(reader, skip_bits)) return false;
     *group_start = reader->position;
-    return true;
 }
 
 typedef struct dd_lzw_tables {
@@ -623,16 +621,14 @@ bool xx_diskdoubler_lzw_decode_memory(const uint8_t *input, size_t input_size, u
 
         if ((flags & 0x80U) && code == DD_LZW_CLEAR) {
             do {
-                if (!dd_lzw_align(&reader, code_bits, &group_start)) {
-                    result = false;
-                    break;
-                }
+                dd_lzw_align(&reader, code_bits, &group_start);
                 next_code = DD_LZW_FIRST;
                 code_bits = DD_LZW_MINBITS;
                 max_value = (int32_t)1 << code_bits;
                 code = dd_lzw_read(&reader, code_bits);
             } while (code == DD_LZW_CLEAR);
-            if (!result || code < 0 || code >= 256) {
+            if (code < 0) break; /* CLEAR was the last code. */
+            if (code >= 256) {
                 result = false;
                 break;
             }
@@ -689,10 +685,7 @@ bool xx_diskdoubler_lzw_decode_memory(const uint8_t *input, size_t input_size, u
             tables.suffix[next_code] = final_char;
             ++next_code;
             if (next_code >= max_value && code_bits < max_bits) {
-                if (!dd_lzw_align(&reader, code_bits, &group_start)) {
-                    result = false;
-                    break;
-                }
+                dd_lzw_align(&reader, code_bits, &group_start);
                 ++code_bits;
                 max_value = (int32_t)1 << code_bits;
             }

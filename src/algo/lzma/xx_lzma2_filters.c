@@ -158,9 +158,3 @@ cleanup:
     xx_mem_free(sink.transformed);
     return result;
 }
-
-bool xx_lzma2_unpack_filtered_device(xx_io_device *source, int64_t offset, int64_t compressed_size, uint8_t property, uint16_t delta_distance, uint64_t expected_size,
-                                     xx_io_device *destination, xx_lzma2_decoded_info *info, xx_pd_struct *pd)
-{
-    return xx_lzma2_unpack_filtered_checked_device(source, offset, compressed_size, property, delta_distance, expected_size, destination, XX_LZMA2_CALC_ALL, info, pd);
-}

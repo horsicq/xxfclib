@@ -182,6 +182,8 @@ XXFC_API void xx_nchash_context_update(xx_nchash_context *ctx, const void *data,
 XXFC_API bool xx_nchash_context_final(xx_nchash_context *ctx, void *digest, size_t digest_size);
 
 XXFC_API const char *xx_nchash_type_to_string(xx_nchash_type_t type);
+/** Find a type by its xx_nchash_type_to_string() name or by a short one such as "fnv1a" or "xxh64".
+ * Case, spaces and the characters - _ / ( ) do not matter. Returns XX_NCHASH_COUNT for an unknown name. */
 XXFC_API xx_nchash_type_t xx_nchash_string_to_type(const char *name);
 XXFC_API size_t xx_nchash_digest_size(xx_nchash_type_t type);
 
@@ -196,6 +198,7 @@ XXFC_API uint32_t xx_nchash_sdbm(const void *data, size_t size);
 XXFC_API uint32_t xx_nchash_elf(const void *data, size_t size);
 XXFC_API uint32_t xx_nchash_pjw(const void *data, size_t size);
 XXFC_API uint32_t xx_nchash_bkdr(const void *data, size_t size);
+/** Arash Partow's AP hash in its current form (start value 0xAAAAAAAA). Its first form started from 0. */
 XXFC_API uint32_t xx_nchash_ap(const void *data, size_t size);
 XXFC_API uint32_t xx_nchash_dek(const void *data, size_t size);
 XXFC_API uint32_t xx_nchash_js(const void *data, size_t size);
@@ -210,7 +213,9 @@ XXFC_API void xx_nchash_siphash128(const void *data, size_t size, const uint8_t 
 XXFC_API bool xx_nchash_blake2b_512(const void *data, size_t size, uint8_t digest[64]);
 XXFC_API bool xx_nchash_blake2s_256(const void *data, size_t size, uint8_t digest[32]);
 
-/* Device helper */
+/** Hash size bytes of a device from offset on. A negative offset counts as 0, a negative size means the
+ * remaining bytes. A range beyond the end, a read error, cancellation or a digest_size below
+ * xx_nchash_digest_size(type) returns false without writing the digest. */
 XXFC_API bool xx_nchash_device(xx_io_device *device, int64_t offset, int64_t size, xx_nchash_type_t type, const uint8_t *key_or_null, uint64_t seed, void *digest,
                                size_t digest_size, xx_pd_struct *pd);
 

@@ -6,7 +6,7 @@
  *
  * GTU introduces no codec of its own: every frame is one complete Okumura
  * LZARI stream, the same codec AMPK method 1 carries, so this module is the
- * frame walk on top of xx_ampk_lzari_decode_memory() exactly as the reference
+ * frame walk on top of xx_ampk_lzari_decode_memory_ex() exactly as the reference
  * sits on top of XAMPKDecoder::decodeLZARI().
  *
  * The frame chain is
@@ -61,7 +61,7 @@ bool xx_gtu_decode_memory(const uint8_t *input, size_t input_size, uint8_t *outp
          * the arithmetic interval all restart at every frame.  The AMPK entry
          * point returns true only when it produced exactly frame_raw bytes,
          * which is the reference's `baGtuFrame.size() != nGtuRawSize` check. */
-        if (!xx_ampk_lzari_decode_memory(input + frame_offset, frame_packed, output + produced, frame_raw, &frame_written)) return false;
+        if (!xx_ampk_lzari_decode_memory_ex(input + frame_offset, frame_packed, output + produced, frame_raw, &frame_written, NULL)) return false;
         if (frame_written != frame_raw) return false;
 
         produced += frame_raw;

@@ -21,6 +21,9 @@
 #define XX_ASH0_LITERAL_LIMIT 256U
 #define XX_ASH0_MIN_MATCH 3U
 #define XX_ASH0_MAX_UNCOMPRESSED UINT32_C(0x00ffffff)
+/* Marks in xx_ash0_tree.seen for the leaves that the tree holds. */
+#define XX_ASH0_LEAF_UNUSED 1U
+#define XX_ASH0_LEAF_USED 2U
 
 typedef struct xx_ash0_bit_reader_s {
     const uint8_t *data;
@@ -179,7 +182,7 @@ static bool xx_ash0_read_tree(xx_ash0_bit_reader *reader, unsigned width, xx_ash
                 xx_ash0_tree_cleanup(tree);
                 return false;
             }
-            tree->seen[value] = 1U;
+            tree->seen[value] = XX_ASH0_LEAF_UNUSED;
         }
     }
     return true;
@@ -202,17 +205,49 @@ static bool xx_ash0_read_code(xx_ash0_bit_reader *reader, const xx_ash0_tree *tr
     return true;
 }
 
-static bool xx_ash0_decode_attempt(const uint8_t *input, size_t input_size, const xx_ash0_header *header, uint8_t *output, size_t output_size, unsigned distance_bits,
-                                   bool *tight)
+/* How much a decoded distance stream differs from what a packer writes, in the upper bits: 1 when only zeros follow it, 2 when other data
+ * does, and 3 more when its tree was most likely read with the wrong width.  Between equals the larger tree is less likely an accident. */
+static unsigned xx_ash0_measure_misfit(const xx_ash0_bit_reader *reader, const xx_ash0_tree *tree)
+{
+    xx_ash0_bit_reader rest = *reader;
+    size_t position = reader->start + ((reader->bit_position + 31U) >> 5U) * XX_ASH0_WORD_SIZE;
+    unsigned misfit = (reader->end - reader->start) - ((reader->bit_position + 7U) >> 3U) < XX_ASH0_WORD_SIZE ? 0U : 1U;
+    unsigned leaves = 0U;
+    bool wrong_width = false;
+    uint32_t value;
+    uint32_t bit;
+
+    while (misfit == 1U && position < reader->end) {
+        if (reader->data[position++] != 0U) misfit = 2U;
+    }
+    /* The last word is filled up with zero bits. */
+    while ((rest.bit_position & 31U) != 0U && xx_ash0_read_bit(&rest, &bit)) {
+        if (bit != 0U) wrong_width = true;
+    }
+    /* The tree holds the distances in use.  Only a tree for a single distance gets another leaf, the lowest free value or a neighbour. */
+    for (value = 0U; value < tree->maximum_leaf; ++value) {
+        if (tree->seen[value] == 0U) continue;
+        ++leaves;
+        if (value >= 2U && tree->seen[value] == XX_ASH0_LEAF_UNUSED && tree->seen[value - 1U] != XX_ASH0_LEAF_USED &&
+            (value + 1U == tree->maximum_leaf || tree->seen[value + 1U] != XX_ASH0_LEAF_USED)) {
+            wrong_width = true;
+        }
+    }
+    if (wrong_width) misfit += 3U;
+    return ((misfit + 1U) << 16U) - leaves;
+}
+
+/* With a NULL @p output the streams are only checked. */
+static bool xx_ash0_decode_attempt(const uint8_t *input, size_t input_size, const xx_ash0_header *header, uint8_t *output, unsigned distance_bits, unsigned *misfit)
 {
     xx_ash0_bit_reader symbol_reader;
     xx_ash0_bit_reader distance_reader;
     xx_ash0_tree symbol_tree;
     xx_ash0_tree distance_tree;
+    size_t output_size = (size_t)header->uncompressed_size;
     size_t output_position = 0U;
     bool result = false;
-    if (!input || !header || !output || !tight || output_size != (size_t)header->uncompressed_size || (distance_bits != 11U && distance_bits != 15U) ||
-        !xx_ash0_bit_reader_init(&symbol_reader, input, XX_ASH0_HEADER_SIZE, (size_t)header->distance_offset) ||
+    if (!xx_ash0_bit_reader_init(&symbol_reader, input, XX_ASH0_HEADER_SIZE, (size_t)header->distance_offset) ||
         !xx_ash0_bit_reader_init(&distance_reader, input, (size_t)header->distance_offset, input_size)) {
         return false;
     }
@@ -227,7 +262,8 @@ static bool xx_ash0_decode_attempt(const uint8_t *input, size_t input_size, cons
             goto cleanup;
         }
         if (symbol < XX_ASH0_LITERAL_LIMIT) {
-            output[output_position++] = (uint8_t)symbol;
+            if (output) output[output_position] = (uint8_t)symbol;
+            ++output_position;
         } else {
             uint32_t distance_symbol;
             size_t length = (size_t)(symbol - XX_ASH0_LITERAL_LIMIT) + XX_ASH0_MIN_MATCH;
@@ -236,17 +272,18 @@ static bool xx_ash0_decode_attempt(const uint8_t *input, size_t input_size, cons
             if (!xx_ash0_read_code(&distance_reader, &distance_tree, &distance_symbol)) {
                 goto cleanup;
             }
+            distance_tree.seen[distance_symbol] = XX_ASH0_LEAF_USED;
             distance = (size_t)distance_symbol + 1U;
             if (length > output_size - output_position || distance > output_position) {
                 goto cleanup;
             }
-            for (index = 0U; index < length; ++index) {
-                output[output_position] = output[output_position - distance];
-                ++output_position;
+            if (output) {
+                for (index = output_position; index < output_position + length; ++index) output[index] = output[index - distance];
             }
+            output_position += length;
         }
     }
-    *tight = ((input_size - (size_t)header->distance_offset) - ((distance_reader.bit_position + 7U) >> 3U)) < 4U;
+    *misfit = xx_ash0_measure_misfit(&distance_reader, &distance_tree);
     result = true;
 cleanup:
     xx_ash0_tree_cleanup(&distance_tree);
@@ -257,38 +294,22 @@ cleanup:
 bool xx_ash0_decompress_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, unsigned *distance_bits)
 {
     xx_ash0_header header;
-    bool first_tight = false;
-    bool second_tight = false;
-    bool first_ok;
-    bool second_ok;
+    unsigned wide_misfit;
+    unsigned narrow_misfit;
     if (distance_bits) *distance_bits = 0U;
     if (!input || !output || !xx_ash0_parse_header(input, input_size, &header) || output_size != (size_t)header.uncompressed_size) {
         return false;
     }
-    /* A 15-bit distance tree is tried first: a too-narrow tree can otherwise
-     * survive briefly with plausible, but wrong, match distances. */
-    first_ok = xx_ash0_decode_attempt(input, input_size, &header, output, output_size, 15U, &first_tight);
-    if (first_ok && first_tight) {
+    /* A member does not tell its width, and a small one can decode with both.  The reading that looks more like the work of a packer
+     * wins, on a tie 11 bits, the width of the System Menu.  This 11-bit attempt must not touch the text of the 15-bit attempt. */
+    if (xx_ash0_decode_attempt(input, input_size, &header, output, 15U, &wide_misfit) &&
+        (!xx_ash0_decode_attempt(input, input_size, &header, NULL, 11U, &narrow_misfit) || wide_misfit < narrow_misfit)) {
         if (distance_bits) *distance_bits = 15U;
         return true;
     }
-    second_ok = xx_ash0_decode_attempt(input, input_size, &header, output, output_size, 11U, &second_tight);
-    if (second_ok && second_tight) {
-        if (distance_bits) *distance_bits = 11U;
-        return true;
+    if (!xx_ash0_decode_attempt(input, input_size, &header, output, 11U, &narrow_misfit)) {
+        return false;
     }
-    if (first_ok) {
-        /* If both loose attempts survived, prefer the wider candidate and
-         * materialize it again because the second attempt occupied output. */
-        if (second_ok && !xx_ash0_decode_attempt(input, input_size, &header, output, output_size, 15U, &first_tight)) {
-            return false;
-        }
-        if (distance_bits) *distance_bits = 15U;
-        return true;
-    }
-    if (second_ok) {
-        if (distance_bits) *distance_bits = 11U;
-        return true;
-    }
-    return false;
+    if (distance_bits) *distance_bits = 11U;
+    return true;
 }

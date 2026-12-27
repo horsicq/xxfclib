@@ -42,7 +42,7 @@ static bool linear_import_init(linear_import_stream *s, Abstractformat *format, 
     s->module_count = le->import_module_count;
     at = (uint64_t)le->linear_offset + le->import_module_table_offset;
     end = linear_table_end(&s->input, at);
-    if (s->module_count && (!le->import_module_table_offset || at > end || s->module_count > end - at || s->module_count > SIZE_MAX / sizeof(char *))) {
+    if (s->module_count && (!le->import_module_table_offset || at > end || s->module_count > end - at || sizeof(*s->modules) > SIZE_MAX / s->module_count)) {
         s->module_count = 0;
         return linear_error(pd, "Invalid LE/LX import module table");
     }

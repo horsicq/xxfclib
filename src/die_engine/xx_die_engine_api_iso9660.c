@@ -26,6 +26,8 @@ void die_engine_api_register_iso9660(JSCtx *pCtx, JSVal object)
 bool die_engine_api_dispatch_iso9660(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int nArgc, JSVal *pArgv, JSVal *pResult)
 {
     xx_io_device *pFile = pEngine->device;
+    (void)nArgc;
+    (void)pArgv;
 
     switch (id) {
         case A_getApplicationIdentifier: *pResult = native_str_take(pCtx, native_iso_identifier(pFile, 574, 128)); return true;

@@ -56,11 +56,9 @@ size_t lzfse_encode_buffer_with_scratch(uint8_t *__restrict dst_buffer,
 
     // If we could encode, setup header and end-of-stream marker (we left room
     // for them, no need to test)
-    lzvn_compressed_block_header header;
-    header.magic = LZFSE_COMPRESSEDLZVN_BLOCK_MAGIC;
-    header.n_raw_bytes = (uint32_t)src_size;
-    header.n_payload_bytes = (uint32_t)sz;
-    memcpy(dst_buffer, &header, sizeof(header));
+    store4(dst_buffer, LZFSE_COMPRESSEDLZVN_BLOCK_MAGIC);
+    store4(dst_buffer + 4, (uint32_t)src_size);
+    store4(dst_buffer + 8, (uint32_t)sz);
     store4(dst_buffer + sizeof(lzvn_compressed_block_header) + sz,
            LZFSE_ENDOFSTREAM_BLOCK_MAGIC);
 
@@ -124,11 +122,10 @@ try_uncompressed:
   //  Compression failed for some reason.  If we can fit the data into the
   //  output buffer uncompressed, go ahead and do that instead.
   if (original_size + 12 <= dst_size && original_size < INT32_MAX) {
-    uncompressed_block_header header = {.magic = LZFSE_UNCOMPRESSED_BLOCK_MAGIC,
-                                        .n_raw_bytes = (uint32_t)src_size};
     uint8_t *dst_end = dst_buffer;
-    memcpy(dst_end, &header, sizeof header);
-    dst_end += sizeof header;
+    store4(dst_end, LZFSE_UNCOMPRESSED_BLOCK_MAGIC);
+    store4(dst_end + 4, (uint32_t)src_size);
+    dst_end += sizeof(uncompressed_block_header);
     memcpy(dst_end, src_buffer, original_size);
     dst_end += original_size;
     store4(dst_end, LZFSE_ENDOFSTREAM_BLOCK_MAGIC);

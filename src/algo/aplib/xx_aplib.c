@@ -1,14 +1,14 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * aPLib decode as the packer-embedded x86 depacker executes it. The control
- * flow below mirrors that depacker instruction for instruction (validated
- * against ANDpakk2 0.06/0.18 streams and the emulator's own step trace of the
- * same loaders): the add/adc bit reader with the carry folded into the next
- * tag byte, the gamma-coded distance loop, the two-bit/RLE length build, the
- * far-match length adjustment through cmp ebp,-0x500, and the inverted
- * end marker. A plain MSB-first tag reader mis-reads these streams as soon
- * as the buffer empties with a carry pending, so the quirk is reproduced.
+ * NRV2D with 8-bit control bytes as the x86 loader of ANDpakk2 executes it;
+ * the names say aPLib, but that is another format. The control flow below
+ * mirrors the loader instruction for instruction (validated against ANDpakk2
+ * 0.06/0.18 streams and the emulator's own step trace of the same loaders):
+ * the add/adc bit reader, in which the carry becomes the sentinel below the
+ * bits of the next control byte, the gamma-coded offset loop, the length
+ * build from two bits or a gamma code, the longer far matches through
+ * cmp ebp,-0x500, and the inverted end marker.
  */
 #include "xxfclib/algo/aplib/xx_aplib.h"
 
@@ -16,7 +16,6 @@
 #include <string.h>
 
 #define XX_APLIB_MAX_OUTPUT ((size_t)UINT32_C(0x40000000))
-#define XX_APLIB_MIN_DISTANCE 0x500U
 #define XX_APLIB_SHORT_SENTINEL 0xFFFFFB00U
 
 typedef struct xx_aplib_bits_s {
@@ -109,7 +108,7 @@ XXFC_API bool xx_aplib_decompress(const uint8_t *input, size_t input_size, uint8
                 distance_register = (uint32_t)(signed_value >> 1);
             }
             /* Length: adc ecx,ecx on the live carry, then a bit, then either
-             * the RLE run or a direct match. ecx is zero here: the previous
+             * a gamma code or a direct match. ecx is zero here: the previous
              * rep movsb consumed it. */
             length_register = length_register * 2u + bits.carry;
             length_register = length_register * 2u + (uint32_t)xx_aplib_bit(&bits);
@@ -124,7 +123,7 @@ XXFC_API bool xx_aplib_decompress(const uint8_t *input, size_t input_size, uint8
                 }
                 length_register += 2u; /* add ecx,2 */
             }
-            /* cmp ebp,0xfffffb00; adc ecx,1: far matches copy one byte less. */
+            /* cmp ebp,0xfffffb00; adc ecx,1: matches beyond 0x500 copy one byte more. */
             length_register += 1u + (distance_register < XX_APLIB_SHORT_SENTINEL ? 1u : 0u);
             {
                 int32_t offset = (int32_t)distance_register;
@@ -133,7 +132,7 @@ XXFC_API bool xx_aplib_decompress(const uint8_t *input, size_t input_size, uint8
                 if (count > output_capacity - done) return false;
                 source = (size_t)((int64_t)done + offset);
                 if (offset < 0 && source >= done) return false; /* underflow */
-                if (offset > 0 && source >= done) return false; /* aPLib offsets are backwards only */
+                if (offset > 0 && source >= done) return false; /* offsets are backwards only */
                 while (count-- != 0u) {
                     if (source >= done) return false;
                     output[done] = output[source];

@@ -277,12 +277,14 @@ static bool newwave_reader_next(newwave_reader *reader, uint32_t *code)
     if (!reader || !code) return false;
     if (reader->bit_position >= reader->bit_size) return false;
     for (index = 0U; index < reader->width; ++index) {
-        size_t bit = reader->bit_position + (size_t)index;
+        const size_t bit = reader->bit_position;
         uint32_t set = 0U;
-        if (bit < reader->bit_size) set = (uint32_t)((reader->data[bit >> 3U] >> (7U - (bit & 7U))) & 1U);
+        if (bit < reader->bit_size) {
+            set = (uint32_t)((reader->data[bit >> 3U] >> (7U - (bit & 7U))) & 1U);
+            ++reader->bit_position;
+        }
         value = (value << 1U) | set;
     }
-    reader->bit_position += reader->width;
     *code = value;
     return true;
 }

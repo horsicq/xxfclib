@@ -71,11 +71,13 @@ typedef struct xx_sqx_member {
 /**
  * @brief Decode one member of an SQX archive.
  *
- * Members [0 .. target_index] are replayed in order so that the LZ window is
- * correct for a solid target; only the target's bytes are materialised.  A
- * member before the target that fails to decode is not fatal -- the
+ * For a solid target the members [0 .. target_index] are replayed in order so
+ * that the LZ window and the PPM model are correct; only the target's bytes
+ * are materialised.  A target without the solid flag needs none of the others.
+ * A member before the target that fails to decode is not fatal -- the
  * reference keeps the state as the failure left it and carries on -- but the
- * target itself must decode completely.
+ * target itself must decode completely.  More than 4 GiB in front of a solid
+ * target are refused; a decoder object has no such limit.
  *
  * @param input         The archive image the member offsets refer to.
  * @param input_size    Length of @p input.
@@ -91,10 +93,28 @@ typedef struct xx_sqx_member {
 XXFC_API bool xx_sqx_decode_memory(const uint8_t *input, size_t input_size, const xx_sqx_member *members, size_t member_count, size_t target_index, uint8_t *output,
                                    size_t output_size, size_t *written);
 
+/** Decoder that keeps the solid state, for members taken in archive order. */
 typedef struct xx_sqx_decoder_s xx_sqx_decoder;
 
 XXFC_API xx_sqx_decoder *xx_sqx_decoder_create(void);
 XXFC_API void xx_sqx_decoder_free(xx_sqx_decoder *dec);
+
+/**
+ * @brief Decode the next member of the archive.
+ *
+ * With @p output NULL the member is only replayed for the solid state of a
+ * later one.  That succeeds for every member: one that is damaged or not
+ * supported leaves @p written 0, and is no more fatal to the members behind it
+ * than in xx_sqx_decode_memory.  The decoder also goes on after a member whose
+ * decoding failed.
+ *
+ * @param member       The member; it must follow the one of the last call,
+ *                     unless it is not solid.
+ * @param output       Receives the plaintext, or NULL.
+ * @param output_size  Capacity of @p output; at least unpacked_size.
+ * @param written      Receives the size of the decoded member; set on every path.
+ * @return true when the member decoded completely, or was replayed.
+ */
 XXFC_API bool xx_sqx_decoder_decode(xx_sqx_decoder *dec, const uint8_t *input, size_t input_size, const xx_sqx_member *member, uint8_t *output, size_t output_size,
                                     size_t *written);
 

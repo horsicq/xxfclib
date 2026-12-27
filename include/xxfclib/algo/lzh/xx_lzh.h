@@ -21,11 +21,13 @@ XXFC_API bool xx_lzh1_decode_memory_ext(const uint8_t *input, size_t input_size,
 XXFC_API bool xx_lzh1_decode_to_device(xx_io_device *input, uint64_t input_size, xx_io_device *output, uint64_t output_size, uint64_t *written, xx_pd_struct *pd);
 
 /**
- * @brief Decode an LHA -lh4-/-lh5-/-lh6-/-lh7- stream.
+ * @brief Decode an LHA -lh4-/-lh5-/-lh6-/-lh7-/-lhx- or LHARK -lk7- stream.
  *
- * These four share one algorithm and differ only in window size, which @p
- * method selects: 4 = 4 KiB, 5 = 8 KiB, 6 = 32 KiB, 7 = 64 KiB. -lh5- is the
- * common one, and is also what Crusher! writes for its "crushed" members.
+ * The first five share one algorithm and differ only in window size, which @p
+ * method selects: 4 = 4 KiB, 5 = 8 KiB, 6 = 32 KiB, 7 = 64 KiB, 8 = 1 MiB
+ * (-lhx-). -lh5- is the common one, and is also what Crusher! writes for its
+ * "crushed" members. Method 9 is -lk7-: 64 KiB, with length and distance codes
+ * of its own.
  *
  * Unlike -lh1- (adaptive Huffman over a 4 KiB window) this is block based:
  * each block declares its own literal and position Huffman tables, themselves
@@ -35,7 +37,7 @@ XXFC_API bool xx_lzh1_decode_to_device(xx_io_device *input, uint64_t input_size,
  * @param input_size  Length of @p input.
  * @param output      Receives the decoded bytes.
  * @param output_size Exact expected size; decoding stops there.
- * @param method      4, 5, 6 or 7.
+ * @param method      4 to 9; any other value fails.
  * @param written     Receives the number of bytes produced. May be NULL.
  * @return true when exactly @p output_size bytes were produced from a
  *         well-formed stream.

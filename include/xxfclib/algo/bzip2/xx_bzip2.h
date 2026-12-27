@@ -69,6 +69,8 @@ XXFC_API bool xx_bzip2_unpack_device_to_memory(xx_io_device *src_dev, int64_t sr
                                                xx_pd_struct *pd);
 
 XXFC_API bool xx_bzip2_unpack_memory_to_device(const void *src_buf, size_t comp_size, xx_io_device *dst_dev, xx_pd_struct *pd);
+/** xx_bzip2_unpack_device_ex() for a stream in memory: consumed, when
+ * supplied, is the exact stream length, or zero on failure. */
 XXFC_API bool xx_bzip2_unpack_memory_to_device_ex(const void *src_buf, size_t comp_size, xx_io_device *dst_dev, size_t *consumed, xx_pd_struct *pd);
 
 XXFC_API bool xx_bzip2_decompress_memory(const void *src_buf, size_t src_size, void *dst_buf, size_t dst_buf_size, size_t *out_written);

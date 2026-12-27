@@ -128,41 +128,36 @@ static bool xx_ti99_run(const uint8_t *input, size_t input_size, uint8_t *output
 
     xx_ti99_reader_init(&reader, input, input_size);
 
-    while (produced < cap) {
+    for (;;) {
         int code = 0;
         int current = 0;
         int guard = 0;
         size_t depth = 0;
 
-        if (!xx_ti99_reader_next(&reader, &code)) {
-            /* Code stream exhausted at a code boundary: a clean end. */
-            ended = true;
-            break;
-        }
-        if (code == XX_TI99_END) {
+        if (!xx_ti99_reader_next(&reader, &code) || (code == XX_TI99_END)) {
+            /* Running out of codes at a code boundary is as clean an end as
+             * the END code. */
             ended = true;
             break;
         }
 
         if (code == XX_TI99_CLEAR) {
             xx_ti99_reader_reset(&reader);
-            if (!xx_ti99_reader_next(&reader, &code)) {
-                ended = true;
-                break;
-            }
             /* DELIBERATE ASYMMETRY, kept from the reference: a non-literal
              * code straight after a CLEAR ends the stream quietly, while the
              * same code at the very start of the stream is a hard failure
              * (below).  Do not "fix" one to match the other. */
-            if (code > 0xff) {
+            if (!xx_ti99_reader_next(&reader, &code) || (code > 0xff)) {
                 ended = true;
                 break;
             }
-            previous = code;
-            previous_first = (uint8_t)code;
-            if (output) output[produced] = (uint8_t)code;
-            ++produced;
-            continue;
+            previous = -1;
+        }
+
+        if (produced >= cap) {
+            /* Full on a phrase boundary, but the stream has more to say. */
+            ok = truncate_ok;
+            break;
         }
 
         if (previous < 0) {
@@ -227,15 +222,6 @@ static bool xx_ti99_run(const uint8_t *input, size_t input_size, uint8_t *output
         previous_first = (uint8_t)current;
     }
 
-    if (ok && !ended && (produced >= cap) && !truncate_ok) {
-        /* Filled the buffer exactly on a phrase boundary but the stream has
-         * more to say: still an overflow for the strict contract. */
-        int probe = 0;
-        xx_ti99_reader look = reader;
-        if (xx_ti99_reader_next(&look, &probe) && (probe != XX_TI99_END)) ok = false;
-        else ended = true;
-    }
-
     if (consumed) {
         uint64_t bytes = (reader.bit_pos + 7u) / 8u;
         if (bytes > (uint64_t)input_size) bytes = (uint64_t)input_size;
@@ -244,10 +230,8 @@ static bool xx_ti99_run(const uint8_t *input, size_t input_size, uint8_t *output
 
     xx_mem_free(tables);
 
-    if (!ok) return false;
-    if (produced == 0) return false;
-
-    if (written) *written = produced;
+    if (written && (ok || truncate_ok)) *written = produced;
+    if (!ok || (produced == 0)) return false;
     if (complete) *complete = ended;
 
     return true;

@@ -1,6 +1,8 @@
 # lztans 0.1.1
 
-The upstream Rust source files, README and license texts are unmodified. The public release also includes synthetic test vectors and examples.
+The upstream README and license texts are unmodified. The public release also includes synthetic test vectors and examples.
+
+The Rust source files have one local change: `entropy::Work` limits the bytes that all coded arrays of a sub-chunk decode to, nested ones included, to 16 times the size of the sub-chunk plus 4,096. Upstream limits each array but not their sum, so ten input bytes could cost a quarter megabyte of work.
 
 - [Source repository at commit 18939f7](https://github.com/patodois/lztans/tree/18939f7b643b6909adf2940f3fa187deb9edbfe2)
 - [Published release archive](https://static.crates.io/crates/lztans/lztans-0.1.1.crate)

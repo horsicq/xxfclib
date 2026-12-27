@@ -1,9 +1,9 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
  *
- * LHA -lh4-/-lh5-/-lh6-/-lh7-.
+ * LHA -lh4-/-lh5-/-lh6-/-lh7-, its extension -lhx- and LHARK -lk7-.
  *
- * One algorithm, four window sizes. A stream is a sequence of blocks; each
+ * One algorithm, five window sizes. A stream is a sequence of blocks; each
  * block declares its own Huffman tables and then the number of symbols coded
  * with them:
  *
@@ -16,16 +16,17 @@
  * A symbol below 256 is a literal. At or above it, the symbol encodes a match
  * length (symbol - 256 + 3) and is followed by a position code: code 0 means
  * distance 1, and code p > 1 means distance (1 << (p-1)) + (p-1 raw bits) + 1.
+ * LHARK differs: long match lengths are classes with raw bits behind them, and
+ * there are two position codes per power of two.
  *
  * Two deliberate departures from the reference, neither of which changes the
  * bytes produced:
  *
- * Canonical Huffman rather than a direct-index table with a binary tree for
- * overlong codes. The reference's tables are built by walking symbols in order
- * and handing out consecutive bit patterns per length, which is the definition
- * of a canonical code -- so decoding it canonically gives the same symbol for
- * the same bits, in a third of the lines. The reference's table/tree split is
- * a speed optimisation, and this decoder is not on a hot path.
+ * Codes too long for the direct-index table are matched canonically, length by
+ * length, rather than through a binary tree. The reference's tables are built
+ * by walking symbols in order and handing out consecutive bit patterns per
+ * length, which is the definition of a canonical code, so this gives the same
+ * symbol for the same bits.
  *
  * The output buffer is its own window. The reference keeps a separate 128 KiB
  * ring and copies out of it; here a back-reference reads the bytes already
@@ -41,12 +42,16 @@
 
 #include "xxfclib/memory/xx_memory.h"
 
+#include <string.h>
+
 #define XX_LZH5_MIN_MATCH 3
 #define XX_LZH5_MAX_MATCH 256
 /* 256 literals + (256 - 3 + 1) lengths */
 #define XX_LZH5_LT_SIZE (256 + XX_LZH5_MAX_MATCH - XX_LZH5_MIN_MATCH + 1)
 #define XX_LZH5_PT_SIZE 19
 #define XX_LZH5_MAX_BITS 16
+/* Codes up to this length are resolved with one table access. */
+#define XX_LZH5_FAST_BITS 9
 /* Window pre-fill, which is what a reference before the start of output
  * resolves to. */
 #define XX_LZH5_WINDOW_FILL 0x20U
@@ -55,9 +60,8 @@ typedef struct xx_lzh5_bits_s {
     const uint8_t *data;
     size_t size;
     size_t position; /* next byte to load */
-    uint32_t cache;
-    int available; /* bits currently in cache */
-    bool overrun;  /* a read went past the end of input */
+    uint64_t cache;  /* the next bits, first one on top, zeros behind the last */
+    int available;   /* input bits in cache; negative once a read went past the end */
 } xx_lzh5_bits;
 
 /*
@@ -69,8 +73,11 @@ typedef struct xx_lzh5_huff_s {
     int first_code[XX_LZH5_MAX_BITS + 1];
     int first_index[XX_LZH5_MAX_BITS + 1];
     uint16_t symbols[XX_LZH5_LT_SIZE];
+    /* symbol << 5 | length for every value of the next XX_LZH5_FAST_BITS bits;
+     * zero where the code is longer. */
+    uint16_t fast[1 << XX_LZH5_FAST_BITS];
     int max_bits;
-    /* A table with exactly one symbol carries no bits at all: every lookup
+    /* A table that names its only symbol carries no bits at all: every lookup
      * returns that symbol without consuming input. */
     bool single;
     uint16_t single_symbol;
@@ -83,74 +90,64 @@ static void xx_lzh5_bits_init(xx_lzh5_bits *bits, const uint8_t *data, size_t si
     bits->position = 0U;
     bits->cache = 0U;
     bits->available = 0;
-    bits->overrun = false;
+}
+
+/* Load whole bytes until the cache is full or the input is used up. */
+static inline void xx_lzh5_refill(xx_lzh5_bits *bits)
+{
+    while (bits->available <= 56 && bits->position < bits->size) {
+        bits->cache |= (uint64_t)bits->data[bits->position++] << (56 - bits->available);
+        bits->available += 8;
+    }
+}
+
+static inline void xx_lzh5_skip(xx_lzh5_bits *bits, int count)
+{
+    bits->cache <<= count;
+    bits->available -= count;
 }
 
 /*
- * Past the end of input the reader yields zero bits and raises the overrun
- * flag. LHA encoders pad the final byte, so a few zero bits at the end are
- * normal; the flag only matters when the caller has not yet produced the
- * expected output, which is checked at the end.
+ * Past the end of input the reader yields zero bits, and `available` stays
+ * negative from then on. LHA encoders pad the final byte, so bits left over
+ * there are normal; a symbol that needed bits past the end is not.
  */
-static uint32_t xx_lzh5_read_bits(xx_lzh5_bits *bits, int count)
+static inline uint32_t xx_lzh5_read_bits(xx_lzh5_bits *bits, int count)
 {
     uint32_t result;
 
     if (count <= 0) return 0U;
-    while (bits->available < count) {
-        uint8_t next = 0U;
-        if (bits->position < bits->size) {
-            next = bits->data[bits->position++];
-        } else {
-            bits->overrun = true;
-        }
-        bits->cache = (bits->cache << 8) | next;
-        bits->available += 8;
-    }
-    result = (bits->cache >> (bits->available - count)) & ((count >= 32) ? 0xFFFFFFFFU : ((1U << count) - 1U));
-    bits->available -= count;
+    if (bits->available < count) xx_lzh5_refill(bits);
+    result = (uint32_t)(bits->cache >> (64 - count));
+    xx_lzh5_skip(bits, count);
     return result;
 }
 
-static XXFC_MAYBE_UNUSED uint32_t xx_lzh5_peek_bits(xx_lzh5_bits *bits, int count)
+static inline bool xx_lzh5_overrun(const xx_lzh5_bits *bits)
 {
-    uint32_t result = xx_lzh5_read_bits(bits, count);
-
-    bits->available += count;
-    return result;
+    return bits->available < 0;
 }
 
 /*
  * Build a canonical table from code lengths. Rejects anything that is not a
  * complete code, which is the same Kraft-equality test the reference spells
- * as "the accumulated bit patterns must total 0x10000".
+ * as "the accumulated bit patterns must total 0x10000". A lone length is
+ * incomplete too: writers name an only symbol outright, with a count of zero.
  */
 static bool xx_lzh5_build(xx_lzh5_huff *table, const uint8_t *lengths, int count)
 {
     int length;
     int index;
     int code = 0;
-    int total = 0;
     int next_index[XX_LZH5_MAX_BITS + 1];
 
-    xx_mem_zero(table, sizeof(*table));
+    xx_mem_zero(table->count, sizeof(table->count));
+    xx_mem_zero(table->fast, sizeof(table->fast));
+    table->max_bits = 0;
+    table->single = false;
     for (index = 0; index < count; ++index) {
         if (lengths[index] > XX_LZH5_MAX_BITS) return false;
-        if (lengths[index] != 0U) {
-            ++table->count[lengths[index]];
-            ++total;
-        }
-    }
-    if (total == 0) return false;
-    if (total == 1) {
-        for (index = 0; index < count; ++index) {
-            if (lengths[index] != 0U) {
-                table->single = true;
-                table->single_symbol = (uint16_t)index;
-                return true;
-            }
-        }
-        return false;
+        if (lengths[index] != 0U) ++table->count[lengths[index]];
     }
 
     for (length = 1; length <= XX_LZH5_MAX_BITS; ++length) {
@@ -173,22 +170,35 @@ static bool xx_lzh5_build(xx_lzh5_huff *table, const uint8_t *lengths, int count
     for (index = 0; index < count; ++index) {
         uint8_t length_value = lengths[index];
         if (length_value != 0U) {
-            table->symbols[next_index[length_value]++] = (uint16_t)index;
+            int slot = next_index[length_value]++;
+            table->symbols[slot] = (uint16_t)index;
+            if (length_value <= XX_LZH5_FAST_BITS) {
+                int span = 1 << (XX_LZH5_FAST_BITS - length_value);
+                uint16_t *entry = table->fast + (table->first_code[length_value] + slot - table->first_index[length_value]) * span;
+                while (span-- > 0) *entry++ = (uint16_t)((index << 5) | length_value);
+            }
         }
     }
     return true;
 }
 
-static int xx_lzh5_decode_symbol(xx_lzh5_bits *bits, const xx_lzh5_huff *table)
+static inline int xx_lzh5_decode_symbol(xx_lzh5_bits *bits, const xx_lzh5_huff *table)
 {
+    uint32_t next;
     int length;
-    int code = 0;
 
     if (table->single) return (int)table->single_symbol;
-    for (length = 1; length <= table->max_bits; ++length) {
-        code = (code << 1) | (int)xx_lzh5_read_bits(bits, 1);
-        if (table->count[length] != 0 && code - table->first_code[length] < table->count[length]) {
-            return (int)table->symbols[table->first_index[length] + (code - table->first_code[length])];
+    if (bits->available < XX_LZH5_MAX_BITS) xx_lzh5_refill(bits);
+    next = table->fast[bits->cache >> (64 - XX_LZH5_FAST_BITS)];
+    if (next != 0U) {
+        xx_lzh5_skip(bits, (int)(next & 31U));
+        return (int)(next >> 5);
+    }
+    for (length = XX_LZH5_FAST_BITS + 1; length <= table->max_bits; ++length) {
+        int offset = (int)(bits->cache >> (64 - length)) - table->first_code[length];
+        if (offset < table->count[length]) {
+            xx_lzh5_skip(bits, length);
+            return (int)table->symbols[table->first_index[length] + offset];
         }
     }
     return -1;
@@ -222,7 +232,6 @@ static bool xx_lzh5_read_pt(xx_lzh5_bits *bits, xx_lzh5_huff *table, int size, i
         /* No lengths: the whole table is one symbol, named outright. */
         int symbol = (int)xx_lzh5_read_bits(bits, count_bits);
         if (symbol >= size) return false;
-        xx_mem_zero(table, sizeof(*table));
         table->single = true;
         table->single_symbol = (uint16_t)symbol;
         return true;
@@ -242,7 +251,7 @@ static bool xx_lzh5_read_pt(xx_lzh5_bits *bits, xx_lzh5_huff *table, int size, i
             if (skip > available - 3) return false;
             while (skip-- > 0) lengths[index++] = 0U;
         }
-        if (bits->overrun) return false;
+        if (xx_lzh5_overrun(bits)) return false;
     }
     return xx_lzh5_build(table, lengths, available);
 }
@@ -257,7 +266,6 @@ static bool xx_lzh5_read_literal(xx_lzh5_bits *bits, const xx_lzh5_huff *pre, xx
     if (available == 0) {
         int symbol = (int)xx_lzh5_read_bits(bits, 9);
         if (symbol >= XX_LZH5_LT_SIZE) return false;
-        xx_mem_zero(table, sizeof(*table));
         table->single = true;
         table->single_symbol = (uint16_t)symbol;
         return true;
@@ -267,7 +275,7 @@ static bool xx_lzh5_read_literal(xx_lzh5_bits *bits, const xx_lzh5_huff *pre, xx
 
     while (index < available) {
         int symbol = xx_lzh5_decode_symbol(bits, pre);
-        if (symbol < 0 || bits->overrun) return false;
+        if (symbol < 0 || xx_lzh5_overrun(bits)) return false;
         if (symbol > 2) {
             /* Codes three and up are a length, biased by two. */
             lengths[index++] = (uint8_t)(symbol - 2);
@@ -318,7 +326,7 @@ static bool xx_lzh5_decode_impl(const uint8_t *input, size_t input_size, uint8_t
     while (produced < output_size) {
         int block_symbols = (int)xx_lzh5_read_bits(&bits, 16);
 
-        if (bits.overrun) return false;
+        if (xx_lzh5_overrun(&bits)) return false;
         if (block_symbols == 0) return false;
 
         if (!xx_lzh5_read_pt(&bits, &pre, XX_LZH5_PT_SIZE, 5, false) || !xx_lzh5_read_literal(&bits, &pre, &literal) ||
@@ -330,7 +338,7 @@ static bool xx_lzh5_decode_impl(const uint8_t *input, size_t input_size, uint8_t
             --block_symbols;
             int symbol = xx_lzh5_decode_symbol(&bits, &literal);
 
-            if (symbol < 0 || bits.overrun) return false;
+            if (symbol < 0 || xx_lzh5_overrun(&bits)) return false;
             if (symbol < 256) {
                 output[produced++] = (uint8_t)symbol;
                 continue;
@@ -347,13 +355,13 @@ static bool xx_lzh5_decode_impl(const uint8_t *input, size_t input_size, uint8_t
                             length = 514;
                         }
                     }
-                    if (bits.overrun || (size_t)length > output_size - produced) return false;
+                    if (xx_lzh5_overrun(&bits) || (size_t)length > output_size - produced) return false;
                 }
                 int code = xx_lzh5_decode_symbol(&bits, &position);
                 size_t distance;
-                size_t index;
+                size_t count;
 
-                if (code < 0 || code >= position_size || bits.overrun) {
+                if (code < 0 || code >= position_size || xx_lzh5_overrun(&bits)) {
                     return false;
                 }
                 if (method == 9 && code > 31) return false;
@@ -365,16 +373,23 @@ static bool xx_lzh5_decode_impl(const uint8_t *input, size_t input_size, uint8_t
                 } else {
                     distance = ((size_t)1U << (code - 1)) + (size_t)xx_lzh5_read_bits(&bits, code - 1) + 1U;
                 }
-                if (bits.overrun) return false;
+                if (xx_lzh5_overrun(&bits)) return false;
                 if (exact && (size_t)length > output_size - produced) return false;
                 if (distance > ((size_t)1U << window_bits)) return false;
 
-                for (index = 0; index < (size_t)length && produced < output_size; ++index) {
-                    /* Before the start of output the window was pre-filled
-                     * with spaces; reproduce that rather than reading out of
-                     * bounds. */
-                    output[produced] = (distance > produced) ? (uint8_t)XX_LZH5_WINDOW_FILL : output[produced - distance];
-                    ++produced;
+                count = output_size - produced;
+                if (count > (size_t)length) count = (size_t)length;
+                /* Before the start of output the window was pre-filled with
+                 * spaces; reproduce that rather than reading out of bounds. */
+                for (; count != 0U && distance > produced; --count) output[produced++] = (uint8_t)XX_LZH5_WINDOW_FILL;
+                if (distance >= 8U && output_size - produced >= count + 8U) {
+                    /* Whole words may run past the match here: the buffer goes
+                     * on and the next symbols overwrite what is too much. */
+                    size_t end = produced + count;
+                    for (; produced < end; produced += 8U) memcpy(output + produced, output + produced - distance, 8U);
+                    produced = end;
+                } else {
+                    for (; count != 0U; --count, ++produced) output[produced] = output[produced - distance];
                 }
             }
         }
@@ -384,9 +399,7 @@ static bool xx_lzh5_decode_impl(const uint8_t *input, size_t input_size, uint8_t
     /* Exact container users authenticate the complete encoded member. Only
      * zero fill within its last byte is permitted; whole trailing bytes,
      * unconsumed symbols and clipped matches are never accepted here. */
-    if (exact && (bits.overrun || bits.position != input_size || bits.available < 0 || bits.available > 7 ||
-                  (bits.available && (bits.cache & ((1U << bits.available) - 1U)) != 0U)))
-        return false;
+    if (exact && (bits.position != input_size || bits.available < 0 || bits.available > 7 || bits.cache != 0U)) return false;
     if (written) *written = produced;
     return produced == output_size;
 }

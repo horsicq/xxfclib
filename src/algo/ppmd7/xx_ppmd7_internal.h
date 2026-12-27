@@ -21,7 +21,7 @@
 
 /* Internal header for the xx_ppmd implementation. Not part of the public API.
  *
- * Implements PPMd variant I rev.1 (PPMd7) — the variant used by ZIP method 98.
+ * Implements PPMd variant H (PPMd7) — the variant used by 7z and RAR 3.
  * Algorithm by Dmitry Shkarin (public domain, 1997-2006).
  * Range coder adaptations by Igor Pavlov (public domain).
  */
@@ -42,6 +42,16 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* The library has names of its own for these, so that a program which links
+ * it statically can contain 7-Zip's Ppmd7 as well. */
+#define PPMD7_kExpEscape xx_PPMD7_kExpEscape
+#define Ppmd7_Construct xx_Ppmd7_Construct
+#define Ppmd7_Alloc xx_Ppmd7_Alloc
+#define Ppmd7_Free xx_Ppmd7_Free
+#define Ppmd7_Init xx_Ppmd7_Init
+#define Ppmd7_DecodeSymbol xx_Ppmd7_DecodeSymbol
+#define Ppmd7_EncodeSymbol xx_Ppmd7_EncodeSymbol
 
 #define PPMD7_MIN_ORDER 2
 #define PPMD7_MAX_ORDER 64
@@ -202,12 +212,6 @@ bool Ppmd7_Alloc(CPpmd7 *p, uint32_t size);
 void Ppmd7_Free(CPpmd7 *p);
 void Ppmd7_Init(CPpmd7 *p, unsigned maxOrder);
 
-void Ppmd7_Update1(CPpmd7 *p);
-void Ppmd7_Update1_0(CPpmd7 *p);
-void Ppmd7_Update2(CPpmd7 *p);
-void Ppmd7_UpdateBin(CPpmd7 *p);
-CPpmd_See *Ppmd7_MakeEscFreq(CPpmd7 *p, unsigned numMasked, uint32_t *scale);
-
 void xx_ppmd7_update_model(CPpmd7 *p);
 void xx_ppmd7_rescale(CPpmd7 *p);
 
@@ -251,7 +255,7 @@ static inline void ppmd7_update_bin(CPpmd7 *p)
 {
     p->FoundState->Freq = (uint8_t)(p->FoundState->Freq + (p->FoundState->Freq < 128 ? 1 : 0));
     p->PrevSuccess = 1;
-    p->RunLength++;
+    p->RunLength = (int32_t)((uint32_t)p->RunLength + 1U); /* wraps in a run of 2^31 symbols */
     ppmd7_next_context(p);
 }
 
@@ -288,6 +292,13 @@ static inline CPpmd_See *ppmd7_make_esc_freq(CPpmd7 *p, unsigned numMasked, uint
 #define Ppmd7_Update2(p) ppmd7_update2(p)
 #define Ppmd7_UpdateBin(p) ppmd7_update_bin(p)
 #define Ppmd7_MakeEscFreq(p, numMasked, escFreq) ppmd7_make_esc_freq((p), (numMasked), (escFreq))
+
+/* One call takes everything or fails.  The POSIX file device reports a full
+ * disk by a short count, and accepts what is passed again without writing it. */
+static inline bool ppmd7_write_all(xx_io_device *dev, const uint8_t *data, size_t size)
+{
+    return size == 0 || xx_io_write(dev, data, size) == (ssize_t)size;
+}
 
 /* =========================================================================
  * Range decoder

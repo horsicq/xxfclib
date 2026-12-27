@@ -504,6 +504,16 @@ int Ppmd7_DecodeSymbol(CPpmd7 *p, ppmd7_range_dec *rc)
     return stop_sym;
 }
 
+static bool ppmd7_put_output(xx_io_device *dst_dev, uint8_t *mem_dst, size_t mem_cap, uint64_t written, const uint8_t *data, size_t size)
+{
+    if (dst_dev) return ppmd7_write_all(dst_dev, data, size);
+    if (mem_dst) {
+        if (written + (uint64_t)size > (uint64_t)mem_cap) return false;
+        xx_rt_memcpy(mem_dst + (size_t)written, data, size);
+    }
+    return true;
+}
+
 static bool xx_ppmd7_decompress_stream_impl(ppmd7_range_dec *rd, int order, uint32_t mem_size, xx_io_device *dst_dev, uint8_t *mem_dst, size_t mem_cap,
                                             size_t *out_written, xx_pd_struct *pd, bool size_defined, uint64_t expected_size)
 {
@@ -579,18 +589,10 @@ static bool xx_ppmd7_decompress_stream_impl(ppmd7_range_dec *rd, int order, uint
         opos += n;
 
         if (opos >= io_capacity) {
-            if (dst_dev) {
-                ssize_t w = xx_io_write(dst_dev, outbuf, opos);
-                if (w < 0 || (size_t)w != opos) {
-                    ok = false;
-                    break;
-                }
-            } else if (mem_dst) {
-                if (tot + (uint64_t)opos > (uint64_t)mem_cap) {
-                    ok = false;
-                    break;
-                }
-                xx_rt_memcpy(mem_dst + (size_t)tot, outbuf, opos);
+            if (!ppmd7_put_output(dst_dev, mem_dst, mem_cap, tot, outbuf, opos)) {
+                opos = 0;
+                ok = false;
+                break;
             }
             tot += (uint64_t)opos;
             opos = 0;
@@ -611,16 +613,15 @@ static bool xx_ppmd7_decompress_stream_impl(ppmd7_range_dec *rd, int order, uint
         ok = false;
     }
 
-    if (ok && opos > 0) {
-        if (dst_dev) {
-            ssize_t w = xx_io_write(dst_dev, outbuf, opos);
-            if (w < 0 || (size_t)w != opos) ok = false;
-        } else if (mem_dst) {
-            if (tot + (uint64_t)opos <= (uint64_t)mem_cap) xx_rt_memcpy(mem_dst + (size_t)tot, outbuf, opos);
-            else ok = false;
+    /* What was decoded before the end of a cut stream, or before damage,
+     * still reaches the output. */
+    if (opos > 0 && (ok || !(pd && xx_pd_is_stopped(pd)))) {
+        if (ppmd7_put_output(dst_dev, mem_dst, mem_cap, tot, outbuf, opos)) {
+            tot += (uint64_t)opos;
+            if (pd && pd_level >= 0) xx_pd_set_current(pd, pd_level, tot);
+        } else {
+            ok = false;
         }
-        tot += (uint64_t)opos;
-        if (pd && pd_level >= 0) xx_pd_set_current(pd, pd_level, tot);
     }
 
     if (out_written) *out_written = (size_t)tot;

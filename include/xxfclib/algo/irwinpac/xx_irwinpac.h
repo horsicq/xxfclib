@@ -48,10 +48,12 @@ extern "C" {
  * @param input       Stream starting at the first chunk header.
  * @param input_size  Length of @p input.
  * @param output      Destination buffer.
- * @param output_size Capacity of @p output; also the point at which the decode
- *                    stops early, matching the reference's nProcessedLimit.
- * @param written     Receives the produced size; set on every path.
- * @return true only on a complete decode.
+ * @param output_size Capacity of @p output. A chain that decodes to more than
+ *                    this is a failure, never a truncation; use
+ *                    xx_irwinpac_scan_memory() to learn the size.
+ * @param written     Receives the produced size; set on every path, 0 on
+ *                    failure.
+ * @return true only when the whole chain was decoded.
  */
 XXFC_API bool xx_irwinpac_decode_memory(const uint8_t *input, size_t input_size, uint8_t *output, size_t output_size, size_t *written);
 

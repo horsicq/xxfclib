@@ -78,6 +78,9 @@ typedef bool (*xx_fs_platform_entry_fn)(void *context, const char *name, bool is
  */
 bool xx_fs_platform_enumerate(const char *path, xx_fs_platform_entry_fn callback, void *context);
 
+/** When follow_links is false, report only direct regular files and directories. */
+bool xx_fs_platform_enumerate_ex(const char *path, xx_fs_platform_entry_fn callback, void *context, bool follow_links);
+
 /** @brief The separator this platform writes, '\\' on Windows and '/' elsewhere. */
 char xx_fs_platform_separator(void);
 

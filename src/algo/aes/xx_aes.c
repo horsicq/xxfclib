@@ -43,6 +43,35 @@
 #endif
 #endif
 
+/* FIPS 197 substitution box and its inverse. */
+static const uint8_t xx_aes_sbox[256] = {
+    0x63U, 0x7CU, 0x77U, 0x7BU, 0xF2U, 0x6BU, 0x6FU, 0xC5U, 0x30U, 0x01U, 0x67U, 0x2BU, 0xFEU, 0xD7U, 0xABU, 0x76U, 0xCAU, 0x82U, 0xC9U, 0x7DU, 0xFAU, 0x59U,
+    0x47U, 0xF0U, 0xADU, 0xD4U, 0xA2U, 0xAFU, 0x9CU, 0xA4U, 0x72U, 0xC0U, 0xB7U, 0xFDU, 0x93U, 0x26U, 0x36U, 0x3FU, 0xF7U, 0xCCU, 0x34U, 0xA5U, 0xE5U, 0xF1U,
+    0x71U, 0xD8U, 0x31U, 0x15U, 0x04U, 0xC7U, 0x23U, 0xC3U, 0x18U, 0x96U, 0x05U, 0x9AU, 0x07U, 0x12U, 0x80U, 0xE2U, 0xEBU, 0x27U, 0xB2U, 0x75U, 0x09U, 0x83U,
+    0x2CU, 0x1AU, 0x1BU, 0x6EU, 0x5AU, 0xA0U, 0x52U, 0x3BU, 0xD6U, 0xB3U, 0x29U, 0xE3U, 0x2FU, 0x84U, 0x53U, 0xD1U, 0x00U, 0xEDU, 0x20U, 0xFCU, 0xB1U, 0x5BU,
+    0x6AU, 0xCBU, 0xBEU, 0x39U, 0x4AU, 0x4CU, 0x58U, 0xCFU, 0xD0U, 0xEFU, 0xAAU, 0xFBU, 0x43U, 0x4DU, 0x33U, 0x85U, 0x45U, 0xF9U, 0x02U, 0x7FU, 0x50U, 0x3CU,
+    0x9FU, 0xA8U, 0x51U, 0xA3U, 0x40U, 0x8FU, 0x92U, 0x9DU, 0x38U, 0xF5U, 0xBCU, 0xB6U, 0xDAU, 0x21U, 0x10U, 0xFFU, 0xF3U, 0xD2U, 0xCDU, 0x0CU, 0x13U, 0xECU,
+    0x5FU, 0x97U, 0x44U, 0x17U, 0xC4U, 0xA7U, 0x7EU, 0x3DU, 0x64U, 0x5DU, 0x19U, 0x73U, 0x60U, 0x81U, 0x4FU, 0xDCU, 0x22U, 0x2AU, 0x90U, 0x88U, 0x46U, 0xEEU,
+    0xB8U, 0x14U, 0xDEU, 0x5EU, 0x0BU, 0xDBU, 0xE0U, 0x32U, 0x3AU, 0x0AU, 0x49U, 0x06U, 0x24U, 0x5CU, 0xC2U, 0xD3U, 0xACU, 0x62U, 0x91U, 0x95U, 0xE4U, 0x79U,
+    0xE7U, 0xC8U, 0x37U, 0x6DU, 0x8DU, 0xD5U, 0x4EU, 0xA9U, 0x6CU, 0x56U, 0xF4U, 0xEAU, 0x65U, 0x7AU, 0xAEU, 0x08U, 0xBAU, 0x78U, 0x25U, 0x2EU, 0x1CU, 0xA6U,
+    0xB4U, 0xC6U, 0xE8U, 0xDDU, 0x74U, 0x1FU, 0x4BU, 0xBDU, 0x8BU, 0x8AU, 0x70U, 0x3EU, 0xB5U, 0x66U, 0x48U, 0x03U, 0xF6U, 0x0EU, 0x61U, 0x35U, 0x57U, 0xB9U,
+    0x86U, 0xC1U, 0x1DU, 0x9EU, 0xE1U, 0xF8U, 0x98U, 0x11U, 0x69U, 0xD9U, 0x8EU, 0x94U, 0x9BU, 0x1EU, 0x87U, 0xE9U, 0xCEU, 0x55U, 0x28U, 0xDFU, 0x8CU, 0xA1U,
+    0x89U, 0x0DU, 0xBFU, 0xE6U, 0x42U, 0x68U, 0x41U, 0x99U, 0x2DU, 0x0FU, 0xB0U, 0x54U, 0xBBU, 0x16U};
+
+static const uint8_t xx_aes_inverse_sbox[256] = {
+    0x52U, 0x09U, 0x6AU, 0xD5U, 0x30U, 0x36U, 0xA5U, 0x38U, 0xBFU, 0x40U, 0xA3U, 0x9EU, 0x81U, 0xF3U, 0xD7U, 0xFBU, 0x7CU, 0xE3U, 0x39U, 0x82U, 0x9BU, 0x2FU,
+    0xFFU, 0x87U, 0x34U, 0x8EU, 0x43U, 0x44U, 0xC4U, 0xDEU, 0xE9U, 0xCBU, 0x54U, 0x7BU, 0x94U, 0x32U, 0xA6U, 0xC2U, 0x23U, 0x3DU, 0xEEU, 0x4CU, 0x95U, 0x0BU,
+    0x42U, 0xFAU, 0xC3U, 0x4EU, 0x08U, 0x2EU, 0xA1U, 0x66U, 0x28U, 0xD9U, 0x24U, 0xB2U, 0x76U, 0x5BU, 0xA2U, 0x49U, 0x6DU, 0x8BU, 0xD1U, 0x25U, 0x72U, 0xF8U,
+    0xF6U, 0x64U, 0x86U, 0x68U, 0x98U, 0x16U, 0xD4U, 0xA4U, 0x5CU, 0xCCU, 0x5DU, 0x65U, 0xB6U, 0x92U, 0x6CU, 0x70U, 0x48U, 0x50U, 0xFDU, 0xEDU, 0xB9U, 0xDAU,
+    0x5EU, 0x15U, 0x46U, 0x57U, 0xA7U, 0x8DU, 0x9DU, 0x84U, 0x90U, 0xD8U, 0xABU, 0x00U, 0x8CU, 0xBCU, 0xD3U, 0x0AU, 0xF7U, 0xE4U, 0x58U, 0x05U, 0xB8U, 0xB3U,
+    0x45U, 0x06U, 0xD0U, 0x2CU, 0x1EU, 0x8FU, 0xCAU, 0x3FU, 0x0FU, 0x02U, 0xC1U, 0xAFU, 0xBDU, 0x03U, 0x01U, 0x13U, 0x8AU, 0x6BU, 0x3AU, 0x91U, 0x11U, 0x41U,
+    0x4FU, 0x67U, 0xDCU, 0xEAU, 0x97U, 0xF2U, 0xCFU, 0xCEU, 0xF0U, 0xB4U, 0xE6U, 0x73U, 0x96U, 0xACU, 0x74U, 0x22U, 0xE7U, 0xADU, 0x35U, 0x85U, 0xE2U, 0xF9U,
+    0x37U, 0xE8U, 0x1CU, 0x75U, 0xDFU, 0x6EU, 0x47U, 0xF1U, 0x1AU, 0x71U, 0x1DU, 0x29U, 0xC5U, 0x89U, 0x6FU, 0xB7U, 0x62U, 0x0EU, 0xAAU, 0x18U, 0xBEU, 0x1BU,
+    0xFCU, 0x56U, 0x3EU, 0x4BU, 0xC6U, 0xD2U, 0x79U, 0x20U, 0x9AU, 0xDBU, 0xC0U, 0xFEU, 0x78U, 0xCDU, 0x5AU, 0xF4U, 0x1FU, 0xDDU, 0xA8U, 0x33U, 0x88U, 0x07U,
+    0xC7U, 0x31U, 0xB1U, 0x12U, 0x10U, 0x59U, 0x27U, 0x80U, 0xECU, 0x5FU, 0x60U, 0x51U, 0x7FU, 0xA9U, 0x19U, 0xB5U, 0x4AU, 0x0DU, 0x2DU, 0xE5U, 0x7AU, 0x9FU,
+    0x93U, 0xC9U, 0x9CU, 0xEFU, 0xA0U, 0xE0U, 0x3BU, 0x4DU, 0xAEU, 0x2AU, 0xF5U, 0xB0U, 0xC8U, 0xEBU, 0xBBU, 0x3CU, 0x83U, 0x53U, 0x99U, 0x61U, 0x17U, 0x2BU,
+    0x04U, 0x7EU, 0xBAU, 0x77U, 0xD6U, 0x26U, 0xE1U, 0x69U, 0x14U, 0x63U, 0x55U, 0x21U, 0x0CU, 0x7DU};
+
 static void xx_crypto_clear(void *data, size_t size)
 {
     volatile uint8_t *bytes = (volatile uint8_t *)data;
@@ -78,49 +107,6 @@ static uint8_t xx_aes_xtime(uint8_t value)
     return (uint8_t)((uint8_t)(value << 1U) ^ (uint8_t)(0x1BU & (uint8_t)(0U - (uint8_t)(value >> 7U))));
 }
 
-static uint8_t xx_aes_gf_multiply(uint8_t left, uint8_t right)
-{
-    uint8_t result = 0U;
-    unsigned int bit;
-    for (bit = 0U; bit < 8U; ++bit) {
-        uint8_t mask = (uint8_t)(0U - (uint8_t)(right & 1U));
-        result ^= (uint8_t)(left & mask);
-        left = xx_aes_xtime(left);
-        right >>= 1U;
-    }
-    return result;
-}
-
-static uint8_t xx_aes_gf_inverse(uint8_t value)
-{
-    uint8_t result = 1U;
-    uint8_t base = value;
-    unsigned int exponent = 254U;
-
-    if (value == 0U) {
-        return 0U;
-    }
-    while (exponent > 0U) {
-        if ((exponent & 1U) != 0U) {
-            result = xx_aes_gf_multiply(result, base);
-        }
-        base = xx_aes_gf_multiply(base, base);
-        exponent >>= 1U;
-    }
-    return result;
-}
-
-static uint8_t xx_rotate_left8(uint8_t value, unsigned int count)
-{
-    return (uint8_t)(((uint32_t)value << count) | ((uint32_t)value >> (8U - count)));
-}
-
-static uint8_t xx_aes_calculate_sbox(uint8_t value)
-{
-    uint8_t inverse = xx_aes_gf_inverse(value);
-    return (uint8_t)(inverse ^ xx_rotate_left8(inverse, 1U) ^ xx_rotate_left8(inverse, 2U) ^ xx_rotate_left8(inverse, 3U) ^ xx_rotate_left8(inverse, 4U) ^ 0x63U);
-}
-
 bool xx_aes_internal_set_key(xx_aes_context *context, const uint8_t *key, size_t key_size)
 {
     size_t generated;
@@ -132,12 +118,8 @@ bool xx_aes_internal_set_key(xx_aes_context *context, const uint8_t *key, size_t
         return false;
     }
 
-    for (index = 0U; index < 256U; ++index) {
-        context->sbox[index] = xx_aes_calculate_sbox((uint8_t)index);
-    }
-    for (index = 0U; index < 256U; ++index) {
-        context->inverse_sbox[context->sbox[index]] = (uint8_t)index;
-    }
+    context->sbox = xx_aes_sbox;
+    context->inverse_sbox = xx_aes_inverse_sbox;
     context->rounds = (unsigned int)(key_size / 4U) + 6U;
     round_key_size = ((size_t)context->rounds + 1U) * XX_AES_BLOCK_SIZE;
     xx_bytes_copy(context->round_keys, key, key_size);
@@ -246,6 +228,36 @@ static void xx_aes_encrypt_block_ni(const xx_aes_context *context, const uint8_t
     _mm_storeu_si128((__m128i *)(void *)output, state);
 }
 
+/* Eight independent blocks at once keep the AES unit busy during the latency
+ * of each round. */
+XX_AES_TARGET_NI
+static void xx_aes_encrypt_8_blocks_ni(const xx_aes_context *context, const uint8_t *input, uint8_t *output)
+{
+    __m128i state[8];
+    __m128i key = _mm_loadu_si128((const __m128i *)(const void *)context->round_keys);
+    unsigned int round;
+    unsigned int index;
+
+    for (index = 0U; index < 8U; ++index) {
+        state[index] = _mm_xor_si128(_mm_loadu_si128((const __m128i *)(const void *)(input + ((size_t)index * XX_AES_BLOCK_SIZE))), key);
+    }
+    for (round = 1U; round < context->rounds; ++round) {
+        key = _mm_loadu_si128((const __m128i *)(const void *)(context->round_keys + ((size_t)round * XX_AES_BLOCK_SIZE)));
+        state[0] = _mm_aesenc_si128(state[0], key);
+        state[1] = _mm_aesenc_si128(state[1], key);
+        state[2] = _mm_aesenc_si128(state[2], key);
+        state[3] = _mm_aesenc_si128(state[3], key);
+        state[4] = _mm_aesenc_si128(state[4], key);
+        state[5] = _mm_aesenc_si128(state[5], key);
+        state[6] = _mm_aesenc_si128(state[6], key);
+        state[7] = _mm_aesenc_si128(state[7], key);
+    }
+    key = _mm_loadu_si128((const __m128i *)(const void *)(context->round_keys + ((size_t)context->rounds * XX_AES_BLOCK_SIZE)));
+    for (index = 0U; index < 8U; ++index) {
+        _mm_storeu_si128((__m128i *)(void *)(output + ((size_t)index * XX_AES_BLOCK_SIZE)), _mm_aesenclast_si128(state[index], key));
+    }
+}
+
 XX_AES_TARGET_NI
 static void xx_aes_decrypt_block_ni(const xx_aes_context *context, const uint8_t input[XX_AES_BLOCK_SIZE], uint8_t output[XX_AES_BLOCK_SIZE])
 {
@@ -297,6 +309,26 @@ void xx_aes_internal_encrypt_block(const xx_aes_context *context, const uint8_t 
     xx_crypto_clear(state, sizeof(state));
 }
 
+void xx_aes_internal_encrypt_blocks(const xx_aes_context *context, const uint8_t *input, uint8_t *output, size_t count)
+{
+#ifdef XX_AES_NI_X86
+    if (xx_is_aes_enabled()) {
+        while (count >= 8U) {
+            xx_aes_encrypt_8_blocks_ni(context, input, output);
+            input += 8U * XX_AES_BLOCK_SIZE;
+            output += 8U * XX_AES_BLOCK_SIZE;
+            count -= 8U;
+        }
+    }
+#endif
+    while (count > 0U) {
+        xx_aes_internal_encrypt_block(context, input, output);
+        input += XX_AES_BLOCK_SIZE;
+        output += XX_AES_BLOCK_SIZE;
+        --count;
+    }
+}
+
 static void xx_aes_inverse_shift_rows(uint8_t state[XX_AES_BLOCK_SIZE])
 {
     uint8_t temporary;
@@ -329,20 +361,20 @@ static void xx_aes_inverse_sub_bytes(uint8_t state[XX_AES_BLOCK_SIZE], const uin
     }
 }
 
+/* The inverse polynomial is the forward one times {04}x^2 + {05}. */
 static void xx_aes_inverse_mix_columns(uint8_t state[XX_AES_BLOCK_SIZE])
 {
     unsigned int column;
     for (column = 0U; column < 4U; ++column) {
         uint8_t *values = state + ((size_t)column * 4U);
-        uint8_t a = values[0];
-        uint8_t b = values[1];
-        uint8_t c = values[2];
-        uint8_t d = values[3];
-        values[0] = xx_aes_gf_multiply(a, 14U) ^ xx_aes_gf_multiply(b, 11U) ^ xx_aes_gf_multiply(c, 13U) ^ xx_aes_gf_multiply(d, 9U);
-        values[1] = xx_aes_gf_multiply(a, 9U) ^ xx_aes_gf_multiply(b, 14U) ^ xx_aes_gf_multiply(c, 11U) ^ xx_aes_gf_multiply(d, 13U);
-        values[2] = xx_aes_gf_multiply(a, 13U) ^ xx_aes_gf_multiply(b, 9U) ^ xx_aes_gf_multiply(c, 14U) ^ xx_aes_gf_multiply(d, 11U);
-        values[3] = xx_aes_gf_multiply(a, 11U) ^ xx_aes_gf_multiply(b, 13U) ^ xx_aes_gf_multiply(c, 9U) ^ xx_aes_gf_multiply(d, 14U);
+        uint8_t even = xx_aes_xtime(xx_aes_xtime((uint8_t)(values[0] ^ values[2])));
+        uint8_t odd = xx_aes_xtime(xx_aes_xtime((uint8_t)(values[1] ^ values[3])));
+        values[0] ^= even;
+        values[1] ^= odd;
+        values[2] ^= even;
+        values[3] ^= odd;
     }
+    xx_aes_mix_columns(state);
 }
 
 static void xx_aes_decrypt_block(const xx_aes_context *context, const uint8_t input[XX_AES_BLOCK_SIZE], uint8_t output[XX_AES_BLOCK_SIZE])
@@ -762,8 +794,18 @@ static void xx_rar5_hmac_digest(const xx_rar5_hmac_base *base, const uint8_t *by
     hash = base->outer;
     xx_sha256_update(&hash, inner, sizeof(inner));
     xx_sha256_final(&hash, digest, XX_SHA256_DIGEST_SIZE);
-    xx_crypto_clear(&hash, sizeof(hash));
     xx_crypto_clear(inner, sizeof(inner));
+}
+
+/* RAR takes at most 127 characters of a password. */
+static size_t xx_rar5_password_size(const uint8_t *password_utf8, size_t password_size)
+{
+    size_t at, characters = 0U;
+    for (at = 0U; at < password_size; ++at) {
+        bool continuation = (password_utf8[at] & 0xC0U) == 0x80U;
+        if (!continuation && ++characters > 127U) break;
+    }
+    return at;
 }
 
 bool xx_rar5_aes_derive(const uint8_t *password_utf8, size_t password_size, const uint8_t salt16[16], uint8_t kdf_log, uint8_t key32[32], uint8_t hash_key32[32],
@@ -778,7 +820,7 @@ bool xx_rar5_aes_derive(const uint8_t *password_utf8, size_t password_size, cons
     if (hash_key32) xx_crypto_clear(hash_key32, 32);
     if (check8) xx_crypto_clear(check8, 8);
     if (!key32 || !hash_key32 || !check8 || !salt16 || kdf_log > 24U || (password_size && !password_utf8) || xx_pd_is_stopped(pd)) return false;
-    xx_rar5_hmac_init(&hmac, password_utf8, password_size);
+    xx_rar5_hmac_init(&hmac, password_utf8, xx_rar5_password_size(password_utf8, password_size));
     xx_bytes_copy(seed, salt16, 16);
     seed[16] = 0;
     seed[17] = 0;

@@ -14,8 +14,10 @@
 
 #if (defined(__GNUC__) || defined(__clang__)) && defined(XX_PANORAMA_X86)
 #define XX_PANORAMA_TARGET_AVX2 __attribute__((target("avx2")))
+#define XX_PANORAMA_TARGET_SSE2 __attribute__((target("sse2")))
 #else
 #define XX_PANORAMA_TARGET_AVX2
+#define XX_PANORAMA_TARGET_SSE2
 #endif
 
 #define PANORAMA_MULTIPLIER 0x8088405U
@@ -76,6 +78,7 @@ static void panorama_xor_avx2(const uint8_t *input, uint8_t *output, size_t inpu
     _mm256_zeroupper();
 }
 
+XX_PANORAMA_TARGET_SSE2
 static void panorama_xor_sse2(const uint8_t *input, uint8_t *output, size_t input_size, const uint8_t *keystream)
 {
     size_t offset = 0U;

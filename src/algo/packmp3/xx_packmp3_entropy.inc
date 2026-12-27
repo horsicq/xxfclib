@@ -5,6 +5,8 @@
  * checked symbol/context indexes and failure propagation.
  */
 #define XX_PM_ARITH_LIMIT 0x80000000U
+/* Enough for 34 pending carry bits, of which a stream ends with n in one of 2^n cases. */
+#define XX_PM_MAX_PADDING_BYTES 8U
 
 #ifdef XX_MP3_TRACE
 #include <stdio.h>
@@ -32,11 +34,6 @@ static void xx_pm_shift_model_model_s_4( model_s* model, int ctx1, int ctx2, int
 static void xx_pm_shift_model_model_b_3( model_b* model, int ctx1, int ctx2 ) {
  xx_pm_model_b_shift_context(model,  ctx1 );
  xx_pm_model_b_shift_context(model,  ctx2 );
-}
-static XXFC_MAYBE_UNUSED void xx_pm_shift_model_model_b_4( model_b* model, int ctx1, int ctx2, int ctx3 ) {
- xx_pm_model_b_shift_context(model,  ctx1 );
- xx_pm_model_b_shift_context(model,  ctx2 );
- xx_pm_model_b_shift_context(model,  ctx3 );
 }
 static int xx_pm_decode_ari_model_s( aricoder* decoder, model_s* model ) {
  symbol s = {0U, 0U, 0U};
@@ -88,12 +85,9 @@ static int xx_pm_decode_ari_model_b( aricoder* decoder, model_b* model ) {
  return decoder->ctx->failed ? 0 : c;
 }
 
-#define XX_PM_SHIFT_SELECT(_a,_b,_c,_d,_fn,...) _fn
-#define xx_pm_shift_model_model_s(...) XX_PM_SHIFT_SELECT(__VA_ARGS__,xx_pm_shift_model_model_s_4,xx_pm_shift_model_model_s_3)(__VA_ARGS__)
-#define xx_pm_shift_model_model_b(...) XX_PM_SHIFT_SELECT(__VA_ARGS__,xx_pm_shift_model_model_b_4,xx_pm_shift_model_model_b_3)(__VA_ARGS__)
-static void xx_pm_aricoder_init(aricoder *self, iostream* stream, int iomode) {
+static void xx_pm_aricoder_init(aricoder *self, iostream* stream) {
  int i;
- if (!stream || stream->ctx != self->ctx || (iomode != 0 && iomode != 1)) {
+ if (!stream || stream->ctx != self->ctx) {
   xx_pm_entropy_fail(self->ctx, __LINE__);
   return;
  }
@@ -106,75 +100,18 @@ static void xx_pm_aricoder_init(aricoder *self, iostream* stream, int iomode) {
  self->nrbits = 0;
  self->padding_bytes = 0U;
  self->sptr = stream;
- self->mode = iomode;
- if ( self->mode == 0 ) {
-  for ( i = 0; i < 31; i++ )
-   self->ccode = ( self->ccode << 1 ) | xx_pm_aricoder_read_bit(self);
- }
+ for ( i = 0; i < 31; i++ )
+  self->ccode = ( self->ccode << 1 ) | xx_pm_aricoder_read_bit(self);
 }
 
-static aricoder *xx_pm_aricoder_new(xx_mp3_context *ctx, iostream* stream, int iomode) {aricoder *self = (aricoder *)xx_pm_calloc(ctx, 1, sizeof(*self));
+static aricoder *xx_pm_aricoder_new(xx_mp3_context *ctx, iostream* stream) {aricoder *self = (aricoder *)xx_pm_calloc(ctx, 1, sizeof(*self));
  if (!self) { if (ctx) xx_pm_entropy_fail(ctx, __LINE__); return NULL; }
  self->ctx = ctx;
- xx_pm_aricoder_init(self, stream, iomode);
+ xx_pm_aricoder_init(self, stream);
  if (ctx->failed) { xx_pm_free(ctx, self); return NULL; }
  return self;}
 
-static void xx_pm_aricoder_destroy(aricoder *self) {
- if (!self || !self->ctx || self->ctx->failed) return;
- if ( self->mode == 1 ) {
-  if ( self->clow < ( ( XX_PM_ARITH_LIMIT / 4 ) * 1 ) ) {
-   xx_pm_aricoder_write_bit(self, 0 );
-   xx_pm_aricoder_write_bit(self, 1 );
-   while ( self->nrbits-- > 0 )
-    xx_pm_aricoder_write_bit(self, 1 );
-  }
-  else {
-   xx_pm_aricoder_write_bit(self, 1 );
-  }
-  while ( self->cbit > 0 ) xx_pm_aricoder_write_bit(self, 0 );
- }
-}
-
-static void xx_pm_aricoder_delete(aricoder *self) {if (self) { xx_pm_aricoder_destroy(self); xx_pm_free(self->ctx, self); }}
-
-static XXFC_MAYBE_UNUSED void xx_pm_aricoder_encode(aricoder *self, symbol* s) {
- if (!self || !self->ctx || self->ctx->failed) return;
- if (!s || !s->scale || s->scale >= XX_PM_ARITH_LIMIT / 4U ||
-     s->low_count >= s->high_count || s->high_count > s->scale ||
-     self->clow > self->chigh || self->chigh >= XX_PM_ARITH_LIMIT) {
-  xx_pm_entropy_fail(self->ctx, __LINE__); return;
- }
- self->cstep = ( ( self->chigh - self->clow ) + 1 ) / s->scale;
- if (!self->cstep) { xx_pm_entropy_fail(self->ctx, __LINE__); return; }
- self->chigh = self->clow + ( self->cstep * s->high_count ) - 1;
- self->clow = self->clow + ( self->cstep * s->low_count );
- while ( ( self->clow >= ( ( XX_PM_ARITH_LIMIT / 4 ) * 2 ) ) || ( self->chigh < ( ( XX_PM_ARITH_LIMIT / 4 ) * 2 ) ) ) {
-  if ( self->chigh < ( ( XX_PM_ARITH_LIMIT / 4 ) * 2 ) ) {
-   xx_pm_aricoder_write_bit(self, 0 );
-   for ( ; self->nrbits > 0; self->nrbits-- )
-    xx_pm_aricoder_write_bit(self, 1 );
-  }
-  else {
-   xx_pm_aricoder_write_bit(self, 1 );
-   self->clow &= ( ( XX_PM_ARITH_LIMIT / 4 ) * 2 ) - 1;
-   self->chigh &= ( ( XX_PM_ARITH_LIMIT / 4 ) * 2 ) - 1;
-   for ( ; self->nrbits > 0; self->nrbits-- )
-    xx_pm_aricoder_write_bit(self, 0 );
-  }
-  self->clow <<= 1;
-  self->chigh <<= 1;
-  self->chigh++;
- }
- while ( ( self->clow >= ( ( XX_PM_ARITH_LIMIT / 4 ) * 1 ) ) && ( self->chigh < ( ( XX_PM_ARITH_LIMIT / 4 ) * 3 ) ) ) {
-  self->nrbits++;
-  self->clow &= ( ( XX_PM_ARITH_LIMIT / 4 ) * 1 ) - 1;
-  self->chigh ^= ( ( XX_PM_ARITH_LIMIT / 4 ) * 1 ) + ( ( XX_PM_ARITH_LIMIT / 4 ) * 2 );
-  self->clow <<= 1;
-  self->chigh <<= 1;
-  self->chigh++;
- }
-}
+static void xx_pm_aricoder_delete(aricoder *self) {if (self) xx_pm_free(self->ctx, self);}
 
 static unsigned int xx_pm_aricoder_decode_count(aricoder *self, symbol* s) {
  unsigned int count;
@@ -237,16 +174,6 @@ static void xx_pm_aricoder_decode(aricoder *self, symbol* s) {
  }
 }
 
-static void xx_pm_aricoder_write_bit(aricoder *self, unsigned char bit) {
- if (!self || !self->ctx || self->ctx->failed) return;
- self->bbyte = ( self->bbyte << 1 ) | bit;
- self->cbit++;
- if ( self->cbit == 8 ) {
-  xx_pm_iostream_write(self->sptr,  (void*) &self->bbyte, 1, 1 );
-  self->cbit = 0;
- }
-}
-
 static unsigned char xx_pm_aricoder_read_bit(aricoder *self) {
  if (!self || !self->ctx || self->ctx->failed) return 0U;
  if ( self->cbit == 0 ) {
@@ -256,14 +183,22 @@ static unsigned char xx_pm_aricoder_read_bit(aricoder *self) {
     return 0U;
    }
   } else {
-   /* The arithmetic format defines implicit zero termination bits. */
-   if (++self->padding_bytes > 4U) { xx_pm_entropy_fail(self->ctx, __LINE__); return 0U; }
+   if (++self->padding_bytes > XX_PM_MAX_PADDING_BYTES) { xx_pm_entropy_fail(self->ctx, __LINE__); return 0U; }
    self->bbyte = 0U;
   }
   self->cbit = 8;
  }
  self->cbit--;
  return ( (self->bbyte >> self->cbit) & 0x1 );
+}
+
+/* The encoder ends with a 0, the pending carry bits and a 1 if the range begins
+ * in the lowest quarter, otherwise with a 1. It leaves out the zeros behind that,
+ * which include the pending carry bits in the second case. The decoder is 31 bits
+ * ahead; if it needed more zeros than that, the end of the input is missing. */
+static bool xx_pm_aricoder_is_complete(const aricoder *self) {
+ unsigned int zeros = ( self->clow < XX_PM_ARITH_LIMIT / 4 ) ? 29U : 30U + self->nrbits;
+ return self->padding_bytes * 8U <= self->cbit + zeros;
 }
 
 static void xx_pm_model_s_init(model_s *self, int max_s, int max_c, int max_o, int c_lim) {
@@ -283,8 +218,7 @@ static void xx_pm_model_s_init(model_s *self, int max_s, int max_c, int max_o, i
  self->max_order = max_o;
  self->max_count = c_lim;
  self->totals = ( unsigned int* ) xx_pm_calloc(self->ctx,  self->max_symbol + 2, sizeof( int ) );
- self->scoreboard = ( int8_t* ) xx_pm_calloc(self->ctx,  self->max_symbol, sizeof( int8_t ) );
- if (!self->totals || !self->scoreboard) { self->error = true; xx_pm_entropy_fail(self->ctx, __LINE__); return; }
+ if (!self->totals) { self->error = true; xx_pm_entropy_fail(self->ctx, __LINE__); return; }
  self->sb0_count = self->max_symbol;
  self->current_order = self->max_order;
  null_table = ( table_s* ) xx_pm_calloc(self->ctx,  1, sizeof( table_s ) );
@@ -348,7 +282,6 @@ static void xx_pm_model_s_destroy(model_s *self) {
  xx_pm_free(self->ctx,  context );
  xx_pm_free(self->ctx,  self->storage );
  xx_pm_free(self->ctx,  self->totals );
- xx_pm_free(self->ctx,  self->scoreboard );
 }
 
 static void xx_pm_model_s_delete(model_s *self) {if (self) { xx_pm_model_s_destroy(self); xx_pm_free(self->ctx, self); }}
@@ -357,9 +290,8 @@ static void xx_pm_model_s_update_model(model_s *self, int symbol) {
  table_s* context;
  unsigned short* counts;
  int local_order;
- int i;
  if (!self || !self->ctx || self->ctx->failed) return;
- if (!self->contexts || !self->scoreboard || symbol < -1 ||
+ if (!self->contexts || symbol < -1 ||
      symbol >= self->max_symbol || self->current_order < -1 ||
      self->current_order > self->max_order) {
   self->error = true; xx_pm_entropy_fail(self->ctx, __LINE__); return;
@@ -378,8 +310,6 @@ static void xx_pm_model_s_update_model(model_s *self, int symbol) {
   }
  }
  self->current_order = self->max_order;
- for ( i = 0; i < self->max_symbol; i++ )
-  self->scoreboard[ i ] = 0;
  self->sb0_count = self->max_symbol;
 }
 
@@ -421,66 +351,6 @@ static void xx_pm_model_s_flush_model(model_s *self, int scale_factor) {
  xx_pm_model_s_recursive_flush(self, self->contexts[ 0 ], scale_factor );
 }
 
-static XXFC_MAYBE_UNUSED void xx_pm_model_s_exclude_symbols(model_s *self, char rule, int c) {
- if (!self || !self->ctx || self->ctx->failed) return;
- if (!self->scoreboard || c < -1 || c > self->max_symbol ||
-     (rule == 'e' && (c < 0 || c >= self->max_symbol))) {
-  self->error = true; xx_pm_entropy_fail(self->ctx, __LINE__); return;
- }
- switch ( rule )
- {
-  case 'a':
-   for ( c = c + 1; c < self->max_symbol; c++ ) {
-    if ( self->scoreboard[ c ] == 0 ) {
-     self->scoreboard[ c ] = 1;
-     self->sb0_count--;
-    }
-   }
-   break;
-  case 'b':
-   for ( c = c - 1; c >= 0; c-- ) {
-    if ( self->scoreboard[ c ] == 0 ) {
-     self->scoreboard[ c ] = 1;
-     self->sb0_count--;
-    }
-   }
-   break;
-  case 'e':
-   if ( self->scoreboard[ c ] == 0 ) {
-    self->scoreboard[ c ] = 1;
-    self->sb0_count--;
-   }
-   break;
-  default:
-   break;
- }
-}
-
-static XXFC_MAYBE_UNUSED int xx_pm_model_s_convert_int_to_symbol(model_s *self, int c, symbol *s) {
- table_s* context;
- if (!self || !self->ctx || self->ctx->failed) return 0;
- if (!s || !self->contexts || c < -1 || c >= self->max_symbol ||
-     self->current_order < -1 || self->current_order > self->max_order) {
-  self->error = true; xx_pm_entropy_fail(self->ctx, __LINE__); return 0;
- }
- context = self->contexts[ self->current_order ];
- xx_pm_model_s_totalize_table(self, context );
- if (self->ctx->failed) return 0;
- s->scale = self->totals[ 0 ];
- if ( c >= 0 ) {
-  if ( context->counts[ c ] > 0 ) {
-   s->low_count = self->totals[ c + 2 ];
-   s->high_count = self->totals[ c + 1 ];
-   return 0;
-  }
- }
- s->low_count = self->totals[ 1 ];
- s->high_count = self->totals[ 0 ];
- self->current_order--;
- if (self->current_order < -1) { self->error = true; xx_pm_entropy_fail(self->ctx, __LINE__); return 0; }
- return 1;
-}
-
 static void xx_pm_model_s_get_symbol_scale(model_s *self, symbol *s) {
  if (!self || !self->ctx || self->ctx->failed) return;
  if (!s || !self->contexts || self->current_order < -1 || self->current_order > self->max_order) {
@@ -510,36 +380,51 @@ static int xx_pm_model_s_convert_symbol_to_int(model_s *self, int count, symbol 
  return ( c - 2 );
 }
 
+/* After an escape the symbols that the higher orders have counted are excluded. */
+static bool xx_pm_model_s_is_excluded(const model_s *self, int symbol) {
+ int order;
+ for ( order = self->max_order; order > self->current_order; order-- )
+  if ( self->contexts[ order ]->counts[ symbol ] > 0 ) return true;
+ return false;
+}
+
 static void xx_pm_model_s_totalize_table(model_s *self, table_s *context) {
  unsigned short* counts;
+ unsigned int* totals;
  signed int local_symb;
  unsigned int curr_total;
- unsigned int curr_count;
  unsigned int esc_prob;
- int i;
+ int i, left;
  if (!self || !self->ctx || self->ctx->failed) return;
- if (!context || !self->totals || !self->scoreboard ||
+ if (!context || !self->totals ||
      context->max_symbol > self->max_symbol ||
      self->sb0_count < 0 || self->sb0_count > self->max_symbol) {
   self->error = true; xx_pm_entropy_fail(self->ctx, __LINE__); return;
  }
  counts = context->counts;
  if ( counts != NULL ) {
-  local_symb = self->sb0_count;
+  totals = self->totals;
+  local_symb = left = self->sb0_count;
   i = context->max_symbol - 1;
-  self->totals[ i + 2 ] = 0;
+  totals[ i + 2 ] = 0;
   curr_total = 0;
-  for ( ; i >= 0; i-- ) {
-   if ( self->scoreboard[ i ] == 0 ) {
-    curr_count = counts[ i ];
-    if ( curr_count > 0 ) {
-     curr_total = curr_total + curr_count;
-     self->scoreboard[ i ] = 1;
-     self->sb0_count--;
-    }
+  if ( self->current_order == self->max_order ) {
+   for ( ; i >= 0; i-- ) {
+    curr_total += counts[ i ];
+    left -= counts[ i ] > 0;
+    totals[ i + 1 ] = curr_total;
    }
-   self->totals[ i + 1 ] = curr_total;
   }
+  else {
+   for ( ; i >= 0; i-- ) {
+    if ( counts[ i ] > 0 && !xx_pm_model_s_is_excluded(self, i ) ) {
+     curr_total += counts[ i ];
+     left--;
+    }
+    totals[ i + 1 ] = curr_total;
+   }
+  }
+  self->sb0_count = left;
   if ( local_symb == self->sb0_count )
    esc_prob = 1;
   else if ( self->sb0_count == 0 )
@@ -727,25 +612,6 @@ static void xx_pm_model_b_flush_model(model_b *self, int scale_factor) {
  if (!self || !self->ctx || self->ctx->failed) return;
  if (scale_factor < 0 || scale_factor > 15 || !self->contexts) { self->error = true; xx_pm_entropy_fail(self->ctx, __LINE__); return; }
  xx_pm_model_b_recursive_flush(self, self->contexts[ 0 ], scale_factor );
-}
-
-static XXFC_MAYBE_UNUSED int xx_pm_model_b_convert_int_to_symbol(model_b *self, int c, symbol *s) {
- table* context;
- if (!self || !self->ctx || self->ctx->failed) return 0;
- if (!s || !self->contexts || c < 0 || c > 1) { self->error = true; xx_pm_entropy_fail(self->ctx, __LINE__); return 0; }
- context = self->contexts[ self->max_order ];
- xx_pm_model_b_check_counts(self, context );
- if (self->ctx->failed) return 0;
- s->scale = context->scale;
- if ( c == 0 ) {
-  s->low_count = 0;
-  s->high_count = context->counts[ 0 ];
- }
- else {
-  s->low_count = context->counts[ 0 ];
-  s->high_count = context->scale;
- }
- return 1;
 }
 
 static void xx_pm_model_b_get_symbol_scale(model_b *self, symbol *s) {

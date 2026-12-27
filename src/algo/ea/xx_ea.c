@@ -158,7 +158,12 @@ bool xx_ea_decode_memory(const uint8_t *input, size_t input_size, uint8_t *outpu
             size_t stack_size = 0U;
             uint32_t current = code;
 
-            if (code >= next_free) {
+            /* The packer can only use the entry it is about to add. */
+            if (code > next_free) {
+                failed = true;
+                break;
+            }
+            if (code == next_free) {
                 /* KwKwK. */
                 tables->stack[stack_size++] = (uint8_t)first_char;
                 current = previous;

@@ -28,9 +28,9 @@
  *
  * Safety: every table index is bounded by construction (masks, clamps or
  * the ranges noted at each use) independently of the input, so damaged
- * input can only produce wrong bytes, never an out-of-range access. Input
- * exhaustion is detected: a well-formed stream makes the decoder read at
- * most three bytes past its end.
+ * input can only produce wrong bytes, never an out-of-range access. A
+ * well-formed stream makes the decoder read exactly three bytes past its
+ * end; see xx_lpaq_is_complete().
  */
 #include "xxfclib/algo/lpaq/xx_lpaq.h"
 
@@ -432,6 +432,9 @@ typedef struct xx_lpaq_state_s {
     size_t input_pos;
     uint32_t past_end; /* bytes requested after the end of the input (each reads as 0xFF) */
     uint32_t lo, hi, code;
+    struct {
+        uint32_t hi, code;
+    } before[2]; /* hi and code when the last [0] and the last but one [1] input byte was taken */
     uint32_t probability; /* 12-bit probability of a 1 for the next bit, already in coder form (1..4095) */
 
     unsigned version; /* 1, 5 or 8 */
@@ -509,11 +512,27 @@ static uint32_t xx_lpaq_decode_bit(xx_lpaq_state *st)
     else st->lo = mid + 1U;
     /* No carry propagation: only bytes on which both bounds agree leave. */
     while (((st->lo ^ st->hi) & 0xFF000000U) == 0U) {
+        st->before[1] = st->before[0];
+        st->before[0].hi = st->hi;
+        st->before[0].code = st->code;
         st->lo <<= 8;
         st->hi = (st->hi << 8) | 0xFFU;
         st->code = (st->code << 8) | xx_lpaq_next_byte(st);
     }
     return bit;
+}
+
+/* The encoder ends the stream with the top byte of its lower bound, and the
+ * decoder takes three more bytes: 0xFF each when the input ends there too.
+ * Whatever else follows the stream stands in their place, so the output counts
+ * only if every bit would have come out the same with 0xFF. */
+static bool xx_lpaq_is_complete(const xx_lpaq_state *st)
+{
+    if (st->past_end > XX_LPAQ_MAX_PAST_END || (st->code >> 24) != (st->lo >> 24)) return false;
+    /* A decoder that went astray at the end and on into padding would find every offset in there a good end.
+     * A stream whose own last byte has the value of the padding looks the same and is refused with it. */
+    if (st->input_pos > 4U && st->code == (st->code & 0xFFU) * 0x01010101U) return false;
+    return (st->before[0].code | 0xFFFFU) <= st->before[0].hi && (st->before[1].code | 0xFFU) <= st->before[1].hi;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1045,7 +1064,9 @@ static void xx_lpaq8_e8_fix(uint8_t *out, size_t at)
 
 /* The transform ran over 32768-byte blocks, descending inside each block.
  * A block that has at least five more bytes after it skips its last four
- * offsets; the final part runs up to the fifth byte from the end. */
+ * offsets. In the final part the encoder leaves the last eight offsets alone.
+ * The original decoder leaves out only four and so damages a call in the last
+ * eight bytes; that is not reproduced. */
 static void xx_lpaq8_e8_inverse(uint8_t *out, size_t size)
 {
     size_t start = 0, i;
@@ -1053,8 +1074,8 @@ static void xx_lpaq8_e8_inverse(uint8_t *out, size_t size)
         for (i = 32764U; i-- > 0U;) xx_lpaq8_e8_fix(out, start + i);
         start += 32768U;
     }
-    if (size - start >= 5U) {
-        for (i = size - 4U; i-- > start;) xx_lpaq8_e8_fix(out, i);
+    if (size - start > 8U) {
+        for (i = size - 8U; i-- > start;) xx_lpaq8_e8_fix(out, i);
     }
 }
 
@@ -1307,7 +1328,7 @@ XXFC_API xx_lpaq_status xx_lpaq_decode_status(unsigned version, const uint8_t *p
     if (!st) return XX_LPAQ_NO_MEMORY;
     st->input = packed + header;
     st->input_size = packed_size - header;
-    st->hi = 0xFFFFFFFFU;
+    st->hi = st->before[0].hi = st->before[1].hi = 0xFFFFFFFFU;
     for (i = 0; i < 4U; ++i) st->code = (st->code << 8) | xx_lpaq_next_byte(st);
 
     if (version == 1U) {
@@ -1335,8 +1356,7 @@ XXFC_API xx_lpaq_status xx_lpaq_decode_status(unsigned version, const uint8_t *p
         if (ok && method == 1U) xx_lpaq_swap_space(out, out_size);
         if (ok && method == 2U) xx_lpaq8_e8_inverse(out, out_size);
     }
-    /* covers the empty stream too, where no byte was decoded */
-    if (st->past_end > XX_LPAQ_MAX_PAST_END) ok = false;
+    if (!xx_lpaq_is_complete(st)) ok = false;
     xx_lpaq_free(st);
     if (ok) return XX_LPAQ_OK;
     return pd && xx_pd_is_stopped(pd) ? XX_LPAQ_STOPPED : XX_LPAQ_BAD_DATA;

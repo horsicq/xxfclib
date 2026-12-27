@@ -9,6 +9,7 @@
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/algo/lzop/xx_lzop.h"
 
+#include "xxfclib/algo/adler32/xx_adler32.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/lzo/xx_lzo.h"
 #include "xxfclib/memory/xx_memory.h"
@@ -65,36 +66,17 @@ static bool xx_lzop_read(xx_lzop_reader *reader, void *data, size_t size)
     return true;
 }
 
-static uint32_t xx_lzop_adler32_update(uint32_t initial, const uint8_t *data, size_t size)
-{
-    uint32_t a = initial & UINT32_C(0xffff);
-    uint32_t b = initial >> 16U;
-    while (size != 0U) {
-        size_t count = size > 5552U ? 5552U : size;
-        size_t index;
-        for (index = 0U; index < count; ++index) {
-            a += data[index];
-            b += a;
-        }
-        a %= UINT32_C(65521);
-        b %= UINT32_C(65521);
-        data += count;
-        size -= count;
-    }
-    return (b << 16U) | a;
-}
-
 static void xx_lzop_checksums_init(xx_lzop_checksums *checksums)
 {
     if (!checksums) return;
-    checksums->adler32 = 1U;
+    checksums->adler32 = XX_ADLER32_INIT;
     checksums->crc32 = 0U;
 }
 
 static void xx_lzop_checksums_update(xx_lzop_checksums *checksums, const void *data, size_t size)
 {
     if (!checksums || (!data && size != 0U)) return;
-    checksums->adler32 = xx_lzop_adler32_update(checksums->adler32, (const uint8_t *)data, size);
+    checksums->adler32 = xx_adler32_update(checksums->adler32, data, size);
     checksums->crc32 = xx_crc32_calc(checksums->crc32, data, size);
 }
 

@@ -42,8 +42,8 @@
  * A gzip member's plain size is taken from its own ISIZE trailer at parse
  * time, and both ISIZE and the CRC32 trailer are verified on decode.  Unix
  * compress records no plain size anywhere, so that is reported as unknown and
- * the decode is sized by retry; the .Z decoder validates its own code groups,
- * so a successful decode is still a decode of the whole stream.
+ * the decode is sized by retry.  The .Z format has no checksum either: a stream
+ * that was cut short decodes to a shorter text.
  *
  * All 6 corpus samples in F:\ARC\ARC\DBZ parse: 286, 251, 271 and 253
  * members for the four complete databases, matching the reference reader member for member,
@@ -371,9 +371,8 @@ fail:
 
 /* A gzip member is checked against both of its own trailers; a Unix compress
  * member has no recorded length, so the output buffer is grown by retry until
- * the stream fits.  The .Z decoder validates its own code groups and consumes
- * the range exactly, so a successful decode is a decode of the whole stream
- * rather than a plausible prefix. */
+ * the stream fits.  The .Z decoder consumes the whole range, but without a
+ * length and a checksum it cannot notice that a stream was cut short. */
 static bool xx_dbz_decode_gzip(const uint8_t *packed, size_t packed_size, uint8_t **out, size_t *out_size)
 {
     uint8_t *plain;

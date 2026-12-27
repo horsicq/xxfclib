@@ -507,7 +507,7 @@ static void pm_free_records(Abstractformat *f, xx_archive_record_state *st)
     (void)f;
     xx_archive_record_state_free(st);
 }
-static void pm_init(Abstractformat *f, xx_io_device *d, int64_t b, xx_file_type_t type, const char *ext)
+static inline void pm_init(Abstractformat *f, xx_io_device *d, int64_t b, xx_file_type_t type, const char *ext)
 {
     xx_format_init(f, d, b);
     f->file_type = type;

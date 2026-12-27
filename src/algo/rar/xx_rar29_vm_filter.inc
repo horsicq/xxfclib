@@ -2,8 +2,11 @@
  * RAR3 custom filters. A program can outlive a reset of the program table:
  * pending filters own references until the raw LZ history has been saved. */
 #define XX_RAR29_VM_STORAGE_LIMIT (32u * 1024u * 1024u)
+#define XX_RAR29_VM_MEMORY_SIZE 0x40000u
 #define XX_RAR29_VM_GLOBAL_BYTES 0x2000u
 #define XX_RAR29_VM_FIXED_BYTES 64u
+/* What it costs to clear the memory for a run, counted in instructions */
+#define XX_RAR29_VM_RUN_COST 4096u
 
 struct xx_rar29_vm_program {
     size_t refs, charge;
@@ -51,7 +54,7 @@ static xx_rarx_status_t xx_rar29_vm_create(xx_rarx29_state *state, const uint8_t
     return XX_RARX_STATUS_OK;
 }
 
-static xx_rarx_status_t xx_rar29_vm_filter(const xx_rar29_filter *filter, uint8_t *data, uint64_t *budget, xx_pd_struct *progress)
+static xx_rarx_status_t xx_rar29_vm_filter(xx_rarx29_state *state, const xx_rar29_filter *filter, uint8_t *data, uint64_t *budget, xx_pd_struct *progress)
 {
     xx_rar29_vm_program *p = filter->vm;
     uint32_t r[8];
@@ -60,14 +63,16 @@ static xx_rarx_status_t xx_rar29_vm_filter(const xx_rar29_filter *filter, uint8_
     xx_rarx_status_t status;
     if (progress && xx_pd_is_stopped(progress)) return XX_RARX_STATUS_CANCELLED;
     if (globals < p->saved_size) globals = p->saved_size;
-    if (p->static_size > sizeof(p->saved) - globals) return XX_RARX_STATUS_LIMIT;
-    mem = (uint8_t *)xx_mem_alloc(0x40000u);
+    if (p->static_size > sizeof(p->saved) - globals || *budget < XX_RAR29_VM_RUN_COST) return XX_RARX_STATUS_LIMIT;
+    *budget -= XX_RAR29_VM_RUN_COST;
+    if (!state->vm_memory) state->vm_memory = (uint8_t *)xx_mem_alloc(XX_RAR29_VM_MEMORY_SIZE);
+    mem = state->vm_memory;
     if (!mem) return XX_RARX_STATUS_NO_MEMORY;
-    xx_mem_zero(mem, 0x40000u);
+    xx_rt_memset(mem, 0, XX_RAR29_VM_MEMORY_SIZE);
     xx_rt_memcpy(mem, data, filter->length);
     xx_rt_memcpy(r, filter->registers, sizeof(filter->registers));
     r[6] = (uint32_t)filter->start;
-    r[7] = 0x40000u;
+    r[7] = XX_RAR29_VM_MEMORY_SIZE;
     g = mem + XX_RAR29_VM_WORK_SIZE;
     for (i = 0; i < 7; ++i) xx_data_set_u32(g, 64, 4*i, r[i], false);
     xx_data_set_u32(g, 64, 0x1c, (uint32_t)filter->length, false);
@@ -82,7 +87,7 @@ static xx_rarx_status_t xx_rar29_vm_filter(const xx_rar29_filter *filter, uint8_
         offset = xx_data_get_u32(g, 64, 0x20, false);
         length = xx_data_get_u32(g, 64, 0x1c, false);
         saved = xx_data_get_u32(g, 64, 0x30, false);
-        if (offset > 0x40000u || length > 0x40000u - offset || saved > sizeof(p->saved))
+        if (offset > XX_RAR29_VM_MEMORY_SIZE || length > XX_RAR29_VM_MEMORY_SIZE - offset || saved > sizeof(p->saved))
             status = XX_RARX_STATUS_CORRUPT;
         else if (length != filter->length)
             status = XX_RARX_STATUS_UNSUPPORTED_FILTER;
@@ -92,6 +97,5 @@ static xx_rarx_status_t xx_rar29_vm_filter(const xx_rar29_filter *filter, uint8_
             p->saved_size = saved;
         }
     }
-    xx_rarx_clear_free(mem, 0x40000u);
     return status;
 }

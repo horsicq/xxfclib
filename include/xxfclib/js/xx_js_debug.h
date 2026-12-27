@@ -50,6 +50,21 @@ XXFC_API size_t js_debug_local_count(JSCtx *pCtx, size_t nFrame);
  * lookup accepts one identifier or "this", never arbitrary expressions. */
 XXFC_API int js_debug_local(JSCtx *pCtx, size_t nFrame, size_t nLocal, const char **ppName, JSVal *pValue);
 XXFC_API int js_debug_lookup(JSCtx *pCtx, size_t nFrame, const char *pIdentifier, JSVal *pValue);
+/* Evaluates JavaScript with the variables and "this" of a frame, inside the
+ * hook only. It runs real code: calls and assignments take effect, no debug
+ * events are raised, and a run of more than JS_DEBUG_EVALUATE_LIMIT statements
+ * is cut off. Returns nonzero and an owned value (undefined unless the program
+ * ends with an expression), or zero and the message in *ppError (free with
+ * js_debug_free_text; may be NULL). A pending exception of the paused program
+ * is kept. */
+#define JS_DEBUG_EVALUATE_LIMIT 1000000u
+XXFC_API int js_debug_evaluate(JSCtx *pCtx, size_t nFrame, const char *pSource, JSVal *pValue, char **ppError);
+XXFC_API void js_debug_free_text(char *pText);
+/* Own properties of an object, array elements first, read directly without
+ * conversions. pName receives the (possibly shortened) property name. The
+ * value is owned. Usable inside the hook. */
+XXFC_API size_t js_debug_property_count(JSCtx *pCtx, JSVal object);
+XXFC_API int js_debug_property(JSCtx *pCtx, JSVal object, size_t nProperty, char *pName, size_t nNameSize, JSVal *pValue);
 #ifdef __cplusplus
 }
 #endif

@@ -73,7 +73,7 @@ static double xx_entropy_sse2_finish(const uint32_t total_counts[256], size_t si
             sum += count * xx_rt_log(count);
         }
     }
-    return (xx_rt_log((double)size) - sum / (double)size) * 1.44269504088896340736;
+    return xx_entropy_from_sum(sum, (double)size);
 }
 
 #ifdef XX_ENTROPY_SSE2_X86

@@ -59,8 +59,23 @@
 #define XX_RAR29_MAX_FILTERS 8192u
 #define XX_RAR29_FILTER_BYTES_PER_SLOT 256u
 #define XX_RAR29_VM_WORK_SIZE 0x3c000u
+/* Filters can overlap, and a record of three bytes can ask for
+ * XX_RAR29_VM_WORK_SIZE bytes: all filters of a member together may process
+ * the output and one block of that size this many times.  A larger constant
+ * part would not bound an archive of many small members. */
+#define XX_RAR29_FILTER_PASSES 4u
+#define XX_RAR29_FILTER_BYTES_BASE ((uint64_t)XX_RAR29_FILTER_PASSES * XX_RAR29_VM_WORK_SIZE)
+/* Custom filter programs of a member may execute this many instructions, and
+ * some more for each byte of output: the longest standard program (audio) needs
+ * about 100. */
+#define XX_RAR29_VM_BUDGET_BASE 65536u
+#define XX_RAR29_VM_BUDGET_PER_BYTE 256u
+#define XX_RAR29_VM_BUDGET_MAX 250000000u
 #define XX_RAR29_VM_HALF_SIZE 0x20000u
 #define XX_RAR29_PPM_MAX_ORDER 64u
+/* The longest end marker: a code of 15 bits, two flags and the padding of the
+ * last byte. */
+#define XX_RAR29_END_MARKER_BITS 24u
 
 typedef struct xx_rar29_bits_s {
     const uint8_t *data;
@@ -161,6 +176,7 @@ typedef struct xx_rar29_filter_list_s {
     xx_rar29_filter *items;
     size_t count;
     size_t capacity;
+    uint64_t bytes; /* sum of the lengths */
 } xx_rar29_filter_list;
 
 typedef struct xx_rar29_ppm_range_s {
@@ -171,7 +187,11 @@ typedef struct xx_rar29_ppm_range_s {
 } xx_rar29_ppm_range;
 
 struct xx_rarx29_state {
+    /* The window buffer and the PPMd arena are kept from one solid chain to
+     * the next and can be larger than the current chain needs. */
     uint8_t *window;
+    size_t window_capacity;
+    size_t window_used; /* the buffer has been written up to here */
     size_t window_size;
     size_t window_pos;
     size_t history_size;
@@ -198,18 +218,44 @@ struct xx_rarx29_state {
     size_t program_capacity;
     size_t last_program;
     bool last_program_valid;
+    uint8_t *vm_memory; /* allocated for the first custom filter and kept */
 
     CPpmd7 ppm_model;
+    uint32_t ppm_arena_mb; /* megabytes allocated for the model */
     bool ppm_model_valid;
     uint8_t ppm_escape;
 };
 
-static void xx_rar29_clear_ppm_storage(CPpmd7 *model)
+static void xx_rar29_free_ppm_arena(xx_rarx29_state *state)
 {
+    CPpmd7 *model = &state->ppm_model;
     if (model->Base) {
         /* Ppmd7_Alloc includes alignment bytes and one extra allocation unit. */
-        xx_mem_zero(model->Base, (size_t)model->Size + (size_t)model->AlignOffset + PPMD7_UNIT_SIZE);
+        xx_rarx_clear(model->Base, ((size_t)state->ppm_arena_mb << 20) + (size_t)model->AlignOffset + PPMD7_UNIT_SIZE);
     }
+    Ppmd7_Free(model);
+    state->ppm_arena_mb = 0;
+}
+
+/* Gives the model memory_mb megabytes.  A stream can ask for a new model
+ * every few bytes: the arena is reused, and it at least doubles when it has
+ * to grow, so that clearing the old one does not add up. */
+static bool xx_rar29_reserve_ppm_arena(xx_rarx29_state *state, uint32_t memory_mb, size_t allocation_limit)
+{
+    if (memory_mb > state->ppm_arena_mb) {
+        uint32_t arena_mb = state->ppm_arena_mb * 2u;
+        if (arena_mb > XX_PPMD7_MAX_MEM_MB) arena_mb = XX_PPMD7_MAX_MEM_MB;
+        if (arena_mb > (allocation_limit >> 20)) arena_mb = (uint32_t)(allocation_limit >> 20);
+        if (arena_mb < memory_mb) arena_mb = memory_mb;
+        xx_rar29_free_ppm_arena(state);
+        if (!Ppmd7_Alloc(&state->ppm_model, arena_mb << 20)) {
+            arena_mb = memory_mb; /* without the reserve */
+            if (!Ppmd7_Alloc(&state->ppm_model, arena_mb << 20)) return false;
+        }
+        state->ppm_arena_mb = arena_mb;
+    }
+    state->ppm_model.Size = memory_mb << 20;
+    return true;
 }
 
 static const uint16_t xx_rar29_length_base[XX_RAR29_LENGTH_SYMBOLS] = {0,  1,  2,  3,  4,  5,  6,  7,  8,  10,  12,  14,  16,  20,
@@ -517,12 +563,14 @@ static xx_rarx_status_t xx_rar29_read_tables(xx_rarx29_state *state, xx_rar29_bi
 
     if (!state || !bits || !ppm_mode) return XX_RARX_STATUS_INVALID_ARGUMENT;
     *ppm_mode = false;
+    /* A PPMd block and a table record that is cut off leave no tables for a
+     * solid successor: it starts with its own. */
+    state->table_required = true;
     if (!xx_rar29_align_byte(bits)) return bits->error;
     if ((bits->bit >> 3) >= bits->size) return XX_RARX_STATUS_TRUNCATED;
     if ((bits->data[bits->bit >> 3] & 0x80u) != 0) {
         /* PPMd consumes this complete byte itself, including the mode bit. */
         *ppm_mode = true;
-        state->table_required = false;
         return XX_RARX_STATUS_OK;
     }
     if (!xx_rar29_read_bits(bits, 1, &value)) return bits->error;
@@ -539,7 +587,7 @@ static xx_rarx_status_t xx_rar29_read_tables(xx_rarx29_state *state, xx_rar29_bi
             if (!xx_rar29_read_bits(bits, 4, &zeros)) return bits->error;
             if (zeros != 0) {
                 size_t run = (size_t)zeros + 2u;
-                if (run > XX_RAR29_LEVEL_SYMBOLS - i) return XX_RARX_STATUS_CORRUPT;
+                if (run > XX_RAR29_LEVEL_SYMBOLS - i) run = XX_RAR29_LEVEL_SYMBOLS - i;
                 xx_rt_memset(level_lengths + i, 0, run);
                 i += run;
                 continue;
@@ -563,7 +611,7 @@ static xx_rarx_status_t xx_rar29_read_tables(xx_rarx29_state *state, xx_rar29_bi
             if (i == 0) return XX_RARX_STATUS_CORRUPT;
             if (!xx_rar29_read_bits(bits, symbol == 16u ? 3u : 7u, &extra)) return bits->error;
             run = (size_t)extra + (symbol == 16u ? 3u : 11u);
-            if (run > XX_RAR29_TABLE_LENGTHS - i) return XX_RARX_STATUS_CORRUPT;
+            if (run > XX_RAR29_TABLE_LENGTHS - i) run = XX_RAR29_TABLE_LENGTHS - i;
             xx_rt_memset(lengths + i, lengths[i - 1u], run);
             i += run;
         } else if (symbol == 18u || symbol == 19u) {
@@ -571,7 +619,7 @@ static xx_rarx_status_t xx_rar29_read_tables(xx_rarx29_state *state, xx_rar29_bi
             size_t run;
             if (!xx_rar29_read_bits(bits, symbol == 18u ? 3u : 7u, &extra)) return bits->error;
             run = (size_t)extra + (symbol == 18u ? 3u : 11u);
-            if (run > XX_RAR29_TABLE_LENGTHS - i) return XX_RARX_STATUS_CORRUPT;
+            if (run > XX_RAR29_TABLE_LENGTHS - i) run = XX_RAR29_TABLE_LENGTHS - i;
             xx_rt_memset(lengths + i, 0, run);
             i += run;
         } else {
@@ -599,6 +647,9 @@ static xx_rarx_status_t xx_rar29_read_tables(xx_rarx29_state *state, xx_rar29_bi
         xx_rar29_build_packed(&next_codes[XX_RAR29_CODE_DISTANCE], state->distance_packed[next_set], XX_RAR29_DISTANCE_FAST_BITS, true);
     }
     state->active_codes = (state->active_codes ^ 1u) & 1u;
+    /* A run of repeated low distances ends with its tables. */
+    state->last_low_distance = 0;
+    state->low_distance_repeats = 0;
     state->tables_valid = true;
     state->table_required = false;
     return XX_RARX_STATUS_OK;
@@ -716,12 +767,10 @@ static xx_rarx_status_t xx_rar29_ppm_begin(xx_rarx29_state *state, xx_rar29_bits
         memory_size = (size_t)memory_mb * (1024u * 1024u);
         if (memory_size > allocation_limit || memory_size > UINT32_MAX) return XX_RARX_STATUS_LIMIT;
         state->ppm_model_valid = false;
-        xx_rar29_clear_ppm_storage(&state->ppm_model);
-        if (!Ppmd7_Alloc(&state->ppm_model, (uint32_t)memory_size)) return XX_RARX_STATUS_NO_MEMORY;
+        if (!xx_rar29_reserve_ppm_arena(state, memory_mb, allocation_limit)) return XX_RARX_STATUS_NO_MEMORY;
         Ppmd7_Init(&state->ppm_model, order);
         state->ppm_model_valid = true;
     }
-    state->table_required = false;
     return XX_RARX_STATUS_OK;
 }
 
@@ -911,6 +960,7 @@ static xx_rarx_status_t xx_rar29_append_filter(xx_rar29_filter_list *list, const
      * filters of the member and scales with its size (see xx_rarx50.c). */
     size_t limit = XX_RAR29_MAX_FILTERS + output_size / XX_RAR29_FILTER_BYTES_PER_SLOT;
     if (list->count >= limit) return XX_RARX_STATUS_LIMIT;
+    if (filter->length > XX_RAR29_FILTER_BYTES_BASE + (uint64_t)output_size * XX_RAR29_FILTER_PASSES - list->bytes) return XX_RARX_STATUS_LIMIT;
     if (list->count == list->capacity) {
         capacity = list->capacity ? list->capacity * 2u : 8u;
         if (capacity > limit) capacity = limit;
@@ -921,6 +971,7 @@ static xx_rarx_status_t xx_rar29_append_filter(xx_rar29_filter_list *list, const
         list->capacity = capacity;
     }
     list->items[list->count++] = *filter;
+    list->bytes += filter->length;
     return XX_RARX_STATUS_OK;
 }
 
@@ -1022,10 +1073,8 @@ static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bi
         filter.length = (size_t)value;
     } else if (!new_program) {
         filter.length = state->programs[selected].previous_length;
-    } else {
-        goto done;
     }
-    if (filter.length == 0 || filter.length > XX_RAR29_VM_WORK_SIZE || filter.start > output_size || filter.length > output_size - filter.start) {
+    if (filter.length > XX_RAR29_VM_WORK_SIZE || filter.start > output_size || filter.length > output_size - filter.start) {
         goto done;
     }
 
@@ -1119,6 +1168,10 @@ static xx_rarx_status_t xx_rar29_read_filter(xx_rarx29_state *state, xx_rar29_bi
     ++program->executions;
     state->last_program = selected;
     state->last_program_valid = true;
+    if (filter.length == 0) { /* a standard filter does nothing then */
+        status = filter.vm ? XX_RARX_STATUS_CORRUPT : XX_RARX_STATUS_OK;
+        goto done;
+    }
     status = xx_rar29_append_filter(filters, &filter, output_size);
     if (status == XX_RARX_STATUS_OK) {
         if (filter.vm) ++filter.vm->refs;
@@ -1381,18 +1434,21 @@ static xx_rarx_status_t xx_rar29_filter_audio(uint8_t *data, size_t size, uint32
     return XX_RARX_STATUS_OK;
 }
 
-static xx_rarx_status_t xx_rar29_apply_filters(uint8_t *destination, size_t destination_size, const xx_rar29_filter_list *filters, xx_pd_struct *progress)
+static xx_rarx_status_t xx_rar29_apply_filters(xx_rarx29_state *state, uint8_t *destination, size_t destination_size, const xx_rar29_filter_list *filters,
+                                               xx_pd_struct *progress)
 {
-    uint64_t budget = 250000000u;
+    uint64_t budget = XX_RAR29_VM_BUDGET_BASE + (uint64_t)destination_size * XX_RAR29_VM_BUDGET_PER_BYTE;
     size_t i;
+    if (budget > XX_RAR29_VM_BUDGET_MAX) budget = XX_RAR29_VM_BUDGET_MAX;
     for (i = 0; i < filters->count; ++i) {
         const xx_rar29_filter *filter = &filters->items[i];
         uint8_t *data;
+        if (progress && xx_pd_is_stopped(progress)) return XX_RARX_STATUS_CANCELLED;
         if (filter->start > destination_size || filter->length > destination_size - filter->start) return XX_RARX_STATUS_CORRUPT;
         data = destination + filter->start;
         switch (filter->type) {
             case XX_RAR29_FILTER_VM: {
-                xx_rarx_status_t status = xx_rar29_vm_filter(filter, data, &budget, progress);
+                xx_rarx_status_t status = xx_rar29_vm_filter(state, filter, data, &budget, progress);
                 if (status != XX_RARX_STATUS_OK) return status;
                 break;
             }
@@ -1502,6 +1558,7 @@ static void xx_rar29_sync_window(xx_rarx29_state *state, const uint8_t *destinat
     first = wsize - wpos;
     if (first > count) first = count;
     xx_rt_memcpy(state->window + wpos, source, first);
+    if (state->window_used < wpos + first) state->window_used = wpos + first;
     if (count > first) xx_rt_memcpy(state->window, source + first, count - first);
     wpos += count;
     if (wpos >= wsize) wpos -= wsize;
@@ -1916,13 +1973,19 @@ static xx_rarx_status_t xx_rar29_prepare_window(xx_rarx29_state *state, size_t w
     uint8_t *window;
     if (window_size == 0) return XX_RARX_STATUS_INVALID_ARGUMENT;
     if (solid) {
-        if (!state->window || state->window_size != window_size || (!state->tables_valid && !state->ppm_model_valid)) return XX_RARX_STATUS_CORRUPT;
+        /* Without tables or a model to go on with, the member brings its own. */
+        if (state->window_size != window_size) return XX_RARX_STATUS_CORRUPT;
         return XX_RARX_STATUS_OK;
     }
     xx_rarx29_reset(state);
-    window = (uint8_t *)xx_mem_calloc(window_size, 1u);
-    if (!window) return XX_RARX_STATUS_NO_MEMORY;
-    state->window = window;
+    if (window_size > state->window_capacity) {
+        window = (uint8_t *)xx_mem_alloc(window_size);
+        if (!window) return XX_RARX_STATUS_NO_MEMORY;
+        xx_rarx_clear_free(state->window, state->window_used);
+        state->window = window;
+        state->window_capacity = window_size;
+        state->window_used = 0;
+    }
     state->window_size = window_size;
     state->table_required = true;
     return XX_RARX_STATUS_OK;
@@ -1938,23 +2001,37 @@ xx_rarx29_state *xx_rarx29_create(void)
     return state;
 }
 
+/* Forgets the solid chain and keeps the buffers for the next one.  What they
+ * hold can no longer be reached; it is cleared when they are freed. */
 void xx_rarx29_reset(xx_rarx29_state *state)
 {
     if (!state) return;
-    xx_rar29_clear_ppm_storage(&state->ppm_model);
-    Ppmd7_Free(&state->ppm_model);
-    xx_rarx_clear_free(state->window, state->window_size);
     xx_rar29_clear_programs(state);
-    xx_rarx_clear_free(state->programs, state->program_capacity * sizeof(*state->programs));
-    xx_mem_zero(state, sizeof(*state));
-    Ppmd7_Construct(&state->ppm_model);
+    state->last_program = 0;
+    state->last_program_valid = false;
+    state->window_size = 0;
+    state->window_pos = 0;
+    state->history_size = 0;
+    xx_rt_memset(state->previous_lengths, 0, sizeof(state->previous_lengths));
+    state->tables_valid = false;
+    state->table_required = false;
+    xx_rt_memset(state->old_distance, 0, sizeof(state->old_distance));
+    state->last_distance = 0;
+    state->last_length = 0;
+    state->last_low_distance = 0;
+    state->low_distance_repeats = 0;
+    state->ppm_model_valid = false;
     state->ppm_escape = 2u;
 }
 
 void xx_rarx29_destroy(xx_rarx29_state *state)
 {
     if (!state) return;
-    xx_rarx29_reset(state);
+    xx_rar29_clear_programs(state);
+    xx_rarx_clear_free(state->programs, state->program_capacity * sizeof(*state->programs));
+    xx_rarx_clear_free(state->vm_memory, XX_RAR29_VM_MEMORY_SIZE);
+    xx_rar29_free_ppm_arena(state);
+    xx_rarx_clear_free(state->window, state->window_used);
     xx_rarx_clear_free(state, sizeof(*state));
 }
 
@@ -1967,10 +2044,10 @@ xx_rarx_status_t xx_rarx29_decode(xx_rarx29_state *state, const uint8_t *source,
     xx_rarx_status_t status;
     size_t produced = 0;
     size_t cancel_mark = 0;
+    size_t symbol_bit = 0; /* input position before the current symbol */
     uint64_t operations = 0;
     bool finished = false;
     bool ppm_mode = false;
-    bool window_prepared = false;
 
     if (source_used) *source_used = 0;
     if (!state || (!source && source_size != 0) || (!destination && destination_size != 0) || window_size == 0 || allocation_limit == 0)
@@ -1984,7 +2061,6 @@ xx_rarx_status_t xx_rarx29_decode(xx_rarx29_state *state, const uint8_t *source,
 
     status = xx_rar29_prepare_window(state, window_size, solid);
     if (status != XX_RARX_STATUS_OK) return status;
-    window_prepared = true;
     xx_rt_memset(&bits, 0, sizeof(bits));
     bits.data = source;
     bits.size = source_size;
@@ -2029,6 +2105,7 @@ xx_rarx_status_t xx_rarx29_decode(xx_rarx29_state *state, const uint8_t *source,
                 cancel_mark = produced + 0x10000u;
             }
         }
+        symbol_bit = bits.bit;
         if (ppm_mode) {
             uint8_t byte;
             status = xx_rar29_ppm_decode_symbol(state, &ppm_coder, &byte);
@@ -2051,7 +2128,6 @@ xx_rarx_status_t xx_rarx29_decode(xx_rarx29_state *state, const uint8_t *source,
                 continue;
             }
             if (byte == 2u) {
-                state->table_required = true;
                 finished = true;
                 continue;
             }
@@ -2173,20 +2249,24 @@ xx_rarx_status_t xx_rarx29_decode(xx_rarx29_state *state, const uint8_t *source,
         state->last_length = length;
     }
 
-    if (produced != destination_size) {
-        status = XX_RARX_STATUS_CORRUPT;
-        goto done;
-    }
-    /* The window receives the unfiltered data, so store it before the filters
-     * run. */
-    xx_rar29_sync_window(state, destination, produced);
-    window_prepared = false;
-    status = xx_rar29_apply_filters(destination, destination_size, &filters, progress);
-
 done:
-    /* Every other way out (errors, cancellation): keep the dictionary state
-     * consistent with the bytes that were produced. */
-    if (window_prepared) xx_rar29_sync_window(state, destination, produced);
+    /* The end marker behind the last output byte only tells whether a solid
+     * successor starts with new tables: the member is complete without it.  A
+     * damaged marker or the padding of the last byte can decode as another
+     * symbol; more data than that belongs to a larger member. */
+    if (produced == destination_size && produced != 0 &&
+        (status == XX_RARX_STATUS_TRUNCATED || (status == XX_RARX_STATUS_CORRUPT && symbol_bit + XX_RAR29_END_MARKER_BITS >= bits.size * 8u))) {
+        status = XX_RARX_STATUS_OK;
+        /* The model stopped in the middle of a symbol: going on with it would
+         * build contexts that refer to memory it does not own. */
+        if (ppm_mode) state->ppm_model_valid = false;
+    }
+    if (status == XX_RARX_STATUS_OK && produced != destination_size) status = XX_RARX_STATUS_CORRUPT;
+    /* The window receives the unfiltered data, so store it before the filters
+     * run.  After an error or a cancellation it holds the bytes that were
+     * produced. */
+    xx_rar29_sync_window(state, destination, produced);
+    if (status == XX_RARX_STATUS_OK) status = xx_rar29_apply_filters(state, destination, destination_size, &filters, progress);
     if (source_used) {
         size_t bytes = bits.bit / 8u + ((bits.bit & 7u) != 0 ? 1u : 0u);
         if (bytes > source_size) bytes = source_size;

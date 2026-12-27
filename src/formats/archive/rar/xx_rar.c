@@ -2036,50 +2036,6 @@ cleanup:
     return ok;
 }
 
-/* A stage beside `destination`, in its folder (so that the final rename
- * stays on one filesystem), whose name is `suffix` alone: a member name of
- * up to 255 bytes leaves no room for a suffix after it. */
-static char *xx_rar_stage_candidate(const char *destination, const char *suffix)
-{
-    size_t folder = 0U;
-    size_t index;
-    size_t length = xx_str_len(suffix);
-    char *candidate;
-    for (index = 0U; destination[index]; ++index) {
-        if (destination[index] == '/' || destination[index] == '\\') folder = index + 1U;
-    }
-    candidate = (char *)xx_mem_alloc(folder + length + 1U);
-    if (!candidate) return NULL;
-    xx_rt_memcpy(candidate, destination, folder);
-    xx_rt_memcpy(candidate + folder, suffix, length + 1U);
-    return candidate;
-}
-
-static xx_io_device *xx_rar_open_stage_file(const char *destination, char **stage_path)
-{
-    unsigned int attempt;
-    if (!destination || !stage_path) return NULL;
-    *stage_path = NULL;
-    for (attempt = 0U; attempt < 10000U; ++attempt) {
-        char suffix[48];
-        char *candidate;
-        xx_io_device *device;
-        bool retry;
-        int length = xx_rt_snprintf(suffix, sizeof(suffix), ".xxfclib.tmp.%u", attempt);
-        if (length <= 0 || (size_t)length >= sizeof(suffix)) return NULL;
-        candidate = xx_rar_stage_candidate(destination, suffix);
-        if (!candidate) return NULL;
-        device = xx_io_stage_open(destination, candidate, &retry);
-        if (device) {
-            *stage_path = candidate;
-            return device;
-        }
-        xx_str_free(candidate);
-        if (!retry) return NULL;
-    }
-    return NULL;
-}
-
 static bool xx_rar_write_decoded_file(const char *path, const uint8_t *data, size_t size, bool overwrite, xx_pd_struct *pd)
 {
     xx_io_device *device = NULL;

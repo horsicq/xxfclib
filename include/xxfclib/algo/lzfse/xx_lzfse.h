@@ -77,7 +77,9 @@ XXFC_API bool xx_lzfse_decompress_memory(const void *source, size_t source_size,
  *
  * This is the inner layer of a `bvxn` block, exposed on its own because LZVN
  * also appears outside LZFSE.  Decoding stops at the LZVN end-of-stream
- * opcode; matches may not reach before @p destination.
+ * opcode; matches may not reach before @p destination.  Copies go in steps of
+ * eight bytes, so up to seven bytes behind the output may be overwritten, but
+ * nothing beyond @p destination_size.
  *
  * @param out_written receives the number of bytes produced.
  * @param out_consumed receives the number of input bytes read, terminator

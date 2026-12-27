@@ -42,14 +42,10 @@
  * over the whole stream, snapshotted and finalised per block, not a per-block
  * digest.  The digest bytes are never fed back into the hash and the context is
  * never restarted; either mistake matches on block one and fails on block two.
- *
- * MD5 is carried locally (same constants and the same snapshot-a-copy finalise
- * as the reference) because the library has no shared MD5 and the format needs
- * a snapshot of a still-running context.  The tables are const, so there is no
- * mutable module state.
  */
 #include "xxfclib/rt/xx_rt.h"
 #include "xxfclib/memory/xx_memory.h"
+#include "xxfclib/algo/md5/xx_md5.h"
 #include "xxfclib/algo/tivoli/xx_tivoli.h"
 
 #define TIV_RING_SIZE 0x1000U
@@ -58,133 +54,6 @@
 #define TIV_MAX_BLOCK 0x4000U
 #define TIV_MAX_BLOCKS 0x100000U
 #define TIV_HEADER_SIZE 0x4fU
-
-/* --------------------------------------------------------------------- */
-/* MD5                                                                    */
-/* --------------------------------------------------------------------- */
-static const uint32_t g_tiv_md5_k[64] = {0xd76aa478U, 0xe8c7b756U, 0x242070dbU, 0xc1bdceeeU, 0xf57c0fafU, 0x4787c62aU, 0xa8304613U, 0xfd469501U, 0x698098d8U, 0x8b44f7afU,
-                                         0xffff5bb1U, 0x895cd7beU, 0x6b901122U, 0xfd987193U, 0xa679438eU, 0x49b40821U, 0xf61e2562U, 0xc040b340U, 0x265e5a51U, 0xe9b6c7aaU,
-                                         0xd62f105dU, 0x02441453U, 0xd8a1e681U, 0xe7d3fbc8U, 0x21e1cde6U, 0xc33707d6U, 0xf4d50d87U, 0x455a14edU, 0xa9e3e905U, 0xfcefa3f8U,
-                                         0x676f02d9U, 0x8d2a4c8aU, 0xfffa3942U, 0x8771f681U, 0x6d9d6122U, 0xfde5380cU, 0xa4beea44U, 0x4bdecfa9U, 0xf6bb4b60U, 0xbebfbc70U,
-                                         0x289b7ec6U, 0xeaa127faU, 0xd4ef3085U, 0x04881d05U, 0xd9d4d039U, 0xe6db99e5U, 0x1fa27cf8U, 0xc4ac5665U, 0xf4292244U, 0x432aff97U,
-                                         0xab9423a7U, 0xfc93a039U, 0x655b59c3U, 0x8f0ccc92U, 0xffeff47dU, 0x85845dd1U, 0x6fa87e4fU, 0xfe2ce6e0U, 0xa3014314U, 0x4e0811a1U,
-                                         0xf7537e82U, 0xbd3af235U, 0x2ad7d2bbU, 0xeb86d391U};
-
-static const uint8_t g_tiv_md5_s[64] = {7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9,  14, 20, 5, 9,  14, 20, 5, 9,  14, 20, 5, 9,  14, 20,
-                                        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21};
-
-typedef struct tiv_md5 {
-    uint32_t state[4];
-    uint64_t length;
-    uint8_t buffer[64];
-} tiv_md5;
-
-static void tiv_md5_transform(uint32_t *state, const uint8_t *block)
-{
-    uint32_t words[16];
-    uint32_t a, b, c, d;
-    unsigned i;
-
-    for (i = 0U; i < 16U; ++i) {
-        words[i] = (uint32_t)block[i * 4U] | ((uint32_t)block[i * 4U + 1U] << 8) | ((uint32_t)block[i * 4U + 2U] << 16) | ((uint32_t)block[i * 4U + 3U] << 24);
-    }
-
-    a = state[0];
-    b = state[1];
-    c = state[2];
-    d = state[3];
-
-    for (i = 0U; i < 64U; ++i) {
-        uint32_t f;
-        unsigned index;
-        unsigned shift;
-        if (i < 16U) {
-            f = (b & c) | ((~b) & d);
-            index = i;
-        } else if (i < 32U) {
-            f = (d & b) | ((~d) & c);
-            index = (5U * i + 1U) & 15U;
-        } else if (i < 48U) {
-            f = b ^ c ^ d;
-            index = (3U * i + 5U) & 15U;
-        } else {
-            f = c ^ (b | (~d));
-            index = (7U * i) & 15U;
-        }
-        f = (uint32_t)(f + a + g_tiv_md5_k[i] + words[index]);
-        a = d;
-        d = c;
-        c = b;
-        shift = g_tiv_md5_s[i];
-        b = (uint32_t)(b + ((f << shift) | (f >> (32U - shift))));
-    }
-
-    state[0] = (uint32_t)(state[0] + a);
-    state[1] = (uint32_t)(state[1] + b);
-    state[2] = (uint32_t)(state[2] + c);
-    state[3] = (uint32_t)(state[3] + d);
-}
-
-static void tiv_md5_init(tiv_md5 *ctx)
-{
-    ctx->state[0] = 0x67452301U;
-    ctx->state[1] = 0xefcdab89U;
-    ctx->state[2] = 0x98badcfeU;
-    ctx->state[3] = 0x10325476U;
-    ctx->length = 0U;
-    xx_rt_memset(ctx->buffer, 0, sizeof(ctx->buffer));
-}
-
-static void tiv_md5_update(tiv_md5 *ctx, const uint8_t *data, size_t size)
-{
-    unsigned fill = (unsigned)(ctx->length & 63U);
-    size_t i;
-    for (i = 0U; i < size; ++i) {
-        ctx->buffer[fill] = data[i];
-        ++fill;
-        if (fill == 64U) {
-            tiv_md5_transform(ctx->state, ctx->buffer);
-            fill = 0U;
-        }
-    }
-    ctx->length += (uint64_t)size;
-}
-
-/* Snapshot: the caller's context keeps running, exactly like hashlib's
- * md5.digest() on a context that is still being fed. */
-static void tiv_md5_digest(const tiv_md5 *ctx, uint8_t *digest)
-{
-    tiv_md5 copy = *ctx;
-    uint64_t bits = copy.length * 8U;
-    unsigned fill = (unsigned)(copy.length & 63U);
-    unsigned i;
-
-    copy.buffer[fill] = 0x80U;
-    ++fill;
-    if (fill > 56U) {
-        while (fill < 64U) {
-            copy.buffer[fill] = 0U;
-            ++fill;
-        }
-        tiv_md5_transform(copy.state, copy.buffer);
-        fill = 0U;
-    }
-    while (fill < 56U) {
-        copy.buffer[fill] = 0U;
-        ++fill;
-    }
-    for (i = 0U; i < 8U; ++i) {
-        copy.buffer[56U + i] = (uint8_t)((bits >> (8U * i)) & 0xffU);
-    }
-    tiv_md5_transform(copy.state, copy.buffer);
-
-    for (i = 0U; i < 4U; ++i) {
-        digest[i * 4U + 0U] = (uint8_t)(copy.state[i] & 0xffU);
-        digest[i * 4U + 1U] = (uint8_t)((copy.state[i] >> 8) & 0xffU);
-        digest[i * 4U + 2U] = (uint8_t)((copy.state[i] >> 16) & 0xffU);
-        digest[i * 4U + 3U] = (uint8_t)((copy.state[i] >> 24) & 0xffU);
-    }
-}
 
 /* --------------------------------------------------------------------- */
 /* compress=native                                                        */
@@ -290,7 +159,7 @@ static bool tiv_check_header(const uint8_t *input, size_t input_size)
 static bool tiv_run(const uint8_t *input, size_t input_size, uint8_t *output, size_t limit, size_t *produced, size_t *consumed)
 {
     tiv_state *state;
-    tiv_md5 ctx;
+    xx_md5_context ctx;
     size_t position;
     size_t out_at = 0U;
     uint32_t blocks = 0U;
@@ -304,13 +173,14 @@ static bool tiv_run(const uint8_t *input, size_t input_size, uint8_t *output, si
     state = (tiv_state *)xx_mem_alloc(sizeof(tiv_state));
     if (!state) return false;
 
-    tiv_md5_init(&ctx);
+    xx_md5_init(&ctx);
     position = TIV_HEADER_SIZE;
 
     for (;;) {
         uint32_t header;
         size_t body;
-        uint8_t digest[16];
+        xx_md5_context snapshot;
+        uint8_t digest[XX_MD5_DIGEST_SIZE];
 
         if (position >= input_size) {
             result = true;
@@ -352,9 +222,9 @@ static bool tiv_run(const uint8_t *input, size_t input_size, uint8_t *output, si
         }
 
         body = state->block_size - TIV_TAIL_SIZE;
-        tiv_md5_update(&ctx, state->block, body);
-        tiv_md5_digest(&ctx, digest);
-        if (xx_rt_memcmp(digest, state->block + body, TIV_TAIL_SIZE) != 0) {
+        xx_md5_update(&ctx, state->block, body);
+        snapshot = ctx; /* the running context goes on */
+        if (!xx_md5_final(&snapshot, digest, sizeof(digest)) || xx_rt_memcmp(digest, state->block + body, TIV_TAIL_SIZE) != 0) {
             break;
         }
 

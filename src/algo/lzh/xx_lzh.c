@@ -142,7 +142,7 @@ static unsigned xx_lh1_decode_position(xx_lh1_state *state)
 
 static inline unsigned xx_lh1_read_bits_mem(xx_lh1_state *state, unsigned count)
 {
-    if (state->bit_pos + count > state->input_size * 8U) {
+    if (count > state->input_size * 8U - state->bit_pos) {
         state->error = true;
         return 0U;
     }

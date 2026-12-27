@@ -142,14 +142,6 @@ static bool xx_br_refill(xx_bit_reader *br, int need_bits)
     return true;
 }
 
-static inline uint32_t xx_br_peek(xx_bit_reader *br, int n)
-{
-    if (br->bit_count < n) {
-        xx_br_refill(br, n);
-    }
-    return (uint32_t)(br->bit_buf & ((1ULL << n) - 1));
-}
-
 static inline void xx_br_drop(xx_bit_reader *br, int n)
 {
     br->bit_buf >>= n;
@@ -179,10 +171,12 @@ static inline void xx_br_align_byte(xx_bit_reader *br)
 }
 
 /* Stored payloads are byte-aligned. Preserve any prefetched bytes before
- * copying directly from the bounded input buffer. */
-static bool xx_br_read_bytes(xx_bit_reader *br, uint8_t *dst, size_t size)
+ * copying directly from the bounded input buffer. Returns the bytes copied:
+ * fewer than size, with error set, where the input ends. */
+static size_t xx_br_read_bytes(xx_bit_reader *br, uint8_t *dst, size_t size)
 {
-    if (br->error || (br->bit_count & 7) != 0) return false;
+    const uint8_t *start = dst;
+    if (br->error || (br->bit_count & 7) != 0) return 0U;
     while (size != 0U) {
         size_t available, chunk;
         const uint8_t *source;
@@ -216,9 +210,8 @@ static bool xx_br_read_bytes(xx_bit_reader *br, uint8_t *dst, size_t size)
     if (size != 0U) {
         br->eof = true;
         br->error = true;
-        return false;
     }
-    return true;
+    return (size_t)(dst - start);
 }
 
 /* ========================================================================= */
@@ -590,6 +583,8 @@ typedef struct {
     uint64_t count_limit; /* zero for legacy/device/bounded-memory output */
     size_t win_size;
     size_t dict_size;
+    xx_pd_struct *pd; /* polled whenever the buffer moves */
+    int pd_level;
     bool direct;
     bool capped; /* buffered mode with a memory sink */
     bool prefix; /* stop at the capacity of a direct memory sink */
@@ -621,6 +616,7 @@ static bool xx_out_lin_init(xx_out_lin *out, xx_io_device *dev, uint8_t *mem_dst
     out->mem_cap = mem_cap;
     out->win_size = win_size;
     out->dict_size = dictionary_size;
+    out->pd_level = -1;
     if (check_output_size && !dev && !mem_dst) {
         out->count_limit = (uint64_t)SIZE_MAX < (uint64_t)INT64_MAX ? (uint64_t)SIZE_MAX : (uint64_t)INT64_MAX;
     }
@@ -677,7 +673,8 @@ static bool xx_out_emit(xx_out_lin *out)
 }
 
 /* Ensures need bytes of room at pos. False without error: the memory
- * capacity is reached (the caller reports the overflow). */
+ * capacity is reached (the caller reports the overflow). False with error:
+ * the sink failed or the operation was stopped. */
 static bool xx_out_make_room(xx_out_lin *out, size_t need)
 {
     size_t keep;
@@ -689,6 +686,14 @@ static bool xx_out_make_room(xx_out_lin *out, size_t need)
         return false;
     }
     if (!xx_out_emit(out)) return false;
+    if (out->pd) {
+        /* One block may expand a megabyte to a gigabyte. */
+        xx_pd_set_current(out->pd, out->pd_level, (uint64_t)out->emitted);
+        if (xx_pd_is_stopped(out->pd)) {
+            out->error = true;
+            return false;
+        }
+    }
     keep = (size_t)(out->pos - out->base);
     if (keep > out->win_size) keep = out->win_size;
     memmove(out->base, out->pos - keep, keep);
@@ -1178,17 +1183,17 @@ static bool xx_dec_speculate(const uint8_t *lit_lens)
 
 /* Decodes Huffman block symbols up to the end-of-block code. The unchecked
  * loop runs while input and output room allow; near either end each symbol
- * goes through the checked reader, which reproduces the reader calls (and
- * so the end-of-input behaviour) of the previous symbol-at-a-time decoder. */
+ * goes through the checked reader, which fails where the input ends inside
+ * a symbol. */
 static bool xx_dec_huffman_block(const uint32_t *lit_table, unsigned lit_max, const uint32_t *dist_table, unsigned dist_max, xx_bit_reader *reader, xx_out_lin *out,
                                  xx_dec_fast_fn fast)
 {
     for (;;) {
         uint32_t entry, kind;
-        if (out->prefix && out->pos == out->limit) return true;
         int state = fast(lit_table, dist_table, reader, out);
         if (state > 0) return true;
         if (state < 0) return false;
+        if (out->prefix && out->pos == out->limit) return true;
 
         entry = xx_htab_decode(lit_table, XX_DEC_LIT_BITS, lit_max, reader);
         kind = XX_HE_KIND(entry);
@@ -1209,7 +1214,8 @@ static bool xx_dec_huffman_block(const uint32_t *lit_table, unsigned lit_max, co
             if (entry & XX_HF_EXC) return false;
             extra = XX_HE_EXTRA(entry);
             distance = (size_t)(entry >> 16) + (extra != 0U ? (size_t)xx_br_read(reader, (int)extra) : 0U);
-            if (out->prefix && reader->error) return false;
+            /* The input ended inside the extra bits of either. */
+            if (reader->error) return false;
             if (distance == 0U || distance > out->win_size || distance > (size_t)(out->pos - out->base)) return false;
             if (!xx_out_copy_checked(out, distance, length)) return false;
         } else {
@@ -1253,7 +1259,6 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
     int pd_level = -1;
     bool success = true;
     bool bfinal = false;
-    bool stopped;
 
     if (reader) reader->decode_status = XX_DEFLATE_DECODE_BAD_DATA;
     if (!reader || win_size == 0U || (dictionary_size != 0U && !dictionary) || dictionary_size > win_size) return false;
@@ -1272,11 +1277,14 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
 
     if (pd) {
         pd_level = xx_pd_enter_level(pd, 0, is_deflate64 ? "Unpacking Deflate64" : "Unpacking Deflate");
+        out.pd = pd;
+        out.pd_level = pd_level;
     }
 
     while (!bfinal && !reader->error && !(prefix && out.pos == out.limit)) {
         uint32_t final_bit, btype;
         if (pd && xx_pd_is_stopped(pd)) {
+            out.error = true; /* nothing more goes to a device */
             success = false;
             break;
         }
@@ -1284,7 +1292,7 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
         final_bit = xx_br_read(reader, 1);
         bfinal = (final_bit != 0);
         btype = xx_br_read(reader, 2);
-        if (prefix && reader->error) break;
+        if (reader->error) break;
 
         if (btype == 0) {
             /* Block Type 0: Stored / Uncompressed. Copied in the chunks of
@@ -1294,7 +1302,7 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
             xx_br_align_byte(reader);
             len = (uint16_t)xx_br_read(reader, 16);
             nlen = (uint16_t)xx_br_read(reader, 16);
-            if (prefix && reader->error) break;
+            if (reader->error) break;
             if (len != (uint16_t)(~nlen)) {
                 success = false;
                 break;
@@ -1302,6 +1310,7 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
             while (len != 0U) {
                 size_t logical = dictionary_size + (size_t)xx_out_total(&out);
                 size_t chunk = win_size - (logical & (win_size - 1U));
+                size_t copied;
                 if (chunk > len) chunk = len;
                 if (prefix) {
                     size_t available = reader->mem_size - reader->mem_pos + (size_t)reader->bit_count / 8U;
@@ -1315,11 +1324,12 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
                     success = false;
                     break;
                 }
-                if (!xx_br_read_bytes(reader, out.pos, chunk)) {
+                copied = xx_br_read_bytes(reader, out.pos, chunk);
+                out.pos += copied;
+                if (copied != chunk) {
                     success = false;
                     break;
                 }
-                out.pos += chunk;
                 len = (uint16_t)(len - chunk);
             }
             if (!success || (prefix && len != 0U)) break;
@@ -1436,7 +1446,8 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
                 dist_max = st->dist_max;
             }
 
-            if (prefix && reader->error) break;
+            /* A header cut short decodes to other codes. */
+            if (reader->error) break;
             if (!xx_dec_huffman_block(lit_table, lit_max, dist_table, dist_max, reader, &out, spec ? fast.spec : fast.plain)) {
                 success = false;
                 break;
@@ -1454,10 +1465,10 @@ bool xx_deflate_decompress_stream_with_flags(xx_bit_reader *reader, xx_io_device
     }
 
     if (reader->error) success = prefix && reader->eof;
-    stopped = pd && xx_pd_is_stopped(pd);
     if (out.dev) {
-        /* A cut input still delivers everything decoded to the device. */
-        if ((success || (reader->eof && !stopped)) && !xx_out_emit(&out)) success = false;
+        /* What was decoded before the input ended or turned out damaged is
+         * delivered all the same. */
+        if ((success || !xx_pd_is_stopped(pd)) && !xx_out_emit(&out)) success = false;
     } else {
         /* Memory destinations hold all decoded bytes, also after a failure. */
         (void)xx_out_emit(&out);
