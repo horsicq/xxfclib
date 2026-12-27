@@ -104,7 +104,8 @@ static bool confirm_metadata(nfd_pe_scan *scan, managed_evidence *evidence)
         if (!row.columns[1].valid || row.columns[1].truncated || !row.columns[1].text[0]) continue;
         confirm_marker(evidence, row.columns[1].text);
         if (!row.columns[2].valid || row.columns[2].truncated || !row.columns[2].text[0]) continue;
-        confirm_marker(evidence, row.columns[2].text);
+        /* A namespace is not an applied attribute. For example, an unrelated
+         * class in SmartAssembly.Attributes is not PoweredByAttribute. */
         xx_rt_snprintf(qualified, sizeof(qualified), "%s.%s", row.columns[2].text, row.columns[1].text);
         confirm_marker(evidence, qualified);
     }

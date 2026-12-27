@@ -216,6 +216,11 @@ static inline int64_t io_get_size(xx_io_device *d)
  */
 XXFC_API xx_io_device *xx_io_file_open(const char *path, const char *mode);
 XXFC_API xx_io_device *xx_io_file_open_w(const wchar_t *path, const char *mode);
+/** Enable a per-device block cache on a regular file opened with "rb".
+ * Use only for the duration of a read-only job. Concurrent writes through
+ * other handles may not be visible. On failure the device remains usable
+ * without caching. xx_io_close releases the cache. */
+XXFC_API bool xx_io_file_cache_reads(xx_io_device *device);
 /** Seekable 64-bit temporary stream, removed automatically on close. While a
  * memory-only scope is active it is RAM-backed and never spills to disk. */
 XXFC_API xx_io_device *xx_io_temp_open(void);

@@ -81,7 +81,7 @@ static size_t xx_scan_read_head(xx_io_device *device, uint8_t head[64])
 }
 
 /* Keep this focused detector independent of the full format dispatcher. */
-static xx_file_type_t xx_scan_parent_type(xx_file_type_t type)
+xx_file_type_t xx_scan_parent_type(xx_file_type_t type)
 {
     switch (type) {
         case XX_FILE_TYPE_PE32:
@@ -109,6 +109,7 @@ static xx_file_type_t xx_scan_parent_type(xx_file_type_t type)
         case XX_FILE_TYPE_RAR: return XX_FILE_TYPE_ARCHIVE;
         case XX_FILE_TYPE_JPEG:
         case XX_FILE_TYPE_PNG: return XX_FILE_TYPE_IMAGE;
+        case XX_FILE_TYPE_UNKNOWN:
         case XX_FILE_TYPE_BINARY: return XX_FILE_TYPE_UNKNOWN;
         default: return XX_FILE_TYPE_BINARY;
     }
@@ -242,6 +243,11 @@ xx_list_t *xx_scan_detect_types_internal(xx_io_device *device, const xx_scan_opt
 xx_list_t *xx_scan_detect_type_ex(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned)
 {
     return xx_scan_detect_types_internal(device, options, pd, zip_not_aligned, true);
+}
+
+xx_list_t *xx_scan_detect_carrier_types(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned)
+{
+    return xx_scan_detect_types_internal(device, options, pd, zip_not_aligned, false);
 }
 
 xx_list_t *xx_scan_detect_type(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd)

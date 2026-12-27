@@ -39,6 +39,10 @@ extern "C" {
 /** Stable display spelling used by all common result writers. */
 XXFC_API const char *xx_scan_file_type_name(xx_file_type_t type);
 
+/** Parent used by the focused type detector. Walk a resolved type back
+ * through BINARY to UNKNOWN without reading the device a second time. */
+XXFC_API xx_file_type_t xx_scan_parent_type(xx_file_type_t type);
+
 /* --------------------------------------------------------------- options  */
 
 struct xx_scan_device_event;
@@ -362,6 +366,11 @@ XXFC_API xx_list_t *xx_scan_detect_type(xx_io_device *device, const xx_scan_opti
  * NULL uses the strict behavior of xx_scan_detect_type().
  */
 XXFC_API xx_list_t *xx_scan_detect_type_ex(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned);
+
+/** Same ownership and range rules as xx_scan_detect_type_ex(). Stops at
+ * PE32/PE64 without parsing the CLR tables, for clients that already do
+ * managed analysis during their scan of the carrier. */
+XXFC_API xx_list_t *xx_scan_detect_carrier_types(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned);
 
 /**
  * Compatibility wrapper for callers that previously used the engine's type

@@ -15,12 +15,7 @@ int64_t xx_io_buffer_tell_dispatch(xx_io_device *device);
 int xx_io_buffer_resize_dispatch(xx_io_device *device, int64_t new_size);
 int xx_io_buffer_close_dispatch(xx_io_device *device);
 
-/* Serve reads of a file device opened with "rb" from recently read blocks. For
- * a file the caller reads through this device only, for the length of one job
- * (a scan): bytes written elsewhere meanwhile may not be seen. Returns false,
- * leaving the device as it was, for any other device. */
-bool xx_io_file_cache_reads(xx_io_device *device);
-/* Whether device is such a file, or a bounded view of one. */
+/* Whether the device is a cached file, or a bounded view of one. */
 bool xx_io_file_reads_cached(const xx_io_device *device);
 
 /* Whether a file the buffer holds whole certainly does not contain pattern

@@ -163,6 +163,7 @@ static bool withdraw(xx_cpp_eh_program *p, mark m, xx_cpp_eh_function *f)
     p->range_count = m.ranges;
     f->first_handler = f->handler_count = f->first_state = f->state_count = f->first_try = f->try_count = f->first_range = f->range_count = 0;
     f->is_noexcept = f->synchronous = false;
+    f->format = XX_CPP_EH_UNKNOWN;
     return false;
 }
 static xx_cpp_eh_handler blank(uint32_t function) { return (xx_cpp_eh_handler){.kind = XX_CPP_EH_CLEANUP, .function = function, .group = NONE}; }
@@ -609,6 +610,18 @@ typedef struct lsda {
     uint64_t type_base, actions, actions_end;
     uint8_t type_encoding;
 } lsda;
+/* The entry of a type of another module, which GCC's start-up code fills in: the
+ * file has the address of the import's slot there, and the loaded bytes are not
+ * known. */
+static bool imported_entry(const xx_cpp_image *m, uint64_t entry, uint64_t *slot)
+{
+    size_t unused;
+    const unsigned size = m->pointer_size;
+    if (entry < m->address || entry - m->address > m->size || size > m->size - (entry - m->address) || place(m, entry, size, &unused)) return false;
+    *slot = 0;
+    for (unsigned i = 0; i < size; i++) *slot |= (uint64_t)m->data[entry - m->address + (m->big_endian ? size - 1 - i : i)] << (8 * i);
+    return *slot >= m->address && *slot - m->address < m->size;
+}
 static bool read_actions(reader *r, uint32_t function, const lsda *l, uint64_t pad, uint64_t action, uint32_t group)
 {
     static const uint8_t sizes[16] = {0, 0, 2, 4, 8, 0, 0, 0, 0, 0, 2, 4, 8, 0, 0, 0};
@@ -630,7 +643,9 @@ static bool read_actions(reader *r, uint32_t function, const lsda *l, uint64_t p
         if (filter > 0) {
             const unsigned size = l->type_encoding == PE_OMIT ? 0 : l->type_encoding & 15 ? sizes[l->type_encoding & 15] : m->pointer_size;
             uint64_t entry = l->type_base - (uint64_t)filter * size, type, slot;
-            if (!size || filter > (1 << 24) || entry < l->actions || entry >= l->type_base || !encoded(r, l->type_encoding, &entry, 0, &type, &slot)) return false;
+            if (!size || filter > (1 << 24) || entry < l->actions || entry >= l->type_base) return false;
+            if (!(l->type_encoding & 0x7f) && imported_entry(m, entry, &slot)) type = 0;
+            else if (!encoded(r, l->type_encoding, &entry, 0, &type, &slot)) return false;
             h.kind = XX_CPP_EH_CATCH;
             h.group = group;
             if ((type || slot) && !itanium_type(r, type, slot, &h)) return false;
