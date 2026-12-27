@@ -18,6 +18,9 @@ list(FILTER XXFC_NFD_ENGINE_SOURCES EXCLUDE REGEX "/src/die_engine/")
 list(FILTER XXFC_NFD_ENGINE_SOURCES EXCLUDE REGEX "/src/js/")
 # The DataStructs script host needs the JS engine removed above.
 list(FILTER XXFC_NFD_ENGINE_SOURCES EXCLUDE REGEX "/src/datastructs/")
+# With both engines enabled, DiE's stream selection already added its
+# JS-only DataStructs bridge to the shared source list.
+list(FILTER XXFC_NFD_ENGINE_SOURCES EXCLUDE REGEX "/src/formats/xx_xxds_readers[.]c$")
 list(FILTER XXFC_NFD_ENGINE_SOURCES EXCLUDE REGEX "/src/regex/xx_regex_(die|js)")
 list(APPEND XXFC_NFD_ENGINE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/formats/archive/rnc/xx_rnc.c
@@ -32,6 +35,7 @@ list(APPEND XXFC_NFD_ENGINE_SOURCES
     ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_formats.c
     ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_dex.c
     ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_legacy.c
+    ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_versions.c
     ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_elf.c
     ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_mach.c
     ${CMAKE_CURRENT_LIST_DIR}/src/nfd_engine/xx_nfd_engine_archive.c

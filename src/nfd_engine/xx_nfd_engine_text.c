@@ -132,21 +132,12 @@ static bool scan_c_source(xx_nfd_binary_state *state, xx_pd_struct *pd)
     include = xx_rt_strstr(text, "#include") ? regex_test("^#include\\s+[\"<].*?[>\"]", "m", text, pd) : 0;
     if (include < 0) return false;
     is_c = is_header || is_cpp || include;
-    if (include) {
-        const char *cursor = text;
-        while (*cursor) {
-            const char *end = cursor;
-            const char *dot;
-            while (*end && *end != '\n' && *end != '\r')
-                ++end;
-            if ((size_t)(end - cursor) >= 9 && xx_rt_memcmp(cursor, "#include", 8) == 0 && (cursor[8] == ' ' || cursor[8] == '\t')) {
-                dot = (const char *)xx_rt_memchr(cursor, '.', (size_t)(end - cursor));
-                if (!dot) is_cpp = true;
-            }
-            cursor = *end ? end + 1 : end;
-            if (*cursor == '\n' || *cursor == '\r') ++cursor;
-            if (!*cursor) break;
-        }
+    if (include && !is_cpp) {
+        /* Only the matched include span counts. A macro is not a header
+         * name and a period after the closing delimiter is unrelated. */
+        int extensionless = regex_test("^#include\\s+[\"<][^.\">\\n]*[>\"]", "m", text, pd);
+        if (extensionless < 0) return false;
+        is_cpp = extensionless != 0;
     }
     if (!is_c && xx_rt_strstr(text, "#define")) {
         define = regex_test("^#define\\b", "m", text, pd);

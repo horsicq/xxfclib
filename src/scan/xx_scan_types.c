@@ -3,6 +3,7 @@
  */
 
 #include "xx_scan_types_internal.h"
+#include "xx_scan_internal.h"
 #include "xx_scan_floppy_internal.h"
 #include "xxfclib/memory/xx_memory.h"
 
@@ -135,7 +136,7 @@ oom:
     return NULL;
 }
 
-static xx_list_t *xx_scan_detect_type_window(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned)
+static xx_list_t *xx_scan_detect_type_window(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned, bool check_managed)
 {
     uint8_t head[64] = {0};
     size_t head_size = xx_scan_read_head(device, head);
@@ -145,7 +146,7 @@ static xx_list_t *xx_scan_detect_type_window(xx_io_device *device, const xx_scan
     if (head_size >= 2U && (!memcmp(head, "MZ", 2) || !memcmp(head, "ZM", 2))) {
         bool managed = false;
         if (head_size < 64U) return xx_scan_type_list(XX_FILE_TYPE_MSDOS, pd);
-        type = xx_scan_type_detect_pe(device, head, head_size, size, &managed, pd);
+        type = xx_scan_type_detect_pe(device, head, head_size, size, check_managed ? &managed : NULL, pd);
         if (type != XX_FILE_TYPE_UNKNOWN) {
             xx_list_t *types = xx_scan_type_list(type, pd);
             if (types && managed) {
@@ -194,7 +195,7 @@ static xx_list_t *xx_scan_detect_type_window(xx_io_device *device, const xx_scan
     return xx_scan_type_list(XX_FILE_TYPE_BINARY, pd);
 }
 
-xx_list_t *xx_scan_detect_type_ex(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned)
+xx_list_t *xx_scan_detect_types_internal(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned, bool check_managed)
 {
     xx_scan_type_window window = {0};
     xx_list_t *types;
@@ -228,7 +229,7 @@ xx_list_t *xx_scan_detect_type_ex(xx_io_device *device, const xx_scan_options *o
     window.view.tell = xx_scan_window_tell;
     window.view.total_size = xx_scan_window_size;
     original_position = xx_io_tell(device);
-    types = xx_scan_detect_type_window(&window.view, options, pd, zip_not_aligned ? &overlapping : NULL);
+    types = xx_scan_detect_type_window(&window.view, options, pd, zip_not_aligned ? &overlapping : NULL, check_managed);
     if (original_position >= 0) (void)xx_io_seek64(device, original_position, SEEK_SET);
     if (pd && pd->is_stop) {
         xx_list_destroy(types);
@@ -236,6 +237,11 @@ xx_list_t *xx_scan_detect_type_ex(xx_io_device *device, const xx_scan_options *o
     }
     if (zip_not_aligned && types) *zip_not_aligned = overlapping;
     return types;
+}
+
+xx_list_t *xx_scan_detect_type_ex(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd, bool *zip_not_aligned)
+{
+    return xx_scan_detect_types_internal(device, options, pd, zip_not_aligned, true);
 }
 
 xx_list_t *xx_scan_detect_type(xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd)

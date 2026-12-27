@@ -5,6 +5,7 @@
  */
 
 #include "xx_nfd_engine_internal.h"
+#include "../scan/xx_scan_internal.h"
 #include "xxfclib/rt/xx_rt.h"
 
 #include <limits.h>
@@ -269,6 +270,9 @@ static bool resolve_records(xx_nfd_binary_state *state, xx_pd_struct *pd)
 
 static int pending_compare(const xx_nfd_pending_record *left, const xx_nfd_pending_record *right)
 {
+    /* The serializer resolves parents from preceding records. */
+    if ((left->file_type == XX_FILE_TYPE_DOTNET) != (right->file_type == XX_FILE_TYPE_DOTNET))
+        return left->file_type == XX_FILE_TYPE_DOTNET ? 1 : -1;
     if (left->group != right->group) return left->group < right->group ? -1 : 1;
     if (left->name_order != right->name_order) return left->name_order < right->name_order ? -1 : 1;
     return 0;
@@ -291,6 +295,8 @@ static void pending_sort(xx_nfd_pending_record *records, size_t count)
 static bool finish_result(xx_nfd_binary_state *state, xx_scan_result *result, xx_pd_struct *pd)
 {
     size_t i;
+    int parent_count;
+    uint64_t managed_id = 0;
     if (!resolve_records(state, pd)) return false;
     result->file_type = state->file_type;
     if (!state->record_count && !xx_nfd_pending_put(state, XX_NFD_GROUP_FORMAT, "UNKNOWN", "Unknown", "Unknown", "", "", false, false, true, pd)) return false;
@@ -298,7 +304,7 @@ static bool finish_result(xx_nfd_binary_state *state, xx_scan_result *result, xx
     if (state->record_count > (size_t)INT_MAX || state->record_count > SIZE_MAX / sizeof(*result->pRecords)) goto no_memory;
     result->pRecords = (xx_scan_record *)xx_rt_calloc(state->record_count, sizeof(*result->pRecords));
     if (!result->pRecords) goto no_memory;
-    result->nCapacity = result->nCount = (int)state->record_count;
+    parent_count = result->nCapacity = result->nCount = (int)state->record_count;
     for (i = 0; i < state->record_count; ++i) {
         xx_scan_record *output = &result->pRecords[i];
         xx_nfd_pending_record *input = &state->records[i];
@@ -321,18 +327,31 @@ static bool finish_result(xx_nfd_binary_state *state, xx_scan_result *result, xx
         output->scan_id = state->region->scan_id;
         output->parent_id = state->region->parent_id;
         output->scan_part = state->region->part;
-        if (state->options && state->options->archive_member) {
+        if (input->file_type == XX_FILE_TYPE_DOTNET) {
+            if (!managed_id) {
+                managed_id = xx_scan_new_id();
+                parent_count = (int)i;
+            }
+            output->scan_id = managed_id;
+            output->parent_id = state->region->scan_id;
+            /* A child of a stream has the same part type, with offsets
+             * relative to the uncompressed PE and no second member. */
+            if (output->scan_part == XX_SCAN_PART_ARCHIVE) output->archive_size = output->size;
+        } else if (state->options && state->options->archive_member) {
             output->archive_member = nfd_strdup(state->options->archive_member);
             if (!output->archive_member) goto no_memory;
+            output->archive_offset = state->options->archive_offset;
+            output->archive_size = state->options->archive_size;
+            output->archive_compressed = state->options->archive_compressed;
+            output->archive_method = state->options->archive_method;
         }
-        output->archive_offset = state->options ? state->options->archive_offset : 0;
-        output->archive_size = state->options ? state->options->archive_size : 0;
-        output->archive_compressed = state->options && state->options->archive_compressed;
-        output->archive_method = state->options ? state->options->archive_method : NULL;
         xx_rt_free(input->name_token);
         input->name_token = NULL;
     }
-    if (result->sort) xx_scan_sort_records(result->pRecords, result->nCount);
+    if (result->sort) {
+        xx_scan_sort_records(result->pRecords, parent_count);
+        if (managed_id) xx_scan_sort_records(result->pRecords + parent_count, result->nCount - parent_count);
+    }
     return true;
 no_memory:
     xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate NFD scan result records");

@@ -27,6 +27,35 @@
 /* One scratch slot: a fixed header plus a 16-bit name or extra field. */
 #define XX_SCAN_ZIP_SLOT 65600U
 
+enum {
+    XX_SCAN_ZIP_APK = 1U,
+    XX_SCAN_ZIP_IPA = 2U,
+    XX_SCAN_ZIP_JAR = 4U,
+    XX_SCAN_ZIP_ALL = XX_SCAN_ZIP_APK | XX_SCAN_ZIP_IPA | XX_SCAN_ZIP_JAR
+};
+
+/* The type dispatcher tries other formats after a negative probe. Preserve
+ * an observer's stop request across that fallback, even if it fires once. */
+static bool xx_scan_zip_stopped(xx_pd_struct *pd)
+{
+    if (!xx_pd_is_stopped(pd)) return false;
+    xx_pd_stop(pd);
+    return true;
+}
+
+/* Collect hints from the names we already read. The package readers still
+ * validate the first matching member, including its size and checksum. */
+static unsigned xx_scan_zip_candidate(const uint8_t *name, size_t length)
+{
+    if (length && !name[length - 1]) return XX_SCAN_ZIP_ALL; /* A reader can recover the local spelling. */
+    if (length == sizeof("AndroidManifest.xml") - 1 && !memcmp(name, "AndroidManifest.xml", length)) return XX_SCAN_ZIP_APK;
+    if (length == sizeof("META-INF/MANIFEST.MF") - 1 && !memcmp(name, "META-INF", 8) && (name[8] == '/' || name[8] == '\\') &&
+        !memcmp(name + 9, "MANIFEST.MF", length - 9))
+        return XX_SCAN_ZIP_JAR;
+    if (length > sizeof("Payload/.app/Info.plist") - 1 && !memcmp(name, "Payload", 7) && (name[7] == '/' || name[7] == '\\')) return XX_SCAN_ZIP_IPA;
+    return 0;
+}
+
 typedef struct xx_scan_zip_entry {
     int64_t header, central;
     uint32_t crc, compressed, uncompressed;
@@ -51,6 +80,7 @@ typedef struct xx_scan_zip_context {
     size_t walk_count, walk_capacity;
     xx_pd_struct *pd;
     bool allow_overlap;
+    unsigned candidates;
 } xx_scan_zip_context;
 
 /* Exact-size read. Scattered ZIP headers come from the whole-file cache when
@@ -138,7 +168,7 @@ static bool xx_scan_zip_walk_entries(xx_scan_zip_context *context, xx_scan_zip_w
         xx_scan_zip_entry *entry = entries + index;
         const uint8_t *central = scratch;
         int64_t record_size;
-        if ((context->pd && context->pd->is_stop) || bound - current < 46) goto done;
+        if (xx_scan_zip_stopped(context->pd) || bound - current < 46) goto done;
         if (directory_bytes) central = directory_bytes + (current - directory);
         else if (!xx_scan_zip_read(device, size, current, scratch, 46)) goto done;
         if (xx_scan_type_u32le(central) != XX_SCAN_ZIP_CFH) goto done;
@@ -157,6 +187,7 @@ static bool xx_scan_zip_walk_entries(xx_scan_zip_context *context, xx_scan_zip_w
             goto done;
         if (!directory_bytes && !xx_scan_zip_read(device, size, current + 46, scratch + 46, entry->name_length)) goto done;
         if ((entry->flags & 0x0800U) && !xx_scan_zip_utf8(central + 46, entry->name_length)) goto done;
+        context->candidates |= xx_scan_zip_candidate(central + 46, entry->name_length);
         entry->header = (int64_t)xx_scan_type_u32le(central + 42);
         entry->central = current;
         if (directory - entry->header < 30) goto done;
@@ -174,7 +205,7 @@ static bool xx_scan_zip_walk_entries(xx_scan_zip_context *context, xx_scan_zip_w
         bool local_zip64, flags_ok, shared_ascii_name;
         bool overlaps_prior = index && header < max_end && header != entries[index - 1].header;
         size_t position;
-        if ((context->pd && context->pd->is_stop) || !xx_scan_zip_read(device, size, header, local, 30U + (size_t)name_length)) goto done;
+        if (xx_scan_zip_stopped(context->pd) || !xx_scan_zip_read(device, size, header, local, 30U + (size_t)name_length)) goto done;
         local_flags = xx_scan_type_u16le(local + 6);
         local_crc = xx_scan_type_u32le(local + 14);
         local_compressed = xx_scan_type_u32le(local + 18);
@@ -299,7 +330,7 @@ static uint8_t *xx_scan_zip_trail(xx_scan_zip_context *context, int64_t current,
         uint32_t signature;
         size_t length;
         if (current >= context->base) trail[(size_t)((current - context->base) >> 3)] |= (uint8_t)(1U << ((current - context->base) & 7));
-        if (current >= limit || limit - current < 6 || (context->pd && context->pd->is_stop)) break;
+        if (current >= limit || limit - current < 6 || xx_scan_zip_stopped(context->pd)) break;
         length = limit - current < 8 ? (size_t)(limit - current) : 8U;
         if (current >= context->base) xx_mem_copy(optional, context->tail + (current - context->base), length);
         else if (!xx_scan_zip_read(context->device, context->size, current, optional, length)) break;
@@ -361,7 +392,7 @@ static int64_t xx_scan_zip_local_stream(xx_io_device *device, int64_t size, uint
 {
     int64_t current = 0;
     *records = 0;
-    while (!(pd && pd->is_stop) && size - current >= 30) {
+    while (!xx_scan_zip_stopped(pd) && size - current >= 30) {
         uint8_t local[30];
         uint16_t flags, name_length;
         int64_t record_size;
@@ -378,11 +409,11 @@ static int64_t xx_scan_zip_local_stream(xx_io_device *device, int64_t size, uint
 }
 
 /* XZip::_isECDSignaturePresent: the end-record signature anywhere from offset. */
-static bool xx_scan_zip_has_end_signature(xx_io_device *device, int64_t size, int64_t offset)
+static bool xx_scan_zip_has_end_signature(xx_io_device *device, int64_t size, int64_t offset, xx_pd_struct *pd)
 {
     uint8_t window[4096 + 3];
     size_t carried = 0;
-    while (offset < size) {
+    while (offset < size && !xx_scan_zip_stopped(pd)) {
         size_t amount = size - offset > 4096 ? 4096U : (size_t)(size - offset), index;
         if (!xx_scan_type_read_at(device, offset, window + carried, amount)) return false;
         for (index = 0; index + 4 <= carried + amount; ++index)
@@ -398,12 +429,16 @@ static bool xx_scan_zip_has_end_signature(xx_io_device *device, int64_t size, in
     return false;
 }
 
-static bool xx_scan_is_zip(xx_io_device *device, int64_t size, const uint8_t *head, size_t head_size, xx_pd_struct *pd, bool *zip_not_aligned)
+static bool xx_scan_is_zip(xx_io_device *device, int64_t size, const uint8_t *head, size_t head_size, xx_pd_struct *pd, bool *zip_not_aligned,
+                           unsigned *candidates)
 {
     uint8_t *scratch = NULL;
     bool found = false, overlapping = false;
     uint32_t records = 0;
     int64_t stream_end;
+    /* With no validated directory, leave the decision to the package readers. */
+    if (candidates) *candidates = XX_SCAN_ZIP_ALL;
+    if (xx_scan_zip_stopped(pd)) return false;
     if (size < 0) return head_size >= 4U && (!memcmp(head, "PK\x03\x04", 4) || !memcmp(head, "PK\x05\x06", 4));
     if (size >= 22) {
         int64_t window = size < 0xFFFF + 22 ? size : 0xFFFF + 22, base = size - window, position;
@@ -422,24 +457,30 @@ static bool xx_scan_is_zip(xx_io_device *device, int64_t size, const uint8_t *he
             /* The last candidate first, as XZip tries them. */
             for (position = window - 4; position >= 0 && !found; --position) {
                 int64_t current = base + position;
+                if (!(position & 4095) && xx_scan_zip_stopped(pd)) break;
                 if (xx_scan_type_u32le(tail + position) != XX_SCAN_ZIP_ECD || size - current < 22 ||
                     (int64_t)xx_scan_type_u16le(tail + position + 20) > size - current - 22)
                     continue;
                 if (!scratch && !(scratch = (uint8_t *)xx_mem_alloc(3U * XX_SCAN_ZIP_SLOT))) break;
                 context.scratch = scratch;
                 found = xx_scan_zip_directory(&context, current, tail + position, &overlapping);
+                if (xx_scan_zip_stopped(pd)) break;
+                /* Ambiguous tails can make readers select a different directory. */
+                if (!found) context.candidates = XX_SCAN_ZIP_ALL;
+                else if (candidates) *candidates = context.candidates;
             }
         }
         for (index = 0; index < context.walk_count; ++index) xx_mem_free(context.walks[index].trail);
         xx_mem_free(context.walks);
         xx_mem_free(tail);
     }
-    if (!found && head_size >= 4U && xx_scan_type_u32le(head) == XX_SCAN_ZIP_LFH && (scratch || (scratch = (uint8_t *)xx_mem_alloc(3U * XX_SCAN_ZIP_SLOT)))) {
+    if (!found && !xx_scan_zip_stopped(pd) && head_size >= 4U && xx_scan_type_u32le(head) == XX_SCAN_ZIP_LFH &&
+        (scratch || (scratch = (uint8_t *)xx_mem_alloc(3U * XX_SCAN_ZIP_SLOT)))) {
         stream_end = xx_scan_zip_local_stream(device, size, scratch, &records, pd);
-        found = records && stream_end > 0 && !xx_scan_zip_has_end_signature(device, size, stream_end);
+        found = records && stream_end > 0 && !xx_scan_zip_has_end_signature(device, size, stream_end, pd);
     }
     xx_mem_free(scratch);
-    if (!found || (pd && pd->is_stop)) return false;
+    if (!found || xx_scan_zip_stopped(pd)) return false;
     if (zip_not_aligned) *zip_not_aligned = overlapping;
     return true;
 }
@@ -448,9 +489,9 @@ bool xx_scan_zip_has_overlapping_members(xx_io_device *device, int64_t size, xx_
 {
     bool overlapping = false;
     int64_t position;
-    if (!device || size < 22 || (pd && pd->is_stop)) return false;
+    if (!device || size < 22 || xx_scan_zip_stopped(pd)) return false;
     position = xx_io_tell(device);
-    (void)xx_scan_is_zip(device, size, NULL, 0, pd, &overlapping);
+    (void)xx_scan_is_zip(device, size, NULL, 0, pd, &overlapping, NULL);
     if (position >= 0) (void)xx_io_seek64(device, position, SEEK_SET);
     return overlapping;
 }
@@ -476,18 +517,33 @@ xx_file_type_t xx_scan_type_detect_zip(xx_io_device *device, int64_t size, const
     xx_apk apk;
     xx_ipa ipa;
     xx_jar jar;
-    bool valid;
-    if (!xx_scan_is_zip(device, size, head, head_size, pd, zip_not_aligned)) return XX_FILE_TYPE_UNKNOWN;
-    xx_apk_init(&apk, device, 0);
-    valid = xx_apk_check_is_valid(&apk.zip.format, NULL);
-    xx_apk_destroy(&apk);
-    if (valid) return XX_FILE_TYPE_APK;
-    xx_ipa_init(&ipa, device, 0);
-    valid = xx_ipa_check_is_valid(&ipa.zip.format, NULL);
-    xx_ipa_destroy(&ipa);
-    if (valid) return XX_FILE_TYPE_IPA;
-    xx_jar_init(&jar, device, 0);
-    valid = xx_jar_check_is_valid(&jar.zip.format, NULL);
-    xx_jar_destroy(&jar);
-    return valid ? XX_FILE_TYPE_JAR : XX_FILE_TYPE_ZIP;
+    unsigned candidates;
+    xx_file_type_t type = XX_FILE_TYPE_ZIP;
+    int saved_error = pd ? pd->last_error : 0;
+    char saved_message[sizeof(pd->error_string)];
+    if (!xx_scan_is_zip(device, size, head, head_size, pd, zip_not_aligned, &candidates)) return XX_FILE_TYPE_UNKNOWN;
+    if (!candidates) return type;
+    /* An unreadable manifest rules out its package type, not the ZIP. Keep
+     * the caller's error state while allowing cancellation during decoding. */
+    if (pd) xx_mem_copy(saved_message, pd->error_string, sizeof(saved_message));
+    if ((candidates & XX_SCAN_ZIP_APK) && !xx_scan_zip_stopped(pd)) {
+        xx_apk_init(&apk, device, 0);
+        if (xx_apk_check_is_valid(&apk.zip.format, pd)) type = XX_FILE_TYPE_APK;
+        xx_apk_destroy(&apk);
+    }
+    if (type == XX_FILE_TYPE_ZIP && (candidates & XX_SCAN_ZIP_IPA) && !xx_scan_zip_stopped(pd)) {
+        xx_ipa_init(&ipa, device, 0);
+        if (xx_ipa_check_is_valid(&ipa.zip.format, pd)) type = XX_FILE_TYPE_IPA;
+        xx_ipa_destroy(&ipa);
+    }
+    if (type == XX_FILE_TYPE_ZIP && (candidates & XX_SCAN_ZIP_JAR) && !xx_scan_zip_stopped(pd)) {
+        xx_jar_init(&jar, device, 0);
+        if (xx_jar_check_is_valid(&jar.zip.format, pd)) type = XX_FILE_TYPE_JAR;
+        xx_jar_destroy(&jar);
+    }
+    if (pd) {
+        pd->last_error = saved_error;
+        xx_mem_copy(pd->error_string, saved_message, sizeof(saved_message));
+    }
+    return xx_scan_zip_stopped(pd) ? XX_FILE_TYPE_UNKNOWN : type;
 }

@@ -134,14 +134,22 @@ static void inspect_name(zip_info *info, const char *name)
 static bool inspect_records(xx_zip *zip, zip_info *info, xx_pd_struct *pd)
 {
     xx_archive_record_state *it;
-    if (!xx_zip_handle_base_info(&zip->format, NULL) || zip->directory_damaged || xx_pd_is_stopped(pd)) return false;
+    if (!xx_format_handle_base_info(&zip->format, pd) || zip->directory_damaged) return false;
+    if (xx_pd_is_stopped(pd)) {
+        xx_pd_stop(pd);
+        return false;
+    }
     if (!zip->number_of_records) return zip->eocd_offset >= 0 && zip->cd_size == 0;
-    it = xx_zip_create_archive_records_reading(&zip->format, NULL, NULL);
+    it = xx_zip_create_archive_records_reading(&zip->format, NULL, pd);
     if (!it) return false;
-    while (it->has_record && !xx_pd_is_stopped(pd)) {
+    while (it->has_record) {
         const xx_archive_record *rec = xx_zip_get_current_archive_record(&zip->format, it);
         const char *name;
         char *converted = NULL;
+        if (xx_pd_is_stopped(pd)) {
+            xx_pd_stop(pd);
+            break;
+        }
         if (!rec) break;
         add_entry(info, (unsigned)xx_archive_record_get_meta_u64(rec, XX_META_ID_VERSION_NEEDED, 0),
                   (unsigned)xx_archive_record_get_meta_u64(rec, XX_META_ID_FLAGS, 0),
@@ -153,6 +161,7 @@ static bool inspect_records(xx_zip *zip, zip_info *info, xx_pd_struct *pd)
         }
         if (name) inspect_name(info, name);
         xx_str_free(converted);
+        /* Poll once per entry above, without creating a progress level for every name. */
         if (info->count == NFD_ZIP_ENTRIES || !xx_zip_archive_record_move_to_next(&zip->format, it, NULL)) break;
     }
     xx_zip_free_archive_records_reading(&zip->format, it);
@@ -165,7 +174,7 @@ static char *metadata(xx_zip *zip, const char *name, size_t max, xx_pd_struct *p
     uint8_t *bytes = NULL;
     size_t n = 0;
     char *text = NULL;
-    if (!xx_pd_is_stopped(pd) && xx_zip_read_file_bounded(zip, name, max, max, false, &bytes, &n, NULL) && n && n <= max) {
+    if (!xx_pd_is_stopped(pd) && xx_zip_read_file_bounded(zip, name, max, max, false, &bytes, &n, pd) && n && n <= max) {
         text = xx_rt_malloc(n + 1);
         if (text) {
             xx_rt_memcpy(text, bytes, n);
@@ -343,7 +352,7 @@ static bool apk_metadata(xx_nfd_binary_state *state, xx_zip *zip, const zip_info
     if (!info->android) return true;
     if (!zip_put(state, XX_NFD_GROUP_LANGUAGE, "LANGUAGE", info->kotlin ? "KOTLIN" : "JAVA", "", "", pd) || !apk_blocks(state, zip->cd_offset, pd))
         return false;
-    if (xx_zip_read_file_bounded(zip, "AndroidManifest.xml", 1048576, 1048576, false, &manifest, &bytes, NULL) &&
+    if (xx_zip_read_file_bounded(zip, "AndroidManifest.xml", 1048576, 1048576, false, &manifest, &bytes, pd) &&
         !xx_apk_visit_binary_xml(manifest, bytes, sdk_attribute, &levels))
         xx_rt_memset(&levels, 0, sizeof(levels));
     xx_mem_free(manifest);

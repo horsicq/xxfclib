@@ -11,6 +11,8 @@
 #include "xxfclib/data/xx_data.h"
 #include "xxfclib/rt/xx_rt.h"
 
+bool xx_nfd_upx_record(xx_nfd_binary_state *state, const xx_nfd_basic_info *pe_entry, xx_pd_struct *pd);
+
 static inline bool nfd_exe_record(xx_nfd_binary_state *state, xx_nfd_result_group group, const char *type, const char *name, const char *version,
                                   const char *info, xx_pd_struct *pd)
 {

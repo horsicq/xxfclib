@@ -5,6 +5,7 @@
  */
 #include "xx_nfd_engine_pe.h"
 #include "xxfclib/data/xx_data.h"
+#include "xxfclib/global/xx_global.h"
 #include "xxfclib/algo/entropy/xx_entropy.h"
 #include "xx_nfd_engine_executable.h"
 
@@ -67,16 +68,98 @@ static bool eligible(const nfd_pe_scan *scan, const xx_nfd_basic_info *basic)
     return pe_equal(basic->file_type, "PE") || pe_equal(basic->file_type, scan->image.pe.bIs64 ? "PE64" : "PE32");
 }
 
+/* Search fixed-width code signatures together while a section window is
+ * resident. Retain table order when committing hits, even when a later row
+ * occurs earlier in the file. Unsupported rules use the ordinary IO path. */
+static bool scan_code_windows(nfd_pe_scan *scan, const xx_nfd_signature_row *rows, size_t count, int64_t offset, int64_t length, bool *hits)
+{
+    size_t capacity = xx_get_file_buffer_size();
+    static const char tobject[] = "\007TObject";
+    bool native = !scan->image.bIsNet;
+    size_t longest = native ? sizeof(tobject) - 1 : 1, i;
+    uint8_t *window;
+    if (capacity > 65536) capacity = 65536;
+    if (length > scan->state->region->size - offset) length = scan->state->region->size - offset;
+    if ((uint64_t)length < capacity) capacity = (size_t)length;
+    if (capacity < longest) return false;
+    for (i = 0; i < count; ++i) {
+        const xx_data_signature *pattern = &rows[i].signature;
+        size_t width = 0;
+        int j;
+        for (j = 0; j < pattern->count; ++j) {
+            const xx_data_sig_record *record = &pattern->records[j];
+            int64_t span;
+            if (record->kind == XX_DATA_SIG_BYTES)
+                span = record->data_size;
+            else if (record->kind == XX_DATA_SIG_SKIP)
+                span = record->window;
+            else
+                return false;
+            if (span < 0 || (uint64_t)span > capacity / 2 - width) return false;
+            width += (size_t)span;
+        }
+        if (width > longest) longest = width;
+    }
+    window = (uint8_t *)xx_rt_malloc(capacity);
+    if (!window) return false;
+    for (;;) {
+        size_t size = (uint64_t)length < capacity ? (size_t)length : capacity;
+        if (xx_pd_is_stopped(scan->pd)) {
+            xx_pd_stop(scan->pd);
+            xx_rt_free(window);
+            return false;
+        }
+        if (!xx_io_read_at(scan->state->device, offset, window, size)) {
+            xx_rt_free(window);
+            return false;
+        }
+        /* Poll between bounded windows. In-memory matching cannot block on IO. */
+        for (i = 0; i < count; ++i) {
+            if (!hits[i] && eligible(scan, &rows[i].basic))
+                hits[i] = xx_data_signature_find(window, size, 0, (int64_t)size, &rows[i].signature, NULL, NULL) >= 0;
+        }
+        /* Borland identification needs this independent string in the
+         * same section. Share the native code walk with the Go rules. */
+        if (native && !scan->found_tobject)
+            scan->found_tobject = xx_data_find_bytes_buffer_optimize(window, size, 0, tobject, sizeof(tobject) - 1, NULL) >= 0;
+        if ((int64_t)size == length) break;
+        offset += (int64_t)(size - longest + 1);
+        length -= (int64_t)(size - longest + 1);
+    }
+    xx_rt_free(window);
+    scan->checked_tobject = native;
+    return true;
+}
+
 static bool signatures(nfd_pe_scan *scan, const char *table_name, pe_source source, int64_t offset, int64_t length)
 {
     const xx_nfd_table *table = xx_nfd_find_table(table_name, XX_NFD_TABLE_SIGNATURE);
     const xx_nfd_signature_row *rows;
     xx_data_sig_context context;
+    uint8_t prefix[16];
+    size_t available = 0;
     size_t i;
     if (!table) return false;
     if (offset < 0 || offset >= scan->state->region->size || !length) return true;
     if (!xx_data_sig_context_from_memory_map(&context, &scan->image.pe.map)) return false;
     rows = (const xx_nfd_signature_row *)table->rows;
+    if (source == PE_CODE && (table->row_count > 1 || !scan->image.bIsNet) && length > 0) {
+        bool hits[32] = {false};
+        if (table->row_count <= sizeof(hits) / sizeof(*hits) && scan_code_windows(scan, rows, table->row_count, offset, length, hits)) {
+            for (i = 0; i < table->row_count; ++i) {
+                if (hits[i] && !remember(scan, source, &rows[i].basic, false)) return false;
+            }
+            return !xx_pd_is_stopped(scan->pd);
+        }
+    }
+    /* Most entry and header rules start with literal bytes at the same
+     * offset. Reject unequal prefixes before invoking the full IO matcher.
+     * A failed probe leaves every rule eligible for that matcher. */
+    if (source != PE_CODE && source != PE_ENTRY_SECTION && table->row_count > 1) {
+        int64_t remaining = scan->state->region->size - offset;
+        available = remaining < (int64_t)sizeof(prefix) ? (size_t)remaining : sizeof(prefix);
+        if (!xx_io_read_at(scan->state->device, offset, prefix, available)) available = 0;
+    }
     for (i = 0; i < table->row_count; ++i) {
         const xx_nfd_basic_info *basic = &rows[i].basic;
         bool matched;
@@ -85,6 +168,11 @@ static bool signatures(nfd_pe_scan *scan, const char *table_name, pe_source sour
         if (source == PE_CODE || source == PE_ENTRY_SECTION) {
             matched = xx_io_signature_find(scan->state->device, offset, length, &rows[i].signature, &context, scan->pd) >= 0;
         } else {
+            const xx_data_sig_record *first = rows[i].signature.records;
+            if (available && first && first->kind == XX_DATA_SIG_BYTES && first->data_size > 0) {
+                size_t compare = first->data_size < (int64_t)available ? (size_t)first->data_size : available;
+                if (xx_rt_memcmp(first->data, prefix, compare)) continue;
+            }
             matched = xx_nfd_signature_match(&rows[i], scan->state->device, offset, &context, NULL);
         }
         if (matched && !remember(scan, source, basic, false)) return false;
@@ -131,7 +219,7 @@ static bool scan_directories(nfd_pe_scan *scan)
             if (pe_equal(section->sName, ".data")) scan->data = section;
         }
         for (i = 0; i < sections->row_count; ++i) {
-            if (xx_nfd_string_match(&section_rows[i], section->sName, length) && eligible(scan, &section_rows[i].basic) &&
+            if (length == section_rows[i].string_size && xx_nfd_string_match(&section_rows[i], section->sName, length) && eligible(scan, &section_rows[i].basic) &&
                 !remember(scan, PE_SECTION, &section_rows[i].basic, false))
                 return false;
         }
@@ -256,25 +344,25 @@ static bool operating_system(nfd_pe_scan *scan)
             break;
         case 10:
             os = "UEFI";
-            type = "EFI application";
+            type = "EFI Application";
             break;
         case 11:
             os = "UEFI";
-            type = "EFI boot service driver";
+            type = "EFI Boot service driver";
             break;
         case 12:
             os = "UEFI";
-            type = "EFI runtime driver";
+            type = "EFI Runtime driver";
             break;
         case 13: os = "UEFI"; break;
         case 14:
-        case 17:
             os = "XBOX";
-            type = "Xbox application";
+            type = "XBOX Application";
             break;
+        case 17: os = "XBOX"; break;
     }
     if (pe->nMachine == 0xfd1d) os = "LINUX";
-    if (pe->nCharacteristics & 0x2000U) type = "DLL";
+    if ((pe->nCharacteristics & 0x2000U) && !pe_equal(type, "Driver")) type = "DLL";
     return nfd_exe_os(scan->state, os, pe_equal(os, "WINDOWS") ? windows_version(pe) : "", arch, pe->bIs64 ? "64-bit" : "32-bit", type, false, scan->pd);
 }
 
@@ -478,24 +566,75 @@ static bool section_text(nfd_pe_scan *scan, const xx_pe_inspect_section *section
            xx_io_find_ansi_string_in_range(scan->state->device, section->nMappedOffset, section->nMappedSize, text, scan->pd) >= 0;
 }
 
-/* Return only printable metadata inside the given section, with a bounded
- * length even if the input lacks a terminator. */
-bool xx_nfd_pe_after_marker(nfd_pe_scan *scan, const xx_pe_inspect_section *section, const char *marker, char *out, size_t capacity)
+/* Keep metadata bounded by both the containing range and the output buffer. */
+static bool printable_at(nfd_pe_scan *scan, int64_t offset, int64_t left, char *out, size_t capacity)
 {
-    int64_t found, left;
     size_t count, i;
-    if (!capacity || !section || section->nMappedSize <= 0) return false;
-    found = xx_io_find_ansi_string_in_range(scan->state->device, section->nMappedOffset, section->nMappedSize, marker, scan->pd);
-    if (found < 0) return false;
-    found += (int64_t)xx_rt_strlen(marker);
-    left = section->nMappedOffset + section->nMappedSize - found;
-    if (left <= 0) return false;
+    if (!capacity || offset < 0 || left <= 0) return false;
     count = left < (int64_t)capacity ? (size_t)left : capacity - 1;
-    if (!xx_io_read_at(scan->state->device, found, out, count)) return false;
+    if (!xx_io_read_at(scan->state->device, offset, out, count)) return false;
     for (i = 0; i < count && out[i] >= 32 && out[i] <= 126; ++i) {
     }
     out[i] = 0;
     return true;
+}
+
+bool xx_nfd_pe_after_marker(nfd_pe_scan *scan, const xx_pe_inspect_section *section, const char *marker, char *out, size_t capacity)
+{
+    int64_t found;
+    if (!capacity || !section || section->nMappedSize <= 0) return false;
+    found = xx_io_find_ansi_string_in_range(scan->state->device, section->nMappedOffset, section->nMappedSize, marker, scan->pd);
+    if (found < 0) return false;
+    found += (int64_t)xx_rt_strlen(marker);
+    return printable_at(scan, found, section->nMappedOffset + section->nMappedSize - found, out, capacity);
+}
+
+static long import_version(const char *name)
+{
+    while (*name && (*name < '0' || *name > '9')) ++name;
+    return xx_rt_strtol(name, NULL, 10);
+}
+
+static bool mfc_library(nfd_pe_scan *scan, const rich_tool *linker, rich_tool *compiler)
+{
+    static const char *const majors[] = {"", "8", "9", "", "10", "11", "12", "13", "14", "15", "16", "17", "18", "", "19"};
+    const xx_pe_inspection *pe = &scan->image.pe;
+    char label[32] = "";
+    const char *info = "";
+    unsigned version = 0;
+    int i;
+    for (i = 0; i < pe->nImportCount; ++i) {
+        const char *name = pe->pImports[i].pName;
+        long value;
+        if (!starts_folded(name, "mfc")) continue;
+        value = import_version(name);
+        if (value > 0 && value <= 9999) {
+            size_t length = xx_rt_strlen(name);
+            version = (unsigned)value;
+            xx_rt_snprintf(label, sizeof(label), "%u.%u0", version / 10, version % 10);
+            if (length >= 5 && starts_folded(name + length - 5, "u.dll")) info = "Unicode";
+        }
+        break;
+    }
+    if (!version) {
+        char *minor, *build;
+        if (!scan->state->options->deep_scan || !section_text(scan, scan->data, "CMFCComObject")) return !xx_pd_is_stopped(scan->pd);
+        info = "Static";
+        xx_rt_snprintf(label, sizeof(label), "%.31s", linker->version);
+        minor = xx_rt_strchr(label, '.');
+        build = minor ? xx_rt_strchr(minor + 1, '.') : NULL;
+        if (build) *build = 0;
+    }
+    if (!compiler->name) {
+        const char *major = version / 10 < sizeof(majors) / sizeof(majors[0]) ? majors[version / 10] : "";
+        compiler->name = "VISUALCCPP";
+        /* Qt joins the two version fields even when both are unknown. */
+        if (version)
+            xx_rt_snprintf(compiler->version, sizeof(compiler->version), "%s.%u0", major, version % 10);
+        else
+            xx_rt_snprintf(compiler->version, sizeof(compiler->version), ".");
+    }
+    return pe_put(scan, XX_NFD_GROUP_LIBRARY, "LIBRARY", "MFC", label, info);
 }
 
 static bool microsoft(nfd_pe_scan *scan)
@@ -507,7 +646,6 @@ static bool microsoft(nfd_pe_scan *scan)
     const nfd_pe_match *turbo = xx_nfd_pe_match(scan, "TURBOLINKER");
     rich_tool linker = {0}, compiler = {0};
     const char *vb = NULL;
-    int i;
     if (!rich_tools(scan, &linker, &compiler)) return false;
     if ((ms && ms->header && !generic) || (generic && scan->image.bIsNet)) linker.name = "MICROSOFTLINKER";
     if (generic && scan->image.bIsNet && !pe_put(scan, XX_NFD_GROUP_COMPILER, "COMPILER", "VISUALCSHARP", "", "")) return false;
@@ -520,26 +658,11 @@ static bool microsoft(nfd_pe_scan *scan)
             vb = "4.0";
     }
     if (vb && !pe_put(scan, XX_NFD_GROUP_COMPILER, "COMPILER", "VISUALBASIC", vb, "")) return false;
+    if (!mfc_library(scan, &linker, &compiler)) return false;
     if (cpp && cpp->entry && !pe_equal(compiler.name, "VISUALCCPP")) {
         compiler.name = "VISUALCCPP";
         compiler.info = "";
         xx_rt_snprintf(compiler.version, sizeof(compiler.version), "%s", cpp->entry->version);
-    }
-    if (scan->state->options->deep_scan && section_text(scan, scan->data, "CMFCComObject")) {
-        if (!pe_put(scan, XX_NFD_GROUP_LIBRARY, "LIBRARY", "MFC", "", "Static")) return false;
-        if (!compiler.name) compiler.name = "VISUALCCPP";
-    }
-    for (i = 0; i < pe->nImportCount; ++i) {
-        const char *name = pe->pImports[i].pName;
-        if (starts_folded(name, "mfc") && name[3] >= '0' && name[3] <= '9') {
-            unsigned version = (unsigned)xx_rt_strtol(name + 3, NULL, 10);
-            char label[32];
-            if (version == 0 || version > 9999) continue;
-            xx_rt_snprintf(label, sizeof(label), "%u.%u0", version / 10, version % 10);
-            if (!pe_put(scan, XX_NFD_GROUP_LIBRARY, "LIBRARY", "MFC", label, xx_rt_strstr(name, "U.DLL") ? "Unicode" : "")) return false;
-            if (!compiler.name) compiler.name = "VISUALCCPP";
-            break;
-        }
     }
     if (pe_equal(compiler.name, "VISUALCCPP")) linker.name = "MICROSOFTLINKER";
     if (linker.name || (turbo && turbo->header)) {
@@ -602,23 +725,324 @@ static bool watcom(nfd_pe_scan *scan)
            pe_put(scan, XX_NFD_GROUP_COMPILER, "COMPILER", name, version, "");
 }
 
+static bool debug_sections(nfd_pe_scan *scan)
+{
+    const xx_pe_inspection *pe = &scan->image.pe;
+    xx_io_device *device = scan->state->device;
+    const xx_pe_inspect_section *debug = section_named(pe, ".debug_info");
+    if (section_named(pe, ".stab") && section_named(pe, ".stabstr") && !pe_put(scan, XX_NFD_GROUP_DEBUG_DATA, "DEBUGDATA", "STABSDEBUGINFO", "", ""))
+        return false;
+    /* A COFF name longer than eight bytes is stored as /decimal-offset
+     * into the string table immediately following the 18-byte symbols. */
+    if (!debug && pe->nPointerToSymbolTable) {
+        uint64_t base = pe->nPointerToSymbolTable + (uint64_t)pe->nNumberOfSymbols * 18;
+        uint32_t size;
+        int i;
+        if (!nfd_exe_range(scan->state, base, 4)) return true;
+        size = xx_io_get_u32(device, (int64_t)base, false);
+        if (!nfd_exe_range(scan->state, base, size)) return true;
+        for (i = 0; i < pe->nSectionCount; ++i) {
+            const char *name = pe->pSections[i].sName;
+            const char *end;
+            char full[sizeof(".debug_info")];
+            long index;
+            if (xx_pd_is_stopped(scan->pd)) return false;
+            if (*name != '/' || name[1] < '0' || name[1] > '9') continue;
+            index = xx_rt_strtol(name + 1, &end, 10);
+            if (*end || index < 4 || (uint64_t)index + sizeof(full) > size) continue;
+            if (!xx_io_read_at(device, (int64_t)base + index, full, sizeof(full))) return false;
+            if (!xx_rt_memcmp(full, ".debug_info", sizeof(full))) {
+                debug = pe->pSections + i;
+                break;
+            }
+        }
+    }
+    if (debug && debug->nMappedOffset > 0 && debug->nMappedSize > 8) {
+        unsigned version = xx_io_get_u16(device, debug->nMappedOffset + 4, false);
+        if (version <= 7) {
+            char label[8];
+            xx_rt_snprintf(label, sizeof(label), "%u.0", version);
+            return pe_put(scan, XX_NFD_GROUP_DEBUG_DATA, "DEBUGDATA", "DWARFDEBUGINFO", label, "");
+        }
+    }
+    return true;
+}
+
+/* NFD_Binary::get_GCC_vi1 parses the first compiler comment. */
+static const char *gcc_comment_version(char *comment)
+{
+    char *pos, *last;
+    unsigned words = 1;
+    if (xx_rt_strstr(comment, "(experimental)") || xx_rt_strstr(comment, "(prerelease)"))
+        words = 3;
+    else if ((pos = xx_rt_strstr(comment, "(GNU) c ")) != NULL)
+        return pos + 8;
+    else if (xx_rt_strstr(comment, "GNU")) {
+        pos = xx_rt_strchr(comment, ' ');
+        return pos ? pos + 1 : "";
+    } else if (xx_rt_strstr(comment, "Rev1, Built by MSYS2 project"))
+        words = 2;
+    else if ((pos = xx_rt_strstr(comment, "(c) ")) != NULL)
+        return pos + 4;
+    last = comment + xx_rt_strlen(comment);
+    while (last > comment) {
+        --last;
+        if (*last == ' ' && --words == 0) return last + 1;
+    }
+    return comment;
+}
+
+static bool gcc_tools(nfd_pe_scan *scan)
+{
+    const xx_pe_inspection *pe = &scan->image.pe;
+    const nfd_pe_match *gcc = xx_nfd_pe_match(scan, "GCC");
+    const nfd_pe_match *mingw = xx_nfd_pe_match(scan, "MINGW");
+    const nfd_pe_match *generic = xx_nfd_pe_match(scan, "GENERICLINKER");
+    const xx_pe_inspect_section *stab;
+    const char *tool = NULL, *tool_version = "", *compiler_version = "";
+    char first[128] = "", comment[256], cygwin_version[32];
+    bool deep = scan->state->options->deep_scan;
+    bool candidate = generic && generic->header && pe->nMajorLinkerVersion == 2 &&
+                     ((pe->nMinorLinkerVersion >= 22 && pe->nMinorLinkerVersion <= 36) || pe->nMinorLinkerVersion == 56);
+    bool detected;
+    int i;
+    if (deep && scan->rdata && !printable_at(scan, scan->rdata->nMappedOffset, scan->rdata->nMappedSize, first, sizeof(first))) return false;
+    if (has_import(pe, "msys-1.0.dll") || xx_rt_strstr(first, "msys-")) tool = "MSYS";
+    detected = (gcc && gcc->entry) || (mingw && mingw->overlay) || has_import(pe, "libgcc_s_dw2-1.dll") ||
+               xx_rt_strstr(first, "gcc") || xx_rt_strstr(first, "libgcj") || xx_rt_strstr(first, "cyggcj") ||
+               pe_equal(first, "_set_invalid_parameter_handler");
+    if (deep && scan->rdata && (detected || candidate)) {
+        if (xx_nfd_pe_after_marker(scan, scan->rdata, "GCC:", comment, sizeof(comment))) {
+            if (xx_rt_strstr(comment, "MinGW"))
+                tool = "MINGW";
+            else if (xx_rt_strstr(comment, "MSYS2"))
+                tool = "MSYS2";
+            else if (xx_rt_strstr(comment, "Cygwin"))
+                tool = "CYGWIN";
+            compiler_version = gcc_comment_version(comment[0] == ' ' ? comment + 1 : comment);
+        }
+        if (!*compiler_version && (xx_nfd_pe_after_marker(scan, scan->rdata, "gcc-", comment, sizeof(comment)) ||
+                                   xx_nfd_pe_after_marker(scan, scan->data, "gcc-", comment, sizeof(comment)))) {
+            char *end = comment;
+            while (*end && *end != '-' && *end != '/') ++end;
+            *end = 0;
+            compiler_version = comment;
+        }
+        if (*compiler_version) detected = true;
+        if (!detected && section_text(scan, scan->rdata, "Mingw-w64 runtime failure:")) tool = "MINGW";
+    }
+    for (i = 0; i < pe->nImportCount; ++i) {
+        const char *name = pe->pImports[i].pName;
+        if (starts_folded(name, "cygwin")) {
+            long number = import_version(name);
+            tool = "CYGWIN";
+            if (number > 0) {
+                xx_rt_snprintf(cygwin_version, sizeof(cygwin_version), "%ld.00", number);
+                tool_version = cygwin_version;
+            }
+            break;
+        }
+    }
+    if (!detected && (stab = section_named(pe, ".stabstr")) != NULL) {
+        if (section_text(scan, stab, "/gcc/mingw32/"))
+            tool = "MINGW";
+        else if (section_text(scan, stab, "/gcc/i686-pc-cygwin/"))
+            tool = "CYGWIN";
+    }
+    if (!tool && !detected) return !xx_pd_is_stopped(scan->pd);
+    if (!tool) tool = "MINGW";
+    if (pe_equal(tool, "MSYS")) tool_version = "1.0";
+    if (pe_equal(tool, "MINGW") && pe->nMajorLinkerVersion == 2) {
+        switch (pe->nMinorLinkerVersion) {
+            case 23: tool_version = "4.7.0-4.8.0"; break;
+            case 24: tool_version = "4.8.2-4.9.2"; break;
+            case 25: tool_version = "5.3.0"; break;
+            case 29:
+            case 30: tool_version = "7.3.0"; break;
+        }
+    }
+    if (!pe_put(scan, XX_NFD_GROUP_COMPILER, "COMPILER", "GCC", compiler_version, "") ||
+        !pe_put(scan, XX_NFD_GROUP_TOOL, "TOOL", tool, tool_version, ""))
+        return false;
+    if (generic && generic->header) {
+        char version[20];
+        xx_rt_snprintf(version, sizeof(version), "%u.%u", (unsigned)pe->nMajorLinkerVersion, (unsigned)pe->nMinorLinkerVersion);
+        if (!pe_put(scan, XX_NFD_GROUP_LINKER, "LINKER", "GNULINKER", version, "")) return false;
+    }
+    return true;
+}
+
+static bool borland_tools(nfd_pe_scan *scan)
+{
+    const xx_pe_inspection *pe = &scan->image.pe;
+    const nfd_pe_match *vcl = xx_nfd_pe_match(scan, "VCL");
+    const nfd_pe_match *borland = xx_nfd_pe_match(scan, "BORLANDCPP");
+    bool cpp = borland && borland->entry, cpp_export = false, have_linker = false;
+    bool deep = scan->state->options->deep_scan;
+    const char *compiler = "BORLANDOBJECTPASCALDELPHI", *tool = "BORLANDDELPHI", *tool_version = "";
+    char version[96] = "";
+    size_t index;
+    int i;
+    for (i = 0; i < pe->nExportCount; ++i) {
+        const char *name = pe->ppExportFunctions[i];
+        if ((i & 63) == 0 && xx_pd_is_stopped(scan->pd)) return false;
+        if (!name || name[0] != '_' || name[1] != '_') continue;
+        if (pe_equal(name, "__CPPdebugHook") || pe_equal(name, "___CPPdebugHook")) {
+            cpp = true;
+            cpp_export = true;
+            break;
+        }
+    }
+    if (!cpp && !(vcl && vcl->resource)) {
+        if (!deep || !(scan->checked_tobject ? scan->found_tobject : section_text(scan, scan->code, "\007TObject")))
+            return !xx_pd_is_stopped(scan->pd);
+    }
+    if (vcl && vcl->resource) {
+        for (i = 0; i < pe->nResourceCount; ++i) {
+            const xx_pe_inspect_resource *res = pe->pResources + i;
+            uint32_t flags, producer;
+            if (res->nTypeId != 10 || !pe_equal(res->pName, "PACKAGEINFO") || res->nSize < 10 || !nfd_exe_range(scan->state, res->nOffset, 10)) continue;
+            flags = xx_io_get_u32(scan->state->device, res->nOffset, false);
+            producer = (flags >> 26) & 3;
+            if (!(flags & 0xff00) && (producer == 2 || producer == 3)) cpp = producer == 2;
+            break;
+        }
+    }
+    if (cpp) {
+        compiler = cpp_export ? "EMBARCADEROCPP" : "BORLANDCPP";
+        tool = cpp_export ? "EMBARCADEROCPPBUILDER" : "BORLANDCPPBUILDER";
+        if (deep && scan->data) {
+            if (xx_nfd_pe_after_marker(scan, scan->data, "Borland C++ - Copyright ", version, 5)) {
+                compiler = "BORLANDCPP";
+                tool = "BORLANDCPPBUILDER";
+            } else if (xx_nfd_pe_after_marker(scan, scan->data, "CodeGear C++ - Copyright ", version, 5)) {
+                compiler = "CODEGEARCPP";
+                tool = "CODEGEARCPPBUILDER";
+            } else if (xx_nfd_pe_after_marker(scan, scan->data, "Embarcadero RAD Studio - Copyright ", version, 5) ||
+                       xx_nfd_pe_after_marker(scan, scan->data, "Embarcadero RAD Studio 27.0 - Copyright ", version, 5)) {
+                compiler = "EMBARCADEROCPP";
+                tool = "EMBARCADEROCPPBUILDER";
+            }
+            if (pe_equal(version, "2009") || pe_equal(version, "2015")) tool_version = version;
+            if (pe_equal(version, "2020")) tool_version = "10.4";
+        }
+    } else if (deep) {
+        const char *marker = pe->bIs64 ? "Embarcadero Delphi for Win64 compiler version " : "Embarcadero Delphi for Win32 compiler version ";
+        if (xx_nfd_pe_after_marker(scan, scan->rdata, marker, version, sizeof(version))) {
+            static const char *const labels[] = {"XE7", "XE8", "10 Seattle", "10.1 Berlin", "10.2 Tokyo", "10.3 Rio",
+                                                 "10.4 Sydney", "11.0 Alexandria", "12.0 Athens"};
+            const char *end;
+            long major = xx_rt_strtol(version, &end, 10);
+            compiler = "EMBARCADEROOBJECTPASCALDELPHI";
+            tool = "EMBARCADERODELPHI";
+            if (major >= 28 && major <= 36 && !xx_rt_strncmp(end, ".0", 2) && (!end[2] || end[2] == ' '))
+                tool_version = labels[major - 28];
+            else if (*version)
+                tool_version = "12.x Athens++";
+        } else if (section_text(scan, scan->code, "\006string")) {
+            if (vcl && vcl->resource)
+                tool_version = "2005+";
+            else {
+                tool_version = "2";
+                xx_rt_snprintf(version, sizeof(version), "9.0");
+            }
+        }
+    }
+    for (index = 0; index < scan->state->record_count; ++index) {
+        const xx_nfd_pending_record *record = scan->state->records + index;
+        if (!cpp && pe_equal(compiler, "BORLANDOBJECTPASCALDELPHI") && pe_equal(record->name_token, "VISUALCCPP")) return true;
+        if (pe_equal(record->name_token, "TURBOLINKER") || pe_equal(record->name_token, "MICROSOFTLINKER")) have_linker = true;
+    }
+    if (!have_linker && !pe_put(scan, XX_NFD_GROUP_LINKER, "LINKER", "TURBOLINKER", "", "")) return false;
+    return pe_put(scan, XX_NFD_GROUP_COMPILER, "COMPILER", compiler, version, "") &&
+           pe_put(scan, XX_NFD_GROUP_TOOL, "TOOL", tool, tool_version, "");
+}
+
+static bool go_compiler(nfd_pe_scan *scan)
+{
+    const nfd_pe_match *go = xx_nfd_pe_match(scan, "GO");
+    char version[11] = "1.X";
+    if (!go || !(go->section || go->code)) return true;
+    if (scan->state->options->deep_scan && scan->rdata) {
+        int64_t pos = scan->rdata->nMappedOffset, end = pos + scan->rdata->nMappedSize;
+        uint64_t best = 0;
+        while (pos < end && !xx_pd_is_stopped(scan->pd)) {
+            char text[11];
+            uint64_t rank = 0, number = 0;
+            size_t i;
+            pos = xx_io_find_ansi_string_in_range(scan->state->device, pos, end - pos, "go1.", scan->pd);
+            if (pos < 0) break;
+            pos += 2;
+            if (!printable_at(scan, pos, end - pos, text, sizeof(text))) return false;
+            /* Match XBinary::getVersionIntValue, including a trailing dot. */
+            for (i = 0; text[i]; ++i) {
+                if (text[i] == '.') {
+                    rank = rank * 10 + number;
+                    number = 0;
+                } else if (text[i] >= '0' && text[i] <= '9')
+                    number = number * 10 + (unsigned)(text[i] - '0');
+                else
+                    break;
+            }
+            rank = rank * 10 + number;
+            if (rank > best) {
+                best = rank;
+                text[i] = 0;
+                xx_rt_memcpy(version, text, i + 1);
+            }
+        }
+    }
+    return pe_put(scan, XX_NFD_GROUP_TOOL, "COMPILER", "GO", version, "");
+}
+
+static bool wxwidgets(nfd_pe_scan *scan)
+{
+    const xx_pe_inspection *pe = &scan->image.pe;
+    const nfd_pe_match *wx = xx_nfd_pe_match(scan, "WXWIDGETS");
+    const char *info = "";
+    char version[16] = "";
+    long number = 0;
+    int i;
+    for (i = 0; i < pe->nImportCount; ++i) {
+        const char *name = pe->pImports[i].pName;
+        if (starts_folded(name, "wx")) {
+            number = import_version(name);
+            break;
+        }
+    }
+    if (!number) {
+        if (!wx || !wx->resource) return true;
+        info = "Static";
+    } else if (number < 100)
+        xx_rt_snprintf(version, sizeof(version), "%ld.%ld", number / 10, number % 10);
+    else if (number < 1000)
+        xx_rt_snprintf(version, sizeof(version), "%ld.%02ld", number / 100, number % 100);
+    if (scan->state->options->deep_scan) {
+        const char *found = NULL;
+        if (section_text(scan, scan->rdata, "3.1.1 (wchar_t,Visual C++ 1900,wx containers)"))
+            found = "3.1.1";
+        else if (section_text(scan, scan->rdata, "3.1.2 (wchar_t,Visual C++ 1900,wx containers,compatible with 3.0)"))
+            found = "3.1.2";
+        if (found) {
+            xx_rt_snprintf(version, sizeof(version), "%s", found);
+            info = number ? "Visual C++ 1900" : "Static, Visual C++ 1900";
+        }
+    }
+    return pe_put(scan, XX_NFD_GROUP_LIBRARY, "LIBRARY", "WXWIDGETS", version, info);
+}
+
 static bool native_tools(nfd_pe_scan *scan)
 {
     static const char *const qt_dlls[] = {"QtCore4.dll", "QtCored4.dll", "Qt5Core.dll", "Qt5Cored.dll", "Qt6Core.dll", "Qt6Cored.dll"};
     static const char *const qt_versions[] = {"4.X", "5.X", "6.X"};
     const xx_pe_inspection *pe = &scan->image.pe;
     const nfd_pe_match *qt = xx_nfd_pe_match(scan, "QT");
-    const nfd_pe_match *gcc = xx_nfd_pe_match(scan, "GCC");
     const nfd_pe_match *generic = xx_nfd_pe_match(scan, "GENERICLINKER");
     const nfd_pe_match *rust = xx_nfd_pe_match(scan, "RUST");
     const xx_pe_inspect_section *crashpad = section_named(pe, "CPADinfo");
-    const char *tool = NULL;
-    const char *tool_version = "";
     size_t i;
-    int j;
     if (tiny_c(pe) && !pe_put(scan, XX_NFD_GROUP_COMPILER, "COMPILER", "TINYC", "", pe->nSectionCount > 3 ? "debug" : "")) return false;
-    if (section_named(pe, ".stab") && section_named(pe, ".stabstr") && !pe_put(scan, XX_NFD_GROUP_DEBUG_DATA, "DEBUGDATA", "STABSDEBUGINFO", "", ""))
-        return false;
+    if (!debug_sections(scan) || !gcc_tools(scan) || !borland_tools(scan) || !go_compiler(scan) || !wxwidgets(scan)) return false;
     for (i = 0; i < sizeof(qt_dlls) / sizeof(qt_dlls[0]); ++i) {
         if (!has_import(pe, qt_dlls[i])) continue;
         if (!pe_put(scan, XX_NFD_GROUP_LIBRARY, "LIBRARY", "QT", qt_versions[i / 2], (i & 1) ? "Debug" : "")) return false;
@@ -627,38 +1051,6 @@ static bool native_tools(nfd_pe_scan *scan)
     if (i == sizeof(qt_dlls) / sizeof(qt_dlls[0]) && qt && qt->section &&
         !xx_nfd_put_basic(scan->state, XX_NFD_GROUP_LIBRARY, qt->section, NULL, NULL, scan->pd))
         return false;
-    if (has_import(pe, "msys-1.0.dll")) {
-        tool = "MSYS";
-        tool_version = "1.0";
-    } else if ((gcc && gcc->entry) || xx_nfd_pe_match(scan, "MINGW") || has_import(pe, "libgcc_s_dw2-1.dll") ||
-               (scan->state->options->deep_scan && section_text(scan, scan->rdata, "Mingw-w64 runtime failure:"))) {
-        tool = "MINGW";
-        if (pe->nMajorLinkerVersion == 2) {
-            switch (pe->nMinorLinkerVersion) {
-                case 23: tool_version = "4.7.0-4.8.0"; break;
-                case 24: tool_version = "4.8.2-4.9.2"; break;
-                case 25: tool_version = "5.3.0"; break;
-                case 29:
-                case 30: tool_version = "7.3.0"; break;
-            }
-        }
-    }
-    for (j = 0; j < pe->nImportCount; ++j) {
-        if (starts_folded(pe->pImports[j].pName, "cygwin")) {
-            tool = "CYGWIN";
-            tool_version = "";
-            break;
-        }
-    }
-    if (tool) {
-        if (!pe_put(scan, XX_NFD_GROUP_COMPILER, "COMPILER", "GCC", "", "") || !pe_put(scan, XX_NFD_GROUP_TOOL, "TOOL", tool, tool_version, "")) return false;
-        if (xx_nfd_pe_match(scan, "GENERICLINKER")) {
-            char version[20];
-            xx_rt_snprintf(version, sizeof(version), "%u.%u", (unsigned)pe->nMajorLinkerVersion, (unsigned)pe->nMinorLinkerVersion);
-            if (!pe_put(scan, XX_NFD_GROUP_LINKER, "LINKER", "GNULINKER", version, "")) return false;
-        }
-    }
-    if (xx_nfd_pe_match(scan, "GO") && !pe_put(scan, XX_NFD_GROUP_COMPILER, "COMPILER", "GO", "1.X", "")) return false;
     if (xx_nfd_pe_match(scan, "EXCELSIORJET") &&
         (!pe_put(scan, XX_NFD_GROUP_COMPILER, "COMPILER", "EXCELSIORJET", "", "") || !pe_put(scan, XX_NFD_GROUP_LIBRARY, "LIBRARY", "JAVA", "", "Native")))
         return false;
@@ -709,6 +1101,192 @@ static bool native_tools(nfd_pe_scan *scan)
     return true;
 }
 
+static bool inno_setup(nfd_pe_scan *scan)
+{
+    const nfd_pe_match *match = xx_nfd_pe_match(scan, "INNOSETUP");
+    const xx_pe_inspection *pe = &scan->image.pe;
+    xx_io_device *device = scan->state->device;
+    const char *version = "", *mode = "Install", *encoding = "";
+    char text[160] = "", info[32];
+    uint32_t magic;
+    if (!match || (!match->header && !match->overlay)) return true;
+    magic = xx_io_get_u32(device, 0x30, false);
+    if (magic == 0x6E556E49 || (match->overlay && pe_equal(match->overlay->info, "Uninstall"))) {
+        mode = "Uninstall";
+        if (magic == 0x6E556E49) {
+            if (scan->state->options->deep_scan)
+                xx_nfd_pe_after_marker(scan, scan->code, "Setup version: Inno Setup version ", text, sizeof(text));
+        } else {
+            const char *marker = "Inno Setup Messages (";
+            int64_t at = xx_io_find_ansi_string_in_range(device, pe->nOverlayOffset, pe->nOverlaySize, marker, scan->pd);
+            if (at >= 0) {
+                at += (int64_t)xx_rt_strlen(marker);
+                printable_at(scan, at, pe->nOverlayOffset + pe->nOverlaySize - at, text, sizeof(text));
+            }
+        }
+        if (*text) {
+            char *end = text;
+            while (*end && *end != ' ' && *end != ')') ++end;
+            if (*end) {
+                *end++ = 0;
+                encoding = end;
+            }
+            version = text;
+        }
+    } else {
+        int64_t loader = -1;
+        char signature[6];
+        if (magic == 0x6F6E6E49) {
+            loader = xx_io_get_u32(device, 0x34, false);
+            version = "1.XX-5.1.X";
+        } else {
+            int i;
+            for (i = 0; i < pe->nResourceCount; ++i) {
+                const xx_pe_inspect_resource *res = pe->pResources + i;
+                if (res->nTypeId == 10 && res->nNameId == 11111 && res->nOffset >= 0) {
+                    if (res->nSize >= 40) loader = res->nOffset;
+                    version = "5.1.X-X.X.X";
+                    break;
+                }
+            }
+            if (!*version) mode = "";
+        }
+        if (loader >= 0 && nfd_exe_range(scan->state, loader, 40) && xx_io_read_at(device, loader, signature, sizeof(signature)) &&
+            !xx_rt_memcmp(signature, "rDlPtS", sizeof(signature))) {
+            int i;
+            for (i = 32; i <= 36; i += 4) {
+                int64_t at = xx_io_get_u32(device, loader + i, false);
+                char *start, *end;
+                if (!printable_at(scan, at, scan->state->region->size - at, text, sizeof(text))) continue;
+                start = xx_rt_strchr(text, '(');
+                if (!start) continue;
+                end = xx_rt_strchr(start + 1, ')');
+                if (!end || end == start + 1) break;
+                *end = 0;
+                version = start + 1;
+                if (end[1] == ' ') encoding = end + 2;
+                break;
+            }
+        }
+    }
+    xx_rt_snprintf(info, sizeof(info), "%s%s", mode, !xx_rt_strncmp(encoding, "(u)", 3) ? ", Unicode" : !xx_rt_strncmp(encoding, "(a)", 3) ? ", ANSI" : "");
+    return pe_put(scan, XX_NFD_GROUP_INSTALLER, "INSTALLER", "INNOSETUP", version, info);
+}
+
+static bool manifest_installers(nfd_pe_scan *scan)
+{
+    static const struct {
+        const char *marker;
+        const char *name;
+    } installers[] = {{"name=\"InstallSimple\"", "INSTALLSIMPLE"}, {"Illustrate.Spoon.Installer", "SPOONINSTALLER"},
+                      {"DeployMaster Installer", "DEPLOYMASTER"}, {"Gentee.Installer.Install", "GENTEEINSTALLER"},
+                      {"name=\"gentee\"", "GENTEEINSTALLER"}, {"BitRock Installer", "BITROCKINSTALLER"}};
+    const char *manifest = scan->image.pe.pManifest ? scan->image.pe.pManifest : "";
+    const nfd_pe_match *nsis = xx_nfd_pe_match(scan, "NSIS");
+    size_t i;
+    if (xx_rt_strstr(manifest, "AdvancedInstallerSetup") &&
+        !pe_put(scan, XX_NFD_GROUP_INSTALLER, "INSTALLER", "ADVANCEDINSTALLER", "", ""))
+        return false;
+    if (xx_rt_strstr(manifest, "sfxcab.exe") && !pe_put(scan, XX_NFD_GROUP_SFX, "SFX", "CAB", "", "")) return false;
+    if ((nsis && nsis->overlay) || xx_rt_strstr(manifest, "Nullsoft.NSIS")) {
+        const char *start = xx_rt_strstr(manifest, "Nullsoft Install System ");
+        char version[96] = "";
+        if (!start) start = xx_rt_strstr(manifest, "NullSoft Install System ");
+        if (start) {
+            const char *end;
+            start += sizeof("Nullsoft Install System ") - 1;
+            if (*start == 'v') ++start;
+            end = xx_rt_strchr(start, '<');
+            if (end && (size_t)(end - start) < sizeof(version)) xx_rt_memcpy(version, start, (size_t)(end - start));
+        }
+        if (!pe_put(scan, XX_NFD_GROUP_INSTALLER, "INSTALLER", "NSIS", version, nsis && nsis->overlay ? nsis->overlay->info : "")) return false;
+    }
+    for (i = 0; i < sizeof(installers) / sizeof(installers[0]); ++i) {
+        if (xx_rt_strstr(manifest, installers[i].marker) && !pe_put(scan, XX_NFD_GROUP_INSTALLER, "INSTALLER", installers[i].name, "", "")) return false;
+    }
+    if (scan->state->options->deep_scan && section_text(scan, scan->rdata, "POSTRUNPROGRAM") &&
+        !pe_put(scan, XX_NFD_GROUP_SFX, "SFX", "IEXPRESS", "", ""))
+        return false;
+    return true;
+}
+
+static bool version_installers(nfd_pe_scan *scan)
+{
+    enum field { PRODUCT, COMPANY, DESCRIPTION, INTERNAL, COMMENTS, FILE_VERSION, IS_VERSION, SQUIRREL, FIELD_COUNT };
+    static const char *const keys[] = {"ProductName", "CompanyName", "FileDescription", "InternalName", "Comments",
+                                       "FileVersion", "ISInternalVersion", "SquirrelAwareVersion"};
+    static const struct {
+        enum field field;
+        const char *marker, *name;
+    } rules[] = {{PRODUCT, "Opera Installer", "OPERA"},
+                 {PRODUCT, "Yandex Installer", "YANDEX"},
+                 {PRODUCT, "Google Update", "GOOGLE"},
+                 {PRODUCT, "VeraCrypt", "VERACRYPT"},
+                 {DESCRIPTION, "Visual Studio Installer", "MICROSOFTVISUALSTUDIO"},
+                 {DESCRIPTION, "Total Commander Installer", "TOTALCOMMANDERINSTALLER"},
+                 {DESCRIPTION, "Microsoft .NET Framework", "MICROSOFTDOTNETFRAMEWORK"},
+                 {DESCRIPTION, "VMware installation", "VMWARE"},
+                 {INTERNAL, "Dropbox Update Setup", "DROPBOX"},
+                 {COMMENTS, "Actual Installer", "ACTUALINSTALLER"},
+                 {COMMENTS, "Avast Antivirus", "AVASTANTIVIRUS"},
+                 {COMMENTS, "This installation was built with InstallAware", "INSTALLAWARE"}};
+    const xx_pe_inspection *pe = &scan->image.pe;
+    const nfd_pe_match *shield = xx_nfd_pe_match(scan, "INSTALLSHIELD");
+    const char *fields[FIELD_COUNT] = {0}, *version = NULL, *info = "";
+    char buffer[128] = "";
+    int i;
+    size_t j;
+    for (i = 0; i < pe->nVersionCount; ++i) {
+        const xx_pe_inspect_version_record *record = pe->pVersionRecords + i;
+        if (xx_pd_is_stopped(scan->pd)) return false;
+        for (j = 0; j < FIELD_COUNT; ++j) {
+            if (!fields[j] && pe_equal(record->pKey, keys[j])) fields[j] = record->pValue;
+        }
+    }
+    for (j = 0; j < FIELD_COUNT; ++j) {
+        if (!fields[j]) fields[j] = "";
+    }
+    if (xx_rt_strstr(fields[PRODUCT], "InstallShield")) {
+        const char *p = fields[FILE_VERSION];
+        size_t used = 0;
+        while (*p == ' ') ++p;
+        while (*p && used + 1 < sizeof(buffer)) {
+            if (*p == ',' && p[1] == ' ') {
+                buffer[used++] = '.';
+                p += 2;
+            } else
+                buffer[used++] = *p++;
+        }
+        while (used && buffer[used - 1] == ' ') buffer[--used] = 0;
+        version = buffer;
+    } else if (pe->pManifest && xx_rt_strstr(pe->pManifest, "InstallShield")) {
+        version = fields[IS_VERSION];
+        if (scan->state->options->deep_scan &&
+            xx_nfd_pe_after_marker(scan, scan->data, "SOFTWARE\\InstallShield\\1", buffer + 1, sizeof(buffer) - 1)) {
+            char *end = xx_rt_strchr(buffer + 1, '\\');
+            if (end) *end = 0;
+            buffer[0] = '1';
+            version = buffer;
+        }
+    } else if (shield && shield->overlay) {
+        version = "";
+        info = "PackageForTheWeb";
+    } else if (xx_rt_strstr(fields[COMPANY], "InstallShield")) {
+        version = fields[FILE_VERSION];
+        if (xx_rt_strstr(fields[COMPANY], "PackageForTheWeb")) info = "PackageForTheWeb";
+    }
+    if (version && !pe_put(scan, XX_NFD_GROUP_INSTALLER, "INSTALLER", "INSTALLSHIELD", version, info)) return false;
+    if (*fields[SQUIRREL] && !pe_put(scan, XX_NFD_GROUP_INSTALLER, "INSTALLER", "SQUIRRELINSTALLER",
+                                    pe_equal(fields[SQUIRREL], "1") ? "1.0.0-1.9.1" : fields[SQUIRREL], ""))
+        return false;
+    for (j = 0; j < sizeof(rules) / sizeof(rules[0]); ++j) {
+        if (xx_rt_strstr(fields[rules[j].field], rules[j].marker) &&
+            !pe_put(scan, XX_NFD_GROUP_INSTALLER, "INSTALLER", rules[j].name, fields[FILE_VERSION], ""))
+            return false;
+    }
+    return true;
+}
+
 static bool installers_and_resources(nfd_pe_scan *scan)
 {
     const xx_pe_inspection *pe = &scan->image.pe;
@@ -720,14 +1298,14 @@ static bool installers_and_resources(nfd_pe_scan *scan)
         xx_io_get_u32(device, security, false) <= size && xx_io_get_u16(device, security + 4, false) == 0x200 &&
         xx_io_get_u16(device, security + 6, false) == 2 && !pe_put(scan, XX_NFD_GROUP_SIGN_TOOL, "SIGNTOOL", "WINAUTH", "2.0", "PKCS #7"))
         return false;
-    if ((xx_rt_strstr(pe->pManifest ? pe->pManifest : "", "AdvancedInstallerSetup") ||
-         (scan->state->options->deep_scan && section_text(scan, scan->rdata, "Software\\Caphyon\\Advanced Installer"))) &&
+    if (!scan->image.bIsNet && (!inno_setup(scan) || !manifest_installers(scan) || !version_installers(scan))) return false;
+    if (scan->state->options->deep_scan && section_text(scan, scan->rdata, "Software\\Caphyon\\Advanced Installer") &&
         !pe_put(scan, XX_NFD_GROUP_INSTALLER, "INSTALLER", "ADVANCEDINSTALLER", "", ""))
         return false;
-    if (pe->pManifest && xx_rt_strstr(pe->pManifest, "sfxcab.exe") && !pe_put(scan, XX_NFD_GROUP_SFX, "SFX", "CAB", "", "")) return false;
     for (i = 0; i < pe->nResourceCount; ++i) {
         const xx_pe_inspect_resource *res = pe->pResources + i;
-        if (res->nTypeId == 10 && pe_equal(res->pName, "SCRIPT") && !pe_put(scan, XX_NFD_GROUP_LIBRARY, "LIBRARY", "AUTOIT", "3.XX", "")) return false;
+        if (res->nTypeId == 10 && pe_equal(res->pName, "SCRIPT"))
+            return pe_put(scan, XX_NFD_GROUP_LIBRARY, "LIBRARY", "AUTOIT", "3.XX", "");
     }
     for (i = 0; i < pe->nVersionCount; ++i) {
         const xx_pe_inspect_version_record *item = pe->pVersionRecords + i;
@@ -749,7 +1327,7 @@ static bool table_results(nfd_pe_scan *scan)
         const char *name = match->name;
         xx_nfd_result_group group;
         if (xx_pd_is_stopped(scan->pd)) return false;
-        if (match->overlay) {
+        if (match->overlay && !scan->image.bIsNet) {
             const xx_nfd_basic_info *overlay = match->overlay;
             if (pe_equal(overlay->record_type, "INSTALLERDATA")) {
                 if (!pe_put(scan, XX_NFD_GROUP_INSTALLER, "INSTALLER", name, overlay->version, overlay->info)) return false;
@@ -764,7 +1342,7 @@ static bool table_results(nfd_pe_scan *scan)
         if (!basic && match->imports && (match->resource || match->section || match->overlay || pe_equal(name, "ARMADILLO"))) basic = match->imports;
         if (!basic || pe_equal(name, "GENERIC") || pe_equal(name, "GENERICLINKER") || pe_equal(name, "MICROSOFTLINKER") || pe_equal(name, "TURBOLINKER") ||
             pe_equal(name, "TINYC") || pe_equal(name, "VISUALCCPP") || pe_equal(name, "GCC") || pe_equal(name, "RUST") || pe_equal(name, "WATCOMLINKER") ||
-            pe_equal(name, "WATCOMCCPP"))
+            pe_equal(name, "WATCOMCCPP") || pe_equal(name, "NOSTUBLINKER"))
             continue;
         if (match->header && (pe_equal(name, "GOLINK") || pe_equal(name, "FASM"))) {
             const xx_pe_inspection *pe = &scan->image.pe;
@@ -782,7 +1360,10 @@ static bool table_results(nfd_pe_scan *scan)
             if (!match->imports && !match->entry_section && !pe_equal(name, "MPRESS") &&
                 !(match->entry && (match->header || match->section || match->resource)))
                 continue;
-            if (pe_equal(name, "UPX") && !match->entry) continue;
+            if (pe_equal(name, "UPX")) {
+                if (match->imports && match->entry && !xx_nfd_upx_record(scan->state, match->entry, scan->pd)) return false;
+                continue;
+            }
             if (pe_equal(name, "NSPACK") && !match->header && !match->entry) continue;
             if (pe_equal(basic->record_type, "PACKER"))
                 group = XX_NFD_GROUP_PACKER;
@@ -806,6 +1387,7 @@ static bool table_results(nfd_pe_scan *scan)
             group = XX_NFD_GROUP_FORMAT;
         else
             continue;
+        if (scan->image.bIsNet && (group == XX_NFD_GROUP_INSTALLER || group == XX_NFD_GROUP_SFX)) continue;
         if (!xx_nfd_put_basic(scan->state, group, basic, NULL, NULL, scan->pd)) return false;
     }
     return true;

@@ -380,72 +380,6 @@ static bool elf_tools(xx_nfd_binary_state *state, xx_elf_inspection *elf, xx_pd_
     return !s || elf_comments(state, s, pd);
 }
 
-/* Read the embedded package version and compression description. No data
- * stream is unpacked. The ID banner can be present without a header. */
-static void elf_version_at(xx_nfd_binary_state *state, int64_t at, size_t count, char version[11])
-{
-    size_t i;
-    version[0] = 0;
-    if (at < 0 || at >= state->region->size) return;
-    if (state->region->size - at < (int64_t)count) count = (size_t)(state->region->size - at);
-    if (!xx_io_read_at(state->device, at, version, count)) {
-        version[0] = 0;
-        return;
-    }
-    version[count] = 0;
-    for (i = 0; i < count && version[i]; ++i) {
-        if (version[i] == ' ') {
-            version[i] = 0;
-            break;
-        }
-        if (version[i] != '.' && (version[i] < '0' || version[i] > '9')) {
-            version[0] = 0;
-            break;
-        }
-    }
-}
-
-static const char *elf_compression(xx_nfd_binary_state *state, int64_t at, unsigned *level)
-{
-    static const uint8_t formats[] = {10, 12, 14, 15, 16, 19, 20, 22, 23, 24, 25, 26, 27, 28, 30, 31, 39, 40, 42, 132, 133, 135, 136, 137, 140, 141};
-    static const char *const methods[] = {"",           "",        "NRV2B_LE32", "NRV2B_8", "NRV2B_LE16", "NRV2D_LE32", "NRV2D_8", "NRV2D_LE16",
-                                          "NRV2E_LE32", "NRV2E_8", "NRV2E_LE16", "",        "",           "",           "LZMA",    "zlib"};
-    uint8_t data[32];
-    bool be;
-    size_t lengths;
-    if (at < 0 || state->region->size - at < 36 || !xx_io_read_at(state->device, at, data, sizeof(data))) return "";
-    if (!xx_rt_memchr(formats, data[5], sizeof(formats)) || data[4] > 14 || data[6] < 2 || data[6] > 15 || data[7] > 10) return "";
-    be = data[5] >= 128;
-    lengths = be ? 8 : 16;
-    if (xx_data_get_u32(data, sizeof(data), lengths + 4, be) > xx_data_get_u32(data, sizeof(data), lengths, be)) return "";
-    *level = data[7];
-    return methods[data[6]];
-}
-
-static bool elf_package(xx_nfd_binary_state *state, xx_pd_struct *pd)
-{
-    int64_t size = state->region->size;
-    int64_t marker = xx_io_find_ansi_string_in_range(state->device, 0, size, "UPX!", pd);
-    int64_t id = xx_io_find_ansi_string_in_range(state->device, 0, size, "$Id: UPX", pd);
-    char version[11] = "", nrv[11] = "", info[80] = "";
-    unsigned level = 0;
-    const char *method;
-    if (id < 0 && marker < 0) return !xx_pd_is_stopped(pd);
-    if (id >= 0 && size - id >= 9) {
-        int64_t nrv_id = xx_io_find_ansi_string_in_range(state->device, 0, size, "$Id: NRV ", pd);
-        elf_version_at(state, id + 9, 10, version);
-        if (nrv_id >= 0) elf_version_at(state, nrv_id + 9, 10, nrv);
-    }
-    if (!version[0] && marker >= 5) elf_version_at(state, marker - 5, 4, version);
-    method = elf_compression(state, marker, &level);
-    if (!*method) method = elf_compression(state, size - 36, &level);
-    xx_rt_snprintf(info, sizeof(info), "%s%s%s%s%s", *nrv ? "NRV " : "", nrv, *nrv && *method ? ", " : "", method,
-                   !*method     ? ""
-                   : level == 8 ? ", best"
-                                : ", brute");
-    return nfd_exe_record(state, XX_NFD_GROUP_PACKER, "PACKER", "UPX", version, info, pd);
-}
-
 static bool elf_entry(xx_nfd_binary_state *state, const xx_elf_inspection *elf, xx_pd_struct *pd)
 {
     const xx_nfd_table *table = xx_nfd_find_table("g_ELF_entrypoint_records", XX_NFD_TABLE_SIGNATURE);
@@ -491,7 +425,7 @@ bool xx_nfd_elf_scan(xx_nfd_binary_state *state, xx_pd_struct *pd)
         const char *type = elf.nType < sizeof(types) / sizeof(types[0]) ? types[elf.nType] : types[0];
         state->file_type = elf.bIs64 ? XX_FILE_TYPE_ELF64 : XX_FILE_TYPE_ELF32;
         ok = nfd_exe_os(state, elf_os(elf.sOsName), elf.sOsVersion, elf.sArch, elf.bIs64 ? "64-bit" : "32-bit", type, elf.bBigEndian != 0, pd) &&
-             elf_debug(state, &elf, pd) && elf_tools(state, &elf, pd) && elf_entry(state, &elf, pd) && elf_package(state, pd);
+             elf_debug(state, &elf, pd) && elf_tools(state, &elf, pd) && elf_entry(state, &elf, pd) && xx_nfd_upx_record(state, NULL, pd);
         if (ok && !xx_pd_is_stopped(pd) && xx_elf_handle_base_info(&reader.format, NULL)) ok = elf_notes(state, &reader, pd);
     }
     xx_elf_inspect_free(&elf);

@@ -1,6 +1,7 @@
 # Hosted runtime and image readers needed by a selected native emulator.
 option(XXFC_EMUL_WIDGETS "Include process I/O and thread services for hosted emulator widgets" OFF)
 option(XXFC_EMUL_DEBUGSCRIPT "Include the interpreter and file helpers for emulator debugger scripts" OFF)
+option(XXFC_EMUL_FILESYSTEM "Include directory listings and path helpers" OFF)
 option(XXFC_EMUL_IMAGES "Include the common image codecs (BMP, PNM, PNG, QOI, TGA, JPEG)" OFF)
 option(XXFC_EMUL_SETTINGS "Include the settings store and the shortcut lists" OFF)
 option(XXFC_EMUL_DIE "Include the Detect It Easy signature scanner" OFF)
@@ -16,6 +17,14 @@ if(XXFC_EMUL_WIDGETS OR XXFC_EMUL_DEBUGSCRIPT)
     endif()
 endif()
 
+if(XXFC_EMUL_FILESYSTEM)
+    list(APPEND XXFC_EMUL_WIDGET_SOURCES src/buf/xx_buf.c src/fs/xx_fs.c)
+    if(WIN32)
+        list(APPEND XXFC_EMUL_WIDGET_SOURCES src/fs/platforms/xx_fs_windows.c)
+    else()
+        list(APPEND XXFC_EMUL_WIDGET_SOURCES src/fs/platforms/xx_fs_posix.c)
+    endif()
+endif()
 if(XXFC_EMUL_IMAGES)
     list(APPEND XXFC_EMUL_WIDGET_SOURCES
         src/algo/deflate/xx_deflate.c src/algo/deflate/xx_zlib_stream.c

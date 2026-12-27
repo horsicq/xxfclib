@@ -11,8 +11,6 @@ xx_file_type_t xx_scan_type_detect_pe(xx_io_device *device, const uint8_t head[6
     uint32_t offset;
     uint8_t header[6] = {0};
     size_t index;
-    xx_dotnet dotnet;
-    bool valid_managed;
     if (managed) *managed = false;
     /* XFormats::_getFileTypes: an MZ/ZM file is a PE when XPE::isValid says so:
      * 0 < e_lfanew (signed 32-bit) < file size and the PE signature there
@@ -27,9 +25,11 @@ xx_file_type_t xx_scan_type_detect_pe(xx_io_device *device, const uint8_t head[6
         if (!xx_scan_type_read_at(device, (int64_t)offset + (int64_t)index, &header[index], 1U)) return XX_FILE_TYPE_UNKNOWN;
     }
     if (header[0] != 'P' || header[1] != 'E' || header[2] || header[3]) return XX_FILE_TYPE_UNKNOWN;
-    xx_dotnet_init(&dotnet, device, 0);
-    valid_managed = xx_dotnet_check_is_valid(&dotnet.pe.format, pd);
-    xx_dotnet_destroy(&dotnet);
-    if (managed) *managed = valid_managed;
+    if (managed) {
+        xx_dotnet dotnet;
+        xx_dotnet_init(&dotnet, device, 0);
+        *managed = xx_dotnet_check_is_valid(&dotnet.pe.format, pd);
+        xx_dotnet_destroy(&dotnet);
+    }
     return xx_pe_machine_is_64(xx_scan_type_u16le(header + 4)) ? XX_FILE_TYPE_PE64 : XX_FILE_TYPE_PE32;
 }

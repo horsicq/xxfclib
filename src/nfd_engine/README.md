@@ -20,6 +20,12 @@ python3 ../SpecAbstract/tests/archive_detection/test_zip.py --exe build-nfd/test
 python3 ../SpecAbstract/tests/managed/test_managed.py --exe build-nfd/test_nfd_engine --output build-nfd/managed.json
 ```
 
+For a structural comparison with Qt, run the following command. It checks ordered PE and .NET records, compiler and version precedence, and nested assemblies in stored and compressed ZIP members. If available, the MinGW cross-compiler also builds debug and stripped native fixtures.
+
+```sh
+python3 tests/nfd_engine/test_pe.py --exe build-nfd/test_nfd_engine --reference /path/to/nfdc
+```
+
 ## Scan a file
 
 ```c
@@ -47,7 +53,7 @@ bool inspect_file(const char *path, xx_pd_struct *progress)
 
 Use `xx_scan_memory` or `xx_scan_device` for existing buffers and devices. The shared scanner owns type inference, subranges, and optional resource, overlay and archive traversal. The detector sees a bounded read-only view. Record offsets are relative to that view until the common scanner rebases them. Compressed children have decoded offsets and a separate packed range. The result owns member names and detection strings.
 
-The PE and managed passes share one inspection. The parent records retain PE32 or PE64. CLI-specific detections carry the DOTNET file type. A managed tool requires corroborating metadata where the Qt rules require it. The ZIP-family passes emit a single container record even when all-types traversal includes multiple parents. Undetected regions receive an unknown record. Use `hide_unknown` when formatting output to suppress it.
+The PE and managed passes share one inspection. The parent records retain PE32 or PE64. CLI-specific detections share a child scan ID with the DOTNET file type and the PE scan as their parent. A managed tool requires corroborating metadata where the Qt rules require it. The ZIP-family passes emit a single container record even when all-types traversal includes multiple parents. Undetected regions receive an unknown record. Use `hide_unknown` when formatting output to suppress it.
 
 ## Refresh rules
 

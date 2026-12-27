@@ -315,7 +315,10 @@ static void append_group_title(xx_buf_t *buf, const xx_scan_result *result, cons
     }
     if (record->scan_part == XX_SCAN_PART_ARCHIVE) {
         const char *method = record->archive_method ? record->archive_method : record->archive_compressed ? "Deflate" : "Store";
-        xx_buf_appendf(buf, "Stream%s[%s]: %s", space, method, record_file_type(result, record));
+        if (record->archive_member || record->archive_method || record->archive_compressed)
+            xx_buf_appendf(buf, "Stream%s[%s]: %s", space, method, record_file_type(result, record));
+        else
+            xx_buf_appendf(buf, "Stream: %s", record_file_type(result, record));
         if (record->archive_member && record->archive_member[0]) xx_buf_appendf(buf, "%s(\"%s\")", space, record->archive_member);
         scan_value_to_hex_ex((uint64_t)record->archive_offset, sOffset, sizeof(sOffset));
         scan_value_to_hex_ex((uint64_t)record->archive_size, sSize, sizeof(sSize));
@@ -669,7 +672,7 @@ static void json_group(xx_buf_t *pBuf, const result_tree *pTree, int nHead, int 
     json_member(pBuf, nIndent + 1, "parentfilepart", record_part_name(pHeader));
     xx_buf_append_str(pBuf, ",\n");
     /* Not in DiE, which names the member only in its headings. */
-    if (pHeader->scan_part == XX_SCAN_PART_ARCHIVE) {
+    if (pHeader->scan_part == XX_SCAN_PART_ARCHIVE && pHeader->archive_member) {
         json_member(pBuf, nIndent + 1, "archive_member", pHeader->archive_member);
         xx_buf_append_str(pBuf, ",\n");
         append_indent(pBuf, nIndent + 1);

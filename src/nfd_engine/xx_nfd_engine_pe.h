@@ -30,6 +30,8 @@ typedef struct nfd_pe_scan {
     const xx_pe_inspect_section *entry;
     const xx_pe_inspect_section *rdata;
     const xx_pe_inspect_section *data;
+    bool checked_tobject;
+    bool found_tobject;
     nfd_pe_match *matches;
     size_t count;
     size_t capacity;

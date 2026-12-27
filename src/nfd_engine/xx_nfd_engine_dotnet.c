@@ -10,12 +10,14 @@
  * and keep the PE version if both passes identify the same tool. */
 typedef struct managed_marker {
     const xx_nfd_string_row *rule;
+    struct managed_marker *next;
     bool candidate;
     bool confirmed;
 } managed_marker;
 
 typedef struct managed_evidence {
     managed_marker *markers;
+    managed_marker *by_initial[256];
     size_t count;
     bool codeveil_string;
     bool skater;
@@ -57,10 +59,9 @@ static bool attribute_owner(xx_dotnet_inspection *image, uint32_t token, xx_dotn
 
 static void confirm_marker(managed_evidence *evidence, const char *name)
 {
-    size_t i;
+    managed_marker *marker;
     if (pe_equal(name, "RustemSoft.Skater")) evidence->skater = true;
-    for (i = 0; i < evidence->count; ++i) {
-        managed_marker *marker = &evidence->markers[i];
+    for (marker = evidence->by_initial[(unsigned char)name[0]]; marker; marker = marker->next) {
         if (pe_equal(marker->rule->basic.record_type, "NETOBFUSCATOR") && !pe_equal(marker->rule->basic.record_name, "CODEVEIL") &&
             pe_equal(marker->rule->string, name))
             marker->confirmed = true;
@@ -121,31 +122,74 @@ static bool confirm_metadata(nfd_pe_scan *scan, managed_evidence *evidence)
     return true;
 }
 
-static bool managed_strings(nfd_pe_scan *scan, managed_evidence *evidence, const xx_nfd_table *ansi, const xx_nfd_table *unicode)
+/* Retain table order for reporting while looking up both passes' markers
+ * in a single walk over #Strings. */
+static void index_markers(managed_evidence *evidence, const xx_nfd_table *table)
 {
-    const xx_nfd_string_row *strings = (const xx_nfd_string_row *)ansi->rows;
-    const xx_nfd_string_row *users = (const xx_nfd_string_row *)unicode->rows;
-    size_t i, base = evidence->count;
+    const xx_nfd_string_row *strings = (const xx_nfd_string_row *)table->rows;
+    size_t i;
+    for (i = 0; i < table->row_count; ++i) {
+        unsigned char initial = (unsigned char)strings[i].string[0];
+        managed_marker *marker = &evidence->markers[evidence->count++];
+        marker->rule = &strings[i];
+        marker->next = evidence->by_initial[initial];
+        evidence->by_initial[initial] = marker;
+    }
+}
+
+static bool codeveil_match(const xx_nfd_table *table, const char *text, size_t size)
+{
+    const xx_nfd_string_row *users = (const xx_nfd_string_row *)table->rows;
+    size_t i;
+    for (i = 0; i < table->row_count; ++i) {
+        if (xx_nfd_string_match(&users[i], text, size) && pe_equal(users[i].basic.record_name, "CODEVEIL")) return true;
+    }
+    return false;
+}
+
+static bool managed_strings(nfd_pe_scan *scan, managed_evidence *evidence, const xx_nfd_table *unicode, const xx_nfd_table *cli_unicode)
+{
+    bool need_codeveil = false;
     int j;
-    for (i = 0; i < ansi->row_count; ++i)
-        evidence->markers[evidence->count++].rule = &strings[i];
     for (j = 0; j < scan->image.nNetAnsiCount; ++j) {
         const char *text = scan->image.ppNetAnsiStrings[j];
-        size_t size = xx_rt_strlen(text);
+        managed_marker *marker = evidence->by_initial[(unsigned char)text[0]];
+        size_t size;
         if (xx_pd_is_stopped(scan->pd)) return false;
-        for (i = 0; i < ansi->row_count; ++i) {
-            if (xx_nfd_string_match(&strings[i], text, size)) evidence->markers[base + i].candidate = true;
+        if (!marker) continue;
+        size = xx_rt_strlen(text);
+        for (; marker; marker = marker->next) {
+            if (marker->candidate || !xx_nfd_string_match(marker->rule, text, size)) continue;
+            marker->candidate = true;
+            if (pe_equal(marker->rule->basic.record_name, "CODEVEIL")) need_codeveil = true;
         }
     }
+    if (!need_codeveil) return true;
     for (j = 0; j < scan->image.nNetUnicodeCount && !evidence->codeveil_string; ++j) {
         const char *text = scan->image.ppNetUnicodeStrings[j];
         size_t size = xx_rt_strlen(text);
         if (xx_pd_is_stopped(scan->pd)) return false;
-        for (i = 0; i < unicode->row_count; ++i) {
-            if (pe_equal(users[i].basic.record_name, "CODEVEIL") && xx_nfd_string_match(&users[i], text, size)) evidence->codeveil_string = true;
-        }
+        evidence->codeveil_string = codeveil_match(unicode, text, size) || codeveil_match(cli_unicode, text, size);
     }
     return true;
+}
+
+/* NFD_DOTNET::confirmMetadata resolves obfuscators by tool name. Each
+ * corroborated CLI rule replaces the previous version and info. */
+static const xx_nfd_basic_info *confirmed_rule(const managed_evidence *evidence, const managed_marker *marker)
+{
+    const xx_nfd_basic_info *basic = &marker->rule->basic;
+    size_t i;
+    if (!marker->candidate) return NULL;
+    if (!pe_equal(basic->record_type, "NETOBFUSCATOR") || pe_equal(basic->record_name, "CODEVEIL")) return marker->confirmed ? basic : NULL;
+    for (i = evidence->count; i > 0; --i) {
+        const managed_marker *other = &evidence->markers[i - 1];
+        const xx_nfd_basic_info *rule = &other->rule->basic;
+        if (other->confirmed && pe_equal(rule->file_type, "CLI_ASSEMBLY") && pe_equal(rule->record_type, basic->record_type) &&
+            pe_equal(rule->record_name, basic->record_name))
+            return rule;
+    }
+    return NULL;
 }
 
 static bool report_managed(nfd_pe_scan *scan, const xx_nfd_basic_info *basic)
@@ -196,22 +240,31 @@ static bool managed_results(nfd_pe_scan *scan, managed_evidence *evidence)
 {
     size_t i;
     bool needs_confirmation = false;
+    const xx_nfd_basic_info *compiler = NULL;
     for (i = 0; i < evidence->count; ++i) {
         managed_marker *marker = &evidence->markers[i];
         const xx_nfd_basic_info *basic = &marker->rule->basic;
         if (!marker->candidate) continue;
+        /* Borland.Vcl.Types supplies the Delphi tool, without a VCL record. */
+        if (pe_equal(basic->record_name, "VCL")) continue;
         if (pe_equal(basic->record_name, "CODEVEIL"))
             marker->confirmed = evidence->codeveil_string;
-        else if (pe_equal(basic->record_type, "COMPILER") || pe_equal(basic->record_type, "LIBRARY") || pe_equal(basic->record_type, "TOOL"))
+        else if (pe_equal(basic->record_name, "VBNET") || pe_equal(basic->record_name, "JSCRIPT")) {
+            /* The Microsoft handler gives JScript precedence over VB.NET. */
+            if (pe_equal(basic->file_type, "PE") && (!compiler || pe_equal(basic->record_name, "JSCRIPT"))) compiler = basic;
+        } else if (pe_equal(basic->record_type, "COMPILER") || pe_equal(basic->record_type, "LIBRARY") || pe_equal(basic->record_type, "TOOL"))
             marker->confirmed = true;
         else
             needs_confirmation = true;
     }
+    if (compiler && !report_managed(scan, compiler)) return false;
     if ((needs_confirmation || xx_nfd_pe_match(scan, "SKATER")) && !confirm_metadata(scan, evidence)) return false;
     for (i = 0; i < evidence->count; ++i) {
         const managed_marker *marker = &evidence->markers[i];
-        const xx_nfd_basic_info *basic = &marker->rule->basic;
-        if (!marker->candidate || !marker->confirmed || !pe_equal(basic->file_type, "PE") || managed_reported(scan, basic->record_name)) continue;
+        const xx_nfd_basic_info *basic;
+        if (!pe_equal(marker->rule->basic.file_type, "PE")) continue;
+        basic = confirmed_rule(evidence, marker);
+        if (!basic || managed_reported(scan, basic->record_name)) continue;
         /* These markers are only emitted by the CLI handler. A separate
          * binary match in the PE pass can still supply the tool version. */
         if (pe_equal(basic->record_name, "SOFTWAREZATOR") || pe_equal(basic->record_name, "MACROBJECT") ||
@@ -236,9 +289,11 @@ static bool managed_results(nfd_pe_scan *scan, managed_evidence *evidence)
     }
     for (i = 0; i < evidence->count; ++i) {
         const managed_marker *marker = &evidence->markers[i];
-        const xx_nfd_basic_info *basic = &marker->rule->basic;
+        const xx_nfd_basic_info *basic;
         size_t count = scan->state->record_count;
-        if (!marker->candidate || !marker->confirmed || !pe_equal(basic->file_type, "CLI_ASSEMBLY")) continue;
+        if (!pe_equal(marker->rule->basic.file_type, "CLI_ASSEMBLY")) continue;
+        basic = confirmed_rule(evidence, marker);
+        if (!basic) continue;
         if (!pe_equal(basic->record_type, "NETOBFUSCATOR") && !pe_equal(basic->record_type, "NETCOMPRESSOR") && !pe_equal(basic->record_name, "NSPACK"))
             continue;
         if (managed_reported(scan, basic->record_name)) continue;
@@ -263,7 +318,9 @@ bool xx_nfd_dotnet_scan(nfd_pe_scan *scan)
         xx_pd_set_error(scan->pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate NFD managed metadata matches");
         return false;
     }
-    ok = managed_strings(scan, &evidence, ansi, unicode) && managed_strings(scan, &evidence, cli_ansi, cli_unicode) && managed_results(scan, &evidence);
+    index_markers(&evidence, ansi);
+    index_markers(&evidence, cli_ansi);
+    ok = managed_strings(scan, &evidence, unicode, cli_unicode) && managed_results(scan, &evidence);
     xx_rt_free(evidence.markers);
     return ok;
 }

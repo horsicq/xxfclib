@@ -19,7 +19,7 @@
  * SOFTWARE.
  */
 
-#include "xxfclib/scan/xx_scan.h"
+#include "xx_scan_internal.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/rt/xx_rt.h"
@@ -81,7 +81,7 @@ static uint64_t xx_scan_mix64(uint64_t value)
     return value;
 }
 
-static uint64_t xx_scan_new_id(void)
+uint64_t xx_scan_new_id(void)
 {
     uint32_t seed = (uint32_t)xx_scan_id_seed;
     uint64_t id;
@@ -269,11 +269,11 @@ static bool xx_scan_zip_family(xx_file_type_t type)
     return type == XX_FILE_TYPE_ZIP || type == XX_FILE_TYPE_ZIP64 || type == XX_FILE_TYPE_JAR || type == XX_FILE_TYPE_APK || type == XX_FILE_TYPE_IPA;
 }
 
-static bool xx_scan_resolve_options(xx_io_device *device, xx_scan_options *options, bool *zip_not_aligned, xx_pd_struct *pd)
+static bool xx_scan_resolve_options(const xx_scan_engine *engine, xx_io_device *device, xx_scan_options *options, bool *zip_not_aligned, xx_pd_struct *pd)
 {
     bool infer_type = options->file_type == XX_FILE_TYPE_UNKNOWN;
     if (infer_type || xx_scan_zip_family(options->file_type)) {
-        xx_list_t *types = xx_scan_detect_type_ex(device, options, pd, zip_not_aligned);
+        xx_list_t *types = xx_scan_detect_types_internal(device, options, pd, zip_not_aligned, engine->ops->id != XX_SCAN_ENGINE_NFD);
         if (!types) {
             if (pd && !pd->last_error && !pd->is_stop) xx_pd_set_error(pd, XXFC_ERR_GENERIC, "Scan file-type detection failed");
             return false;
@@ -418,9 +418,8 @@ static bool xx_scan_is_scanable_types(const xx_list_t *types)
 static bool xx_scan_child_is_scanable(xx_scan_engine *engine, xx_io_device *device, const xx_scan_options *options, xx_pd_struct *pd)
 {
     bool zip_not_aligned;
-    xx_list_t *types = xx_scan_detect_type_ex(device, options, pd, &zip_not_aligned);
+    xx_list_t *types = xx_scan_detect_types_internal(device, options, pd, &zip_not_aligned, engine->ops->id != XX_SCAN_ENGINE_NFD);
     bool scanable = xx_scan_is_scanable_types(types);
-    (void)engine;
     if (types) xx_list_destroy(types);
     if (!scanable && !xx_pd_is_stopped(pd) && !(pd && pd->last_error)) scanable = xx_scan_archive_is_tar(device);
     return scanable;
@@ -808,7 +807,7 @@ static xx_scan_result *xx_scan_internal(xx_scan_engine *engine, xx_io_device *de
         resolved.archive_compressed = false;
         resolved.archive_method = NULL;
     }
-    if (!xx_scan_resolve_options(scan_device, &resolved, &zip_not_aligned, pd)) goto done;
+    if (!xx_scan_resolve_options(engine, scan_device, &resolved, &zip_not_aligned, pd)) goto done;
     result = xx_scan_run_plan(engine, scan_device, &resolved, forbidden_result, archive_depth, zip_not_aligned, pd);
     if (result && resolved.resources_scan) {
 #if XXFC_ENABLE_STREAM_RESOURCES
