@@ -21,6 +21,8 @@
 
 #include "xx_die_engine_api_internal.h"
 #include "xxfclib/global/xx_global.h"
+#include "xxfclib/codepages/xx_codepage.h"
+#include "xxfclib/regex/xx_regex_unicode16.h"
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/fs/xx_fs.h"
 #include "xxfclib/strings/xx_string.h"
@@ -241,6 +243,26 @@ void die_engine_api_value_to_hex_ex(cd_u64 nValue, char *pBuffer, size_t nBuffer
     x_snprintf(pBuffer, nBufferSize, "%0*llx", nWidth, (unsigned long long)nValue);
 }
 
+/* XBinary::cleanString tests individual QChars for letters, numbers and punctuation. */
+static bool script_keeps_char(uint32_t scalar)
+{
+    static const char *const categories[] = {"letter", "number", "punctuation"};
+    size_t i;
+    if (scalar > 0xffff) return false;
+    for (i = 0; i < sizeof(categories) / sizeof(categories[0]); ++i) {
+        int index = xx_regex_unicode16_find(XX_REGEX_UNICODE16_GENERAL_CATEGORY, categories[i]);
+        const xx_regex_unicode16_table *table = xx_regex_unicode16_table_at((size_t)index);
+        size_t low = 0, high = table ? table->count : 0;
+        while (low < high) {
+            size_t mid = low + (high - low) / 2;
+            if (scalar < table->ranges[mid].first) high = mid;
+            else if (scalar > table->ranges[mid].last) low = mid + 1;
+            else return true;
+        }
+    }
+    return false;
+}
+
 char *die_engine_api_clean_string(const char *pString)
 {
     CDBuf buf;
@@ -252,7 +274,14 @@ char *die_engine_api_clean_string(const char *pString)
     for (i = 0; i < nSize; i++) {
         unsigned char nChar = (unsigned char)pString[i];
 
-        if ((nChar >= 0x20) && (nChar != 0x7F)) {
+        if (nChar >= 0x80) {
+            size_t used = 0;
+            uint32_t scalar;
+            if (xx_codepage_decode(xx_codepage_find("UTF-8"), (const unsigned char *)pString + i, nSize - i, &used, &scalar) == XX_CODEPAGE_OK && used) {
+                if (script_keeps_char(scalar)) cdbuf_append(&buf, pString + i, used);
+                i += used - 1;
+            }
+        } else if ((nChar > 0x20) && (nChar != 0x7F) && !x_strchr("$+<=>^`|~", nChar)) {
             cdbuf_append_ch(&buf, (char)nChar);
         }
     }
@@ -272,12 +301,13 @@ int die_engine_api_has_legacy_script_map(const xx_memory_map *map)
  * the header and object pages, so trailing name tables count as overlay). */
 int die_engine_api_has_map_overlay(const xx_memory_map *map)
 {
-    return die_engine_api_has_legacy_script_map(map) || map->file_type == XX_FILE_TYPE_LE || map->file_type == XX_FILE_TYPE_LX;
+    return die_engine_api_has_legacy_script_map(map) || map->file_type == XX_FILE_TYPE_LE || map->file_type == XX_FILE_TYPE_LX ||
+           map->file_type == XX_FILE_TYPE_AMIGAHUNK || map->file_type == XX_FILE_TYPE_MACHO32 || map->file_type == XX_FILE_TYPE_MACHO64;
 }
 
 cd_i64 die_engine_api_script_entry_point_offset(DieEngine *pEngine)
 {
-    if (pEngine->pMap->file_type == XX_FILE_TYPE_COM) {
+    if (pEngine->fileType == XFT_BINARY || pEngine->pMap->file_type == XX_FILE_TYPE_COM) {
         /* XCOM loads file offset zero at its entry address (0x100). */
         return 0;
     }
@@ -341,7 +371,7 @@ cd_i64 die_engine_api_legacy_overlay_offset(const xx_memory_map *map)
 void die_engine_api_fix_offset_size(DieEngine *pEngine, cd_i64 *pnOffset, cd_i64 *pnSize)
 {
     if ((*pnOffset >= 0) && (*pnOffset < xx_io_total_size(pEngine->device))) {
-        if ((*pnSize < 0) || (*pnSize > xx_io_total_size(pEngine->device) - *pnOffset)) {
+        if ((*pnSize == -1) || (*pnSize > xx_io_total_size(pEngine->device) - *pnOffset)) {
             *pnSize = xx_io_total_size(pEngine->device) - *pnOffset;
         }
     }
@@ -357,6 +387,7 @@ static JSVal api_dispatch(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, v
 
     (void)thisVal;
 
+    if (pEngine->fileType == XFT_NE && die_engine_api_dispatch_ne(pEngine, id, &result)) return result;
     if (id >= A_getSize && id <= A_getListOfCompressionMethods) {
         if (die_engine_api_dispatch_binary(pEngine, pCtx, id, nArgc, pArgv, &result)) return result;
         if (die_engine_api_dispatch_msdos(pEngine, pCtx, id, nArgc, pArgv, &result)) return result;
@@ -382,7 +413,7 @@ static JSVal api_dispatch(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, v
         if (die_engine_api_dispatch_dex(pEngine, pCtx, id, nArgc, pArgv, &result)) return result;
     } else if (id >= A_isStringInTablePresent && id <= A_isNotePresent) {
         if (die_engine_api_dispatch_elf(pEngine, pCtx, id, nArgc, pArgv, &result)) return result;
-    } else if (id == A_getLibraryCurrentVersion) {
+    } else if (id >= A_getLibraryCurrentVersion && id <= A_isCommandPresent) {
         if (die_engine_api_dispatch_mach(pEngine, pCtx, id, nArgc, pArgv, &result)) return result;
     }
 

@@ -229,6 +229,21 @@ void xx_scan_sort_database_records(DBase *database)
     xx_rt_free(pCached);
 }
 
+/* Keep each database in its standalone order. Equal names keep main first. */
+void xx_scan_merge_database_records(DBase *database, int nBefore)
+{
+    DBSignature *pRecords = database->pRecords;
+    int i;
+    for (i = 0; i < nBefore && nBefore < database->nCount; ++i) {
+        if (signature_less(&pRecords[nBefore], &pRecords[i])) {
+            DBSignature next = pRecords[nBefore];
+            xx_rt_memmove(pRecords + i + 1, pRecords + i, (size_t)(nBefore - i) * sizeof(*pRecords));
+            pRecords[i] = next;
+            ++nBefore;
+        }
+    }
+}
+
 void db_sort(DBase *pDb)
 {
     /* Sorting happens per database in db_load; kept for API symmetry. */

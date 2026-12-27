@@ -222,6 +222,7 @@ static const char *elf_android_version(uint32_t nApi)
         case 34: return "14.0";
         case 35: return "15.0";
         case 36: return "16.0";
+        case 37: return "17.0";
         default: return "Unknown";
     }
 }
@@ -274,7 +275,10 @@ static char *elf_interp(xx_executable_input *pFile, xx_elf_inspection *pElf)
 
     for (i = 0; i < pElf->nProgramCount; i++) {
         if (pElf->pPrograms[i].nType == 3 /* PT_INTERP */) {
-            return xx_exec_string(pFile, (int64_t)pElf->pPrograms[i].nOffset, (int64_t)pElf->pPrograms[i].nFileSize);
+            char *pName = xx_exec_string(pFile, (int64_t)pElf->pPrograms[i].nOffset, (int64_t)pElf->pPrograms[i].nFileSize);
+            if (!pName || *pName) return pName;
+            xx_mem_free(pName);
+            break;
         }
     }
 
@@ -300,10 +304,10 @@ static int64_t elf_clamp_end(xx_executable_input *pFile, uint64_t nOffset, uint6
 }
 
 /* Finds an ELF note by (type, name); nWantType < 0 matches any type. Notes are
- * taken from the PT_NOTE segments, or the SHT_NOTE sections when there is no
- * PT_NOTE. On a match returns 1 and the descriptor offset/size. */
+ * taken from the PT_NOTE segments, or the SHT_NOTE sections when the
+ * segments yield no notes. On a match returns 1 and the descriptor offset/size. */
 static int elf_scan_range_note(xx_executable_input *pFile, int64_t nStart, int64_t nEnd, int bBE, int nWantType, const char *pWantName, int64_t *pnDescOff,
-                               uint32_t *pnDescSize)
+                               uint32_t *pnDescSize, int *pHaveNote)
 {
     int64_t p = nStart;
 
@@ -326,6 +330,7 @@ static int elf_scan_range_note(xx_executable_input *pFile, int64_t nStart, int64
             break;
         }
 
+        if (pHaveNote) *pHaveNote = 1;
         if (((nWantType < 0) || ((uint32_t)nWantType == nType)) && (nNameSz > 0)) {
             char *pName = xx_exec_string(pFile, nNameOff, nNameSz);
             int bMatch = pName && (xx_rt_strcmp(pName, pWantName) == 0);
@@ -356,9 +361,7 @@ static int elf_find_note(xx_executable_input *pFile, xx_elf_inspection *pElf, in
             int64_t nStart = (int64_t)pElf->pPrograms[i].nOffset;
             int64_t nEnd = elf_clamp_end(pFile, pElf->pPrograms[i].nOffset, pElf->pPrograms[i].nFileSize);
 
-            bHavePtNote = 1;
-
-            if (elf_scan_range_note(pFile, nStart, nEnd, pElf->bBigEndian, nWantType, pWantName, pnDescOff, pnDescSize)) {
+            if (elf_scan_range_note(pFile, nStart, nEnd, pElf->bBigEndian, nWantType, pWantName, pnDescOff, pnDescSize, &bHavePtNote)) {
                 return 1;
             }
         }
@@ -373,7 +376,7 @@ static int elf_find_note(xx_executable_input *pFile, xx_elf_inspection *pElf, in
             int64_t nStart = (int64_t)pElf->pSections[i].nOffset;
             int64_t nEnd = elf_clamp_end(pFile, pElf->pSections[i].nOffset, pElf->pSections[i].nSize);
 
-            if (elf_scan_range_note(pFile, nStart, nEnd, pElf->bBigEndian, nWantType, pWantName, pnDescOff, pnDescSize)) {
+            if (elf_scan_range_note(pFile, nStart, nEnd, pElf->bBigEndian, nWantType, pWantName, pnDescOff, pnDescSize, NULL)) {
                 return 1;
             }
         }
@@ -523,6 +526,7 @@ static void elf_section_after(const char *pComment, const char *pAfter, char cSt
 static int elf_comment_distro(xx_executable_input *pFile, xx_elf_inspection *pElf, const char **ppOsName, char *pVer, size_t nVerSize)
 {
     int nSec = elf_section_index(pElf, ".comment");
+    int bFreeBSD = xx_rt_strcmp(*ppOsName, "FreeBSD") == 0;
     int64_t nStart = 0;
     int64_t nEnd = 0;
     int64_t p = 0;
@@ -548,7 +552,10 @@ static int elf_comment_distro(xx_executable_input *pFile, xx_elf_inspection *pEl
         nAdvance = xx_rt_strlen(pC) + 1;
         int bFound = 0;
 
-        if (xx_rt_strstr(pC, "Ubuntu") || xx_rt_strstr(pC, "ubuntu")) {
+        if (bFreeBSD) {
+            /* XELF keeps the last release string in .comment. */
+            if (xx_rt_strstr(pC, "FreeBSD: release/")) elf_section_after(pC, "FreeBSD: release/", '/', pVer, nVerSize);
+        } else if (xx_rt_strstr(pC, "Ubuntu") || xx_rt_strstr(pC, "ubuntu")) {
             *ppOsName = "Ubuntu Linux";
 
             if (xx_rt_strstr(pC, "ubuntu1~")) {
@@ -594,7 +601,7 @@ static int elf_comment_distro(xx_executable_input *pFile, xx_elf_inspection *pEl
             bFound = 1;
         }
 
-        if (xx_rt_strcmp(*ppOsName, "Linux") != 0) {
+        if (!bFreeBSD && xx_rt_strcmp(*ppOsName, "Linux") != 0) {
             if (xx_rt_strstr(pC, "SunOS")) {
                 *ppOsName = "SunOS";
 
@@ -628,7 +635,7 @@ static void elf_compute_os(xx_executable_input *pFile, xx_elf_inspection *pElf)
 {
     const char *pOsName = "Unix";
     const char *pAbi = elf_osabi_osname(pElf->nOsAbi);
-    char sVer[24];
+    char sVer[sizeof(pElf->sOsVersion)];
     char *pInterp = NULL;
     int64_t nDescOff = 0;
     uint32_t nDescSize = 0;
@@ -653,22 +660,8 @@ static void elf_compute_os(xx_executable_input *pFile, xx_elf_inspection *pElf)
     if ((xx_rt_strcmp(pOsName, "Unix") == 0) && xx_rt_strstr(pInterp, "ldqnx")) pOsName = "QNX";
     if ((xx_rt_strcmp(pOsName, "Unix") == 0) && xx_rt_strstr(pInterp, "uClibc")) pOsName = "mClinux";
 
-    if ((xx_rt_strcmp(pOsName, "Unix") == 0) || (xx_rt_strcmp(pOsName, "Linux") == 0)) {
+    if ((xx_rt_strcmp(pOsName, "Unix") == 0) || (xx_rt_strcmp(pOsName, "Linux") == 0) || (xx_rt_strcmp(pOsName, "FreeBSD") == 0)) {
         elf_comment_distro(pFile, pElf, &pOsName, sVer, sizeof(sVer));
-    }
-
-    if (xx_rt_strcmp(pOsName, "FreeBSD") == 0) {
-        int nSec = elf_section_index(pElf, ".comment");
-
-        if (nSec >= 0) {
-            char *pC = xx_exec_string(pFile, (int64_t)pElf->pSections[nSec].nOffset, (int64_t)pElf->pSections[nSec].nSize);
-
-            if (pC && xx_rt_strstr(pC, "FreeBSD: release/")) {
-                elf_section_after(pC, "FreeBSD: release/", '/', sVer, sizeof(sVer));
-            }
-
-            xx_mem_free(pC);
-        }
     }
 
     /* Android: an "Android" note, liblog.so, or the Android linker. */
@@ -677,7 +670,8 @@ static void elf_compute_os(xx_executable_input *pFile, xx_elf_inspection *pElf)
             pOsName = "Android";
 
             if (nDescSize >= 4) {
-                elf_set_str(sVer, sizeof(sVer), elf_android_version(xx_exec_u32(pFile, nDescOff, bBE ? true : false)));
+                /* XELF reads the Android API level as little-endian even in a big-endian ELF. */
+                elf_set_str(sVer, sizeof(sVer), elf_android_version(xx_exec_u32(pFile, nDescOff, false)));
             }
         } else if (xx_elf_inspect_library_present(pElf, "liblog.so") || (xx_rt_strcmp(pInterp, "system/bin/linker") == 0) ||
                    (xx_rt_strcmp(pInterp, "system/bin/linker64") == 0)) {
@@ -691,7 +685,7 @@ static void elf_compute_os(xx_executable_input *pFile, xx_elf_inspection *pElf)
         uint32_t nMajor = xx_exec_u32(pFile, nDescOff + 4, bBE ? true : false);
         uint32_t nMinor = xx_exec_u32(pFile, nDescOff + 8, bBE ? true : false);
         uint32_t nSub = xx_exec_u32(pFile, nDescOff + 12, bBE ? true : false);
-        char sAbi[32];
+        char sAbi[40];
 
         if (xx_rt_strcmp(pOsName, "Unix") == 0) {
             if (nOS == 0) pOsName = "Linux";

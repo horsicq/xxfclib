@@ -7,7 +7,8 @@
 
 bool xx_scan_type_is_java_class(const uint8_t *head, size_t head_size)
 {
-    return head_size >= 24U && !memcmp(head, "\xCA\xFE\xBA\xBE", 4) && (((uint32_t)head[6] << 8U) | head[7]) >= 45U;
+    /* XJavaClass::isValid tests the combined minor and major after the FAT probe. */
+    return head_size >= 24U && !memcmp(head, "\xCA\xFE\xBA\xBE", 4) && xx_scan_type_u32(head + 4, true) > 10U;
 }
 
 xx_file_type_t xx_scan_type_detect_dex(const uint8_t *head, size_t head_size)

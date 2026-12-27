@@ -204,6 +204,16 @@ struct JSNode {
     char *pSourceName;
 };
 
+/* Consecutive labels all name the same statement. */
+static inline int js_label_matches(const JSNode *pLabel, const char *pName)
+{
+    while (pLabel && pLabel->type == N_LABELED) {
+        if (!xx_rt_strcmp(pLabel->pStr, pName)) return 1;
+        pLabel = pLabel->a;
+    }
+    return 0;
+}
+
 static inline int js_node_has_code(const JSNode *pNode)
 {
     return pNode->type == N_FUNCTION || pNode->type == N_PROGRAM;

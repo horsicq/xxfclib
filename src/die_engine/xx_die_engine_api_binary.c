@@ -23,13 +23,15 @@
 #include "xx_die_engine_engine.h"
 #include "xxfclib/global/xx_global.h"
 #include "xxfclib/memory/xx_memory.h"
-#include "xxfclib/algo/entropy/xx_entropy.h"
+#include "xxfclib/formats/archive/gz/xx_gz.h"
 #include "xxfclib/algo/md5/xx_md5.h"
 #include "xxfclib/algo/adler32/xx_adler32.h"
 #include "xxfclib/algo/crc/xx_crc.h"
 #include "xxfclib/algo/kpa/xx_kpa.h"
 #include "xxfclib/fs/xx_fs.h"
 #include "xxfclib/strings/xx_string.h"
+#include "xxfclib/strings/xx_string_casefold.h"
+#include "xxfclib/strings/xx_string_uppercase.h"
 #include "xxfclib/codepages/xx_codepage.h"
 #include "xxfclib/formats/other/javascript/xx_javascript.h"
 #include "xxfclib/formats/filesystem/iso9660/xx_iso9660.h"
@@ -40,25 +42,70 @@
 #include "xxfclib/data/xx_data.h"
 
 #include <limits.h>
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
-/* Match XBinary::read_codePageString: decode bounded bytes and stop at
- * the first NUL or decoding error. Unknown codec names produce no text. */
-static char *read_script_codepage(xx_io_device *file, int64_t offset, int64_t size, const char *name)
+/* XBinary reads into a zero-initialized scalar even on a short read. */
+static size_t script_read_bytes(xx_io_device *file, cd_i64 offset, unsigned char *data, size_t count)
+{
+    cd_i64 total = xx_io_total_size(file);
+    if (offset < 0 || offset >= total) return 0;
+    if ((cd_u64)(total - offset) < count) count = (size_t)(total - offset);
+    return xx_io_read_at(file, offset, data, count) ? count : 0;
+}
+
+static JSVal script_uuid(JSCtx *ctx, xx_io_device *file, cd_i64 offset, bool raw)
+{
+    static const unsigned widths[] = {4, 2, 2, 2, 6};
+    static const char hex[] = "0123456789abcdef";
+    char text[37];
+    unsigned pos = 0, i, j;
+    for (i = 0; i < 5; ++i) {
+        unsigned char bytes[6] = {0};
+        unsigned n = (unsigned)script_read_bytes(file, offset, bytes, widths[i]);
+        if (i) text[pos++] = '-';
+        /* Only the first three UUID fields are integers. */
+        if (!raw && i < 3) n = widths[i];
+        for (j = 0; j < n; ++j) {
+            unsigned byte = bytes[!raw && i < 3 ? n - 1 - j : j];
+            text[pos++] = hex[byte >> 4];
+            text[pos++] = hex[byte & 15];
+        }
+        if (offset <= INT64_MAX - widths[i]) offset += widths[i];
+    }
+    text[pos] = 0;
+    return js_str(ctx, text);
+}
+
+/* read_codePageString stops on decoding errors. The direct string readers
+ * replace invalid input and read_unicodeString retains the byte order mark. */
+static char *read_script_codepage(xx_io_device *file, int64_t offset, int64_t size, const char *name, bool replaceInvalid)
 {
     const xx_codepage *cp = NULL, *utf8 = xx_codepage_find("UTF-8");
     const int64_t total = xx_io_total_size(file);
     unsigned char *input = NULL, *output = NULL;
     size_t n, pos = 0, out = 0;
-    if (!name || !*name || xx_str_iequals(name, "System")) return xx_str_read_ansi(file, offset, size);
-    if (xx_str_iequals(name, "Shift_JIS") || xx_str_iequals(name, "Shift-JIS") || xx_str_iequals(name, "SJIS") || xx_str_iequals(name, "MS_Kanji"))
-        cp = xx_codepage_by_number(932);
+    bool raw16 = replaceInvalid && (xx_str_iequals(name, "UTF-16LE") || xx_str_iequals(name, "UTF-16BE"));
+    if (!name || !*name || !utf8 || offset < 0 || size < -1 || size == 0 || offset >= total) return xx_str_create("");
+    if (xx_str_iequals(name, "UTF-8") || xx_str_iequals(name, "UTF8")) cp = utf8;
+    else if (xx_str_iequals(name, "UTF-16") || xx_str_iequals(name, "UTF-16LE")) cp = xx_codepage_find("UTF-16LE");
+    else if (xx_str_iequals(name, "UTF-16BE")) cp = xx_codepage_find("UTF-16BE");
+    else if (xx_str_iequals(name, "ISO-8859-1") || xx_str_iequals(name, "ISO8859-1") || xx_str_iequals(name, "Latin1")) cp = xx_codepage_find("ISO-8859-1");
+    else if (xx_str_iequals(name, "CP437") || xx_str_iequals(name, "IBM437")) cp = xx_codepage_by_number(437);
+    else if (xx_str_iequals(name, "CP850") || xx_str_iequals(name, "IBM850")) cp = xx_codepage_by_number(850);
+    else if (xx_str_iequals(name, "CP1250") || xx_str_iequals(name, "Windows-1250")) cp = xx_codepage_by_number(1250);
+    else if (xx_str_iequals(name, "CP1251") || xx_str_iequals(name, "Windows-1251")) cp = xx_codepage_by_number(1251);
+    else if (xx_str_iequals(name, "CP1252") || xx_str_iequals(name, "Windows-1252")) cp = xx_codepage_by_number(1252);
+    else if (xx_str_iequals(name, "CP932") || xx_str_iequals(name, "Shift_JIS") || xx_str_iequals(name, "Shift-JIS") ||
+             xx_str_iequals(name, "SJIS") || xx_str_iequals(name, "MS_Kanji")) cp = xx_codepage_by_number(932);
     else if ((name[0] == 'C' || name[0] == 'c') && (name[1] == 'P' || name[1] == 'p')) {
-        unsigned int number = 0; const char *p = name + 2;
-        if (*p) { while (*p >= '0' && *p <= '9' && number <= 100000U) number = number * 10U + (unsigned)(*p++ - '0'); if (!*p) cp = xx_codepage_by_number(number); }
+        unsigned int number = 0;
+        const char *p = name + 2;
+        while (*p >= '0' && *p <= '9' && number <= 100000U) number = number * 10U + (unsigned)(*p++ - '0');
+        if (p != name + 2 && !*p) cp = xx_codepage_by_number(number);
     } else cp = xx_codepage_find(name);
-    if (xx_str_iequals(name, "UTF-16")) cp = xx_codepage_find("UTF-16LE");
-    if (!cp || !utf8 || offset < 0 || size == 0 || total < 0 || offset >= total) return xx_str_create("");
+    if (!cp) return xx_str_create("");
     if (size < 0 || size > total - offset) size = total - offset;
     if (size > 4 * 1024 * 1024) size = 4 * 1024 * 1024;
     n = (size_t)size;
@@ -66,11 +113,17 @@ static char *read_script_codepage(xx_io_device *file, int64_t offset, int64_t si
     output = (unsigned char *)xx_mem_alloc(n * 4U + 1U);
     if (!input || !output || !xx_io_read_at(file, offset, input, n)) goto done;
     if (xx_str_iequals(name, "UTF-16") && n >= 2 && input[0] == 0xfe && input[1] == 0xff) cp = xx_codepage_find("UTF-16BE");
+    if (raw16) n &= ~(size_t)1;
     while (pos < n) {
         size_t used = 0, written = 0; uint32_t scalar = 0;
-        if (!cp || xx_codepage_decode(cp, input + pos, n - pos, &used, &scalar) != XX_CODEPAGE_OK || !used || scalar == 0 || scalar == 0xfffd) break;
+        if (xx_codepage_decode(cp, input + pos, n - pos, &used, &scalar) != XX_CODEPAGE_OK || !used) {
+            if (!replaceInvalid) break;
+            scalar = raw16 ? '?' : 0xfffd;
+            used = raw16 ? 2 : 1;
+        }
+        if (!scalar || (!replaceInvalid && scalar == 0xfffd)) break;
         pos += used;
-        if (pos == used && scalar == 0xfeff && (xx_str_iequals(name, "UTF-16") || xx_str_iequals(name, "UTF-16LE") || xx_str_iequals(name, "UTF-16BE") || xx_str_iequals(name, "UTF8") || xx_str_iequals(name, "UTF-8"))) continue;
+        if (!raw16 && pos == used && scalar == 0xfeff) continue;
         if (xx_codepage_encode(utf8, scalar, output + out, n * 4U - out, &written) != XX_CODEPAGE_OK) break;
         out += written;
     }
@@ -531,7 +584,7 @@ static const char *pe_machine_name(unsigned int nMachine)
     size_t i = 0;
 
     /* xx_pe_inspection::_getMachine folds the Linux native-OS override onto AMD64. */
-    if (nMachine == (0xFD1D ^ 0x8664)) {
+    if (nMachine == (0x7b79 ^ 0x8664)) {
         nMachine = 0x8664;
     }
 
@@ -882,6 +935,7 @@ static const char *apk_android_version_from_api(unsigned int api)
         case 34: return "14.0";
         case 35: return "15.0";
         case 36: return "16.0";
+        case 37: return "17.0";
         default: return "Unknown";
     }
 }
@@ -978,6 +1032,8 @@ static const ApiEntry g_binary_api_table[] = {{"getJazz2Fields", A_getJazz2Field
                                               {"readSQword", A_readSQword, 1},
                                               {"getString", A_getString, 2},
                                               {"isJavaScriptMinified", A_isJavaScriptMinified, 0},
+                                              {"findSignatures", A_findSignatures, 3},
+                                              {"findAnyBytes", A_findAnyBytes, 3},
                                               {"findSignature", A_findSignature, 3},
                                               {"fSig", A_findSignature, 3},
                                               {"findString", A_findString, 3},
@@ -1021,9 +1077,11 @@ static const ApiEntry g_binary_api_table[] = {{"getJazz2Fields", A_getJazz2Field
                                               {"isUnicodeText", A_isUnicodeText, 0},
                                               {"isText", A_isText, 0},
                                               {"getHeaderString", A_getHeaderString, 0},
+                                              {"getDisasmInfo", A_getDisasmInfo, 1},
                                               {"getDisasmLength", A_getDisasmLength, 1},
                                               {"getDisasmString", A_getDisasmString, 1},
                                               {"getDisasmNextAddress", A_getDisasmNextAddress, 1},
+                                              {"is8", A_is8, 0},
                                               {"is16", A_is16, 0},
                                               {"is32", A_is32, 0},
                                               {"is64", A_is64, 0},
@@ -1065,6 +1123,11 @@ static const ApiEntry g_binary_api_table[] = {{"getJazz2Fields", A_getJazz2Field
                                               {"F64", A_read_double, 2},
                                               {"read_float16", A_read_float16, 2},
                                               {"F16", A_read_float16, 2},
+                                              {"read_UUID_bytes", A_read_UUID_bytes, 1},
+                                              {"read_bcd_uint8", A_read_bcd_uint8, 1},
+                                              {"read_bcd_uint16", A_read_bcd_uint16, 2},
+                                              {"read_bcd_uint32", A_read_bcd_uint32, 2},
+                                              {"read_bcd_uint64", A_read_bcd_uint64, 2},
                                               {"read_UUID", A_read_UUID, 2},
                                               {"read_ucsdString", A_read_ucsdString, 1},
                                               {"UCSD", A_read_ucsdString, 1},
@@ -1119,6 +1182,147 @@ void die_engine_api_register_binary(JSCtx *pCtx, JSVal object)
 {
     die_engine_api_register_entries(pCtx, object, g_binary_api_table);
 }
+/* Match XBinary::getBinaryStatus's order of operations, including rounding at rule thresholds. */
+static double script_entropy(DieEngine *engine, cd_i64 offset, cd_i64 size)
+{
+    uint64_t counts[256] = {0};
+    cd_i64 done = 0;
+    double result = 0;
+    int i;
+    if (size < -1 || !xx_io_range_clamp(engine->device, offset, &size) || size <= 0) return 0;
+    while (done < size) {
+        size_t j;
+        size_t count = xx_io_buffer_capacity(engine->device);
+        const unsigned char *data;
+        if ((cd_u64)(size - done) < count) count = (size_t)(size - done);
+        data = xx_io_buffer_view(engine->device, offset + done, &count);
+        if (!data || !count || xx_pd_is_stopped(engine->pd)) return 0;
+        for (j = 0; j < count; ++j) ++counts[data[j]];
+        done += (cd_i64)count;
+    }
+    for (i = 0; i < 256; ++i) {
+        if (counts[i]) {
+            double p = (double)counts[i] / (double)size;
+            result += -p * (log(p) * 1.44269504088896340736);
+        }
+    }
+    return result;
+}
+
+static cd_i64 script_find_unicode(xx_io_device *file, cd_i64 offset, cd_i64 size, const char *text, bool bigEndian)
+{
+    const xx_codepage *utf8 = xx_codepage_find("UTF-8");
+    const xx_codepage *utf16 = xx_codepage_find(bigEndian ? "UTF-16BE" : "UTF-16LE");
+    size_t i = 0, n = 0, length = x_strlen(text);
+    unsigned char *pattern;
+    cd_i64 result = -1;
+    if (!length || length > SIZE_MAX / 2) return -1;
+    pattern = (unsigned char *)xx_mem_alloc(length * 2);
+    if (!pattern) return -1;
+    while (i < length) {
+        size_t used, written;
+        uint32_t scalar;
+        if (xx_codepage_decode(utf8, (const unsigned char *)text + i, length - i, &used, &scalar) != XX_CODEPAGE_OK || !used ||
+            xx_codepage_encode(utf16, scalar, pattern + n, length * 2 - n, &written) != XX_CODEPAGE_OK) break;
+        i += used;
+        n += written;
+    }
+    if (i == length) result = xx_io_find_bytes_in_range(file, offset, size, pattern, n, NULL);
+    xx_mem_free(pattern);
+    return result;
+}
+
+/* QString::toLatin1 replaces each unrepresentable UTF-16 unit with '?'. */
+static size_t script_latin1(char *text)
+{
+    const xx_codepage *utf8 = xx_codepage_find("UTF-8");
+    size_t i = 0, out = 0, size = x_strlen(text);
+    while (i < size) {
+        size_t used = 0;
+        uint32_t scalar;
+        if (xx_codepage_decode(utf8, (unsigned char *)text + i, size - i, &used, &scalar) != XX_CODEPAGE_OK || !used) {
+            scalar = '?';
+            used = 1;
+        }
+        text[out++] = scalar <= 255 ? (char)scalar : '?';
+        if (scalar > 0xffff) text[out++] = '?';
+        i += used;
+    }
+    text[out] = 0;
+    return out;
+}
+
+static JSVal script_find_any_bytes(DieEngine *engine, JSCtx *ctx, JSVal *args)
+{
+    cd_i64 total = xx_io_total_size(engine->device);
+    cd_i64 offset, size, count, i, best = -1;
+    unsigned char *bytes;
+    size_t used = 0;
+    int index = -1;
+    JSVal result = js_null();
+
+    if (!script_integer(args[0], 0, 9007199254740991.0) || !script_integer(args[1], 1, 9007199254740991.0) ||
+        args[2].tag != JT_OBJ || args[2].u.o->cls != JCLASS_ARRAY) return result;
+    offset = (cd_i64)args[0].u.n;
+    size = (cd_i64)args[1].u.n;
+    count = js_array_length(ctx, args[2]);
+    if (offset > total || size > total - offset || count <= 0 || count > 128) return result;
+    bytes = (unsigned char *)xx_mem_alloc(65536);
+    if (!bytes) return result;
+    for (i = 0; i < count; ++i) {
+        JSVal pattern = js_get_index(ctx, args[2], i);
+        cd_i64 n = pattern.tag == JT_OBJ && pattern.u.o->cls == JCLASS_ARRAY ? js_array_length(ctx, pattern) : 0;
+        cd_i64 j, found;
+        if (n <= 0 || n > (cd_i64)(65536 - used)) {
+            js_release(ctx, pattern);
+            goto done;
+        }
+        for (j = 0; j < n; ++j) {
+            JSVal byte = js_get_index(ctx, pattern, j);
+            if (!script_integer(byte, 0, 255)) {
+                js_release(ctx, byte);
+                js_release(ctx, pattern);
+                goto done;
+            }
+            bytes[j] = (unsigned char)byte.u.n;
+            js_release(ctx, byte);
+        }
+        js_release(ctx, pattern);
+        used += (size_t)n;
+        found = xx_io_find_bytes_in_range(engine->device, offset, size, bytes, (size_t)n, engine->pd);
+        if (found >= 0 && (best < 0 || found < best)) {
+            best = found;
+            index = (int)i;
+        }
+    }
+    if (index >= 0 && best <= INT64_C(9007199254740991) && !xx_pd_is_stopped(engine->pd)) {
+        result = js_new_object(ctx);
+        js_set(ctx, result, "offset", js_num((double)best));
+        js_set(ctx, result, "patternIndex", js_num(index));
+    }
+done:
+    xx_mem_free(bytes);
+    return result;
+}
+
+/* XBinary looks up nFilePartNumber, which virtual tails share with their physical part.
+ * XMACH leaves this field zero. XAmigaHunk numbers just the loadable segments. */
+static const xx_memory_record *script_file_part(DieEngine *engine, cd_u32 number)
+{
+    const xx_memory_map *map = engine->pMap;
+    size_t i;
+    for (i = 0; i < map->record_count; ++i) {
+        const xx_memory_record *record = &map->records[i];
+        if (record->offset < 0 || record->is_virtual) continue;
+        if (map->file_type == XX_FILE_TYPE_AMIGAHUNK) {
+            if (record->file_part == XX_FILE_PART_SEGMENT && number-- == 0) return record;
+        } else if (engine->bHasMach ? number == 0 : (cd_u32)record->file_part_number == number) {
+            return record;
+        }
+    }
+    return NULL;
+}
+
 /* Direct mapped by address: a loop body and the code around it fit. */
 #define DISASM_CACHE_SIZE 1024u
 #define DISASM_CACHE_TEXT 80u /* longer ones are decoded each time */
@@ -1255,53 +1459,80 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
         case A_readSByte:
         case A_read_int8: *pResult = js_num((double)xx_io_get_i8(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0))); return true;
 
-        case A_readWord: *pResult = js_num((double)xx_io_get_u16(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), false)); return true;
-        case A_readSWord: *pResult = js_num((double)xx_io_get_i16(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), false)); return true;
-        case A_readDword: *pResult = js_num((double)xx_io_get_u32(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), false)); return true;
-        case A_readSDword: *pResult = js_num((double)xx_io_get_i32(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), false)); return true;
-        case A_readQword: *pResult = js_num((double)xx_io_get_u64(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), false)); return true;
-        case A_readSQword: *pResult = js_num((double)xx_io_get_i64(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), false)); return true;
-
+        case A_readWord:
+        case A_readSWord:
+        case A_readDword:
+        case A_readSDword:
+        case A_readQword:
+        case A_readSQword:
         case A_read_uint16:
-            *pResult = js_num((double)xx_io_get_u16(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false));
-            return true;
         case A_read_int16:
-            *pResult = js_num((double)xx_io_get_i16(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false));
-            return true;
         case A_read_uint24:
-            *pResult = js_num((double)xx_io_get_u24(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false));
-            return true;
-        case A_read_int24: {
-            cd_u32 nValue = xx_io_get_u24(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false);
-
-            if (nValue & 0x800000u) {
-                *pResult = js_num((double)(cd_i32)(nValue | 0xFF000000u));
-            } else {
-                *pResult = js_num((double)nValue);
+        case A_read_int24:
+        case A_read_uint32:
+        case A_read_int32:
+        case A_read_uint64:
+        case A_read_int64:
+        case A_read_float:
+        case A_read_double:
+        case A_read_float16:
+        case A_read_bcd_uint8:
+        case A_read_bcd_uint16:
+        case A_read_bcd_uint32:
+        case A_read_bcd_uint64: {
+            unsigned char bytes[8] = {0};
+            bool be = id >= A_read_uint16 && arg_bool(pCtx, nArgc, pArgv, 1, 0);
+            double value;
+            script_read_bytes(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), bytes, sizeof(bytes));
+            switch (id) {
+                case A_readWord:
+                case A_read_uint16: value = xx_data_get_u16(bytes, 8, 0, be); break;
+                case A_readSWord:
+                case A_read_int16: value = xx_data_get_i16(bytes, 8, 0, be); break;
+                case A_read_uint24: value = xx_data_get_u24(bytes, 8, 0, be); break;
+                case A_read_int24: value = xx_data_get_i24(bytes, 8, 0, be); break;
+                case A_readDword:
+                case A_read_uint32: value = xx_data_get_u32(bytes, 8, 0, be); break;
+                case A_readSDword:
+                case A_read_int32: value = xx_data_get_i32(bytes, 8, 0, be); break;
+                case A_readQword:
+                case A_read_uint64: value = (double)xx_data_get_u64(bytes, 8, 0, be); break;
+                case A_readSQword:
+                case A_read_int64: value = (double)xx_data_get_i64(bytes, 8, 0, be); break;
+                case A_read_float16: value = xx_data_get_f16(bytes, 8, 0, be); break;
+                case A_read_float: value = xx_data_get_f32(bytes, 8, 0, be); break;
+                case A_read_double: value = xx_data_get_f64(bytes, 8, 0, be); break;
+                default: {
+                    /* XBinary advances one decimal place per BCD byte and returns quint16. */
+                    unsigned width = 1U << (id - A_read_bcd_uint8);
+                    unsigned i, result = 0;
+                    for (i = 0; i < width; ++i) {
+                        unsigned byte = bytes[be ? i : width - 1 - i];
+                        result = result * 10 + (byte >> 4) * 10 + (byte & 15);
+                    }
+                    value = (cd_u16)result;
+                    break;
+                }
             }
+            *pResult = js_num(value);
             return true;
         }
-        case A_read_uint32:
-            *pResult = js_num((double)xx_io_get_u32(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false));
+        case A_read_UUID_bytes:
+        case A_read_UUID: *pResult = script_uuid(pCtx, pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), id == A_read_UUID_bytes); return true;
+        case A_read_ucsdString: {
+            cd_i64 offset = arg_i64(pCtx, nArgc, pArgv, 0, 0);
+            cd_u8 length = xx_io_get_u8(pFile, offset);
+            unsigned char bytes[255], text[510];
+            size_t i, n = 0;
+            if (length && offset >= 0 && length < xx_io_total_size(pFile) - offset && xx_io_read_at(pFile, offset + 1, bytes, length)) {
+                const xx_codepage *latin1 = xx_codepage_find("ISO-8859-1");
+                for (i = 0; i < length; ++i) {
+                    n += xx_codepage_byte_to_utf8(latin1, bytes[i] ? bytes[i] : ' ', text + n, sizeof(text) - n);
+                }
+            }
+            *pResult = js_strn(pCtx, (const char *)text, n);
             return true;
-        case A_read_int32:
-            *pResult = js_num((double)xx_io_get_i32(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false));
-            return true;
-        case A_read_uint64:
-            *pResult = js_num((double)xx_io_get_u64(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false));
-            return true;
-        case A_read_int64:
-            *pResult = js_num((double)xx_io_get_i64(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false));
-            return true;
-        case A_read_float:
-            *pResult = js_num((double)xx_io_get_f32(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false));
-            return true;
-        case A_read_double: *pResult = js_num(xx_io_get_f64(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false)); return true;
-        case A_read_float16:
-            *pResult = js_num((double)xx_io_get_f16(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_bool(pCtx, nArgc, pArgv, 1, 0) ? true : false));
-            return true;
-        case A_read_UUID: *pResult = str_take_native(pCtx, xx_io_get_uuid(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0))); return true;
-        case A_read_ucsdString: *pResult = str_take_native(pCtx, xx_str_read_ucsd(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0))); return true;
+        }
 
         case A_div64: {
             cd_i64 nA = arg_i64(pCtx, nArgc, pArgv, 0, 0);
@@ -1397,8 +1628,9 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
             if (nMaxSize > 0x10000) nMaxSize = 0x10000;
-            *pResult = str_take_native(pCtx, (id == A_read_utf8String) ? xx_str_read_utf8(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), nMaxSize)
-                                                                       : xx_str_read_ansi(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), nMaxSize));
+            /* A Latin-1 string keeps one byte per character, so its length matches the bytes read. */
+            *pResult = str_take_native(pCtx, (id == A_read_utf8String) ? read_script_codepage(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), nMaxSize, "UTF-8", true)
+                                                                      : xx_str_read_ansi(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), nMaxSize));
             return true;
         }
 
@@ -1412,16 +1644,57 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
 
         case A_read_unicodeString: {
             cd_i64 nMaxSize = arg_i64(pCtx, nArgc, pArgv, 1, 50);
-            *pResult = (nMaxSize > 0 && nMaxSize < 0x10000) ? str_take_native(pCtx, xx_str_read_unicode(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), nMaxSize, 0))
+            *pResult = (nMaxSize > 0 && nMaxSize < 0x10000) ? str_take_native(pCtx, read_script_codepage(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), nMaxSize * 2, "UTF-16LE", true))
                                                             : js_str(pCtx, "");
             return true;
         }
 
         case A_read_codePageString: {
             char *pName = arg_string(pCtx, nArgc, pArgv, 2);
-            char *pText = read_script_codepage(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_i64(pCtx, nArgc, pArgv, 1, 256), pName);
+            char *pText = read_script_codepage(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_i64(pCtx, nArgc, pArgv, 1, 256), pName, false);
             cd_free(pName);
             *pResult = str_take_native(pCtx, pText);
+            return true;
+        }
+
+        case A_findAnyBytes:
+            *pResult = nArgc >= 3 ? script_find_any_bytes(pEngine, pCtx, pArgv) : js_null();
+            return true;
+
+        case A_findSignatures: {
+            JSVal result = js_new_array(pCtx);
+            const double maxSafe = 9007199254740991.0;
+            if (nArgc >= 3 && script_integer(pArgv[0], -maxSafe, maxSafe) && script_integer(pArgv[1], -maxSafe, maxSafe) &&
+                pArgv[2].tag == JT_OBJ && pArgv[2].u.o->cls == JCLASS_ARRAY) {
+                cd_i64 offset = (cd_i64)pArgv[0].u.n, size = (cd_i64)pArgv[1].u.n;
+                cd_i64 i, length = js_array_length(pCtx, pArgv[2]);
+                size_t units = 0;
+                if (length > 128) {
+                    *pResult = result;
+                    return true;
+                }
+                fix_offset_size(pEngine, &offset, &size);
+                for (i = 0; i < length && !xx_pd_is_stopped(pEngine->pd); ++i) {
+                    JSVal value = js_get_index(pCtx, pArgv[2], i);
+                    char *text = arg_string(pCtx, 1, &value, 0);
+                    const unsigned char *p = (const unsigned char *)text;
+                    cd_i64 found;
+                    /* The batch limit is in QString units. */
+                    for (; *p && units <= 65536; ++p) {
+                        if ((*p & 0xc0) != 0x80) units += *p >= 0xf0 ? 2 : 1;
+                    }
+                    found = units > 65536 ? -1 : die_engine_signature_find(pEngine, offset, size, text);
+                    cd_free(text);
+                    js_release(pCtx, value);
+                    if (units > 65536 || found > INT64_C(9007199254740991)) {
+                        js_release(pCtx, result);
+                        result = js_new_array(pCtx);
+                        break;
+                    }
+                    js_array_push(pCtx, result, js_num((double)found));
+                }
+            }
+            *pResult = result;
             return true;
         }
 
@@ -1463,11 +1736,11 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
              * under a second name and the reference does not profile it. */
             cd_i64 nStart = (id == A_findString) ? die_engine_profile_start(pEngine) : -1;
 
-            fix_offset_size(pEngine, &nOffset, &nSize);
+            if (id == A_findString) fix_offset_size(pEngine, &nOffset, &nSize);
             record.kind = XX_DATA_SIG_BYTES;
             record.data = (const unsigned char *)pString;
-            record.data_size = (cd_i64)x_strlen(pString);
-            if (!pEngine->bStop) {
+            record.data_size = (cd_i64)script_latin1(pString);
+            if (!pEngine->bStop && nOffset >= 0 && nSize >= -1 && nSize <= xx_io_total_size(pFile) - nOffset) {
                 nResult = xx_io_signature_find(pFile, nOffset, nSize, &signature, &pEngine->sigContext, pEngine->pd);
             }
 
@@ -1492,8 +1765,8 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             char *pString = arg_string(pCtx, nArgc, pArgv, 2);
             cd_i64 nResult = 0;
 
-            fix_offset_size(pEngine, &nOffset, &nSize);
-            nResult = xx_io_find_unicode_bytes_in_range(pFile, nOffset, nSize, pString, false, NULL);
+            nResult = nOffset < 0 || nSize < -1 || nSize > xx_io_total_size(pFile) - nOffset ? -1 :
+                      script_find_unicode(pFile, nOffset, nSize, pString, pMap->endian == XX_ENDIAN_BIG);
             cd_free(pString);
 
             *pResult = js_num((double)nResult);
@@ -1506,8 +1779,8 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             char *pString = arg_string(pCtx, nArgc, pArgv, 2);
             cd_i64 nResult = 0;
 
-            fix_offset_size(pEngine, &nOffset, &nSize);
-            nResult = xx_io_find_ansi_string_in_range(pFile, nOffset, nSize, pString, NULL);
+            nResult = nOffset < 0 || nSize < -1 || nSize > xx_io_total_size(pFile) - nOffset ? -1 :
+                      xx_io_find_ansi_string_in_range(pFile, nOffset, nSize, pString, NULL);
             cd_free(pString);
 
             *pResult = js_num((double)nResult);
@@ -1522,7 +1795,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             cd_i64 nStart = die_engine_profile_start(pEngine);
 
             fix_offset_size(pEngine, &nOffset, &nSize);
-            nResult = xx_io_find_u8_in_range(pFile, nOffset, nSize, nValue, NULL);
+            nResult = nSize < -1 ? -1 : xx_io_find_u8_in_range(pFile, nOffset, nSize, nValue, NULL);
 
             if (nStart >= 0) {
                 char sOffset[24];
@@ -1549,7 +1822,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             fix_offset_size(pEngine, &nOffset, &nSize);
             /* Binary_Script passes its non-null PDSTRUCT as find_uint16's
              * endian argument, so the reference slot searches big endian. */
-            nResult = xx_io_find_u16_in_range(pFile, nOffset, nSize, nValue, true, NULL);
+            nResult = nSize < -1 ? -1 : xx_io_find_u16_in_range(pFile, nOffset, nSize, nValue, true, NULL);
 
             if (nStart >= 0) {
                 char sOffset[24];
@@ -1576,7 +1849,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             fix_offset_size(pEngine, &nOffset, &nSize);
             /* Same reference slot behavior as findWord; scalar reads remain
              * little endian, and the general search helper is unchanged. */
-            nResult = xx_io_find_u32_in_range(pFile, nOffset, nSize, nValue, true, NULL);
+            nResult = nSize < -1 ? -1 : xx_io_find_u32_in_range(pFile, nOffset, nSize, nValue, true, NULL);
 
             if (nStart >= 0) {
                 char sOffset[24];
@@ -1604,7 +1877,8 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 *pResult = js_num((double)pEngine->elf.nOverlayOffset);
                 return true;
             }
-            if (!pEngine->bHasPE && pEngine->fileType == XFT_BINARY) {
+            if (pEngine->fileType == XFT_BINARY || pEngine->fileType == XFT_PDF || pEngine->fileType == XFT_DEX ||
+                pEngine->fileType == XFT_ZIP || pEngine->fileType == XFT_JAR || pEngine->fileType == XFT_APK) {
                 /* XBinary's memory map is one record over the whole input,
                  * so _calculateRawSize, the overlay offset, is its size. */
                 cd_i64 nSize = pFile ? xx_io_total_size(pFile) : -1;
@@ -1704,22 +1978,36 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             return true;
         }
 
-        case A_getFileDirectory: *pResult = str_take_native(pCtx, xx_fs_path_dir(pEngine->file_name)); return true;
+        case A_getFileDirectory: {
+            const char *path = pEngine->file_name;
+            if (path && *path && *path != '/' && *path != '\\' && path[1] != ':') {
+                char *cwd = xx_fs_current_dir();
+                char *full = xx_fs_path_join(cwd, path);
+                *pResult = str_take_native(pCtx, xx_fs_path_dir(full));
+                xx_str_free(full);
+                xx_str_free(cwd);
+            } else {
+                *pResult = str_take_native(pCtx, xx_fs_path_dir(path));
+            }
+            return true;
+        }
         case A_getFileBaseName: *pResult = str_take_native(pCtx, xx_fs_path_base_name(pEngine->file_name)); return true;
         /* false: cdie counts a leading dot, so ".hidden.txt" has no complete
          * suffix here. The signature databases were written against that. */
         case A_getFileCompleteSuffix: *pResult = str_take_native(pCtx, xx_fs_path_complete_suffix_ex(pEngine->file_name, false)); return true;
         case A_getFileSuffix: *pResult = str_take_native(pCtx, xx_fs_path_suffix(pEngine->file_name)); return true;
 
-        case A_getSignature:
-            *pResult = str_take_native(pCtx, xx_io_get_signature_hex(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_i64(pCtx, nArgc, pArgv, 1, 0)));
+        case A_getSignature: {
+            cd_i64 nSize = arg_i64(pCtx, nArgc, pArgv, 1, 0);
+            *pResult = nSize < -1 ? js_str(pCtx, "") : str_take_native(pCtx, xx_io_get_signature_hex(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), nSize));
             return true;
+        }
 
         case A_calculateEntropy: {
             cd_i64 nStart = die_engine_profile_start(pEngine);
             cd_i64 nOffset = arg_i64(pCtx, nArgc, pArgv, 0, 0);
             cd_i64 nSize = arg_i64(pCtx, nArgc, pArgv, 1, 0);
-            double dEntropy = xx_entropy_calculate_device(pFile, nOffset, nSize);
+            double dEntropy = script_entropy(pEngine, nOffset, nSize);
             die_engine_profile_end(pEngine, nStart, "calculateEntropy: %lld %lld", (long long)nOffset, (long long)nSize);
             *pResult = js_num(dEntropy);
             return true;
@@ -1823,9 +2111,9 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
             result = js_new_object(pCtx);
-            js_set(pCtx, result, "status", js_num((double)validation.status));
             js_set(pCtx, result, "entryIndex", js_num((double)validation.entry_index));
             js_set(pCtx, result, "functionRva", js_num((double)validation.function_rva));
+            js_set(pCtx, result, "status", js_num((double)validation.status));
             *pResult = result;
             return true;
         }
@@ -1910,10 +2198,16 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             *pResult = js_num((double)(nResult ^ 0xffffU));
             return true;
         }
-        case A_adler32: *pResult = js_num((double)xx_adler32_device(pFile, arg_i64(pCtx, nArgc, pArgv, 0, 0), arg_i64(pCtx, nArgc, pArgv, 1, 0))); return true;
+        case A_adler32: {
+            cd_i64 nOffset = arg_i64(pCtx, nArgc, pArgv, 0, 0);
+            cd_i64 nSize = arg_i64(pCtx, nArgc, pArgv, 1, 0);
+            cd_i64 total = xx_io_total_size(pFile);
+            *pResult = js_num(nOffset < 0 || nOffset > total || (nOffset == total && nSize > 0) || nSize < -1 ? 0 : xx_adler32_device(pFile, nOffset, nSize));
+            return true;
+        }
 
         case A_isSignatureInSectionPresent: {
-            cd_i64 nNumber = arg_i64(pCtx, nArgc, pArgv, 0, 0);
+            cd_i64 nNumber = (cd_i32)arg_i64(pCtx, nArgc, pArgv, 0, 0);
             char *pSignature = arg_string(pCtx, nArgc, pArgv, 1);
             int bResult = 0;
             cd_i64 nStart = die_engine_profile_start(pEngine);
@@ -1924,14 +2218,19 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
              * virtual size exceeds its raw size into two records and a raw
              * index would no longer land on the section the script meant. */
             if (pEngine->bHasPE) {
-                if ((nNumber >= 0) && (nNumber < pPE->nSectionCount)) {
+                if (nNumber == -1) {
+                    /* Binary_Script adds one to the signed PE index, reaching the header. */
+                    const xx_memory_record *header = script_file_part(pEngine, 0);
+                    bResult = header && die_engine_signature_find(pEngine, header->offset, header->size, pSignature) != -1;
+                } else if ((nNumber >= 0) && (nNumber < pPE->nSectionCount)) {
                     bResult = (die_engine_signature_find(pEngine, pPE->pSections[nNumber].nMappedOffset, pPE->pSections[nNumber].nMappedSize, pSignature) != -1) ? 1 : 0;
                 } else if ((nNumber == pPE->nSectionCount) && (pPE->nOverlaySize > 0)) {
                     /* Index one past the last section reached the overlay. */
                     bResult = (die_engine_signature_find(pEngine, pPE->nOverlayOffset, pPE->nOverlaySize, pSignature) != -1) ? 1 : 0;
                 }
-            } else if (nNumber == 0) {
-                bResult = (die_engine_signature_find(pEngine, 0, xx_io_total_size(pFile), pSignature) != -1) ? 1 : 0;
+            } else {
+                const xx_memory_record *record = script_file_part(pEngine, (cd_u32)nNumber);
+                bResult = record && die_engine_signature_find(pEngine, record->offset, record->size, pSignature) != -1;
             }
 
             /* The reference passes the section number as a plain decimal and
@@ -1944,7 +2243,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
         }
 
         case A_isAnySignatureInSectionPresent: {
-            cd_i64 nNumber = arg_i64(pCtx, nArgc, pArgv, 0, 0);
+            cd_i64 nNumber = (cd_u32)arg_i64(pCtx, nArgc, pArgv, 0, 0);
             cd_i64 nOffset = -1;
             cd_i64 nSize = 0;
             cd_i64 nStart = die_engine_profile_start(pEngine);
@@ -1983,9 +2282,12 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                     nOffset = pPE->nOverlayOffset;
                     nSize = pPE->nOverlaySize;
                 }
-            } else if (nNumber == 0) {
-                nOffset = 0;
-                nSize = xx_io_total_size(pFile);
+            } else {
+                const xx_memory_record *record = script_file_part(pEngine, (cd_u32)nNumber);
+                if (record) {
+                    nOffset = record->offset;
+                    nSize = record->size;
+                }
             }
             bResult = die_engine_signature_find_any(pEngine, nOffset, nSize, (const char *const *)ppSignatures, (size_t)nLength);
 
@@ -1997,26 +2299,18 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             return true;
         }
 
-        case A_getImageBase: *pResult = js_num((double)pMap->module_address); return true;
+        case A_getImageBase: *pResult = js_num((double)(cd_i64)pMap->module_address); return true;
 
         case A_upperCase:
         case A_lowerCase: {
-            char *pString = arg_string(pCtx, nArgc, pArgv, 0);
-            size_t i = 0;
-
-            for (i = 0; pString[i]; i++) {
-                if (id == A_upperCase) {
-                    if ((pString[i] >= 'a') && (pString[i] <= 'z')) {
-                        pString[i] = (char)(pString[i] - 'a' + 'A');
-                    }
-                } else {
-                    if ((pString[i] >= 'A') && (pString[i] <= 'Z')) {
-                        pString[i] = (char)(pString[i] - 'A' + 'a');
-                    }
-                }
-            }
-
-            *pResult = str_take(pCtx, pString);
+            char *text = arg_string(pCtx, nArgc, pArgv, 0);
+            char *converted = NULL;
+            size_t length = 0;
+            if (id == A_upperCase) xx_string_to_upper_alloc((const uint8_t *)text, x_strlen(text), &converted, &length);
+            else xx_string_to_lower_alloc((const uint8_t *)text, x_strlen(text), &converted, &length);
+            *pResult = converted ? js_strn(pCtx, converted, length) : js_str(pCtx, "");
+            free(converted);
+            cd_free(text);
             return true;
         }
 
@@ -2044,12 +2338,12 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             }
 
             if (nUnicode != 0) {
-                *pResult = str_take_native(pCtx, xx_str_read_unicode(pFile, 2, nMaxSize, (nUnicode == 2) ? 1 : 0));
+                *pResult = str_take_native(pCtx, read_script_codepage(pFile, 2, nMaxSize * 2, nUnicode == 2 ? "UTF-16BE" : "UTF-16LE", true));
                 return true;
             }
 
             if (is_utf8_text(pFile)) {
-                *pResult = str_take_native(pCtx, xx_str_read_utf8(pFile, 3, nMaxSize));
+                *pResult = str_take_native(pCtx, read_script_codepage(pFile, 3, nMaxSize, "UTF-8", true));
                 return true;
             }
 
@@ -2059,6 +2353,31 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             }
 
             *pResult = js_str(pCtx, "");
+            return true;
+        }
+
+        case A_getDisasmInfo: {
+            cd_i64 address, offset;
+            XDisasmResult disasm;
+            DieInstruction instruction;
+            bool x86 = pEngine->bHasPE ? (pPE->nMachine == 0x14c || pPE->nMachine == 0x8664) :
+                       pEngine->bHasElf ? (pEngine->elf.nMachine == 3 || pEngine->elf.nMachine == 62) :
+                       pEngine->bHasMach ? (pEngine->machReader.cpu_type == 7 || pEngine->machReader.cpu_type == 0x1000007) :
+                       (pEngine->fileType == XFT_MSDOS || pEngine->fileType == XFT_COM || pEngine->fileType == XFT_NE ||
+                        pEngine->fileType == XFT_LE || pEngine->fileType == XFT_LX);
+
+            *pResult = js_null();
+            if (!x86 || !nArgc || !script_integer(pArgv[0], 0, 9007199254740991.0) || xx_pd_is_stopped(pEngine->pd)) return true;
+            address = (cd_i64)pArgv[0].u.n;
+            offset = xx_memory_map_address_to_offset_ex(pMap, (cd_u64)address, addressLookup);
+            if (offset < 0 || offset >= xx_io_total_size(pFile)) return true;
+            instruction = engine_disasm(pEngine, offset, (cd_u64)address, &disasm);
+            if (instruction.bInvalid || instruction.nSize < 1 || instruction.nSize > 15 || instruction.nSize > xx_io_total_size(pFile) - offset ||
+                address + instruction.nSize > INT64_C(9007199254740991)) return true;
+            *pResult = js_new_object(pCtx);
+            js_set(pCtx, *pResult, "length", js_num(instruction.nSize));
+            js_set(pCtx, *pResult, "nextAddress", js_num((double)(address + instruction.nSize)));
+            js_set(pCtx, *pResult, "text", js_str(pCtx, instruction.pText));
             return true;
         }
 
@@ -2117,6 +2436,14 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             return true;
         }
 
+        case A_getNumberOfHunks: *pResult = js_num(xx_amigahunk_get_number_of_hunks(&pEngine->amiga)); return true;
+        case A_getHunkIdByNumber: {
+            cd_u32 index = (cd_u32)arg_i64(pCtx, nArgc, pArgv, 0, -1);
+            const xx_amigahunk_hunk *hunk = xx_amigahunk_get_hunk(&pEngine->amiga, index);
+            *pResult = js_num(hunk ? (cd_u16)hunk->id : 0);
+            return true;
+        }
+        case A_is8: *pResult = js_bool(pEngine->nBits == 8); return true;
         case A_is16: *pResult = js_bool(pEngine->nBits == 16); return true;
         case A_is32: *pResult = js_bool(pEngine->nBits == 32); return true;
         case A_is64: *pResult = js_bool(pEngine->nBits == 64); return true;
@@ -2138,7 +2465,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
 
         /* Binary_Script::bytesCountToString uses XBinary's default base. */
         case A_bytesCountToString: {
-            cd_u64 nValue = arg_u64(pCtx, nArgc, pArgv, 0);
+            cd_u64 nValue = arg_i64(pCtx, nArgc, pArgv, 0, 0) < 0 ? 0 : arg_u64(pCtx, nArgc, pArgv, 0);
             char sBuf[96];
 
             if (!xx_str_bytes_count_to_string(nValue, 1024U, sBuf, sizeof(sBuf))) sBuf[0] = '\0';
@@ -2147,6 +2474,10 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
         }
 
         case A_getOperationSystemName:
+            if (pEngine->fileType == XFT_BINARY || pEngine->fileType == XFT_PDF || pEngine->fileType == XFT_ZIP) {
+                *pResult = js_str(pCtx, "Unknown");
+                return true;
+            }
             if (pEngine->bHasDex || pEngine->bHasApk || pEngine->fileType == XFT_APK) {
                 *pResult = js_str(pCtx, "Android");
                 return true;
@@ -2211,7 +2542,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             }
 
             if (pEngine->bHasPE) {
-                if (pPE->nMachine == (0xFD1D ^ 0x8664)) {
+                if (pPE->nMachine == (0x7b79 ^ 0x8664)) {
                     *pResult = js_str(pCtx, "Linux");
                     return true;
                 }
@@ -2286,6 +2617,13 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
 
+            if (pEngine->fileType == XFT_NE) {
+                /* XNE::getOsVersion */
+                cd_u8 nOS = ne_target_os(pFile);
+                *pResult = js_str(pCtx, nOS == 3 ? "4.x" : (nOS == 0x81 || nOS == 0x82) ? "PharLap Dos Extender" : "");
+                return true;
+            }
+
             if (pEngine->fileType == XFT_LE || pEngine->fileType == XFT_LX) {
                 /* XLE::getOsVersion */
                 uint16_t nOS = linear_header_u16(pFile, 0x0A);
@@ -2303,7 +2641,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
 
-            if (pPE->nMachine == (0xFD1D ^ 0x8664) || pPE->nSubsystem == 9 || (pPE->nSubsystem >= 10 && pPE->nSubsystem <= 13) || pPE->nSubsystem == 14 ||
+            if (pPE->nMachine == (0x7b79 ^ 0x8664) || pPE->nSubsystem == 9 || (pPE->nSubsystem >= 10 && pPE->nSubsystem <= 13) || pPE->nSubsystem == 14 ||
                 pPE->nSubsystem == 17 || pPE->nSubsystem == 5 || pPE->nSubsystem == 7) {
                 *pResult = js_str(pCtx, "");
                 return true;
@@ -2329,6 +2667,11 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
         /* XBinary::getOperationSystemInfoString: "<arch>, <mode>". */
         case A_getOperationSystemOptions: {
             char sBuf[64];
+
+            if (pEngine->fileType == XFT_BINARY || pEngine->fileType == XFT_PDF || pEngine->fileType == XFT_ZIP) {
+                *pResult = js_str(pCtx, pEngine->fileType == XFT_ZIP ? "NOEXEC, Data" : "NOEXEC, Unknown");
+                return true;
+            }
 
             if (pEngine->bHasApk || pEngine->fileType == XFT_APK) {
                 *pResult = js_str(pCtx, "Universal, Data");
@@ -2408,7 +2751,8 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
 
             if (pEngine->fileType == XFT_MACHOFAT) {
                 uint8_t h[8];
-                char sArchs[256];
+                /* Enough for every distinct CPU/subtype name plus the mode. */
+                char sArchs[512];
                 int archs_len = 0;
                 sArchs[0] = '\0';
                 if (pEngine->device && xx_io_read_at(pEngine->device, 0, h, 8)) {
@@ -2418,8 +2762,8 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                         bool wide = (magic == 0xcafebabf || magic == 0xbfbafeca);
                         uint32_t count = xx_data_get_u32(h + 4, 4, 0, big);
                         uint32_t stride = wide ? 32 : 20;
-                        if (count > 64) count = 64;
-                        for (uint32_t i = 0; i < count; i++) {
+                        if (count > 1000000U) count = 0;
+                        for (uint32_t i = 0; i < count && !xx_pd_is_stopped(pEngine->pd); i++) {
                             uint8_t entry[8];
                             if (xx_io_read_at(pEngine->device, 8 + (int64_t)i * stride, entry, sizeof(entry))) {
                                 uint32_t cpu = xx_data_get_u32(entry, 4, 0, big);
@@ -2436,9 +2780,8 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                         }
                     }
                 }
-                if (!sArchs[0]) x_snprintf(sArchs, sizeof(sArchs), "Universal");
-                x_snprintf(sBuf, sizeof(sBuf), "%s, Data", sArchs);
-                *pResult = js_str(pCtx, sBuf);
+                x_snprintf(sArchs + archs_len, sizeof(sArchs) - archs_len, "%s, Data", archs_len ? "" : "Universal");
+                *pResult = js_str(pCtx, sArchs);
                 return true;
             }
 
@@ -2505,7 +2848,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
 
-            if (pEngine->fileType == XFT_ZIP || pEngine->bHasZip) {
+            if (pEngine->fileType == XFT_ZIP || (pEngine->bHasZip && pEngine->fileType != XFT_APK && pEngine->fileType != XFT_JAR)) {
                 char sVer[64];
                 if (zip_get_format_version(pEngine, sVer, sizeof(sVer)) && sVer[0]) {
                     *pResult = js_str(pCtx, sVer);
@@ -2545,7 +2888,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
 
-            if (pEngine->bHasDex) {
+            if (pEngine->bHasDex || pEngine->fileType == XFT_DEX) {
                 char *pHex = xx_dex_map_hash_hex(&pEngine->dex);
                 JSVal result = js_str(pCtx, pHex);
 
@@ -2555,7 +2898,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
                 return true;
             }
 
-            if (pEngine->fileType == XFT_ZIP || pEngine->bHasZip) {
+            if (pEngine->fileType == XFT_ZIP || (pEngine->bHasZip && pEngine->fileType != XFT_APK && pEngine->fileType != XFT_JAR)) {
                 char sOpt[256];
                 bool bOptions = zip_get_format_options(pEngine, sOpt, sizeof(sOpt)) && sOpt[0];
                 if (zip_is_encrypted(pEngine)) {
@@ -2680,7 +3023,13 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
         case A_isResourcesTableCorrect: *pResult = js_bool(1); return true;
 
         case A_getFormatMessages: *pResult = js_new_array(pCtx); return true;
-        case A_getListOfCompressionMethods: *pResult = js_new_array(pCtx); return true;
+        case A_getListOfCompressionMethods: {
+            static const char *const methods[] = {"STORE", "BZIP2", "LZMA", "DEFLATE", "DEFLATE64", "IT214_8", "IT214_16", "IT215_8", "IT215_16"};
+            size_t i;
+            *pResult = js_new_array(pCtx);
+            for (i = 0; i < sizeof(methods) / sizeof(methods[0]); ++i) js_array_push(pCtx, *pResult, js_str(pCtx, methods[i]));
+            return true;
+        }
 
         case A_startTiming: {
             /* The reference hands out a random 32-bit handle and keeps the
@@ -2727,7 +3076,37 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
 
         case A_detectZLIB:
         case A_detectGZIP:
-        case A_detectZIP: *pResult = js_num(-1); return true;
+        case A_detectZIP: {
+            cd_i64 offset = arg_i64(pCtx, nArgc, pArgv, 0, 0);
+            cd_i64 size = arg_i64(pCtx, nArgc, pArgv, 1, 0);
+            cd_i64 total = xx_io_total_size(pFile);
+            cd_i64 result = -1;
+            if (offset >= 0 && offset < total && size == -1) size = total - offset;
+            if (offset >= 0 && offset < total && size > 0 && size <= total - offset) {
+                if (id == A_detectZLIB) {
+                    /* XFormats returns the subdevice size for FT_ZLIB. */
+                    result = size;
+                } else {
+                    xx_io_device *part = xx_io_sub_open_ro(pFile, offset, size);
+                    if (part) {
+                        if (id == A_detectZIP) {
+                            xx_zip zip;
+                            xx_zip_init(&zip, part, 0);
+                            if (xx_zip_handle_base_info(&zip.format, NULL)) result = zip.format.format_size;
+                            xx_zip_destroy(&zip);
+                        } else {
+                            xx_gz gz;
+                            xx_gz_init(&gz, part, 0);
+                            if (xx_gz_handle_base_info(&gz.format, NULL)) result = gz.format.format_size;
+                            xx_gz_destroy(&gz);
+                        }
+                        xx_io_close(part);
+                    }
+                }
+            }
+            *pResult = js_num(result > 0 ? (double)result : -1);
+            return true;
+        }
 
         default: return false;
     }

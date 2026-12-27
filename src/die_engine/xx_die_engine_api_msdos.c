@@ -15,6 +15,7 @@ static const ApiEntry g_msdos_api_table[] = {{"isRichSignaturePresent", A_isRich
                                              {"getDosStubOffset", A_getDosStubOffset, 0},
                                              {"getDosStubSize", A_getDosStubSize, 0},
                                              {"isDosStubPresent", A_isDosStubPresent, 0},
+                                             {"isPE", A_isPE, 0},
                                              {"isNE", A_isNE, 0},
                                              {"isLE", A_isLE, 0},
                                              {"isLX", A_isLX, 0},
@@ -42,6 +43,7 @@ bool die_engine_api_dispatch_msdos(DieEngine *pEngine, JSCtx *pCtx, ApiId id, in
     xx_io_device *pFile = pEngine->device;
 
     switch (id) {
+        case A_isPE: *pResult = js_bool(msdos_new_header_is(pFile, 0x4550)); return true;
         case A_isNE: *pResult = js_bool(msdos_new_header_is(pFile, 0x454E)); return true;
         case A_isLE: *pResult = js_bool(msdos_new_header_is(pFile, 0x454C)); return true;
         case A_isLX: *pResult = js_bool(msdos_new_header_is(pFile, 0x584C)); return true;

@@ -24,6 +24,7 @@
  * the classic "previous significant token" heuristic.                       */
 
 #include "xx_js_lex.h"
+#include "xx_js_internal.h"
 #include "../regex/xx_regex_js_lex.h"
 
 /* A short list per initial avoids searching every keyword. */
@@ -366,25 +367,16 @@ int js_lex_run(JSLexer *pLexer, const char *pSource, char **ppError)
             const char *pStart = p;
 
             if ((p[0] == '0') && ((p[1] == 'x') || (p[1] == 'X'))) {
-                double nValue = 0;
-                int nDigits = 0;
-
                 p += 2;
-
-                while (is_hex((unsigned char)*p)) {
-                    nValue = nValue * 16 + hex_value((unsigned char)*p);
-                    nDigits++;
-                    p++;
-                }
-
-                if (nDigits == 0) {
+                while (is_hex((unsigned char)*p)) p++;
+                if (p == pStart + 2) {
                     lex_error(ppError, "invalid numeric literal", nLine);
 
                     return 0;
                 }
 
                 token.type = T_NUMBER;
-                token.value.nNum = nValue;
+                token.value.nNum = js_parse_digits(pStart + 2, (size_t)(p - pStart - 2), 16, NULL);
                 tok_push(pLexer, token);
                 continue;
             }

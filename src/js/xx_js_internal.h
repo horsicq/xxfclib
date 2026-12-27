@@ -50,6 +50,7 @@ struct JSStr {
     uint8_t bInline;    /* pData is not a buffer of this string's own: it points into
                          * this block (see jsstr_new) or to a literal of a program */
     uint8_t nPoolClass; /* free list this header returns to */
+    uint8_t bText; /* source text can contain UTF-8, native byte strings stay byte indexed */
     size_t nSize;
     size_t nCapacity;
     JSStr *pNextAll;
@@ -63,6 +64,9 @@ JSVal js_str_take(JSCtx *pCtx, char *pData, size_t nSize, size_t nCapacity);
 /* A string literal, without a copy of its text: the program it belongs to
  * stays pinned for the lifetime of the context. */
 JSVal js_str_literal(JSCtx *pCtx, const char *pText, size_t nSize);
+JSVal js_string_part(JSCtx *pCtx, JSVal text, size_t nOffset, size_t nSize);
+int js_string_compare(JSVal left, JSVal right);
+size_t js_string_next_byte(JSVal text, size_t nByte);
 JSStr *jsstr_ref(JSStr *pStr);
 void jsstr_unref(JSCtx *pCtx, JSStr *pStr);
 
@@ -76,6 +80,8 @@ typedef struct {
     uint8_t bDeleted;
     uint8_t bDontEnum;
     uint8_t bBorrowedKey;
+    uint8_t bSelf; /* immutable name of a function expression */
+    uint32_t nArgument; /* mapped arguments property: parameter index + 1 */
 } JSProp;
 
 typedef struct {
@@ -133,6 +139,7 @@ struct JSObj {
     uint8_t bSweeping;
     uint8_t bArraySparse;
     uint8_t bBorrowedFnName;
+    uint8_t bStrict;
     uint8_t bArrayMapOrder; /* named/sparse metadata established map ordering */
     uint8_t bGCState;       /* temporary cycle-collector candidate/mark bits */
     int32_t nGCRef;
@@ -401,6 +408,8 @@ size_t js_array_init_numbers(JSCtx *pCtx, JSObj *pArray, JSNode *pLiteral);
  * shift transfers one reference to pResult; unshift duplicates its arguments. */
 int js_array_shift_dense(JSCtx *pCtx, JSObj *pObj, JSVal *pResult);
 int js_array_unshift_dense(JSCtx *pCtx, JSObj *pObj, int nArgc, JSVal *pArgv);
+size_t js_skip_number_space(const char *pData, size_t nSize);
+double js_parse_digits(const char *pData, size_t nSize, int nRadix, size_t *pnUsed);
 double js_string_to_number(const char *pData, size_t nSize);
 int js_is_array_index(const char *pKey, size_t nKeySize, int64_t *pnIndex);
 JSVal js_concat_str(JSCtx *pCtx, JSVal left, JSVal right);

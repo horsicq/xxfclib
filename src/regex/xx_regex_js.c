@@ -79,6 +79,18 @@ done:
     return result;
 }
 
+/* ES5 RegExpExec converts lastIndex even when a non-global expression
+ * subsequently starts at zero. Conversion can call user code. */
+static size_t regexp_start(JSCtx *pCtx, JSVal thisVal, JSRegExp *pRegExp, JSVal text)
+{
+    JSVal lastIndex = js_get(pCtx, thisVal, "lastIndex");
+    int64_t nIndex = js_to_int64(pCtx, lastIndex);
+    js_release(pCtx, lastIndex);
+    if (!xx_regex_global(pRegExp) || nIndex <= 0 || pCtx->bException) return 0;
+    if ((uint64_t)nIndex > js_str_len(text)) return js_str_len(text) + 1;
+    return (size_t)nIndex;
+}
+
 static JSVal fn_regexp_test(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     JSRegExp *pRegExp = js_get_regexp(thisVal);
@@ -99,16 +111,12 @@ static JSVal fn_regexp_test(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
         js_release(pCtx, text);
         return js_undefined();
     }
-    if (xx_regex_global(pRegExp)) {
-        JSVal lastIndex = js_get(pCtx, thisVal, "lastIndex");
-        int64_t nLastIndex = js_to_int64(pCtx, lastIndex);
-        js_release(pCtx, lastIndex);
-        if (pCtx->bException) {
-            js_release(pCtx, text);
-            return js_undefined();
-        }
-        if (nLastIndex > 0) nStart = (size_t)nLastIndex;
+    nStart = regexp_start(pCtx, thisVal, pRegExp, text);
+    if (pCtx->bException) {
+        js_release(pCtx, text);
+        return js_undefined();
     }
+
     /* Most detection patterns need only the whole match and a few captures.
      * Keep the common case off the heap; larger patterns retain full captures. */
     pCaps = xx_regex_ngroups(pRegExp) < 16 ? sCaps : (int32_t *)xx_js_malloc((size_t)(xx_regex_ngroups(pRegExp) + 1) * 2 * sizeof(int32_t));
@@ -151,19 +159,10 @@ static JSVal fn_regexp_exec(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
         return js_undefined();
     }
 
-    if (xx_regex_global(pRegExp)) {
-        JSVal lastIndex = js_get(pCtx, thisVal, "lastIndex");
-        int64_t nLastIndex = js_to_int64(pCtx, lastIndex);
-
-        js_release(pCtx, lastIndex);
-        if (pCtx->bException) {
-            js_release(pCtx, text);
-            return js_undefined();
-        }
-
-        if (nLastIndex > 0) {
-            nStart = (size_t)nLastIndex;
-        }
+    nStart = regexp_start(pCtx, thisVal, pRegExp, text);
+    if (pCtx->bException) {
+        js_release(pCtx, text);
+        return js_undefined();
     }
 
     /* Most detection patterns need only the whole match and a few captures.
@@ -177,7 +176,7 @@ static JSVal fn_regexp_exec(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
 
         for (g = 0; g <= xx_regex_ngroups(pRegExp); g++) {
             if (pCaps[g * 2] >= 0) {
-                js_set_index(pCtx, result, g, js_strn(pCtx, js_str_data(text) + pCaps[g * 2], (size_t)(pCaps[g * 2 + 1] - pCaps[g * 2])));
+                js_set_index(pCtx, result, g, js_string_part(pCtx, text, pCaps[g * 2], (size_t)(pCaps[g * 2 + 1] - pCaps[g * 2])));
             } else {
                 js_set_index(pCtx, result, g, js_undefined());
             }

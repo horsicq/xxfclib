@@ -74,23 +74,22 @@ JSVal js_regex_string_split(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
             goto done;
         }
         /* A zero-width separator never splits at the end of the subject.
-         * At the previous split boundary advance one byte instead; the engine
-         * deliberately uses byte offsets rather than UTF-16 code units. */
+         * At the previous split boundary advance past the current character. */
         while (nPos < nSize && nCount < nLimit) {
             int g;
             if (!js_regex_exec_checked(pCtx, pRegExp, pData, nSize, nPos, pCaps) || (size_t)pCaps[0] == nSize) break;
             if ((size_t)pCaps[1] == nLast) {
-                nPos++;
+                nPos = js_string_next_byte(text, nPos);
                 continue;
             }
-            js_set_index(pCtx, result, nCount++, js_strn(pCtx, pData + nLast, (size_t)pCaps[0] - nLast));
+            js_set_index(pCtx, result, nCount++, js_string_part(pCtx, text, nLast, (size_t)pCaps[0] - nLast));
             for (g = 1; g <= nGroups && nCount < nLimit; g++) {
-                js_set_index(pCtx, result, nCount++, pCaps[g * 2] >= 0 ? js_strn(pCtx, pData + pCaps[g * 2], (size_t)(pCaps[g * 2 + 1] - pCaps[g * 2])) : js_undefined());
+                js_set_index(pCtx, result, nCount++, pCaps[g * 2] >= 0 ? js_string_part(pCtx, text, pCaps[g * 2], (size_t)(pCaps[g * 2 + 1] - pCaps[g * 2])) : js_undefined());
             }
             nLast = (size_t)pCaps[1];
             nPos = nLast;
         }
-        if (nCount < nLimit) js_set_index(pCtx, result, nCount, js_strn(pCtx, pData + nLast, nSize - nLast));
+        if (nCount < nLimit) js_set_index(pCtx, result, nCount, js_string_part(pCtx, text, nLast, nSize - nLast));
         xx_js_free(pCaps);
     } else {
         JSVal separator = js_to_string(pCtx, pArgv[0]);
@@ -99,17 +98,19 @@ JSVal js_regex_string_split(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
         if (!pCtx->bException) {
             if (nSepSize == 0) {
                 size_t i;
-                for (i = 0; i < nSize && nCount < nLimit; i++) {
-                    js_set_index(pCtx, result, nCount++, js_strn(pCtx, pData + i, 1));
+                for (i = 0; i < nSize && nCount < nLimit;) {
+                    size_t nNext = js_string_next_byte(text, i);
+                    js_set_index(pCtx, result, nCount++, js_string_part(pCtx, text, i, nNext - i));
+                    i = nNext;
                 }
             } else {
                 while (nCount < nLimit) {
                     int64_t nFound = js_builtin_find_substring(pCtx, pData, nSize, js_str_data(separator), nSepSize, nPos);
                     if (nFound < 0) break;
-                    js_set_index(pCtx, result, nCount++, js_strn(pCtx, pData + nPos, (size_t)nFound - nPos));
+                    js_set_index(pCtx, result, nCount++, js_string_part(pCtx, text, nPos, (size_t)nFound - nPos));
                     nPos = (size_t)nFound + nSepSize;
                 }
-                if (nCount < nLimit) js_set_index(pCtx, result, nCount, js_strn(pCtx, pData + nPos, nSize - nPos));
+                if (nCount < nLimit) js_set_index(pCtx, result, nCount, js_string_part(pCtx, text, nPos, nSize - nPos));
             }
         }
         js_release(pCtx, separator);
@@ -124,7 +125,7 @@ done:
 }
 
 /* Builds the array returned by String.match / RegExp.exec. */
-static JSVal build_match_array(JSCtx *pCtx, JSRegExp *pRegExp, const char *pData, int32_t *pCaps, JSVal input)
+static JSVal build_match_array(JSCtx *pCtx, JSRegExp *pRegExp, int32_t *pCaps, JSVal input)
 {
     JSVal result = js_new_array(pCtx);
     int g = 0;
@@ -132,7 +133,7 @@ static JSVal build_match_array(JSCtx *pCtx, JSRegExp *pRegExp, const char *pData
 
     for (g = 0; g <= nGroups; g++) {
         if (pCaps[g * 2] >= 0) {
-            js_set_index(pCtx, result, g, js_strn(pCtx, pData + pCaps[g * 2], (size_t)(pCaps[g * 2 + 1] - pCaps[g * 2])));
+            js_set_index(pCtx, result, g, js_string_part(pCtx, input, pCaps[g * 2], (size_t)(pCaps[g * 2 + 1] - pCaps[g * 2])));
         } else {
             js_set_index(pCtx, result, g, js_undefined());
         }
@@ -197,8 +198,8 @@ JSVal js_regex_string_match(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
         js_set(pCtx, ARG(0), "lastIndex", js_num(0));
 
         while ((nPos <= nSize) && js_regex_exec_checked(pCtx, pRegExp, pData, nSize, nPos, pCaps)) {
-            js_set_index(pCtx, result, nCount++, js_strn(pCtx, pData + pCaps[0], (size_t)(pCaps[1] - pCaps[0])));
-            nPos = (pCaps[1] > pCaps[0]) ? (size_t)pCaps[1] : (size_t)(pCaps[1] + 1);
+            js_set_index(pCtx, result, nCount++, js_string_part(pCtx, text, pCaps[0], (size_t)(pCaps[1] - pCaps[0])));
+            nPos = (pCaps[1] > pCaps[0]) ? (size_t)pCaps[1] : js_string_next_byte(text, (size_t)pCaps[1]);
         }
 
         js_set(pCtx, ARG(0), "lastIndex", js_num(0));
@@ -207,7 +208,7 @@ JSVal js_regex_string_match(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
             result = js_null();
         }
     } else if (js_regex_exec_checked(pCtx, pRegExp, pData, nSize, 0, pCaps)) {
-        result = build_match_array(pCtx, pRegExp, pData, pCaps, text);
+        result = build_match_array(pCtx, pRegExp, pCaps, text);
     }
 
     if (pCaps != sCaps) xx_js_free(pCaps);
@@ -314,6 +315,7 @@ JSVal js_regex_string_replace(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
     JSVal replacement = ARG(1);
     JSVal template_ = js_undefined();
     int bCallable = js_is_callable(replacement);
+    int bText = text.tag == JT_STR && text.u.s->bText;
     const char *pData = js_str_data(text);
     size_t nSize = js_str_len(text);
     xx_buf_t buf;
@@ -346,7 +348,7 @@ JSVal js_regex_string_replace(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
 
                 for (g = 0; g <= nGroups; g++) {
                     if (pCaps[g * 2] >= 0) {
-                        pCallArgs[g] = js_strn(pCtx, pData + pCaps[g * 2], (size_t)(pCaps[g * 2 + 1] - pCaps[g * 2]));
+                        pCallArgs[g] = js_string_part(pCtx, text, pCaps[g * 2], (size_t)(pCaps[g * 2 + 1] - pCaps[g * 2]));
                     } else {
                         pCallArgs[g] = js_undefined();
                     }
@@ -357,6 +359,7 @@ JSVal js_regex_string_replace(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
 
                 callResult = js_call(pCtx, replacement, js_undefined(), nGroups + 3, pCallArgs);
                 callText = pCtx->bException ? js_undefined() : js_to_string(pCtx, callResult);
+                if (callText.tag == JT_STR) bText |= callText.u.s->bText;
                 if (!pCtx->bException) xx_buf_append(&buf, js_str_data(callText), js_str_len(callText));
 
                 for (g = 0; g < nGroups + 3; g++) {
@@ -372,7 +375,7 @@ JSVal js_regex_string_replace(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
             if (pCtx->bException) break;
 
             nLast = (size_t)pCaps[1];
-            nPos = (pCaps[1] > pCaps[0]) ? (size_t)pCaps[1] : (size_t)(pCaps[1] + 1);
+            nPos = (pCaps[1] > pCaps[0]) ? (size_t)pCaps[1] : js_string_next_byte(text, (size_t)pCaps[1]);
 
             if (!bGlobal) {
                 break;
@@ -406,6 +409,7 @@ JSVal js_regex_string_replace(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
                 callArgs[2] = js_dup(text);
                 callResult = js_call(pCtx, replacement, js_undefined(), 3, callArgs);
                 callText = pCtx->bException ? js_undefined() : js_to_string(pCtx, callResult);
+                if (callText.tag == JT_STR) bText |= callText.u.s->bText;
                 if (!pCtx->bException) xx_buf_append(&buf, js_str_data(callText), js_str_len(callText));
                 js_release(pCtx, callArgs[0]);
                 js_release(pCtx, callArgs[2]);
@@ -427,6 +431,7 @@ JSVal js_regex_string_replace(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
 
 done:
     result = pCtx->bException ? js_undefined() : js_strn(pCtx, buf.data, buf.size);
+    if (result.tag == JT_STR && buf.size) result.u.s->bText = bText || (template_.tag == JT_STR && template_.u.s->bText);
     xx_buf_free(&buf);
     js_release(pCtx, text);
     js_release(pCtx, template_);

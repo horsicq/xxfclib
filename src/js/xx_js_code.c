@@ -79,7 +79,7 @@ typedef struct {
 /* A statement break or continue can name. */
 typedef struct Target {
     struct Target *pOuter;
-    const char *pLabel;
+    const JSNode *pLabel;
     int bLoop;
     int bPlainBreak; /* an unlabelled break stops here */
     uint32_t nHeight;
@@ -221,7 +221,8 @@ static void drop_to(Comp *c, uint32_t h)
 
 static int is_local(const Comp *c, const JSNode *pNode)
 {
-    return pNode && pNode->type == N_IDENT && !c->nCatch && c->pLayout && pNode->pLayout == c->pLayout && pNode->nSlot >= 0;
+    return pNode && pNode->type == N_IDENT && !c->nCatch && c->pLayout && pNode->pLayout == c->pLayout && pNode->nSlot >= 0 &&
+           !c->pLayout->pEntries[pNode->nSlot].bSelf;
 }
 
 static Opd local(Comp *c, const JSNode *pNode)
@@ -680,7 +681,7 @@ static void effect(Comp *c, JSNode *pNode, unsigned D)
 
 /* ----------------------------------------------------------- statements  */
 
-static void stmt(Comp *c, JSNode *pNode, unsigned D, const char *pLabel);
+static void stmt(Comp *c, JSNode *pNode, unsigned D, const JSNode *pLabel);
 
 static void stmt_list(Comp *c, JSNode *pNode, unsigned D)
 {
@@ -710,7 +711,7 @@ static void go_out(Comp *c, uint32_t nHeight, uint32_t nRegion, Label *pLabel)
     c->pRegion = pRegion;
 }
 
-static void target_push(Comp *c, Target *pTarget, const char *pLabel, int bLoop, int bPlainBreak)
+static void target_push(Comp *c, Target *pTarget, const JSNode *pLabel, int bLoop, int bPlainBreak)
 {
     pTarget->pOuter = c->pTarget;
     pTarget->pLabel = pLabel;
@@ -730,7 +731,7 @@ static void jump_statement(Comp *c, JSNode *pNode)
     Target *t;
     for (t = c->pTarget; t; t = t->pOuter) {
         if (!bBreak && !t->bLoop) continue;
-        if (pLabel ? (t->pLabel && !xx_rt_strcmp(t->pLabel, pLabel)) : (bBreak ? t->bPlainBreak : 1)) {
+        if (pLabel ? js_label_matches(t->pLabel, pLabel) : (bBreak ? t->bPlainBreak : 1)) {
             go_out(c, t->nHeight, t->nRegion, bBreak ? &t->brk : &t->cont);
             return;
         }
@@ -769,7 +770,7 @@ static void stmt_try(Comp *c, JSNode *pNode, unsigned E)
     c->pIns[nTry].c = (int32_t)c->nIns;
 }
 
-static void stmt_forin(Comp *c, JSNode *pNode, unsigned E, const char *pLabel)
+static void stmt_forin(Comp *c, JSNode *pNode, unsigned E, const JSNode *pLabel)
 {
     Target target;
     JSNode *pLeft = pNode->a, *pTarget = NULL;
@@ -837,7 +838,7 @@ static void stmt_switch(Comp *c, JSNode *pNode, unsigned E)
     xx_js_free(pCases);
 }
 
-static void stmt_node(Comp *c, JSNode *pNode, unsigned E, const char *pLabel)
+static void stmt_node(Comp *c, JSNode *pNode, unsigned E, const JSNode *pLabel)
 {
     size_t i;
     switch (pNode->type) {
@@ -913,8 +914,8 @@ static void stmt_node(Comp *c, JSNode *pNode, unsigned E, const char *pLabel)
         case N_SWITCH: stmt_switch(c, pNode, E); return;
         case N_LABELED: {
             Target target;
-            target_push(c, &target, pNode->pStr, 0, 0);
-            stmt(c, pNode->a, E, pNode->pStr);
+            target_push(c, &target, pNode, 0, 0);
+            stmt(c, pNode->a, E, pLabel ? pLabel : pNode);
             place(c, &target.brk);
             c->pTarget = target.pOuter;
             return;
@@ -923,7 +924,7 @@ static void stmt_node(Comp *c, JSNode *pNode, unsigned E, const char *pLabel)
     }
 }
 
-static void stmt(Comp *c, JSNode *pNode, unsigned D, const char *pLabel)
+static void stmt(Comp *c, JSNode *pNode, unsigned D, const JSNode *pLabel)
 {
     if (!enter(c, D)) return;
     if (pNode) stmt_node(c, pNode, D + 1, pLabel);

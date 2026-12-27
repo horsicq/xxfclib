@@ -10,5 +10,6 @@
 
 /* Preserve database load ordering without changing the public db_sort no-op. */
 void xx_scan_sort_database_records(DBase *database);
+void xx_scan_merge_database_records(DBase *database, int nBefore);
 
 #endif /* XX_SORT_SCAN_INTERNAL_H */

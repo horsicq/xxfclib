@@ -9,6 +9,7 @@
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/global/xx_global.h"
 #include "../regex/xx_regex_die.h"
+#include "xxfclib/regex/xx_regex.h"
 #include "../formats/xx_executable_inspect_internal.h"
 #include "xxfclib/formats/executable/dotnet/xx_dotnet_reader.h"
 
@@ -206,6 +207,13 @@ static cd_u64 image_file_header_value(xx_pe_inspection *pPE, const char *pKey)
     return 0;
 }
 
+/* XPE keeps zero alignments as one for scripts. The inspection uses loader defaults. */
+static cd_u32 script_alignment(xx_pe_inspection *pe, bool file)
+{
+    cd_u32 value = xx_exec_u32(pe->pInput, pe->nLfanew + 24 + (file ? 36 : 32), false);
+    return value ? value : 1;
+}
+
 static cd_u64 image_optional_header_value(xx_pe_inspection *pPE, const char *pKey)
 {
     if (x_strcmp(pKey, "Magic") == 0) return pPE->nMagic;
@@ -218,8 +226,8 @@ static cd_u64 image_optional_header_value(xx_pe_inspection *pPE, const char *pKe
     if (x_strcmp(pKey, "BaseOfCode") == 0) return pPE->nBaseOfCode;
     if (x_strcmp(pKey, "BaseOfData") == 0) return pPE->nBaseOfData;
     if (x_strcmp(pKey, "ImageBase") == 0) return pPE->nImageBase;
-    if (x_strcmp(pKey, "SectionAlignment") == 0) return pPE->nSectionAlignment;
-    if (x_strcmp(pKey, "FileAlignment") == 0) return pPE->nFileAlignment;
+    if (x_strcmp(pKey, "SectionAlignment") == 0) return script_alignment(pPE, false);
+    if (x_strcmp(pKey, "FileAlignment") == 0) return script_alignment(pPE, true);
     if (x_strcmp(pKey, "MajorOperatingSystemVersion") == 0) return pPE->nMajorOperatingSystemVersion;
     if (x_strcmp(pKey, "MinorOperatingSystemVersion") == 0) return pPE->nMinorOperatingSystemVersion;
     if (x_strcmp(pKey, "MajorImageVersion") == 0) return pPE->nMajorImageVersion;
@@ -305,6 +313,10 @@ static const ApiEntry g_pe_api_table[] = {{"getNumberOfSections", A_getNumberOfS
                                           {"isConsole", A_isConsole, 0},
                                           {"isSignedFile", A_isSignedFile, 0},
                                           {"getSectionNameCollision", A_getSectionNameCollision, 2},
+                                          {"isAmd64UnwindMetadataValid", A_isAmd64UnwindMetadataValid, 0},
+                                          {"getAmd64UnwindError", A_getAmd64UnwindError, 0},
+                                          {"getSectionNumberExp", A_getSectionNumberExp, 1},
+                                          {"_isSectionNamePresentExp", A__isSectionNamePresentExp, 1},
                                           {"getSectionNumber", A_getSectionNumber, 1},
                                           {"isDll", A_isDll, 0},
                                           {"isDriver", A_isDriver, 0},
@@ -507,25 +519,55 @@ static JSVal ep_asm_op_code(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
     return n == instruction.u.s->nSize ? js_dup(instruction) : js_strn(pCtx, p, n);
 }
 
-static bool ep_range_file_backed(DieEngine *pEngine, double nAddress, double nSize, uint32_t nFlags)
+static int pe_range_section(DieEngine *pEngine, double nAddress, double nSize, uint32_t nFlags, bool bFileBacked, double *pOffset)
 {
     const xx_pe_inspection *pPE = &pEngine->pe;
     double nBase = (double)pEngine->pMap->module_address, nRva = nAddress - nBase;
     int i;
 
-    if (!pEngine->bHasPE || !(nAddress >= nBase) || !(nSize > 0) || !(nAddress + nSize > nAddress)) return false;
+    if (!pEngine->bHasPE || !(nAddress >= nBase) || !(nSize > 0) || !(nAddress + nSize > nAddress)) return -1;
     for (i = 0; i < pPE->nSectionCount; i++) {
         double nInside = nRva - (double)pPE->pSections[i].nVirtualAddress;
 
-        if (nInside >= 0 && nInside + nSize <= (double)pPE->pSections[i].nSizeOfRawData && ((uint32_t)pPE->pSections[i].nCharacteristics & nFlags) == nFlags) {
+        double nExtent = (double)pPE->pSections[i].nSizeOfRawData;
+        if (!bFileBacked && nExtent < pPE->pSections[i].nVirtualSize) nExtent = pPE->pSections[i].nVirtualSize;
+        if (nInside >= 0 && nInside + nSize <= nExtent && ((uint32_t)pPE->pSections[i].nCharacteristics & nFlags) == nFlags) {
             double nOffset = (double)pPE->pSections[i].nPointerToRawData + nInside;
 
+            if (!bFileBacked) return i;
+            if (pOffset) *pOffset = nOffset;
             return nOffset + nSize <= (double)xx_io_total_size(pEngine->device) &&
                    (double)xx_memory_map_address_to_offset_ex(pEngine->pMap, (cd_u64)(cd_i64)nAddress, XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) == nOffset &&
-                   (double)xx_memory_map_address_to_offset_ex(pEngine->pMap, (cd_u64)(cd_i64)(nAddress + nSize - 1), XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) == nOffset + nSize - 1;
+                   (double)xx_memory_map_address_to_offset_ex(pEngine->pMap, (cd_u64)(cd_i64)(nAddress + nSize - 1), XX_MEMORY_MAP_LOOKUP_LAST_PHYSICAL) == nOffset + nSize - 1 ? i : -1;
         }
     }
-    return false;
+    return -1;
+}
+
+static bool ep_range_file_backed(DieEngine *pEngine, double nAddress, double nSize, uint32_t nFlags)
+{
+    return pe_range_section(pEngine, nAddress, nSize, nFlags, true, NULL) >= 0;
+}
+
+static JSVal pe_map_virtual_range(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
+{
+    const double maxSafe = 9007199254740991.0;
+    DieEngine *pEngine = engine_of(pCtx);
+    double nOffset = 0;
+    int nSection;
+    JSVal result;
+    (void)thisVal;
+    (void)pUser;
+
+    if (nArgc < 4 || !script_integer(pArgv[0], 0, maxSafe) || !script_integer(pArgv[1], 1, maxSafe) ||
+        !script_integer(pArgv[2], 0, UINT32_MAX) || pArgv[3].tag != JT_BOOL || pArgv[1].u.n - 1 > maxSafe - pArgv[0].u.n ||
+        xx_pd_is_stopped(pEngine->pd)) return js_null();
+    nSection = pe_range_section(pEngine, pArgv[0].u.n, pArgv[1].u.n, (cd_u32)pArgv[2].u.n, pArgv[3].u.b, &nOffset);
+    if (nSection < 0) return js_null();
+    result = js_new_object(pCtx);
+    if (pArgv[3].u.b) js_set(pCtx, result, "fileOffset", js_num(nOffset));
+    js_set(pCtx, result, "sectionIndex", js_num(nSection));
+    return result;
 }
 
 static JSVal ep_is_range_file_backed(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
@@ -661,6 +703,7 @@ static const struct {
                      {"advanceEpCarryFlag", ep_advance_carry_flag, 3},
                      {"getEpKnownBranchResult", ep_known_branch_result, 3},
                      {"getAsmOpCode", ep_asm_op_code, 1},
+                     {"mapVirtualRange", pe_map_virtual_range, 4},
                      {"isVirtualAddressRangeFileBacked", ep_is_range_file_backed, 3},
                      {"isEpNativeNearTransfer", ep_is_native_near_transfer, 3},
                      {"quickEpProvenFaulting", ep_quick_proven_faulting, 4},
@@ -806,6 +849,56 @@ bool die_engine_api_dispatch_pe(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int n
 
             cd_free(pName);
             *pResult = js_bool(bResult);
+            return true;
+        }
+
+        case A_getAmd64UnwindError: *pResult = js_str(pCtx, pEngine->sAmd64UnwindError); return true;
+
+        case A_isAmd64UnwindMetadataValid: {
+            xx_pe_amd64_unwind_result result;
+            char *error = pEngine->sAmd64UnwindError;
+            size_t capacity = sizeof(pEngine->sAmd64UnwindError);
+            error[0] = 0;
+            if (pPE->nMachine == 0x8664 && pPE->nNumberOfRvaAndSizes > XX_PE_INSPECT_DIR_EXCEPTION &&
+                xx_pe_inspect_validate_amd64_unwind(pPE, pEngine->device, pPE->pDirRVA[XX_PE_INSPECT_DIR_EXCEPTION],
+                                                     pPE->pDirSize[XX_PE_INSPECT_DIR_EXCEPTION], &result)) {
+                if (result.status == XX_PE_AMD64_UNWIND_INCOMPLETE_ENTRY) {
+                    x_snprintf(error, capacity, "AMD64 unwind table ends with an incomplete function entry");
+                } else if (result.status == XX_PE_AMD64_UNWIND_UNMAPPED_BODY) {
+                    x_snprintf(error, capacity, "AMD64 unwind function entry #%u references an unmapped range from VA 0x%llx to VA 0x%llx",
+                               result.entry_index, (unsigned long long)(pPE->nImageBase + result.begin_rva), (unsigned long long)(pPE->nImageBase + result.end_rva));
+                } else if (result.status == XX_PE_AMD64_UNWIND_INVALID_UNWIND) {
+                    x_snprintf(error, capacity, "AMD64 unwind function entry #%u references invalid metadata at VA 0x%llx",
+                               result.entry_index, (unsigned long long)(pPE->nImageBase + result.unwind_rva));
+                }
+            }
+            *pResult = js_bool(!error[0]);
+            return true;
+        }
+
+        case A__isSectionNamePresentExp:
+        case A_getSectionNumberExp: {
+            char *pattern = arg_string(pCtx, nArgc, pArgv, 0);
+            char *error = NULL;
+            xx_regex *regex = js_compile_regexp(pattern, "", &error);
+            int index = -1;
+            if (regex) {
+                cd_i32 *caps = (cd_i32 *)cd_malloc((size_t)(xx_regex_ngroups(regex) + 1) * 2 * sizeof(cd_i32));
+                int i;
+                for (i = 0; caps && i < pPE->nSectionCount && !xx_pd_is_stopped(pEngine->pd); ++i) {
+                    char name[256];
+                    section_name(pEngine, i, name);
+                    if (xx_regex_exec(regex, name, x_strlen(name), 0, caps) && caps[1] > caps[0]) {
+                        index = i;
+                        break;
+                    }
+                }
+                cd_free(caps);
+                xx_regex_free(regex);
+            }
+            cd_free(error);
+            cd_free(pattern);
+            *pResult = id == A_getSectionNumberExp ? js_num(index) : js_bool(index >= 0);
             return true;
         }
 
@@ -1073,7 +1166,7 @@ bool die_engine_api_dispatch_pe(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int n
                     }
 
                     for (j = 0; j < pPE->pImports[i].nFunctionCount; j++) {
-                        if (cd_stricmp_ascii(pPE->pImports[i].ppFunctions[j], pFunction) == 0) {
+                        if (x_strcmp(pPE->pImports[i].ppFunctions[j], pFunction) == 0) {
                             bResult = 1;
                             break;
                         }
@@ -1247,6 +1340,7 @@ bool die_engine_api_dispatch_pe(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int n
 
         case A_calculateSizeOfHeaders: {
             cd_i64 nSize = 0;
+            cd_u32 alignment;
 
             if (!pEngine->bHasPE) {
                 *pResult = js_num(0);
@@ -1255,9 +1349,8 @@ bool die_engine_api_dispatch_pe(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int n
 
             nSize = pPE->nLfanew + 4 + 20 + pPE->nSizeOfOptionalHeader + (cd_i64)pPE->nSectionCount * 40;
 
-            if (pPE->nFileAlignment) {
-                nSize = ((nSize + pPE->nFileAlignment - 1) / pPE->nFileAlignment) * pPE->nFileAlignment;
-            }
+            alignment = script_alignment(pPE, true);
+            nSize = ((nSize + alignment - 1) / alignment) * alignment;
 
             *pResult = js_num((double)nSize);
             return true;

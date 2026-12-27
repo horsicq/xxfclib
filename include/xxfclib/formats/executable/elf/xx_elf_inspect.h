@@ -110,8 +110,8 @@ typedef struct {
     /* Verbose "Operation system" line (xx_elf_inspection::getFileFormatInfo): OS name from
      * the OSABI / interpreter / .comment distro, its version and the arch. */
     uint8_t nOsAbi;
-    char sOsName[24];
-    char sOsVersion[24];
+    char sOsName[32];
+    char sOsVersion[64];
     char sArch[24];
 
     /* e_phnum, e_shnum and e_shstrndx as stored in the header (nPhnum, nShnum

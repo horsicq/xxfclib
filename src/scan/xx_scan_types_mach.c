@@ -39,7 +39,7 @@ bool xx_scan_type_is_macho_fat(xx_io_device *device, const uint8_t head[64], siz
     }
     count = xx_scan_type_u32(head + 4, big_endian);
     record_size = is_64 ? 32U : 20U;
-    if (!count || count > 4096U || (uint64_t)count > ((uint64_t)file_size - 8U) / record_size) return false;
+    if (!count || count > 1000000U || (uint64_t)count > ((uint64_t)file_size - 8U) / record_size) return false;
     table_end = 8U + (uint64_t)count * record_size;
     for (index = 0; index < count; ++index) {
         uint8_t record[32];
@@ -81,7 +81,7 @@ xx_file_type_t xx_scan_type_detect_macho(xx_io_device *device, const uint8_t *he
     type = xx_scan_type_u32(head + 12, big_endian);
     count = xx_scan_type_u32(head + 16, big_endian);
     commands_size = xx_scan_type_u32(head + 20, big_endian);
-    if (type < 1U || type > 0xEU || count > 0xFFFFU || (int64_t)commands_size > file_size - (int64_t)header_size) return XX_FILE_TYPE_UNKNOWN;
+    if (type < 1U || type > 0xEU || !commands_size || count > 0xFFFFU || (int64_t)commands_size > file_size - (int64_t)header_size) return XX_FILE_TYPE_UNKNOWN;
     for (index = 0U; index < count; ++index) {
         uint8_t command[8];
         uint32_t size;

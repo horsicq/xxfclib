@@ -678,7 +678,19 @@ static int64_t mach_address_to_offset(xx_executable_input *pFile, uint32_t nCmds
     return -1;
 }
 
-static int inspect_parse_input(xx_executable_input *pFile, xx_macho_inspection *pMach)
+/* XMACH::getFileFormatInfo checks these commands in order, independent of file order. */
+static int mach_version_min_priority(uint32_t command)
+{
+    switch (command) {
+        case MACH_LC_VERSION_MIN_IPHONEOS: return 4;
+        case MACH_LC_VERSION_MIN_MACOSX: return 3;
+        case MACH_LC_VERSION_MIN_TVOS: return 2;
+        case MACH_LC_VERSION_MIN_WATCHOS: return 1;
+        default: return 0;
+    }
+}
+
+static int inspect_parse_input(xx_executable_input *pFile, xx_macho_inspection *pMach, bool os_only)
 {
     uint32_t nMagic = 0;
     int bBE = 0;
@@ -750,6 +762,14 @@ static int inspect_parse_input(xx_executable_input *pFile, xx_macho_inspection *
         if ((nCmdSize < 8) || (nOffset + nCmdSize > commands_end)) {
             break;
         }
+        if (os_only && nCmd != MACH_LC_BUILD_VERSION && !mach_version_min_priority(nCmd)) {
+            /* A complete LC_LOAD_DYLIB can still supply the Foundation version. */
+            uint32_t name = nCmd == MACH_LC_LOAD_DYLIB && nCmdSize >= 24 ? xx_exec_u32(pFile, nOffset + 8, bBE != 0) : 0;
+            if (name < 24 || name >= nCmdSize || xx_exec_u8(pFile, nOffset + nCmdSize - 1) != 0) {
+                nOffset += nCmdSize;
+                continue;
+            }
+        }
         if ((nCmd == MACH_LC_SYMTAB && nCmdSize < 24) || (nCmd == MACH_LC_DYLD_EXPORTS_TRIE && nCmdSize < 16) ||
             ((nCmd & 0x7fffffffU) == MACH_LC_DYLD_INFO && nCmdSize < 48) ||
             ((nCmd == MACH_LC_LOAD_DYLIB || nCmd == 0x80000018U || nCmd == 0x20U || nCmd == 0x8000001fU || nCmd == 0x80000023U) && nCmdSize < 24) ||
@@ -790,6 +810,7 @@ static int inspect_parse_input(xx_executable_input *pFile, xx_macho_inspection *
             pLib->pName = mach_basename(pFullName);
             if (!pLib->pName) pFile->failed = true;
             pLib->nCurrentVersion = nCurrentVersion;
+            pLib->nCommand = nCmd;
             xx_mem_free(pFullName);
             if (!xx_list_append(&vecLibs, pLib)) {
                 xx_mem_free(pLib->pName);
@@ -846,19 +867,14 @@ static int inspect_parse_input(xx_executable_input *pFile, xx_macho_inspection *
         } else if ((nCmd == MACH_LC_UNIXTHREAD || nCmd == MACH_LC_THREAD) && !bThread) {
             /* Images without LC_MAIN (UPX, static, pre-10.8) start at the thread PC. */
             bThread = mach_thread_pc(pFile, nOffset, nCmdSize, pMach->nCpuType, bBE, &nThreadPC);
-        } else if (nCmd == MACH_LC_BUILD_VERSION && nCmdSize >= 24) {
-            if (!bBuildVer) {
-                bBuildVer = 1;
-                nPlatform = xx_exec_u32(pFile, nOffset + 8, bBE ? true : false);
-                nMinos = xx_exec_u32(pFile, nOffset + 12, bBE ? true : false);
-            }
-        } else if ((nCmd == MACH_LC_VERSION_MIN_MACOSX) || (nCmd == MACH_LC_VERSION_MIN_IPHONEOS) || (nCmd == MACH_LC_VERSION_MIN_TVOS) ||
-                   (nCmd == MACH_LC_VERSION_MIN_WATCHOS)) {
-            if (!bVersionMin && nCmdSize >= 16) {
-                bVersionMin = 1;
-                nVersionMinCmd = nCmd;
-                nVersionMinValue = xx_exec_u32(pFile, nOffset + 8, bBE ? true : false);
-            }
+        } else if (nCmd == MACH_LC_BUILD_VERSION && !bBuildVer) {
+            bBuildVer = 1;
+            if (nCmdSize >= 12) nPlatform = xx_exec_u32(pFile, nOffset + 8, bBE != 0);
+            if (nCmdSize >= 16) nMinos = xx_exec_u32(pFile, nOffset + 12, bBE != 0);
+        } else if (mach_version_min_priority(nCmd) > mach_version_min_priority(nVersionMinCmd)) {
+            bVersionMin = 1;
+            nVersionMinCmd = nCmd;
+            nVersionMinValue = nCmdSize >= 12 ? xx_exec_u32(pFile, nOffset + 8, bBE != 0) : 0;
         }
 
         nOffset += nCmdSize;
@@ -866,10 +882,10 @@ static int inspect_parse_input(xx_executable_input *pFile, xx_macho_inspection *
 
     if (!bMain && bThread && !pFile->failed) pMach->nEntryPointOffset = mach_address_to_offset(pFile, nCmds, nHeaderSize, commands_end, bBE, nThreadPC);
 
-    mach_compute_os(pMach, bBuildVer, nPlatform, nMinos, bVersionMin, nVersionMinCmd, nVersionMinValue);
-
     pMach->nLibraryCount = (int)vecLibs.count;
     pMach->pLibraries = (xx_macho_inspect_library *)vecLibs.data;
+    mach_compute_os(pMach, bBuildVer, nPlatform, nMinos, bVersionMin, nVersionMinCmd, nVersionMinValue);
+
     pMach->nSectionCount = (int)vecSections.count;
     pMach->pSections = (xx_macho_inspect_section *)vecSections.data;
     if (nSymCount) {
@@ -982,7 +998,7 @@ int xx_macho_inspect_library_present(xx_macho_inspection *pMach, const char *pNa
     int i = 0;
 
     for (i = 0; i < pMach->nLibraryCount; i++) {
-        if (xx_rt_strcmp(pMach->pLibraries[i].pName, pName) == 0) {
+        if (pMach->pLibraries[i].nCommand == MACH_LC_LOAD_DYLIB && xx_rt_strcmp(pMach->pLibraries[i].pName, pName) == 0) {
             return 1;
         }
     }
@@ -996,7 +1012,7 @@ uint32_t xx_macho_inspect_library_current_version(xx_macho_inspection *pMach, co
     int i = 0;
 
     for (i = 0; i < pMach->nLibraryCount; i++) {
-        if (xx_rt_strcmp(pMach->pLibraries[i].pName, pName) == 0) {
+        if (pMach->pLibraries[i].nCommand == MACH_LC_LOAD_DYLIB && xx_rt_strcmp(pMach->pLibraries[i].pName, pName) == 0) {
             return pMach->pLibraries[i].nCurrentVersion;
         }
     }
@@ -1062,7 +1078,7 @@ int xx_macho_inspect_parse(xx_macho *reader, xx_macho_inspection *state, xx_pd_s
         if (saved >= 0) xx_io_seek64(reader->format.device, saved, XX_RT_SEEK_SET);
         return 0;
     }
-    result = inspect_parse_input(input, state);
+    result = inspect_parse_input(input, state, false);
     if (saved >= 0 && xx_io_seek64(reader->format.device, saved, XX_RT_SEEK_SET) != 0) input->failed = true;
     if (!result || input->failed || xx_pd_is_stopped(pd)) {
         xx_macho_inspect_free(state);
@@ -1080,6 +1096,21 @@ int xx_macho_inspect_analyze_from_device(xx_macho_inspection *state, xx_io_devic
     reader.format.device = device;
     reader.format.base_address = base;
     return xx_macho_inspect_parse(&reader, state, pd);
+}
+
+int xx_macho_inspect_os_from_device(xx_macho_inspection *state, xx_io_device *device, xx_pd_struct *pd)
+{
+    xx_executable_input input = {0};
+    int result;
+    if (!state || !device) return 0;
+    input.device = device;
+    input.size = xx_io_total_size(device);
+    input.pd = pd;
+    input.parsing = true;
+    result = inspect_parse_input(&input, state, true);
+    state->pInput = NULL;
+    state->bValid = 0;
+    return result;
 }
 
 const char *xx_macho_arch_name(uint32_t cpu_type, uint32_t cpu_subtype)

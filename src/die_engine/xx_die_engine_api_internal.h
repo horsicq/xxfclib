@@ -35,6 +35,8 @@ typedef enum {
     A_readSQword,
     A_getString,
     A_isJavaScriptMinified,
+    A_findSignatures,
+    A_findAnyBytes,
     A_findSignature,
     A_findString,
     A_findByte,
@@ -76,9 +78,11 @@ typedef enum {
     A_isUnicodeText,
     A_isText,
     A_getHeaderString,
+    A_getDisasmInfo,
     A_getDisasmLength,
     A_getDisasmString,
     A_getDisasmNextAddress,
+    A_is8,
     A_is16,
     A_is32,
     A_is64,
@@ -109,8 +113,17 @@ typedef enum {
     A_read_float,
     A_read_double,
     A_read_float16,
+    A_read_UUID_bytes,
+    A_read_bcd_uint8,
+    A_read_bcd_uint16,
+    A_read_bcd_uint32,
+    A_read_bcd_uint64,
     A_read_UUID,
     A_read_ucsdString,
+    A_isPE,
+    A_isFont,
+    A_getNumberOfHunks,
+    A_getHunkIdByNumber,
     A_isNE,
     A_isLE,
     A_isLX,
@@ -236,6 +249,8 @@ typedef enum {
     A_isConsole,
     A_isSignedFile,
     A_getSectionNameCollision,
+    A_isAmd64UnwindMetadataValid,
+    A_getAmd64UnwindError,
     A_getSectionNumber,
     A_getSectionNumberExp,
     A_isDll,
@@ -310,6 +325,9 @@ typedef enum {
     A_getProgramFileSize,
     A_getElfHeader_type,
     A_getElfHeader_machine,
+    A_getElfHeader_version,
+    A_getElfHeader_flags,
+    A_getElfHeader_ehsize,
     A_getElfHeader_entry,
     A_getElfHeader_phoff,
     A_getElfHeader_shoff,
@@ -320,7 +338,11 @@ typedef enum {
     A_getElfHeader_shstrndx,
     A_getRunPath,
     A_isNotePresent,
-    A_getLibraryCurrentVersion
+    A_getLibraryCurrentVersion,
+    A_getNumberOfSegments,
+    A_getNumberOfCommands,
+    A_getCommandId,
+    A_isCommandPresent
 } ApiId;
 
 typedef struct {
@@ -330,6 +352,11 @@ typedef struct {
 } ApiEntry;
 
 /* ------------------------------------------------------------- helpers */
+
+static inline bool script_integer(JSVal value, double minimum, double maximum)
+{
+    return value.tag == JT_NUM && value.u.n >= minimum && value.u.n <= maximum && (double)(cd_i64)value.u.n == value.u.n;
+}
 
 static inline DieEngine *die_engine_api_engine_of(JSCtx *pCtx)
 {
@@ -400,6 +427,7 @@ void die_engine_api_register_lx(JSCtx *pCtx, JSVal object);
 void die_engine_api_register_mach(JSCtx *pCtx, JSVal object);
 void die_engine_api_register_machofat(JSCtx *pCtx, JSVal object);
 void die_engine_api_register_msdos(JSCtx *pCtx, JSVal object);
+bool die_engine_api_dispatch_ne(DieEngine *pEngine, ApiId id, JSVal *pResult);
 void die_engine_api_register_ne(JSCtx *pCtx, JSVal object);
 void die_engine_api_register_npm(JSCtx *pCtx, JSVal object);
 void die_engine_api_register_pdf(JSCtx *pCtx, JSVal object);

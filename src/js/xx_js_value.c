@@ -210,6 +210,7 @@ JSStr *jsstr_new(JSCtx *pCtx, const char *pData, size_t nSize)
     }
 
     pStr->nRef = 1;
+    pStr->bText = 0;
     pStr->nSize = nSize;
 
     if (nSize && pData) {
@@ -242,6 +243,7 @@ JSVal js_str_take(JSCtx *pCtx, char *pData, size_t nSize, size_t nCapacity)
     pStr->bInline = 0;
     pStr->nPoolClass = JS_POOL_STRHDR;
     pStr->nRef = 1;
+    pStr->bText = 0;
     pStr->nSize = nSize;
     pStr->nCapacity = nCapacity - 1;
     pStr->pData = pData;
@@ -264,6 +266,14 @@ JSVal js_str_literal(JSCtx *pCtx, const char *pText, size_t nSize)
     pStr->nRef = 1;
     pStr->bInline = 1;
     pStr->nPoolClass = JS_POOL_STRHDR;
+    /* An ASCII suffix must not change how a binary prefix is indexed. */
+    pStr->bText = 0;
+    for (size_t i = 0; i < nSize; i++) {
+        if ((unsigned char)pText[i] >= 0xC2) {
+            pStr->bText = 1;
+            break;
+        }
+    }
     pStr->nSize = nSize;
     pStr->nCapacity = nSize;
     pStr->pData = (char *)pText;
@@ -271,6 +281,70 @@ JSVal js_str_literal(JSCtx *pCtx, const char *pText, size_t nSize)
     pStr->nRef = 2;
     *ppCached = pStr;
     return jsval_str(pStr);
+}
+
+JSVal js_string_part(JSCtx *pCtx, JSVal text, size_t nOffset, size_t nSize)
+{
+    JSVal result = js_strn(pCtx, text.u.s->pData + nOffset, nSize);
+    if (nSize) result.u.s->bText = text.u.s->bText;
+    return result;
+}
+
+/* Leave a lone byte intact. In particular, a Latin-1 escape need not be
+ * the start of a UTF-8 sequence. */
+static uint32_t string_next(const JSStr *pStr, size_t *pnByte)
+{
+    const unsigned char *p = (const unsigned char *)pStr->pData + *pnByte;
+    size_t nLeft = pStr->nSize - *pnByte;
+    unsigned i, n;
+    uint32_t c = *p;
+    (*pnByte)++;
+    if (!pStr->bText || c < 0xC2 || c > 0xF4) return c;
+    n = c < 0xE0 ? 2 : (c < 0xF0 ? 3 : 4);
+    if (nLeft < n) return c;
+    c &= 0x7F >> n;
+    for (i = 1; i < n; i++) {
+        if ((p[i] & 0xC0) != 0x80) return *p;
+        c = (c << 6) | (p[i] & 63);
+    }
+    if ((n == 3 && c < 0x800) || (n == 4 && c < 0x10000) || c > 0x10FFFF) return *p;
+    *pnByte += n - 1;
+    return c;
+}
+
+size_t js_string_next_byte(JSVal text, size_t nByte)
+{
+    if (nByte >= text.u.s->nSize) return nByte + 1;
+    string_next(text.u.s, &nByte);
+    return nByte;
+}
+
+/* In UTF-16 order supplementary characters begin with a high surrogate,
+ * before the BMP characters from U+E000 onwards. */
+static uint32_t string_unit(const JSStr *pStr, size_t *pnByte, uint32_t *pLow)
+{
+    uint32_t c = *pLow;
+    if (c) {
+        *pLow = 0;
+        return c;
+    }
+    c = string_next(pStr, pnByte);
+    if (c < 0x10000) return c;
+    *pLow = 0xDC00 + (c & 0x3FF);
+    return 0xD800 + ((c - 0x10000) >> 10);
+}
+
+int js_string_compare(JSVal left, JSVal right)
+{
+    JSStr *a = left.u.s, *b = right.u.s;
+    size_t i = 0, j = 0;
+    uint32_t x = 0, y = 0;
+    while ((i < a->nSize || x) && (j < b->nSize || y)) {
+        uint32_t u = string_unit(a, &i, &x);
+        uint32_t v = string_unit(b, &j, &y);
+        if (u != v) return u < v ? -1 : 1;
+    }
+    return (i < a->nSize || x) ? 1 : ((j < b->nSize || y) ? -1 : 0);
 }
 
 JSStr *jsstr_ref(JSStr *pStr)
@@ -479,6 +553,8 @@ static JSProp *jsprops_insert(JSCtx *pCtx, JSPropMap *pMap, const char *pKey, si
     pProp->value = js_undefined();
     pProp->bDeleted = pProp->bDontEnum = 0;
     pProp->bBorrowedKey = (uint8_t)bBorrowedKey;
+    pProp->bSelf = 0;
+    pProp->nArgument = 0;
     pMap->pIndex[nSlot] = (int32_t)pMap->nSize++;
     pMap->nLive++;
     return pProp;
@@ -1368,7 +1444,7 @@ int js_is_array_index(const char *pKey, size_t nKeySize, int64_t *pnIndex)
 
         nValue = nValue * 10 + (pKey[i] - '0');
 
-        if (nValue > 0x7FFFFFFFll) {
+        if (nValue >= 0xFFFFFFFFll) {
             return 0;
         }
     }
@@ -1385,55 +1461,69 @@ int js_is_array_index(const char *pKey, size_t nKeySize, int64_t *pnIndex)
     return bNegative ? 0 : 1;
 }
 
+/* Read the integer prefix once. For power-of-two bases keep two extra
+ * bits and fold all remaining nonzero bits into the low bit, so the final
+ * conversion to double rounds only once. */
+double js_parse_digits(const char *pData, size_t nSize, int nRadix, size_t *pnUsed)
+{
+    size_t i;
+    uint64_t nTop = 0;
+    double nScale = 1;
+    double nResult = 0;
+    int bBinary = !(nRadix & (nRadix - 1));
+
+    for (i = 0; i < nSize; i++) {
+        int nDigit;
+        char nChar = pData[i];
+        if (nChar >= '0' && nChar <= '9') nDigit = nChar - '0';
+        else if (nChar >= 'a' && nChar <= 'z') nDigit = nChar - 'a' + 10;
+        else if (nChar >= 'A' && nChar <= 'Z') nDigit = nChar - 'A' + 10;
+        else break;
+        if (nDigit >= nRadix) break;
+
+        if (!bBinary) {
+            nResult = nResult * nRadix + nDigit;
+        } else if (nTop < (1ULL << 54)) {
+            nTop = nTop * nRadix + nDigit;
+        } else {
+            if (nDigit) nTop |= 1;
+            nScale *= nRadix;
+        }
+    }
+
+    if (pnUsed) *pnUsed = i;
+    if (!i) return xx_rt_nan();
+    if (bBinary) return (double)nTop * nScale;
+    if (nRadix == 10 && i > 15) {
+        char *pCopy = xx_js_strndup(pData, i);
+        nResult = xx_rt_strtod(pCopy, NULL);
+        xx_js_free(pCopy);
+    }
+    return nResult;
+}
+
 double js_string_to_number(const char *pData, size_t nSize)
 {
-    size_t nStart = 0;
-    size_t nEnd = nSize;
-    char *pCopy = NULL;
-    const char *pEndPtr = NULL;
-    double nResult = 0;
+    size_t nStart = js_skip_number_space(pData, nSize);
+    size_t nUsed;
+    double nResult;
 
-    while ((nStart < nEnd) && ((unsigned char)pData[nStart] <= ' ')) {
-        nStart++;
-    }
+    if (nStart == nSize) return 0;
+    pData += nStart;
+    nSize -= nStart;
 
-    while ((nEnd > nStart) && ((unsigned char)pData[nEnd - 1] <= ' ')) {
-        nEnd--;
-    }
-
-    if (nStart == nEnd) {
-        return 0;
-    }
-
-    pCopy = xx_js_strndup(pData + nStart, nEnd - nStart);
-
-    if (((xx_rt_strncmp(pCopy, "0x", 2) == 0) || (xx_rt_strncmp(pCopy, "0X", 2) == 0)) &&
-        (((pCopy[2] >= '0') && (pCopy[2] <= '9')) || ((pCopy[2] >= 'a') && (pCopy[2] <= 'f')) || ((pCopy[2] >= 'A') && (pCopy[2] <= 'F')))) {
-        /* A hex digit must follow: strtoull would otherwise skip white space
-         * and accept a sign ("0x -1"), and a bare "0x" falls to strtod -> NaN. */
-        nResult = (double)xx_rt_strtoull(pCopy + 2, &pEndPtr, 16);
-        /* "0x" with no digits is NaN, not strtoull's empty conversion. */
-        if (pEndPtr == pCopy + 2) {
-            xx_js_free(pCopy);
-            return xx_rt_nan();
-        }
-    } else if (xx_rt_strcmp(pCopy, "Infinity") == 0 || xx_rt_strcmp(pCopy, "+Infinity") == 0) {
-        xx_js_free(pCopy);
-        return xx_rt_inf();
-    } else if (xx_rt_strcmp(pCopy, "-Infinity") == 0) {
-        xx_js_free(pCopy);
-        return (-xx_rt_inf());
+    if (nSize >= 2 && pData[0] == '0' && (pData[1] == 'x' || pData[1] == 'X')) {
+        nResult = js_parse_digits(pData + 2, nSize - 2, 16, &nUsed);
+        nUsed += 2;
     } else {
-        nResult = xx_rt_strtod(pCopy, &pEndPtr);
-    }
-
-    if ((pEndPtr == NULL) || (*pEndPtr != 0)) {
+        const char *pEnd;
+        char *pCopy = xx_js_strndup(pData, nSize);
+        nResult = xx_rt_strtod(pCopy, &pEnd);
+        nUsed = (size_t)(pEnd - pCopy);
         xx_js_free(pCopy);
-        return xx_rt_nan();
     }
 
-    xx_js_free(pCopy);
-
+    if (!nUsed || js_skip_number_space(pData + nUsed, nSize - nUsed) != nSize - nUsed) return xx_rt_nan();
     return nResult;
 }
 
@@ -1471,7 +1561,7 @@ JSVal js_to_primitive(JSCtx *pCtx, JSVal value, int bPreferString)
         }
     }
 
-    return js_str(pCtx, "[object Object]");
+    return js_throw(pCtx, "TypeError: cannot convert object to primitive value");
 }
 
 double js_to_number(JSCtx *pCtx, JSVal value)
@@ -1632,7 +1722,7 @@ JSVal js_number_to_string(JSCtx *pCtx, double nValue, int nRadix)
             xx_buf_append_str(&buf, sTmp + nPos);
             xx_buf_append_char(&buf, '.');
 
-            for (i = 0; (i < 20) && (nFrac > 0); i++) {
+            for (i = 0; (i < ((nRadix & (nRadix - 1)) ? 20 : 1074)) && (nFrac > 0); i++) {
                 int nDigit = 0;
 
                 nFrac *= nRadix;
@@ -1774,6 +1864,7 @@ JSVal js_concat_str_assign(JSCtx *pCtx, JSVal left, JSVal right)
     /* Appending nothing must not write: the text may be a literal's. */
     if (right.u.s->nSize) {
         js_copy_bytes(pStr->pData + pStr->nSize, right.u.s->pData, right.u.s->nSize);
+        pStr->bText |= right.u.s->bText;
         pStr->nSize = nNeeded;
         pStr->pData[nNeeded] = 0;
     }
@@ -1811,6 +1902,7 @@ int js_concat_primitive(JSCtx *pCtx, JSVal left, JSVal right, JSVal *pResult)
     if (nRight > SIZE_MAX - nLeft - 1) return 0;
 
     pStr = jsstr_new(pCtx, NULL, nLeft + nRight);
+    pStr->bText = (left.tag == JT_STR && left.u.s->bText) || (right.tag == JT_STR && right.u.s->bText);
     js_copy_bytes(pStr->pData, pLeft, nLeft);
     js_copy_bytes(pStr->pData + nLeft, pRight, nRight);
     pStr->pData[nLeft + nRight] = 0;
@@ -1832,6 +1924,7 @@ JSVal js_concat_str(JSCtx *pCtx, JSVal left, JSVal right)
         return js_throw(pCtx, "RangeError: string too long");
     }
     JSStr *pStr = jsstr_new(pCtx, NULL, nSizeA + nSizeB);
+    pStr->bText = (a.tag == JT_STR && a.u.s->bText) || (b.tag == JT_STR && b.u.s->bText);
 
     xx_rt_memcpy(pStr->pData, js_str_data(a), nSizeA);
     xx_rt_memcpy(pStr->pData + nSizeA, js_str_data(b), nSizeB);
@@ -1844,6 +1937,17 @@ JSVal js_concat_str(JSCtx *pCtx, JSVal left, JSVal right)
 }
 
 /* ---------------------------------------------------------- object model  */
+
+/* Resolve by name, since declaring another local can move the entries. */
+static JSProp *argument_binding(JSObj *pObj, JSProp *pProp)
+{
+    if (pObj->cls == JCLASS_ARGUMENTS && pProp->nArgument) {
+        JSNode *pParam = pObj->pFnNode->a->ppList[pProp->nArgument - 1];
+        JSProp *pBinding = jsprops_find_hashed(&pObj->pScope->pVars->props, pParam->pStr, pParam->nStrSize, pParam->nStrHash);
+        if (pBinding) return pBinding;
+    }
+    return pProp;
+}
 
 static JSVal jsobj_get_own_hashed(JSCtx *pCtx, JSObj *pObj, const char *pKey, size_t nKeySize, uint32_t nHash, int *pbFound)
 {
@@ -1863,7 +1967,7 @@ static JSVal jsobj_get_own_hashed(JSCtx *pCtx, JSObj *pObj, const char *pKey, si
             if (pbFound) *pbFound = 1;
             return js_num((double)pObj->nArrayLen * (nKeySize == 10 ? 4 : 1));
         }
-        if (js_is_array_index(pKey, nKeySize, &index)) {
+        if (js_is_array_index(pKey, nKeySize, &index) && index <= INT32_MAX) {
             if (index < pObj->nArrayLen) {
                 if (pbFound) *pbFound = 1;
                 return js_num((double)pObj->pUint32Data[index]);
@@ -1923,7 +2027,7 @@ static JSVal jsobj_get_own_hashed(JSCtx *pCtx, JSObj *pObj, const char *pKey, si
             *pbFound = 1;
         }
 
-        return js_dup(pProp->value);
+        return js_dup(argument_binding(pObj, pProp)->value);
     }
 
     return js_undefined();
@@ -1940,6 +2044,11 @@ JSVal jsobj_get_own(JSCtx *pCtx, JSObj *pObj, const char *pKey, size_t nKeySize,
     }
 
     return jsobj_get_own_hashed(pCtx, pObj, pKey, nKeySize, xx_js_hash_str(pKey, nKeySize), pbFound);
+}
+
+static int restricted_callee(JSObj *pObj, const char *pKey, size_t nKeySize)
+{
+    return pObj->cls == JCLASS_ARGUMENTS && pObj->bStrict && nKeySize == 6 && jskey_equal(pKey, "callee", 6);
 }
 
 /* The key hash is computed once and reused for the whole prototype walk.
@@ -1963,7 +2072,8 @@ JSVal jsobj_get_hashed(JSCtx *pCtx, JSObj *pObj, const char *pKey, size_t nKeySi
             JSProp *pProp = jsprops_find_hashed(&pCurrent->props, pKey, nKeySize, nHash);
 
             if (pProp) {
-                return js_dup(pProp->value);
+                if (restricted_callee(pCurrent, pKey, nKeySize)) return js_throw(pCtx, "TypeError: strict arguments.callee");
+                return js_dup(argument_binding(pCurrent, pProp)->value);
             }
         }
 
@@ -2018,13 +2128,19 @@ static void jsobj_put_impl(JSCtx *pCtx, JSObj *pObj, const char *pKey, size_t nK
         return;
     }
 
+    if (restricted_callee(pObj, pKey, nKeySize)) {
+        js_release(pCtx, value);
+        js_throw(pCtx, "TypeError: strict arguments.callee");
+        return;
+    }
+
     if (pObj->cls == JCLASS_UINT32_ARRAY) {
         int64_t index;
         if ((nKeySize == 6 && jskey_equal(pKey, "length", 6)) || (nKeySize == 10 && jskey_equal(pKey, "byteLength", 10))) {
             js_release(pCtx, value);
             return;
         }
-        if (js_is_array_index(pKey, nKeySize, &index)) {
+        if (js_is_array_index(pKey, nKeySize, &index) && index <= INT32_MAX) {
             if (index < pObj->nArrayLen) pObj->pUint32Data[index] = (uint32_t)js_to_int32(pCtx, value);
             js_release(pCtx, value);
             return;
@@ -2032,15 +2148,25 @@ static void jsobj_put_impl(JSCtx *pCtx, JSObj *pObj, const char *pKey, size_t nK
     }
 
     if ((pObj->cls == JCLASS_ARRAY) && (nKeySize == 6) && jskey_equal(pKey, "length", 6)) {
-        int64_t nNewLen = js_to_int64(pCtx, value);
-        if (nNewLen < 0) {
-            nNewLen = 0;
+        double nLength = js_to_number(pCtx, value);
+        int64_t nNewLen;
+        /* ES5 15.4.5.1 compares ToUint32(value) with ToNumber(value).
+         * Object conversion can run script on both calls. */
+        if (value.tag == JT_OBJ && !pCtx->bException) {
+            uint32_t nFirst = (uint32_t)js_to_int32(pCtx, js_num(nLength));
+            nLength = js_to_number(pCtx, value);
+            if (nLength != (double)nFirst) nLength = xx_rt_nan();
         }
-
-        /* An array index never exceeds a uint32, so neither may the length. */
-        if (nNewLen > 0xFFFFFFFFll) {
-            nNewLen = 0xFFFFFFFFll;
+        if (pCtx->bException) {
+            js_release(pCtx, value);
+            return;
         }
+        if (!(nLength >= 0 && nLength <= 4294967295.0 && nLength == xx_rt_floor(nLength))) {
+            js_release(pCtx, value);
+            js_throw(pCtx, "RangeError: invalid array length");
+            return;
+        }
+        nNewLen = (int64_t)nLength;
 
         if (nNewLen < pObj->nArrayLen) {
             size_t j;
@@ -2088,7 +2214,7 @@ static void jsobj_put_impl(JSCtx *pCtx, JSObj *pObj, const char *pKey, size_t nK
 
     if (pObj->cls == JCLASS_ARRAY) pObj->bArrayMapOrder = 1;
     pProp = jsprops_put_hashed_impl(pCtx, &pObj->props, pKey, nKeySize, pnHash ? *pnHash : xx_js_hash_str(pKey, nKeySize), bBorrowedKey);
-    jsprop_store(pCtx, pProp, value);
+    jsprop_store(pCtx, argument_binding(pObj, pProp), value);
 }
 
 void jsobj_put(JSCtx *pCtx, JSObj *pObj, const char *pKey, size_t nKeySize, JSVal value)
@@ -2357,12 +2483,12 @@ void js_set_index(JSCtx *pCtx, JSVal object, int64_t nIndex, JSVal value)
         if (jsarray_append_reserved(pArray, nIndex, value) || jsarray_put_dense(pCtx, pArray, nIndex, value)) return;
         /* jsobj_put would parse the index and retry the same dense write.
          * Outside js_is_array_index's range this is an ordinary named key. */
-        if ((uint64_t)nIndex <= 0x7FFFFFFFu && nIndex >= pArray->nArrayLen) pArray->nArrayLen = nIndex + 1;
+        if ((uint64_t)nIndex < 0xFFFFFFFFu && nIndex >= pArray->nArrayLen) pArray->nArrayLen = nIndex + 1;
         pArray->bArrayMapOrder = 1;
         nKeySize = js_index_key(sKey, nIndex);
         /* Unlike length, this bound never shrinks. Both indexed and named
          * writes advance it. Numeric descriptors force sparse mode. */
-        if (!pArray->bArraySparse && nIndex >= pArray->nArrayMapEnd && nIndex <= 0x7FFFFFFFll) {
+        if (!pArray->bArraySparse && nIndex >= pArray->nArrayMapEnd && nIndex < 0xFFFFFFFFll) {
             uint32_t nHash = xx_js_hash_str(sKey, nKeySize);
             pArray->nArrayMapEnd = (uint32_t)nIndex + 1;
             jsprop_store(pCtx, jsprops_insert(pCtx, &pArray->props, sKey, nKeySize, nHash, 0), value);

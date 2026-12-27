@@ -330,7 +330,8 @@ JSCtx *js_new(void)
     pCtx->pArrayProto = jsobj_new(pCtx, JCLASS_OBJECT, pCtx->pObjectProto);
     pCtx->pUint32ArrayProto = jsobj_new(pCtx, JCLASS_OBJECT, pCtx->pObjectProto);
     pCtx->pStringProto = jsobj_new(pCtx, JCLASS_OBJECT, pCtx->pObjectProto);
-    pCtx->pNumberProto = jsobj_new(pCtx, JCLASS_OBJECT, pCtx->pObjectProto);
+    pCtx->pNumberProto = jsobj_new(pCtx, JCLASS_NUMBER, pCtx->pObjectProto);
+    pCtx->pNumberProto->primitive = js_num(0);
     pCtx->pBooleanProto = jsobj_new(pCtx, JCLASS_OBJECT, pCtx->pObjectProto);
     pCtx->pRegExpProto = jsobj_new(pCtx, JCLASS_OBJECT, pCtx->pObjectProto);
     pCtx->pErrorProto = jsobj_new(pCtx, JCLASS_OBJECT, pCtx->pObjectProto);

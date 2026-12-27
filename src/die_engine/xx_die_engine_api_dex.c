@@ -60,7 +60,7 @@ static cd_u32 dex_u16(DieEngine *pEngine, cd_i64 nOffset, int bBigEndian)
  * item of type TYPE_STRING_ID_ITEM; its count is clamped to the file; the
  * string data offsets are compared as signed 32-bit values starting from 0,
  * and the pool is sorted unless one offset is below the previous one. */
-static int dex_is_string_pool_sorted(DieEngine *pEngine)
+static cd_u32 dex_string_table(DieEngine *pEngine, cd_u32 *pOffset)
 {
     cd_i64 nSize = xx_io_total_size(pEngine->device);
     int bBigEndian = (dex_u32(pEngine, 0x28, 0) == 0x78563412U);
@@ -72,10 +72,9 @@ static int dex_is_string_pool_sorted(DieEngine *pEngine)
     cd_i64 nStringsOffset = 0;
     cd_i64 nCount = 0;
     cd_i64 i = 0;
-    cd_i32 nPrev = 0;
-
+    *pOffset = 0;
     if ((nMapOff == 0) || (nMapOff > nSize - 4)) {
-        return 1;
+        return 0;
     }
 
     nDeclared = dex_u32(pEngine, nMapOff, bBigEndian);
@@ -94,12 +93,19 @@ static int dex_is_string_pool_sorted(DieEngine *pEngine)
         }
     }
 
-    if ((nStringsOffset <= 0) || (nStringsOffset >= nSize)) {
-        return 1;
-    }
-
+    if ((nStringsOffset <= 0) || (nStringsOffset >= nSize)) return 0;
     nCount = (nSize - nStringsOffset) / 4;
-    if (nCount > nStringsCount) nCount = nStringsCount;
+    *pOffset = (cd_u32)nStringsOffset;
+    return (cd_u32)(nCount < nStringsCount ? nCount : nStringsCount);
+}
+
+static int dex_is_string_pool_sorted(DieEngine *pEngine)
+{
+    cd_u32 offset;
+    cd_i64 nCount = dex_string_table(pEngine, &offset);
+    cd_i64 nStringsOffset = offset, i;
+    int bBigEndian = (dex_u32(pEngine, 0x28, 0) == 0x78563412U);
+    cd_i32 nPrev = 0;
 
     for (i = 0; (i < nCount) && !xx_pd_is_stopped(pEngine->pd); i++) {
         cd_i32 nValue = (cd_i32)dex_u32(pEngine, nStringsOffset + i * 4, bBigEndian);
@@ -148,7 +154,7 @@ static const xx_dex_legacy *dex_legacy(DieEngine *pEngine)
  * table matches the regular expression with a non-empty captured(0), the
  * XBinary::isStringInListPresentExp test Qt runs over XDEX::getStrings.
  * Strings are passed as their MUTF-8 bytes. */
-static int dex_string_present_exp(DieEngine *pEngine, const char *pPattern)
+static int dex_string_present_exp(DieEngine *pEngine, const xx_dex *dex, const char *pPattern)
 {
     xx_regex *pRegExp = NULL;
     char *pError = NULL;
@@ -174,12 +180,12 @@ static int dex_string_present_exp(DieEngine *pEngine, const char *pPattern)
     }
 
     pnCaps = (cd_i32 *)cd_malloc((size_t)(xx_regex_ngroups(pRegExp) + 1) * 2 * sizeof(cd_i32));
-    nCount = pEngine->dex.header.string_ids_size;
+    nCount = dex->header.string_ids_size;
 
     for (i = 0; pnCaps && (i < nCount) && !bFound && !pEngine->bStop && !xx_pd_is_stopped(pEngine->pd); i++) {
         xx_dex_string_info info;
 
-        if (!xx_dex_read_string_info(&pEngine->dex, i, (size_t)1 << 24, &info, pEngine->pd)) {
+        if (!xx_dex_read_string_info(dex, i, (size_t)1 << 24, &info, pEngine->pd)) {
             continue;
         }
 
@@ -195,7 +201,7 @@ static int dex_string_present_exp(DieEngine *pEngine, const char *pPattern)
             nCapacity = info.byte_size + 1;
         }
 
-        if (!xx_dex_read_string(&pEngine->dex, i, pBuffer, nCapacity, NULL, pEngine->pd)) {
+        if (!xx_dex_read_string(dex, i, pBuffer, nCapacity, NULL, pEngine->pd)) {
             continue;
         }
 
@@ -216,22 +222,22 @@ static int dex_string_present_exp(DieEngine *pEngine, const char *pPattern)
 bool die_engine_api_dispatch_dex(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int nArgc, JSVal *pArgv, JSVal *pResult)
 {
     switch (id) {
-        case A_isDexStringPresent: {
+        case A_isDexStringPresent:
+        case A_isDexItemStringPresent:
+        case A_isDexStringPresentExp: {
             char *pString = arg_string(pCtx, nArgc, pArgv, 0);
-            int bResult = pEngine->bHasDex ? xx_dex_string_present(&pEngine->dex, pString) : 0;
-
+            int bResult = 0;
+            if (pEngine->bHasDex) {
+                /* DEX_Script uses the map list for these queries, independently of the header-based API. */
+                xx_dex view = pEngine->dex;
+                view.header.string_ids_size = dex_string_table(pEngine, &view.header.string_ids_off);
+                if (view.header.string_ids_size) {
+                    if (id == A_isDexStringPresentExp) bResult = dex_string_present_exp(pEngine, &view, pString);
+                    else if (id == A_isDexItemStringPresent) bResult = xx_dex_item_string_present(&view, pString);
+                    else bResult = xx_dex_string_present(&view, pString);
+                }
+            }
             cd_free(pString);
-
-            *pResult = js_bool(bResult);
-            return true;
-        }
-
-        case A_isDexItemStringPresent: {
-            char *pString = arg_string(pCtx, nArgc, pArgv, 0);
-            int bResult = pEngine->bHasDex ? xx_dex_item_string_present(&pEngine->dex, pString) : 0;
-
-            cd_free(pString);
-
             *pResult = js_bool(bResult);
             return true;
         }
@@ -264,16 +270,6 @@ bool die_engine_api_dispatch_dex(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int 
          * valid one (CXAPKiD's unsorted_string_pool, APKiD dexlib 1.x). Unlike
          * isStringPoolSorted() it does not go through the map list. */
         case A_isStringPoolSortedByHeader: *pResult = js_bool(!dex_legacy(pEngine)->unsorted_string_pool); return true;
-
-        case A_isDexStringPresentExp: {
-            char *pPattern = arg_string(pCtx, nArgc, pArgv, 0);
-            int bResult = dex_string_present_exp(pEngine, pPattern);
-
-            cd_free(pPattern);
-
-            *pResult = js_bool(bResult);
-            return true;
-        }
 
         default: break;
     }

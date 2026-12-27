@@ -250,6 +250,9 @@ cd_i64 die_engine_signature_find(DieEngine *pEngine, cd_i64 nOffset, cd_i64 nSiz
         }
     } else if (signature.count > 0) {
         nResult = pEngine->bStop ? -1 : xx_io_signature_find(pEngine->device, nOffset, nSize, &signature, &pEngine->sigContext, pEngine->pd);
+        /* XBinary's fixed patterns must fit entirely inside the search range, including wildcards. */
+        if (nResult >= 0 && nSize >= 0 && !x_strchr(pNormalized, '$') && !x_strchr(pNormalized, '#') && !x_strchr(pNormalized, '+') &&
+            (cd_i64)(x_strlen(pNormalized) / 2) > nSize - (nResult - nOffset)) nResult = -1;
     }
     xx_data_signature_free(&signature);
     xx_str_free(pNormalized);
@@ -493,6 +496,10 @@ static void run_script(DieEngine *pEngine, DBSignature *pRecord, int bCallDetect
      * reports "<name>: [n ms]" afterwards. Only detection scripts go through
      * it; the _init scripts are evaluated elsewhere and are not measured.  */
     if (bCallDetect) {
+        /* Each rule supplies its own entry point. */
+        global = js_global(pCtx);
+        js_set(pCtx, global, "detect", js_undefined());
+        js_release(pCtx, global);
         die_engine_profile_text(pEngine, pRecord->pName);
         nProfileStart = die_engine_profile_start(pEngine);
         if (nProfileStart >= 0) {
@@ -1023,6 +1030,7 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
         pEngine->bHasDex = xx_dex_analyze(&pEngine->dex, NULL);
     } else if ((pEngine->fileType == XFT_MACHO) || (pEngine->fileType == XFT_MACHO32) || (pEngine->fileType == XFT_MACHO64)) {
         pEngine->bHasMach = xx_macho_inspect_analyze_from_device(&pEngine->mach, pEngine->device, 0, NULL);
+        if (!pEngine->bHasMach) pEngine->bHasMach = xx_macho_inspect_os_from_device(&pEngine->mach, pEngine->device, pd);
     } else if (pEngine->fileType == XFT_PYC) {
         xx_pyc_init(&pEngine->pyc, pEngine->device, 0);
         pEngine->bHasPyc = xx_pyc_analyze(&pEngine->pyc, NULL);
@@ -1055,14 +1063,24 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
                 xx_memory_map_cleanup(&binaryMap);
                 xx_memory_map_init(&binaryMap);
             }
-        } else if (pEngine->fileType == XFT_AMIGAHUNK) {
-            xx_amigahunk amiga;
-            xx_amigahunk_init(&amiga, pEngine->device, 0);
-            if (xx_amigahunk_handle_base_info(&amiga.format, pd) &&
-                xx_amigahunk_get_memory_map(&amiga.format, XX_MEMORY_MAP_MODE_SEGMENTS, &binaryMap, pd)) {
-                script_map = 1;
+        } else if (pEngine->fileType == XFT_AMIGAHUNK || pEngine->bHasMach) {
+            if (pEngine->bHasMach) {
+                xx_macho *mach = &pEngine->machReader;
+                xx_macho_init(mach, pEngine->device, 0);
+                if (xx_macho_handle_base_info(&mach->format, pd) &&
+                    xx_macho_get_memory_map(&mach->format, XX_MEMORY_MAP_MODE_SEGMENTS, &binaryMap, pd)) {
+                    /* XMACH::getBaseAddress uses the size of the first unflagged segment. */
+                    binaryMap.module_address = mach->segment_count && !mach->segments[0].flags ? mach->segments[0].virtual_size : 0;
+                    script_map = 1;
+                }
+            } else {
+                xx_amigahunk *amiga = &pEngine->amiga;
+                xx_amigahunk_init(amiga, pEngine->device, 0);
+                if (xx_amigahunk_handle_base_info(&amiga->format, pd) &&
+                    xx_amigahunk_get_memory_map(&amiga->format, XX_MEMORY_MAP_MODE_SEGMENTS, &binaryMap, pd)) {
+                    script_map = 1;
+                }
             }
-            xx_amigahunk_destroy(&amiga);
             if (!script_map) {
                 xx_memory_map_cleanup(&binaryMap);
                 xx_memory_map_init(&binaryMap);
@@ -1077,7 +1095,11 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
             if (!xx_pd_is_stopped(pd)) xx_pd_set_error(pd, XXFC_ERR_IO, "Cannot initialize executable signature map");
             return 0;
         }
-        pEngine->nBits = (script_map && pEngine->fileType != XFT_LE && pEngine->fileType != XFT_LX && pEngine->fileType != XFT_AMIGAHUNK) ? 16 : 32;
+        pEngine->nBits = 32;
+        if (script_map && (pEngine->fileType == XFT_MSDOS || pEngine->fileType == XFT_NE || pEngine->fileType == XFT_LE ||
+                           (pEngine->fileType == XFT_AMIGAHUNK && !pEngine->amiga.has_reloc32))) pEngine->nBits = 16;
+        if (pEngine->fileType == XFT_BINARY || pEngine->fileType == XFT_PDF || pEngine->fileType == XFT_ZIP ||
+            pEngine->fileType == XFT_JAR || pEngine->fileType == XFT_APK) pEngine->nBits = 0;
         /* XELF::getMode / XMACH::getMode: a 64-bit class or magic is MODE_64,
          * which is what Binary_Script::is64() and the disassembler mode read. */
         if ((pEngine->bHasElf && pEngine->elf.bIs64) || (pEngine->bHasMach && pEngine->mach.bIs64)) pEngine->nBits = 64;
@@ -1094,6 +1116,9 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
             /* XCOM maps its code at 0x100, after the virtual PSP. Absolute
              * jump fields (####) contain that address, not a file offset. */
             cd_u64 nBase = pEngine->fileType == XFT_COM ? 0x100 : 0;
+            if (pEngine->fileType == XFT_BINARY || pEngine->bHasElf) binaryMap.module_address = 0;
+            if (pEngine->fileType == XFT_PDF || pEngine->fileType == XFT_DEX || pEngine->fileType == XFT_ZIP ||
+                pEngine->fileType == XFT_JAR || pEngine->fileType == XFT_APK) nBase = XX_INVALID_ADDRESS;
             xx_memory_map_add_part(&binaryMap, 0, binaryMap.binary_size, nBase, binaryMap.binary_size, XX_FILE_PART_DATA, 0, "Data", false);
         }
         pEngine->pMap = &binaryMap;
@@ -1273,6 +1298,8 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
 
     xx_dex_destroy(&pEngine->dex);
 
+    if (pEngine->fileType == XFT_AMIGAHUNK) xx_amigahunk_destroy(&pEngine->amiga);
+    if (pEngine->bHasMach) xx_macho_destroy(&pEngine->machReader);
     xx_macho_inspect_free(&pEngine->mach);
 
     xx_pyc_destroy(&pEngine->pyc);

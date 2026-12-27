@@ -481,9 +481,13 @@ static JSScopeLayout *prepare_scope_layout(JSNode *pFn)
     pLayout->nArgumentsSlot = pLayout->nSelfSlot = -1;
     if (pFn->bNeedsArguments) pLayout->nArgumentsSlot = layout_add(pLayout, sArguments, sizeof(sArguments) - 1, xx_js_hash_str(sArguments, sizeof(sArguments) - 1));
     if (pFn->pStr && pFn->pStr[0] && pFn->nNum != 0 && pFn->bStrKey) pLayout->nSelfSlot = layout_add(pLayout, pFn->pStr, pFn->nStrSize, pFn->nStrHash);
+    /* The function name is outside its activation. A parameter, arguments
+     * binding or hoisted declaration of that name shadows it. */
+    if (pLayout->nSelfSlot >= 0 && pLayout->nSelfSlot != pLayout->nArgumentsSlot) pLayout->pEntries[pLayout->nSelfSlot].bSelf = 1;
     for (i = 0; i < nParams; i++) {
         JSNode *pParam = pParams->ppList[i];
         pLayout->pParamSlots[i] = layout_add(pLayout, pParam->pStr, pParam->nStrSize, pParam->nStrHash);
+        pLayout->pEntries[pLayout->pParamSlots[i]].bSelf = 0;
     }
     for (i = 0; i < nSteps; i++) {
         JSHoistStep *pStep = &pPlan->steps[i];
@@ -493,6 +497,7 @@ static JSScopeLayout *prepare_scope_layout(JSNode *pFn)
         if (pNode) {
             if (pStep->nDepth > pLayout->nMaxDepth) pLayout->nMaxDepth = pStep->nDepth;
             nSlot = layout_add(pLayout, pNode->pStr, pNode->nStrSize, pNode->nStrHash);
+            pLayout->pEntries[nSlot].bSelf = 0;
             if (pNode->type != N_FUNCTION) nSlot = -1;
         }
         pLayout->pStepSlots[i] = nSlot;

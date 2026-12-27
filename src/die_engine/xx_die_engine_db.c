@@ -82,6 +82,7 @@ typedef struct db_metadata_blob {
     XFileType fileType;
     char *pText;
     size_t nSize;
+    int bWrapped;
 } db_metadata_blob;
 
 static char *db_normalize_metadata_tags(const char *pText, size_t nSize)
@@ -316,7 +317,7 @@ static int db_metadata_name_type(const char *pName, XFileType *pFileType)
     return 0;
 }
 
-static int db_metadata_tar_path_type(const char *pPath, XFileType *pFileType)
+static int db_metadata_tar_path_type(const char *pPath, XFileType *pFileType, int *pWrapped)
 {
     const char *pStart = pPath;
     const char *pLastSlash;
@@ -331,8 +332,12 @@ static int db_metadata_tar_path_type(const char *pPath, XFileType *pFileType)
     if (!pLastSlash) return 0;
     pDirectoryStart = pStart;
     for (pCursor = pStart; pCursor < pLastSlash; ++pCursor) {
-        if (*pCursor == '/' || *pCursor == '\\') pDirectoryStart = pCursor + 1;
+        if (*pCursor == '/' || *pCursor == '\\') {
+            if (pDirectoryStart != pStart) return 0;
+            pDirectoryStart = pCursor + 1;
+        }
     }
+    *pWrapped = (pDirectoryStart != pStart);
     nDirectorySize = (size_t)(pLastSlash - pDirectoryStart);
     if (!db_ascii_span_equal(pDirectoryStart, nDirectorySize, "_metadata", 9U)) return 0;
     return db_metadata_name_type(pLastSlash + 1, pFileType);
@@ -377,9 +382,9 @@ static void db_sort_loaded_records(DBase *pDb, int nBefore, DBKind kind)
         added.nCount = pDb->nCount - nBefore;
         xx_scan_sort_database_records(&added);
     }
-    /* loadDatabase sorts the newly loaded list, appends it, and sorts the
-     * complete list once more, even for an existing empty custom directory. */
-    xx_scan_sort_database_records(pDb);
+    /* The comparison depends on the pair, so another pass would move rules
+     * again. One pass gives exactly the order of the Qt 5 build. */
+    if (nBefore > 0) xx_scan_merge_database_records(pDb, nBefore);
 }
 
 static int is_signature_path(const char *pPath)
@@ -1029,6 +1034,8 @@ int db_load_tar(DBase *pDb, const char *pTarPath, DBKind kind)
     size_t nMetadataCount = 0;
     size_t nMetadataCapacity = 0;
     int bReadError = 0;
+    char sWrapper[256] = {0};
+    int bCommonRoot = 1;
 
     if (!pDb || !pTarPath || !pTarPath[0]) {
         return 0;
@@ -1054,6 +1061,7 @@ int db_load_tar(DBase *pDb, const char *pTarPath, DBKind kind)
         uint64_t nSize = 0;
         char typeflag = 0;
         char sName[256];
+        int bWrapped = 0;
         char *pC = NULL;
         char *pData = NULL;
         size_t nPad = 0;
@@ -1135,20 +1143,42 @@ int db_load_tar(DBase *pDb, const char *pTarPath, DBKind kind)
             }
         }
 
-        if (typeflag == '5') {
+        if (typeflag != '0' && typeflag != '\0' && typeflag != '7') {
             cd_free(pData);
             continue;
         }
 
         fileType = file_type_from_tar_path(sName, &pBaseName);
 
-        if (db_metadata_tar_path_type(sName, &fileType)) {
+        /* Only a common top-level directory may precede _metadata. */
+        if (bCommonRoot) {
+            const char *pStart = sName;
+            const char *pSlash;
+            while (*pStart == '/' || (pStart[0] == '.' && pStart[1] == '/')) pStart += *pStart == '/' ? 1 : 2;
+            pSlash = xx_rt_strchr(pStart, '/');
+            if (pSlash) {
+                size_t nLength = (size_t)(pSlash - pStart);
+                if (!sWrapper[0]) {
+                    int j;
+                    x_memcpy(sWrapper, pStart, nLength);
+                    sWrapper[nLength] = 0;
+                    for (j = 0; g_directories[j].pDirectory; ++j) {
+                        if (cd_stricmp_ascii(sWrapper, g_directories[j].pDirectory) == 0) bCommonRoot = 0;
+                    }
+                } else if (!db_ascii_span_equal(sWrapper, xx_rt_strlen(sWrapper), pStart, nLength)) {
+                    bCommonRoot = 0;
+                }
+            }
+        }
+
+        if (db_metadata_tar_path_type(sName, &fileType, &bWrapped)) {
             if (nMetadataCount == nMetadataCapacity) {
                 nMetadataCapacity = nMetadataCapacity ? nMetadataCapacity * 2U : 8U;
                 pMetadata = (db_metadata_blob *)cd_realloc(pMetadata, nMetadataCapacity * sizeof(*pMetadata));
             }
             pMetadata[nMetadataCount].fileType = fileType;
             pMetadata[nMetadataCount].pText = pData;
+            pMetadata[nMetadataCount].bWrapped = bWrapped;
             pMetadata[nMetadataCount].nSize = (size_t)nSize;
             ++nMetadataCount;
         } else if (is_signature_name(pBaseName)) {
@@ -1165,6 +1195,7 @@ int db_load_tar(DBase *pDb, const char *pTarPath, DBKind kind)
         if (!bReadError && pDb->nCount > nBefore) {
             db_apply_stored_metadata(pDb, nBefore);
             for (i = 0; i < nMetadataCount; ++i) {
+                if (pMetadata[i].bWrapped && !bCommonRoot) continue;
                 db_apply_metadata_text(pDb, kind, pMetadata[i].fileType, pMetadata[i].pText, pMetadata[i].nSize);
             }
         }

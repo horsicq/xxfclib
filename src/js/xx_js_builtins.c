@@ -68,7 +68,8 @@ static double this_number(JSCtx *pCtx, JSVal thisVal)
         return js_to_number(pCtx, thisVal.u.o->primitive);
     }
 
-    return js_to_number(pCtx, thisVal);
+    js_throw(pCtx, "TypeError: Number method called on a non-number");
+    return xx_rt_nan();
 }
 
 static int64_t clamp_index(double nValue, int64_t nLength)
@@ -168,6 +169,8 @@ static JSVal fn_object_tostring(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pA
     (void)nArgc;
     (void)pArgv;
     (void)pUser;
+
+    if (thisVal.tag == JT_OBJ && thisVal.u.o->cls == JCLASS_ARGUMENTS) return js_str(pCtx, "[object Arguments]");
 
     if ((thisVal.tag == JT_OBJ) && (thisVal.u.o->cls == JCLASS_ARRAY)) {
         JSVal join = js_get(pCtx, thisVal, "join");
@@ -425,6 +428,7 @@ static JSVal fn_array_push(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, 
         js_set_index(pCtx, thisVal, nLength + i, js_dup(pArgv[i]));
     }
 
+    if (!js_is_array(thisVal) || nLength + nArgc > UINT32_MAX) js_set(pCtx, thisVal, "length", js_num((double)(nLength + nArgc)));
     return js_num((double)(nLength + nArgc));
 }
 
@@ -439,6 +443,7 @@ static JSVal fn_array_pop(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, v
     (void)pUser;
 
     if (nLength <= 0) {
+        if (!js_is_array(thisVal)) js_set(pCtx, thisVal, "length", js_num(0));
         return js_undefined();
     }
 
@@ -447,10 +452,67 @@ static JSVal fn_array_pop(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, v
 
     if (thisVal.tag == JT_OBJ) {
         jsobj_del(pCtx, thisVal.u.o, sKey);
-        if (thisVal.u.o->cls == JCLASS_ARRAY) thisVal.u.o->nArrayLen = nLength - 1;
+        if (js_is_array(thisVal)) thisVal.u.o->nArrayLen = nLength - 1;
+        else js_set(pCtx, thisVal, "length", js_num((double)(nLength - 1)));
     }
 
     return result;
+}
+
+/* Only an undefined read needs a separate presence check. Inherited
+ * elements count, but an absent element must stay absent when moved. */
+static int array_read(JSCtx *pCtx, JSVal array, int64_t nIndex, JSVal *pItem)
+{
+    char sKey[32];
+    *pItem = js_get_index(pCtx, array, nIndex);
+    if (pItem->tag != JT_UNDEF) return 1;
+    xx_rt_snprintf(sKey, sizeof(sKey), "%lld", (long long)nIndex);
+    return js_has(pCtx, array, sKey);
+}
+
+/* A large nominal length can be almost entirely holes. Beyond the dense
+ * part, skip a gap by looking for the next own or inherited index. Do
+ * this only for sparse ranges, and repeat after any callback mutation. */
+static int array_next(JSCtx *pCtx, JSVal array, int64_t *pi, int64_t nEnd, JSVal *pItem)
+{
+    while (*pi < nEnd) {
+        JSObj *pObj;
+        if (array_read(pCtx, array, *pi, pItem)) return 1;
+        (*pi)++;
+        if (!js_is_array(array) || (uint64_t)*pi < array.u.o->nArrayUsed || nEnd - *pi < 256 ||
+            array.u.o->props.nSize > (uint64_t)(nEnd - *pi) / 64) continue;
+        {
+            int64_t nNext = nEnd;
+            for (pObj = array.u.o; pObj; pObj = pObj->pProto) {
+                size_t j;
+                for (j = 0; j < pObj->props.nSize; j++) {
+                    JSProp *p = &pObj->props.pEntries[j];
+                    int64_t nIndex;
+                    if (!p->bDeleted && js_is_array_index(p->pKey, p->nKeySize, &nIndex) && nIndex >= *pi && nIndex < nNext) nNext = nIndex;
+                }
+            }
+            *pi = nNext;
+        }
+    }
+    return 0;
+}
+
+static void array_write(JSCtx *pCtx, JSVal array, int64_t nIndex, JSVal item, int bPresent)
+{
+    if (bPresent) {
+        js_set_index(pCtx, array, nIndex, item);
+    } else if (array.tag == JT_OBJ) {
+        char sKey[32];
+        xx_rt_snprintf(sKey, sizeof(sKey), "%lld", (long long)nIndex);
+        jsobj_del(pCtx, array.u.o, sKey);
+    }
+}
+
+static void array_move(JSCtx *pCtx, JSVal array, int64_t nTo, int64_t nFrom)
+{
+    JSVal item;
+    int bPresent = array_read(pCtx, array, nFrom, &item);
+    array_write(pCtx, array, nTo, item, bPresent);
 }
 
 static JSVal fn_array_shift(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
@@ -465,6 +527,7 @@ static JSVal fn_array_shift(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
     (void)pUser;
 
     if (nLength <= 0) {
+        if (!js_is_array(thisVal)) js_set(pCtx, thisVal, "length", js_num(0));
         return js_undefined();
     }
 
@@ -475,14 +538,15 @@ static JSVal fn_array_shift(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
     result = js_get_index(pCtx, thisVal, 0);
 
     for (i = 1; i < nLength; i++) {
-        js_set_index(pCtx, thisVal, i - 1, js_get_index(pCtx, thisVal, i));
+        array_move(pCtx, thisVal, i - 1, i);
     }
 
     xx_rt_snprintf(sKey, sizeof(sKey), "%lld", (long long)(nLength - 1));
 
     if (thisVal.tag == JT_OBJ) {
         jsobj_del(pCtx, thisVal.u.o, sKey);
-        if (thisVal.u.o->cls == JCLASS_ARRAY) thisVal.u.o->nArrayLen = nLength - 1;
+        if (js_is_array(thisVal)) thisVal.u.o->nArrayLen = nLength - 1;
+        else js_set(pCtx, thisVal, "length", js_num((double)(nLength - 1)));
     }
 
     return result;
@@ -500,19 +564,20 @@ static JSVal fn_array_unshift(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
     }
 
     for (i = nLength - 1; i >= 0; i--) {
-        js_set_index(pCtx, thisVal, i + nArgc, js_get_index(pCtx, thisVal, i));
+        array_move(pCtx, thisVal, i + nArgc, i);
     }
 
     for (i = 0; i < nArgc; i++) {
         js_set_index(pCtx, thisVal, i, js_dup(pArgv[i]));
     }
 
+    js_set(pCtx, thisVal, "length", js_num((double)(nLength + nArgc)));
     return js_num((double)(nLength + nArgc));
 }
 
 /* Append primitives without allocating temporary JS strings. Object conversion
  * stays on the ordinary ToString path, exactly once and in argument order. */
-static int append_value_string(JSCtx *pCtx, xx_buf_t *pBuf, JSVal value)
+static int append_value_string(JSCtx *pCtx, xx_buf_t *pBuf, JSVal value, int *pbText)
 {
     JSVal text;
     char sNumber[64];
@@ -522,7 +587,9 @@ static int append_value_string(JSCtx *pCtx, xx_buf_t *pBuf, JSVal value)
     }
 
     switch (value.tag) {
-        case JT_STR: return xx_buf_append(pBuf, js_str_data(value), js_str_len(value));
+        case JT_STR:
+            *pbText |= value.u.s->bText;
+            return xx_buf_append(pBuf, js_str_data(value), js_str_len(value));
         case JT_UNDEF: return xx_buf_append(pBuf, "undefined", 9);
         case JT_NULL: return xx_buf_append(pBuf, "null", 4);
         case JT_BOOL: return xx_buf_append(pBuf, value.u.b ? "true" : "false", value.u.b ? 4 : 5);
@@ -541,6 +608,7 @@ static int append_value_string(JSCtx *pCtx, xx_buf_t *pBuf, JSVal value)
         return 0;
     }
 
+    *pbText |= text.u.s->bText;
     xx_buf_append(pBuf, js_str_data(text), js_str_len(text));
     js_release(pCtx, text);
 
@@ -565,7 +633,7 @@ static JSVal string_from_buffer(JSCtx *pCtx, xx_buf_t *pBuf)
 /* Validate the whole range before borrowing it: primitive conversion cannot
  * call script, whereas a hole or object must retain the observable Get and
  * ToString order of the general path. Separator conversion has already run. */
-static int array_join_dense_primitives(JSCtx *pCtx, JSVal array, int64_t nLength, const char *pSeparator, size_t nSeparatorSize, JSVal *pResult)
+static int array_join_dense_primitives(JSCtx *pCtx, JSVal array, int64_t nLength, const char *pSeparator, size_t nSeparatorSize, int bText, JSVal *pResult)
 {
     JSObj *pArray;
     JSVal *pItems;
@@ -605,6 +673,7 @@ static int array_join_dense_primitives(JSCtx *pCtx, JSVal array, int64_t nLength
         }
         switch (item.tag) {
             case JT_STR:
+                bText |= item.u.s->bText;
                 pPiece = item.u.s->pData;
                 nPiece = item.u.s->nSize;
                 break;
@@ -631,6 +700,7 @@ static int array_join_dense_primitives(JSCtx *pCtx, JSVal array, int64_t nLength
     }
     pText[nOffset] = 0;
     *pResult = js_str_take(pCtx, pText, nOffset, nCapacity + 1);
+    if (nOffset) pResult->u.s->bText = bText;
     return 1;
 
 too_large:
@@ -646,6 +716,8 @@ static JSVal fn_array_join(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, 
     JSVal separator = js_undefined();
     const char *pSeparator = ",";
     size_t nSeparatorSize = 1;
+    int bText = 0;
+    JSVal result;
 
     (void)pUser;
 
@@ -659,14 +731,12 @@ static JSVal fn_array_join(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, 
 
         pSeparator = js_str_data(separator);
         nSeparatorSize = js_str_len(separator);
+        bText = nLength > 1 && separator.u.s->bText;
     }
 
-    {
-        JSVal result;
-        if (array_join_dense_primitives(pCtx, thisVal, nLength, pSeparator, nSeparatorSize, &result)) {
-            js_release(pCtx, separator);
-            return result;
-        }
+    if (array_join_dense_primitives(pCtx, thisVal, nLength, pSeparator, nSeparatorSize, bText, &result)) {
+        js_release(pCtx, separator);
+        return result;
     }
 
     xx_buf_init(&buf);
@@ -680,7 +750,7 @@ static JSVal fn_array_join(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, 
         }
 
         if (bOkay && (item.tag != JT_UNDEF) && (item.tag != JT_NULL)) {
-            bOkay = append_value_string(pCtx, &buf, item);
+            bOkay = append_value_string(pCtx, &buf, item, &bText);
         }
 
         js_release(pCtx, item);
@@ -694,7 +764,20 @@ static JSVal fn_array_join(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, 
 
     js_release(pCtx, separator);
 
-    return string_from_buffer(pCtx, &buf);
+    result = string_from_buffer(pCtx, &buf);
+    if (result.tag == JT_STR && result.u.s->nSize) result.u.s->bText = bText;
+    return result;
+}
+
+static void array_copy(JSCtx *pCtx, JSVal result, int64_t nOffset, JSVal source, int64_t nStart, int64_t nEnd)
+{
+    int64_t i;
+    for (i = nStart; i < nEnd; i++) {
+        JSVal item;
+        if (!array_next(pCtx, source, &i, nEnd, &item)) break;
+        js_set_index(pCtx, result, nOffset + (i - nStart), item);
+    }
+    if (nEnd > nStart) result.u.o->nArrayLen = nOffset + (nEnd - nStart);
 }
 
 static JSVal fn_array_slice(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
@@ -703,14 +786,10 @@ static JSVal fn_array_slice(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
     int64_t nStart = (nArgc > 0) ? clamp_index(js_to_number(pCtx, pArgv[0]), nLength) : 0;
     int64_t nEnd = ((nArgc > 1) && (pArgv[1].tag != JT_UNDEF)) ? clamp_index(js_to_number(pCtx, pArgv[1]), nLength) : nLength;
     JSVal result = js_new_array(pCtx);
-    int64_t i = 0;
-    int64_t nCount = 0;
 
     (void)pUser;
 
-    for (i = nStart; i < nEnd; i++) {
-        js_set_index(pCtx, result, nCount++, js_get_index(pCtx, thisVal, i));
-    }
+    array_copy(pCtx, result, 0, thisVal, nStart, nEnd);
 
     return result;
 }
@@ -719,15 +798,10 @@ static JSVal fn_array_splice(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv
 {
     int64_t nLength = js_array_length(pCtx, thisVal);
     int64_t nStart = (nArgc > 0) ? clamp_index(js_to_number(pCtx, pArgv[0]), nLength) : 0;
-    /* The reference engine narrows the delete count to an int32 before it
-     * clamps, so 2^32 + 1 deletes one element and 1e300 deletes none.     */
-    /* splice() with no start deletes nothing; splice(start) deletes to the end. */
-    int64_t nDelete = (nArgc == 0) ? 0 : (nArgc > 1) ? (int64_t)js_to_int32(pCtx, pArgv[1]) : (nLength - nStart);
+    /* Clamp the integer count before narrowing, including +Infinity. */
+    int64_t nDelete = (nArgc == 0) ? 0 : (nArgc > 1) ? js_to_int64(pCtx, pArgv[1]) : (nLength - nStart);
     JSVal removed = js_new_array(pCtx);
-    JSVal tail = js_new_array(pCtx);
     int64_t i = 0;
-    int64_t nCount = 0;
-    int64_t nTail = 0;
     int64_t nInsert = (nArgc > 2) ? (nArgc - 2) : 0;
     int64_t nNewLength = 0;
 
@@ -743,22 +817,18 @@ static JSVal fn_array_splice(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv
         nDelete = nLength - nStart;
     }
 
-    for (i = 0; i < nDelete; i++) {
-        js_set_index(pCtx, removed, nCount++, js_get_index(pCtx, thisVal, nStart + i));
-    }
+    array_copy(pCtx, removed, 0, thisVal, nStart, nStart + nDelete);
 
-    for (i = nStart + nDelete; i < nLength; i++) {
-        js_set_index(pCtx, tail, nTail++, js_get_index(pCtx, thisVal, i));
+    /* Move the tail in the direction that preserves unread elements. */
+    nNewLength = nLength - nDelete + nInsert;
+    if (nInsert < nDelete) {
+        for (i = nStart + nDelete; i < nLength; i++) array_move(pCtx, thisVal, i - nDelete + nInsert, i);
+    } else if (nInsert > nDelete) {
+        for (i = nLength - 1; i >= nStart + nDelete; i--) array_move(pCtx, thisVal, i - nDelete + nInsert, i);
     }
-
-    nNewLength = nStart;
 
     for (i = 0; i < nInsert; i++) {
-        js_set_index(pCtx, thisVal, nNewLength++, js_dup(pArgv[2 + i]));
-    }
-
-    for (i = 0; i < nTail; i++) {
-        js_set_index(pCtx, thisVal, nNewLength++, js_get_index(pCtx, tail, i));
+        js_set_index(pCtx, thisVal, nStart + i, js_dup(pArgv[2 + i]));
     }
 
     for (i = nNewLength; i < nLength; i++) {
@@ -771,14 +841,7 @@ static JSVal fn_array_splice(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv
         }
     }
 
-    /* Only an Array owns a nominal length: a Uint32Array's length is its
-     * allocation, and growing it here would let later index writes run past
-     * the buffer. */
-    if (thisVal.tag == JT_OBJ && thisVal.u.o->cls == JCLASS_ARRAY) {
-        thisVal.u.o->nArrayLen = nNewLength;
-    }
-
-    js_release(pCtx, tail);
+    js_set(pCtx, thisVal, "length", js_num((double)nNewLength));
 
     return removed;
 }
@@ -786,29 +849,18 @@ static JSVal fn_array_splice(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv
 static JSVal fn_array_concat(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     JSVal result = js_new_array(pCtx);
-    int64_t nCount = 0;
-    int64_t i = 0;
     int j = 0;
 
     (void)pUser;
 
-    {
-        int64_t nLength = js_array_length(pCtx, thisVal);
-
-        for (i = 0; i < nLength; i++) {
-            js_set_index(pCtx, result, nCount++, js_get_index(pCtx, thisVal, i));
-        }
-    }
+    if (js_is_array(thisVal)) array_copy(pCtx, result, 0, thisVal, 0, js_array_length(pCtx, thisVal));
+    else js_array_push(pCtx, result, js_dup(thisVal));
 
     for (j = 0; j < nArgc; j++) {
         if ((pArgv[j].tag == JT_OBJ) && (pArgv[j].u.o->cls == JCLASS_ARRAY)) {
-            int64_t nLength = js_array_length(pCtx, pArgv[j]);
-
-            for (i = 0; i < nLength; i++) {
-                js_set_index(pCtx, result, nCount++, js_get_index(pCtx, pArgv[j], i));
-            }
+            array_copy(pCtx, result, result.u.o->nArrayLen, pArgv[j], 0, js_array_length(pCtx, pArgv[j]));
         } else {
-            js_set_index(pCtx, result, nCount++, js_dup(pArgv[j]));
+            js_array_push(pCtx, result, js_dup(pArgv[j]));
         }
     }
 
@@ -832,8 +884,10 @@ static JSVal fn_array_indexof(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
     }
 
     for (; i < nLength; i++) {
-        JSVal item = js_get_index(pCtx, thisVal, i);
-        int bMatch = js_strict_equals(pCtx, item, search);
+        JSVal item;
+        int bMatch;
+        if (!array_next(pCtx, thisVal, &i, nLength, &item)) break;
+        bMatch = js_strict_equals(pCtx, item, search);
 
         js_release(pCtx, item);
 
@@ -870,8 +924,10 @@ static JSVal fn_array_lastindexof(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *
     }
 
     for (; i >= 0; i--) {
-        JSVal item = js_get_index(pCtx, thisVal, i);
-        int bMatch = js_strict_equals(pCtx, item, search);
+        JSVal item;
+        int bMatch;
+        if (!array_read(pCtx, thisVal, i, &item)) continue;
+        bMatch = js_strict_equals(pCtx, item, search);
 
         js_release(pCtx, item);
 
@@ -893,11 +949,12 @@ static JSVal fn_array_reverse(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
     (void)pUser;
 
     for (i = 0; i < nLength / 2; i++) {
-        JSVal a = js_get_index(pCtx, thisVal, i);
-        JSVal b = js_get_index(pCtx, thisVal, nLength - 1 - i);
+        JSVal a, b;
+        int bLeft = array_read(pCtx, thisVal, i, &a);
+        int bRight = array_read(pCtx, thisVal, nLength - 1 - i, &b);
 
-        js_set_index(pCtx, thisVal, i, b);
-        js_set_index(pCtx, thisVal, nLength - 1 - i, a);
+        array_write(pCtx, thisVal, i, b, bRight);
+        array_write(pCtx, thisVal, nLength - 1 - i, a, bLeft);
     }
 
     return js_dup(thisVal);
@@ -928,6 +985,7 @@ static JSVal array_iterate(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, 
 
     if ((kind == ITER_MAP) || (kind == ITER_FILTER)) {
         result = js_new_array(pCtx);
+        if (kind == ITER_MAP && nLength > 0) result.u.o->nArrayLen = nLength;
     } else if (kind == ITER_EVERY) {
         result = js_bool(1);
     } else if (kind == ITER_SOME) {
@@ -939,30 +997,7 @@ static JSVal array_iterate(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, 
         JSVal item;
         JSVal callResult;
 
-        /* The iteration methods skip holes: no prototype lookup and no
-         * callback for a missing element of a dense array, and nothing
-         * exists past its used part however large the nominal length is. */
-        if (thisVal.tag == JT_OBJ && thisVal.u.o->cls == JCLASS_ARRAY) {
-            if (!thisVal.u.o->bArraySparse && i < (int64_t)thisVal.u.o->nArrayUsed) {
-                if ((int)thisVal.u.o->pArrayData[thisVal.u.o->nArrayStart + i].tag < 0) {
-                    continue;
-                }
-            } else {
-                /* Past the dense part an element can only live in the
-                 * property map (a far index write): a missing key is a hole,
-                 * and with no live property at all the rest is holes. */
-                char sKey[32];
-                size_t nKeySize;
-                if (thisVal.u.o->props.nLive == 0) {
-                    break;
-                }
-                nKeySize = (size_t)xx_rt_snprintf(sKey, sizeof(sKey), "%lld", (long long)i);
-                if (!jsprops_find(&thisVal.u.o->props, sKey, nKeySize)) {
-                    continue;
-                }
-            }
-        }
-        item = js_get_index(pCtx, thisVal, i);
+        if (!array_next(pCtx, thisVal, &i, nLength, &item)) break;
 
         args[0] = item;
         args[1] = js_num((double)i);
@@ -1058,22 +1093,19 @@ static JSVal fn_array_reduce(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv
         return js_throw(pCtx, "TypeError: callback is not a function");
     }
 
-    if ((nArgc <= 1) && (nLength == 0)) {
-        return js_throw(pCtx, "TypeError: Reduce of empty array with no initial value");
-    }
-
     if (nArgc > 1) {
         accumulator = js_dup(pArgv[1]);
-    } else if (nLength > 0) {
-        accumulator = js_get_index(pCtx, thisVal, 0);
-        i = 1;
+    } else {
+        if (!array_next(pCtx, thisVal, &i, nLength, &accumulator)) return js_throw(pCtx, "TypeError: Reduce of empty array with no initial value");
+        i++;
     }
 
     for (; i < nLength; i++) {
         JSVal args[4];
-        JSVal item = js_get_index(pCtx, thisVal, i);
+        JSVal item;
         JSVal result;
 
+        if (!array_next(pCtx, thisVal, &i, nLength, &item)) break;
         args[0] = accumulator;
         args[1] = item;
         args[2] = js_num((double)i);
@@ -1117,7 +1149,7 @@ static JSVal fn_string_ctor(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
 static JSVal fn_string_fromcharcode(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     xx_buf_t buf;
-    int i = 0;
+    int i = 0, bText = 0;
     JSVal result;
 
     (void)thisVal;
@@ -1146,6 +1178,7 @@ static JSVal fn_string_fromcharcode(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal
         }
 
         result = js_strn(pCtx, buf.data, buf.size);
+        result.u.s->bText = 1;
         xx_buf_free(&buf);
 
         return result;
@@ -1156,6 +1189,7 @@ static JSVal fn_string_fromcharcode(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal
     for (i = 0; i < nArgc; i++) {
         uint32_t nCode = (uint32_t)js_to_int32(pCtx, pArgv[i]) & 0xFFFF;
 
+        if (nCode >= 0x100) bText = 1;
         /* Strings are byte strings (length, charCodeAt and indexOf count
          * bytes), so a code below 256 is one byte: the scripts build raw
          * signatures this way and compare them with Binary.getString. Only
@@ -1173,6 +1207,7 @@ static JSVal fn_string_fromcharcode(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal
     }
 
     result = js_strn(pCtx, buf.data, buf.size);
+    if (buf.size) result.u.s->bText = bText;
     xx_buf_free(&buf);
 
     return result;
@@ -1601,6 +1636,20 @@ static size_t string_trim_space_size(const char *pData, size_t nSize)
     return 0;
 }
 
+/* Numeric conversion accepts the BOM, but not zero width space. */
+size_t js_skip_number_space(const char *pData, size_t nSize)
+{
+    size_t i = 0;
+    while (i < nSize) {
+        size_t nSpace = string_trim_space_size(pData + i, nSize - i);
+        if (nSpace == 3 && !xx_rt_memcmp(pData + i, "\xE2\x80\x8B", 3)) break;
+        if (!nSpace && nSize - i >= 3 && !xx_rt_memcmp(pData + i, "\xEF\xBB\xBF", 3)) nSpace = 3;
+        if (!nSpace) break;
+        i += nSpace;
+    }
+    return i;
+}
+
 static size_t string_trim_last_size(const char *pData, size_t nStart, size_t nEnd)
 {
     const unsigned char *pBytes = (const unsigned char *)pData;
@@ -1665,7 +1714,7 @@ static JSVal fn_string_concat(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
 {
     JSVal text = js_builtin_string_value(pCtx, thisVal);
     xx_buf_t buf;
-    int i;
+    int i, bText;
 
     (void)pUser;
 
@@ -1673,18 +1722,21 @@ static JSVal fn_string_concat(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArg
         return text;
     }
 
+    bText = text.u.s->bText;
     xx_buf_init(&buf);
     xx_buf_append(&buf, js_str_data(text), js_str_len(text));
     js_release(pCtx, text);
 
     for (i = 0; i < nArgc; i++) {
-        if (!append_value_string(pCtx, &buf, pArgv[i])) {
+        if (!append_value_string(pCtx, &buf, pArgv[i], &bText)) {
             xx_buf_free(&buf);
             return js_has_exception(pCtx) ? js_undefined() : js_throw(pCtx, "RangeError: string allocation failed");
         }
     }
 
-    return string_from_buffer(pCtx, &buf);
+    text = string_from_buffer(pCtx, &buf);
+    if (text.tag == JT_STR && text.u.s->nSize) text.u.s->bText = bText;
+    return text;
 }
 
 /* Assignment fusion must use the captured native function's identity: the
@@ -1717,7 +1769,7 @@ static JSVal fn_number_ctor(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv,
 static JSVal fn_number_tostring(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     double nValue = this_number(pCtx, thisVal);
-    int nRadix = (nArgc > 0) ? (int)js_to_int64(pCtx, pArgv[0]) : 10;
+    int64_t nRadix = (ARG(0).tag != JT_UNDEF) ? js_to_int64(pCtx, pArgv[0]) : 10;
 
     (void)pUser;
 
@@ -1725,7 +1777,7 @@ static JSVal fn_number_tostring(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pA
         return js_throw(pCtx, "RangeError: toString() radix must be between 2 and 36");
     }
 
-    return js_number_to_string(pCtx, nValue, nRadix);
+    return js_number_to_string(pCtx, nValue, (int)nRadix);
 }
 
 static JSVal fn_number_valueof(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
@@ -1740,20 +1792,26 @@ static JSVal fn_number_valueof(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pAr
 static JSVal fn_number_tofixed(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, void *pUser)
 {
     double nValue = this_number(pCtx, thisVal);
-    int nDigits = (nArgc > 0) ? (int)js_to_int64(pCtx, pArgv[0]) : 0;
+    int64_t nDigits = (nArgc > 0) ? js_to_int64(pCtx, pArgv[0]) : 0;
     char sBuf[512];
 
     (void)pUser;
 
     if ((nDigits < 0) || (nDigits > 100)) {
-        nDigits = 0;
+        return js_throw(pCtx, "RangeError: toFixed() digits must be between 0 and 100");
     }
 
-    if (nValue != nValue) {
-        return js_str(pCtx, "NaN");
+    if (xx_rt_fabs(nValue) >= 1e21) {
+        return js_number_to_string(pCtx, nValue, 10);
     }
 
-    xx_rt_dtoa_fixed(nValue, nDigits, sBuf, sizeof(sBuf));
+    /* Decide the sign before rounding, even for a result of zero. */
+    if (nValue < 0) {
+        sBuf[0] = '-';
+        xx_rt_dtoa_fixed(-nValue, (int)nDigits, sBuf + 1, sizeof(sBuf) - 1);
+    } else {
+        xx_rt_dtoa_fixed(nValue, (int)nDigits, sBuf, sizeof(sBuf));
+    }
 
     return js_str(pCtx, sBuf);
 }
@@ -1921,11 +1979,7 @@ static double date_make_time(double nHours, double nMinutes, double nSeconds, do
         return xx_rt_nan();
     }
 
-    /* Hours, minutes and seconds arrive already narrowed to an int32; the
-     * millisecond field is the one component the reference engine keeps as
-     * a full double, and it floors it rather than truncating towards zero
-     * (a ms of -1.9 moves the time value back by 2, not by 1).            */
-    return date_trunc(nHours) * 3600000.0 + date_trunc(nMinutes) * 60000.0 + date_trunc(nSeconds) * 1000.0 + xx_rt_floor(nMs);
+    return date_trunc(nHours) * 3600000.0 + date_trunc(nMinutes) * 60000.0 + date_trunc(nSeconds) * 1000.0 + date_trunc(nMs);
 }
 
 static double date_time_clip(double nTime)
@@ -1937,38 +1991,15 @@ static double date_time_clip(double nTime)
     return date_trunc(nTime);
 }
 
-/* The reference engine rejects a NaN component but narrows every other one
- * to an int32, so Infinity and 1e300 both behave as zero.                  */
-static double date_component(JSCtx *pCtx, JSVal value, int *pbNaN)
-{
-    double nValue = js_to_number(pCtx, value);
-
-    if (nValue != nValue) {
-        *pbNaN = 1;
-
-        return 0;
-    }
-
-    return (double)js_to_int32(pCtx, js_num(nValue));
-}
-
 static double date_from_parts(JSCtx *pCtx, int nArgc, JSVal *pArgv)
 {
-    int bNaN = 0;
-    double nYear = date_component(pCtx, pArgv[0], &bNaN);
-    double nMonth = (nArgc > 1) ? date_component(pCtx, pArgv[1], &bNaN) : 0;
-    double nDate = (nArgc > 2) ? date_component(pCtx, pArgv[2], &bNaN) : 1;
-    double nHours = (nArgc > 3) ? date_component(pCtx, pArgv[3], &bNaN) : 0;
-    double nMinutes = (nArgc > 4) ? date_component(pCtx, pArgv[4], &bNaN) : 0;
-    double nSeconds = (nArgc > 5) ? date_component(pCtx, pArgv[5], &bNaN) : 0;
-    /* Deliberately NOT narrowed: a millisecond count of 1e16 has to push the
-     * time value out of the clip range and give NaN, which an int32 wrap
-     * would hide.                                                         */
+    double nYear = date_trunc(js_to_number(pCtx, pArgv[0]));
+    double nMonth = (nArgc > 1) ? js_to_number(pCtx, pArgv[1]) : 0;
+    double nDate = (nArgc > 2) ? js_to_number(pCtx, pArgv[2]) : 1;
+    double nHours = (nArgc > 3) ? js_to_number(pCtx, pArgv[3]) : 0;
+    double nMinutes = (nArgc > 4) ? js_to_number(pCtx, pArgv[4]) : 0;
+    double nSeconds = (nArgc > 5) ? js_to_number(pCtx, pArgv[5]) : 0;
     double nMs = (nArgc > 6) ? js_to_number(pCtx, pArgv[6]) : 0;
-
-    if (bNaN) {
-        return xx_rt_nan();
-    }
 
     if ((nYear >= 0) && (nYear <= 99)) {
         nYear = 1900 + nYear;
@@ -2181,6 +2212,7 @@ static JSVal fn_math_unary(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, 
             /* floor(x + 0.5) rounds 0.49999999999999994 up and misplaces
              * values whose x + 0.5 is not representable. */
             double nFloor = xx_rt_floor(nValue);
+            if (nValue >= -0.5 && nValue < 0) return js_num(-0.0);
             return js_num(((nValue - nFloor) >= 0.5) ? (nFloor + 1) : nFloor);
         }
         case MATH_SQRT: return js_num(xx_rt_sqrt(nValue));
@@ -2214,7 +2246,7 @@ static JSVal fn_math_min(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, vo
             return js_num(xx_rt_nan());
         }
 
-        if (nValue < nResult) {
+        if (nValue < nResult || (nValue == 0 && nResult == 0 && xx_rt_signbit(nValue))) {
             nResult = nValue;
         }
     }
@@ -2237,7 +2269,7 @@ static JSVal fn_math_max(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, vo
             return js_num(xx_rt_nan());
         }
 
-        if (nValue > nResult) {
+        if (nValue > nResult || (nValue == 0 && nResult == 0 && !xx_rt_signbit(nValue))) {
             nResult = nValue;
         }
     }
@@ -2271,18 +2303,13 @@ static JSVal fn_parseint(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, vo
     JSVal text = js_to_string(pCtx, ARG(0));
     const char *pData = js_str_data(text);
     size_t nSize = js_str_len(text);
-    size_t i = 0;
-    int nRadix = (nArgc > 1) ? (int)js_to_int64(pCtx, pArgv[1]) : 0;
+    size_t i = js_skip_number_space(pData, nSize);
+    int nRadix = (nArgc > 1) ? js_to_int32(pCtx, pArgv[1]) : 0;
     int bNegative = 0;
-    double nResult = 0;
-    int bAny = 0;
+    double nResult;
 
     (void)thisVal;
     (void)pUser;
-
-    while ((i < nSize) && ((unsigned char)pData[i] <= ' ')) {
-        i++;
-    }
 
     if ((i < nSize) && ((pData[i] == '+') || (pData[i] == '-'))) {
         bNegative = (pData[i] == '-');
@@ -2304,31 +2331,8 @@ static JSVal fn_parseint(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, vo
         return js_num(xx_rt_nan());
     }
 
-    for (; i < nSize; i++) {
-        int nDigit = -1;
-        char nChar = pData[i];
-
-        if ((nChar >= '0') && (nChar <= '9')) {
-            nDigit = nChar - '0';
-        } else if ((nChar >= 'a') && (nChar <= 'z')) {
-            nDigit = nChar - 'a' + 10;
-        } else if ((nChar >= 'A') && (nChar <= 'Z')) {
-            nDigit = nChar - 'A' + 10;
-        }
-
-        if ((nDigit < 0) || (nDigit >= nRadix)) {
-            break;
-        }
-
-        nResult = nResult * nRadix + nDigit;
-        bAny = 1;
-    }
-
+    nResult = js_parse_digits(pData + i, nSize - i, nRadix, NULL);
     js_release(pCtx, text);
-
-    if (!bAny) {
-        return js_num(xx_rt_nan());
-    }
 
     return js_num(bNegative ? -nResult : nResult);
 }
@@ -2338,7 +2342,9 @@ static JSVal fn_parsefloat(JSCtx *pCtx, JSVal thisVal, int nArgc, JSVal *pArgv, 
     JSVal text = js_to_string(pCtx, ARG(0));
     const char *pData = js_str_data(text);
     const char *pEnd = NULL;
-    double nResult = xx_rt_strtod(pData, &pEnd);
+    double nResult;
+    pData += js_skip_number_space(pData, js_str_len(text));
+    nResult = xx_rt_strtod(pData, &pEnd);
 
     (void)thisVal;
     (void)pUser;

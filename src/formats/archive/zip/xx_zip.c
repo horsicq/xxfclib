@@ -1225,6 +1225,34 @@ static bool xx_zip_c_terminated_name(xx_io_device *device, int64_t local, int64_
     return true;
 }
 
+/* The Info-ZIP Unicode Path extra field (0x7075): the UTF-8 name of an entry
+ * whose header name is in another code page. It counts only while its CRC-32
+ * is that of the header name; an empty or damaged one is ignored. NULL when
+ * there is none. */
+static wchar_t *xx_zip_unicode_path(const uint8_t *extra, size_t size, const char *name, size_t name_size)
+{
+    size_t at = 0U;
+    while (size - at >= 4U) {
+        size_t type = (size_t)extra[at] | ((size_t)extra[at + 1U] << 8), length = (size_t)extra[at + 2U] | ((size_t)extra[at + 3U] << 8);
+        const uint8_t *data = extra + at + 4U;
+        if (length > size - at - 4U) break;
+        if (type == 0x7075U && length > 5U && data[0] == 1U && data[5] != 0U && xx_zip_split_u32(data + 1) == xx_crc32(XX_CRC_TYPE_CRC32, name, name_size) &&
+            bounded_utf8(data + 5, length - 5U, NULL)) {
+            wchar_t *wide = NULL;
+            char *text = (char *)xx_mem_alloc(length - 4U);
+            if (text) {
+                xx_rt_memcpy(text, data + 5, length - 5U);
+                text[length - 5U] = '\0';
+                wide = xx_str_utf8_to_unicode(text);
+                xx_mem_free(text);
+            }
+            return wide;
+        }
+        at += 4U + length;
+    }
+    return NULL;
+}
+
 bool xx_zip_parse_cd_entry(xx_zip *zip, xx_io_device *device, int64_t dev_size, int64_t curr_offset, xx_archive_record *rec, int64_t *entry_size_out)
 {
     uint8_t fixed[46];
@@ -1351,6 +1379,17 @@ bool xx_zip_parse_cd_entry(xx_zip *zip, xx_io_device *device, int64_t dev_size, 
             wfn = xx_str_utf8_to_unicode(fn_buf);
         } else {
             wfn = xx_zip_cp437_to_unicode(fn_buf, display_length);
+        }
+        if (extra_len > 9U) {
+            uint8_t *extra = entry_ptr ? NULL : (uint8_t *)xx_mem_alloc(extra_len);
+            wchar_t *path = NULL;
+            if (entry_ptr) path = xx_zip_unicode_path(entry_ptr + 46 + fn_len, extra_len, fn_buf, fn_len);
+            else if (extra && xx_zip_read_exact_at(device, curr_offset + 46 + fn_len, extra, extra_len)) path = xx_zip_unicode_path(extra, extra_len, fn_buf, fn_len);
+            xx_mem_free(extra);
+            if (path) {
+                if (wfn) xx_str_wfree(wfn);
+                wfn = path;
+            }
         }
 
         bool name_set = xx_archive_record_set_original_name(rec, fn_buf);

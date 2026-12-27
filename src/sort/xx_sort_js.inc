@@ -34,11 +34,7 @@ static int sort_compare(JSCtx *pCtx, JSVal left, JSVal right, JSVal comparator)
         int nCmp = 0;
         if (!js_has_exception(pCtx)) b = js_to_string(pCtx, right);
         if (!js_has_exception(pCtx)) {
-            size_t nSizeA = js_str_len(a);
-            size_t nSizeB = js_str_len(b);
-            size_t nMin = nSizeA < nSizeB ? nSizeA : nSizeB;
-            nCmp = xx_rt_memcmp(js_str_data(a), js_str_data(b), nMin);
-            if (!nCmp) nCmp = nSizeA < nSizeB ? -1 : (nSizeA > nSizeB ? 1 : 0);
+            nCmp = js_string_compare(a, b);
         }
         js_release(pCtx, a);
         js_release(pCtx, b);

@@ -20,12 +20,32 @@ void xx_dex_cleanup_analysis(xx_dex *dex)
     dex->analysis = NULL;
 }
 
+static bool dex_read_map_hash(const xx_dex *dex, uint32_t map, uint64_t end, bool be, uint32_t *hash, xx_pd_struct *pd)
+{
+    uint8_t raw[4];
+    uint32_t count, i;
+    int64_t offset;
+    if ((map & 3U) || (uint64_t)map + 4 > end) return false;
+    offset = dex->format.base_address + (int64_t)map;
+    if (!xx_io_read_at(dex->format.device, offset, raw, sizeof(raw))) return false;
+    count = xx_data_get_u32(raw, sizeof(raw), 0, be);
+    if (!count || count > 65536 || (uint64_t)count * 12 > end - map - 4) return false;
+    for (i = 0; i < count && !xx_pd_is_stopped(pd); ++i) {
+        uint16_t value;
+        if (!xx_io_read_at(dex->format.device, offset + 4 + (int64_t)i * 12, raw, 2)) return false;
+        value = xx_data_get_u16(raw, 2, 0, be);
+        uint8_t bytes[2] = {(uint8_t)value, (uint8_t)(value >> 8)};
+        *hash = xx_crc32_calc(*hash, bytes, 2);
+    }
+    return !xx_pd_is_stopped(pd);
+}
+
 bool xx_dex_analyze(xx_dex *dex, xx_pd_struct *pd)
 {
     dex_analysis *a = NULL;
     int64_t saved;
     uint32_t map, i;
-    bool be, ok = false;
+    bool ok = false;
     if (!dex || !dex->format.device || dex->format.base_address < 0 || xx_pd_is_stopped(pd)) return false;
     if (dex->analysis) return true;
     saved = xx_io_tell(dex->format.device);
@@ -34,23 +54,10 @@ bool xx_dex_analyze(xx_dex *dex, xx_pd_struct *pd)
     a = (dex_analysis *)xx_mem_calloc(1, sizeof(*a));
     if (!a) goto done;
     for (i = 0; i < 3; ++i) a->version[i] = (char)dex->header.magic[4 + i];
-    be = dex->is_big_endian;
     map = dex->header.map_off;
     if (map) {
-        uint8_t raw[4];
-        uint32_t count;
         uint64_t data_end = (uint64_t)dex->header.data_off + dex->header.data_size;
-        int64_t map_abs = dex->format.base_address + (int64_t)map;
-        if ((map & 3U) || map < dex->header.data_off || (uint64_t)map + 4 > data_end || !xx_io_read_at(dex->format.device, map_abs, raw, sizeof(raw))) goto done;
-        count = xx_data_get_u32(raw, sizeof(raw), 0, be);
-        if (!count || count > 65536 || (uint64_t)count * 12 > data_end - map - 4) goto done;
-        for (i = 0; i < count && !xx_pd_is_stopped(pd); ++i) {
-            uint16_t value;
-            if (!xx_io_read_at(dex->format.device, map_abs + 4 + (int64_t)i * 12, raw, 2)) goto done;
-            value = xx_data_get_u16(raw, 2, 0, be);
-            uint8_t bytes[2] = {(uint8_t)value, (uint8_t)(value >> 8)};
-            a->hash = xx_crc32_calc(a->hash, bytes, 2);
-        }
+        if (map < dex->header.data_off || !dex_read_map_hash(dex, map, data_end, dex->is_big_endian, &a->hash, pd)) goto done;
     }
     ok = !xx_pd_is_stopped(pd);
 done:
@@ -73,9 +80,29 @@ uint32_t xx_dex_get_map_hash(const xx_dex *dex)
 char *xx_dex_map_hash_hex(const xx_dex *dex)
 {
     xx_buf_t out;
+    uint32_t hash = 0;
     xx_buf_init(&out);
-    if (!dex || !dex->analysis || !dex->header.map_off) return xx_buf_detach(&out, NULL);
-    xx_buf_appendf(&out, "%08x", (unsigned)xx_dex_get_map_hash(dex));
+    if (dex && dex->analysis && dex->header.map_off) {
+        hash = xx_dex_get_map_hash(dex);
+    } else if (dex && !dex->analysis && dex->format.device && dex->format.base_address >= 0) {
+        /* XDEX can report the map even for versions outside the native reader's table. */
+        uint8_t raw[56];
+        uint32_t map, size, endian;
+        bool be;
+        int64_t total = xx_io_total_size(dex->format.device);
+        if (total < dex->format.base_address || !xx_io_read_at(dex->format.device, dex->format.base_address, raw, sizeof(raw)) ||
+            xx_rt_memcmp(raw, "dex\n", 4) || raw[7]) return xx_buf_detach(&out, NULL);
+        endian = xx_data_get_u32(raw, sizeof(raw), 40, false);
+        if (endian != XX_DEX_ENDIAN_CONSTANT && endian != XX_DEX_REVERSE_ENDIAN_CONSTANT) return xx_buf_detach(&out, NULL);
+        be = endian == XX_DEX_REVERSE_ENDIAN_CONSTANT;
+        size = xx_data_get_u32(raw, sizeof(raw), 32, be);
+        map = xx_data_get_u32(raw, sizeof(raw), 52, be);
+        if (size > total - dex->format.base_address || map < XX_DEX_HEADER_SIZE || !dex_read_map_hash(dex, map, size, be, &hash, NULL))
+            return xx_buf_detach(&out, NULL);
+    } else {
+        return xx_buf_detach(&out, NULL);
+    }
+    xx_buf_appendf(&out, "%08x", (unsigned)hash);
     return xx_buf_detach(&out, NULL);
 }
 

@@ -684,8 +684,10 @@ static bool xx_xz_filter_push(xx_xz_filter_sink *sink, size_t index, const uint8
         size_t take = size < XX_XZ_FILTER_CHUNK ? size : XX_XZ_FILTER_CHUNK;
         bool last = final && take == size;
         size_t total, processed;
-        if (take != 0U) xx_mem_copy(stage->buffer + stage->used, data, take);
-        data += take;
+        if (take != 0U) {
+            xx_mem_copy(stage->buffer + stage->used, data, take);
+            data += take;
+        }
         size -= take;
         total = stage->used + take;
         if (stage->kind == 2U) {

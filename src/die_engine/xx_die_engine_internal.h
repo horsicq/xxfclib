@@ -49,6 +49,7 @@
 #include "xxfclib/formats/executable/dex/xx_dex.h"
 #include "xxfclib/formats/executable/dex/xx_dex_legacy.h"
 #include "xxfclib/formats/executable/macho/xx_macho.h"
+#include "xxfclib/formats/executable/amigahunk/xx_amigahunk.h"
 #include "xxfclib/formats/executable/pyc/xx_pyc.h"
 #include "xxfclib/formats/archive/zip/xx_zip.h"
 #include "xxfclib/formats/filesystem/iso9660/xx_iso9660.h"
@@ -79,6 +80,7 @@ struct DieEngine {
     const char *file_name; /* Borrowed scan-option/source name. */
     xx_pe_inspection pe;
     int bHasPE;
+    char sAmd64UnwindError[160];
     int nPEFormatError; /* PEFormatError, found on first use; 0 = not checked */
     xx_dotnet_inspection dotnet;
     int bHasDotNet;
@@ -99,6 +101,8 @@ struct DieEngine {
      * computed on first use. */
     xx_dex_legacy dexLegacy;
     int bDexLegacyDone;
+    xx_amigahunk amiga;
+    xx_macho machReader;
     xx_macho_inspection mach;
     int bHasMach;
     xx_pyc pyc;

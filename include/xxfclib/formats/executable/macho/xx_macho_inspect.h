@@ -34,6 +34,7 @@ extern "C" {
 typedef struct {
     char *pName; /* basename after the last '/'   */
     uint32_t nCurrentVersion;
+    uint32_t nCommand;
 } xx_macho_inspect_library;
 
 typedef struct {
@@ -101,6 +102,9 @@ typedef struct {
 /* Independent native inspection for callers that do not need the full reader
  * vtable. Borrows device; state owns a read-only view. */
 XXFC_API int xx_macho_inspect_analyze_from_device(xx_macho_inspection *state, xx_io_device *device, int64_t base, xx_pd_struct *pd);
+
+/* Read only the CPU and OS fields when a command payload prevents full inspection. */
+XXFC_API int xx_macho_inspect_os_from_device(xx_macho_inspection *state, xx_io_device *device, xx_pd_struct *pd);
 
 XXFC_API int xx_macho_inspect_parse(xx_macho *reader, xx_macho_inspection *pMach, xx_pd_struct *pd);
 XXFC_API void xx_macho_inspect_free(xx_macho_inspection *pMach);

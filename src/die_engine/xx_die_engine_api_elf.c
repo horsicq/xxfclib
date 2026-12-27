@@ -5,6 +5,7 @@
 /* xx_die_engine_api_elf.c - ELF script API dispatch. */
 
 #include "xx_die_engine_api_internal.h"
+#include "xxfclib/strings/xx_string.h"
 
 static const ApiEntry g_elf_api_table[] = {{"isStringInTablePresent", A_isStringInTablePresent, 2},
                                            {"getNumberOfPrograms", A_getNumberOfPrograms, 0},
@@ -12,6 +13,9 @@ static const ApiEntry g_elf_api_table[] = {{"isStringInTablePresent", A_isString
                                            {"getProgramFileSize", A_getProgramFileSize, 1},
                                            {"getElfHeader_type", A_getElfHeader_type, 0},
                                            {"getElfHeader_machine", A_getElfHeader_machine, 0},
+                                           {"getElfHeader_version", A_getElfHeader_version, 0},
+                                           {"getElfHeader_flags", A_getElfHeader_flags, 0},
+                                           {"getElfHeader_ehsize", A_getElfHeader_ehsize, 0},
                                            {"getElfHeader_entry", A_getElfHeader_entry, 0},
                                            {"getElfHeader_phoff", A_getElfHeader_phoff, 0},
                                            {"getElfHeader_shoff", A_getElfHeader_shoff, 0},
@@ -37,6 +41,50 @@ void die_engine_api_register_elf(JSCtx *pCtx, JSVal object)
 {
     die_engine_api_register_entries(pCtx, object, g_elf_api_table);
 }
+/* ELF_Script examines the first 100 program headers, falling back to section
+ * notes only when there were no program notes. An unrelated section may lie
+ * beyond EOF, so use the same inspection as getSectionFileOffset. */
+static bool elf_note_present(DieEngine *engine, const char *name)
+{
+    const xx_elf_inspection *elf = &engine->elf;
+    cd_u64 total = (cd_u64)xx_io_total_size(engine->device);
+    int source, i, seen = 0;
+    for (source = 0; source < 2 && !seen; ++source) {
+        int count = source ? elf->nSectionCount : elf->nProgramCount;
+        for (i = 0; i < count && i < 100; ++i) {
+            cd_u64 offset, size;
+            int j;
+            if (source) {
+                if (elf->pSections[i].nType != 7) continue; /* SHT_NOTE */
+                offset = elf->pSections[i].nOffset;
+                size = elf->pSections[i].nSize;
+            } else {
+                if (elf->pPrograms[i].nType != 4) continue; /* PT_NOTE */
+                offset = elf->pPrograms[i].nOffset;
+                size = elf->pPrograms[i].nFileSize;
+            }
+            if (offset >= total) continue;
+            if (size > total - offset) size = total - offset;
+            for (j = 0; j <= 1000 && size >= 12 && !xx_pd_is_stopped(engine->pd); ++j) {
+                cd_u64 names = xx_io_get_u32(engine->device, (cd_i64)offset, elf->bBigEndian);
+                cd_u64 desc = xx_io_get_u32(engine->device, (cd_i64)offset + 4, elf->bBigEndian);
+                cd_u64 length = 12 + ((names + 3) & ~UINT64_C(3)) + ((desc + 3) & ~UINT64_C(3));
+                char *owner;
+                bool match;
+                if (length > size) break;
+                seen = 1;
+                owner = names > 1 ? xx_str_read_ansi(engine->device, (cd_i64)offset + 12, names > 65537 ? 65536 : (cd_i64)names - 1) : NULL;
+                match = x_strcmp(owner ? owner : "", name) == 0;
+                xx_str_free(owner);
+                if (match) return true;
+                offset += length;
+                size -= length;
+            }
+        }
+    }
+    return false;
+}
+
 bool die_engine_api_dispatch_elf(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int nArgc, JSVal *pArgv, JSVal *pResult)
 {
     switch (id) {
@@ -100,7 +148,7 @@ bool die_engine_api_dispatch_elf(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int 
         case A_isStringInTablePresent: {
             char *pSectionName = arg_string(pCtx, nArgc, pArgv, 0);
             char *pString = arg_string(pCtx, nArgc, pArgv, 1);
-            int bResult = pEngine->bHasElf ? xx_elf_inspect_string_in_table_present(&pEngine->elf, pSectionName, pString) : 0;
+            int bResult = pEngine->bHasElf && *pString ? xx_elf_inspect_string_in_table_present(&pEngine->elf, pSectionName, pString) : 0;
 
             cd_free(pSectionName);
             cd_free(pString);
@@ -123,6 +171,9 @@ bool die_engine_api_dispatch_elf(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int 
 
         case A_getElfHeader_machine: *pResult = js_num((double)(pEngine->bHasElf ? pEngine->elf.nMachine : 0)); return true;
 
+        case A_getElfHeader_version: *pResult = js_num(pEngine->elf.nVersion); return true;
+        case A_getElfHeader_flags: *pResult = js_num(pEngine->elf.nFlags); return true;
+        case A_getElfHeader_ehsize: *pResult = js_num(pEngine->elf.nEhsize); return true;
         case A_getElfHeader_entry: *pResult = js_num((double)(pEngine->bHasElf ? pEngine->elf.nEntry : 0)); return true;
 
         case A_getElfHeader_phoff: *pResult = js_num((double)(pEngine->bHasElf ? pEngine->elf.nPhoff : 0)); return true;
@@ -141,7 +192,13 @@ bool die_engine_api_dispatch_elf(DieEngine *pEngine, JSCtx *pCtx, ApiId id, int 
 
         case A_getRunPath: *pResult = js_str(pCtx, (pEngine->bHasElf && pEngine->elf.pRunPath) ? pEngine->elf.pRunPath : ""); return true;
 
-        case A_isNotePresent: *pResult = js_bool(0); return true;
+        case A_isNotePresent: {
+            char *pName = arg_string(pCtx, nArgc, pArgv, 0);
+            bool found = pEngine->bHasElf && elf_note_present(pEngine, pName);
+            cd_free(pName);
+            *pResult = js_bool(found);
+            return true;
+        }
 
         default: break;
     }
