@@ -5343,7 +5343,6 @@ list(APPEND XXFCLIB_SOURCES
     src/formats/document/ue2_documents/xx_ue2_documents.c
     src/formats/document/microsoft_lit/xx_microsoft_lit.c
     src/formats/game/ue2_games/xx_ue2_games.c
-    src/formats/database/sqlite_sql/xx_sqlite_sql.c
     src/formats/database/sqlite_sql/xx_sqlite_amalgamation.c
     src/formats/archive/chromium_pak/xx_chromium_pak.c
     src/formats/image/windows_thumbnail_cache/xx_windows_thumbnail_cache.c)

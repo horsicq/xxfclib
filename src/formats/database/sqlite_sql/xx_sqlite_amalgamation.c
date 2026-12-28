@@ -2,7 +2,23 @@
 
 /* SQLite 3.53.4 is public domain. Canonical source bundled in upstream/.
  * No operating-system VFS, file access, extensions, worker threads or mmap. */
+#include "xxfclib/formats/database/sqlite_sql/xx_sqlite_sql.h"
+#include "xxfclib/data/xx_data.h"
 #ifndef XXFC_SQLITE_HOSTED_DISABLED
+#include "../../xx_payload_members.h"
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4505)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#endif
+/* The engine and its only caller share this translation unit. Its SQLite
+ * API must not participate in symbol resolution for a host's own SQLite. */
+#undef SQLITE_API
+#define SQLITE_API static
+#undef SQLITE_EXTERN
+#define SQLITE_EXTERN
 #define SQLITE_OS_OTHER 1
 #define SQLITE_TEMP_STORE 3
 #define SQLITE_THREADSAFE 0
@@ -60,7 +76,7 @@ static int xxfu_sqlite_time(sqlite3_vfs *v, double *out)
     *out = 2440587.5;
     return SQLITE_OK;
 }
-int sqlite3_os_init(void)
+SQLITE_API int sqlite3_os_init(void)
 {
     static sqlite3_vfs v;
     memset(&v, 0, sizeof(v));
@@ -77,8 +93,17 @@ int sqlite3_os_init(void)
     v.xCurrentTime = xxfu_sqlite_time;
     return sqlite3_vfs_register(&v, 1);
 }
-int sqlite3_os_end(void)
+SQLITE_API int sqlite3_os_end(void)
 {
     return SQLITE_OK;
 }
+#undef SQLITE_API
+#undef SQLITE_EXTERN
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#elif defined(__GNUC__)
+#pragma GCC diagnostic pop
 #endif
+#endif
+
+#include "xx_sqlite_sql_impl.inc"
