@@ -226,6 +226,11 @@ void xx_pd_set_error(xx_pd_struct *pd, int error_code, const char *error_str)
         size_t max_copy = sizeof(pd->error_string) - 1;
         if (len > max_copy) {
             len = max_copy;
+            /* The first excluded byte identifies a split UTF-8 character.
+             * Keep the complete prefix before its leading byte. */
+            while (len > 0 && ((unsigned char)error_str[len] & 0xC0u) == 0x80u) {
+                --len;
+            }
         }
         if (len > 0) {
             xx_mem_copy(pd->error_string, error_str, len);

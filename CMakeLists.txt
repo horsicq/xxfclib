@@ -6633,3 +6633,5 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_elf_import_export_tests.cmake
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_macho_core_tests.cmake")
 
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_macho_records_tests.cmake")
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/xxfclib_pd_utf8_tests.cmake")

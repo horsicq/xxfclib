@@ -139,7 +139,8 @@ XXFC_API bool xx_pd_is_stopped(const xx_pd_struct *pd);
  * @brief Set the last error code and error message on the progress struct.
  * @param pd Pointer to xx_pd_struct (may be NULL).
  * @param error_code Integer error code.
- * @param error_str Error message string (may be NULL).
+ * @param error_str Error message string (may be NULL). Valid UTF-8 is
+ * truncated at a complete character boundary to fit the error buffer.
  */
 XXFC_API void xx_pd_set_error(xx_pd_struct *pd, int error_code, const char *error_str);
 
