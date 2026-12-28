@@ -470,10 +470,8 @@ static bool read_funcinfo4(reader *r, uint32_t function, uint64_t address)
     f->tables = address;
     f->synchronous = (info.header & FH4_SYNCHRONOUS) != 0;
     f->is_noexcept = (info.header & FH4_NOEXCEPT) != 0;
-    if (info.header & FH4_CATCH) { /* Its tables are its parent's; what it covers waits for them (join_catches4). */
-        close_function(p, f);
-        return true;
-    }
+    /* A catch funclet (FH4_CATCH) has maps of its own: its states count from 0
+     * again, and state -1 is the place of its try block in the function around it. */
     bool ok = read_maps4(r, function, &info);
     f->state_count = (uint32_t)p->state_count - f->first_state;
     if (!ok || !read_ips4(r, &info, f->begin, f->end, f)) return withdraw(p, before, f);
@@ -836,22 +834,6 @@ static bool read_as(reader *r, uint32_t function, xx_cpp_eh_format format, uint6
         default: return false;
     }
 }
-/* The catch funclets of FuncInfo4 have an ip map of their own. */
-static void join_catches4(reader *r)
-{
-    xx_cpp_eh_program *p = r->out;
-    for (size_t i = 0; i < p->function_count; i++) {
-        xx_cpp_eh_function *f = p->functions + i;
-        const mark before = marked(p);
-        funcinfo4 info;
-        if (f->format != XX_CPP_EH_FUNCINFO4 || f->parent == NONE || f->state_count || !read_header4(r, f->tables, &info) || !(info.header & FH4_CATCH)) continue;
-        const xx_cpp_eh_function *parent = p->functions + f->parent;
-        if (parent->format != XX_CPP_EH_FUNCINFO4) continue;
-        f->first_range = (uint32_t)p->range_count;
-        if (read_ips4(r, &info, f->begin, f->end, parent)) f->range_count = (uint32_t)p->range_count - f->first_range;
-        else (void)withdraw(p, before, f);
-    }
-}
 typedef struct code_of {
     uint64_t address;
     uint32_t handler;
@@ -1021,7 +1003,6 @@ static bool read_pdata(reader *r)
         }
     }
     if (!join_funclets(r)) return false;
-    join_catches4(r);
     return !r->failed;
 }
 
