@@ -579,9 +579,9 @@ static size_t xx_io_posix_root_length(const char *path)
     size_t length;
     if (!root) return 0U;
     length = strlen(root);
-    while (length > 1U && (root[length - 1U] == '/' || root[length - 1U] == '\\')) --length;
+    while (length > 1U && root[length - 1U] == '/') --length;
     if (!length || strncmp(path, root, length) != 0) return 0U;
-    return path[length] == '\0' || path[length] == '/' || path[length] == '\\' ? length : 0U;
+    return path[length] == '\0' || path[length] == '/' ? length : 0U;
 }
 
 /* One folder of a path: made, or there already. follow: the folder may be a
@@ -644,7 +644,7 @@ bool xx_io_platform_create_dirs_a(const char *path, bool is_dir)
     made[len] = 0U;
 
     for (size_t i = 0; i < len && result; ++i) {
-        if (temp[i] == '/' || temp[i] == '\\') {
+        if (temp[i] == '/') {
             temp[i] = '\0';
             if (i > 0) {
                 result = xx_io_posix_make_dir(temp, !scoped || i <= root, &created);

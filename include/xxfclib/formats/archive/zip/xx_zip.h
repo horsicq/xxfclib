@@ -152,6 +152,8 @@ XXFC_API bool xx_zip_unpack_current_archive_record(Abstractformat *self, xx_arch
  * when they require publication only after successful verification.
  */
 XXFC_API bool xx_zip_unpack_current_archive_record_to_device(Abstractformat *self, xx_archive_record_state *state, xx_io_device *destination, xx_pd_struct *pd);
+/** Whether this build has a decoder for a direct ZIP compression method. */
+XXFC_API bool xx_zip_method_is_supported(uint16_t method);
 XXFC_API bool xx_zip_resolve_record_data_offset(xx_zip *zip, xx_archive_record *rec);
 
 /**

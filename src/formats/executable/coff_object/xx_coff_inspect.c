@@ -10,6 +10,8 @@
 #define COFF_SECTION_SIZE 40U
 #define COFF_RELOCATION_SIZE 10U
 #define COFF_SYMBOL_SIZE 18U
+#define BIGOBJ_HEADER_SIZE 56U
+#define BIGOBJ_SYMBOL_SIZE 20U
 
 static bool coff_read(xx_io_device *device, const xx_coff_header *header, uint64_t offset, void *bytes, size_t size)
 {
@@ -18,7 +20,8 @@ static bool coff_read(xx_io_device *device, const xx_coff_header *header, uint64
 
 bool xx_coff_read_header(xx_io_device *device, int64_t base_address, xx_coff_header *header)
 {
-    uint8_t h[COFF_AOUT_HEADER_SIZE];
+    static const uint8_t bigobj_class[] = {0xc7, 0xa1, 0xba, 0xd1, 0xee, 0xba, 0xa9, 0x4b, 0xaf, 0x20, 0xfa, 0xf6, 0x6a, 0xa4, 0xdc, 0xb8};
+    uint8_t h[BIGOBJ_HEADER_SIZE];
     int64_t total;
     if (!header) return false;
     xx_mem_zero(header, sizeof(*header));
@@ -29,12 +32,24 @@ bool xx_coff_read_header(xx_io_device *device, int64_t base_address, xx_coff_hea
     if (!coff_read(device, header, 0, h, COFF_HEADER_SIZE)) return false;
     header->machine = xx_data_get_le16(h);
     header->section_count = xx_data_get_le16(h + 2);
-    header->timestamp = xx_data_get_le32(h + 4);
-    header->symbol_table_offset = xx_data_get_le32(h + 8);
-    header->symbol_count = xx_data_get_le32(h + 12);
-    header->optional_header_size = xx_data_get_le16(h + 16);
-    header->flags = xx_data_get_le16(h + 18);
-    header->sections_offset = (uint64_t)COFF_HEADER_SIZE + header->optional_header_size;
+    if (!header->machine && header->section_count == 0xffffU) {
+        /* Import records and /GL objects have the same two signature words. */
+        if (xx_data_get_le16(h + 4) != 2 || !coff_read(device, header, 0, h, sizeof(h)) || xx_mem_compare(h + 12, bigobj_class, sizeof(bigobj_class))) return false;
+        header->bigobj = true;
+        header->machine = xx_data_get_le16(h + 6);
+        header->timestamp = xx_data_get_le32(h + 8);
+        header->section_count = xx_data_get_le32(h + 44);
+        header->symbol_table_offset = xx_data_get_le32(h + 48);
+        header->symbol_count = xx_data_get_le32(h + 52);
+        header->sections_offset = BIGOBJ_HEADER_SIZE;
+    } else {
+        header->timestamp = xx_data_get_le32(h + 4);
+        header->symbol_table_offset = xx_data_get_le32(h + 8);
+        header->symbol_count = xx_data_get_le32(h + 12);
+        header->optional_header_size = xx_data_get_le16(h + 16);
+        header->flags = xx_data_get_le16(h + 18);
+        header->sections_offset = (uint64_t)COFF_HEADER_SIZE + header->optional_header_size;
+    }
     if (header->sections_offset + (uint64_t)header->section_count * COFF_SECTION_SIZE > header->file_size) return false;
     if (header->optional_header_size == COFF_AOUT_HEADER_SIZE) {
         if (!coff_read(device, header, COFF_HEADER_SIZE, h, COFF_AOUT_HEADER_SIZE)) return false;
@@ -49,7 +64,7 @@ bool xx_coff_read_header(xx_io_device *device, int64_t base_address, xx_coff_hea
         header->data_address = xx_data_get_le32(h + 24);
     }
     if (header->symbol_table_offset && header->symbol_count) {
-        header->strings_offset = (uint64_t)header->symbol_table_offset + (uint64_t)header->symbol_count * COFF_SYMBOL_SIZE;
+        header->strings_offset = (uint64_t)header->symbol_table_offset + (uint64_t)header->symbol_count * (header->bigobj ? BIGOBJ_SYMBOL_SIZE : COFF_SYMBOL_SIZE);
         header->symbols_in_file = header->strings_offset <= header->file_size;
     } else {
         header->symbol_count = 0;
@@ -97,10 +112,11 @@ bool xx_coff_read_relocation(xx_io_device *device, const xx_coff_header *header,
 
 bool xx_coff_read_symbol(xx_io_device *device, const xx_coff_header *header, uint32_t index, xx_coff_symbol *symbol)
 {
-    uint8_t s[COFF_SYMBOL_SIZE];
+    uint8_t s[BIGOBJ_SYMBOL_SIZE];
+    const unsigned size = header && header->bigobj ? BIGOBJ_SYMBOL_SIZE : COFF_SYMBOL_SIZE;
     if (!symbol) return false;
     xx_mem_zero(symbol, sizeof(*symbol));
-    if (!header || !header->symbols_in_file || index >= header->symbol_count || !coff_read(device, header, header->symbol_table_offset + (uint64_t)index * COFF_SYMBOL_SIZE, s, sizeof(s))) return false;
+    if (!header || !header->symbols_in_file || index >= header->symbol_count || !coff_read(device, header, header->symbol_table_offset + (uint64_t)index * size, s, size)) return false;
     if (xx_data_get_le32(s)) xx_mem_copy(symbol->name, s, 8);
     else {
         const uint64_t at = header->strings_offset + xx_data_get_le32(s + 4);
@@ -111,9 +127,13 @@ bool xx_coff_read_symbol(xx_io_device *device, const xx_coff_header *header, uin
     while (symbol->name[symbol->name_length]) ++symbol->name_length;
     xx_mem_zero(symbol->name + symbol->name_length, sizeof(symbol->name) - symbol->name_length);
     symbol->value = xx_data_get_le32(s + 8);
-    symbol->section = (int16_t)xx_data_get_le16(s + 12);
-    symbol->type = xx_data_get_le16(s + 14);
-    symbol->storage_class = s[16];
-    symbol->auxiliary_count = s[17];
+    symbol->section = header->bigobj ? (int32_t)xx_data_get_le32(s + 12) : (int16_t)xx_data_get_le16(s + 12);
+    symbol->type = xx_data_get_le16(s + size - 4);
+    symbol->storage_class = s[size - 2];
+    symbol->auxiliary_count = s[size - 1];
+    if (symbol->storage_class == 105 && symbol->auxiliary_count) {
+        if (index + 1 >= header->symbol_count || !coff_read(device, header, header->symbol_table_offset + (uint64_t)(index + 1) * size, s, 4)) return false;
+        symbol->weak_default = xx_data_get_le32(s);
+    }
     return true;
 }

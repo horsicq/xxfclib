@@ -2378,7 +2378,7 @@ done:
 
 #endif
 
-static bool xx_zip_method_is_supported(uint16_t method)
+bool xx_zip_method_is_supported(uint16_t method)
 {
 #if defined(XXFC_PROFILE_APK_EMUL)
     return method == 0 || method == 8;

@@ -1,6 +1,6 @@
 /* Copyright (c) 2026 hors<horsicq@gmail.com>
  * SPDX-License-Identifier: MIT
- * Records of 32-bit COFF files: header, sections, relocations and symbols, of
+ * Records of COFF and bigobj files: header, sections, relocations and symbols, of
  * objects and of executable images (DJGPP's program behind the go32 stub).
  * xx_coff_object is the extraction view of objects only.
  *
@@ -30,7 +30,8 @@ typedef struct xx_coff_header_s {
     int64_t base_address; /* of the COFF header in the device */
     uint64_t file_size;   /* bytes from there on */
     uint16_t machine;
-    uint16_t section_count;
+    bool bigobj; /* anonymous v2 header and 20-byte symbol records */
+    uint32_t section_count;
     uint32_t timestamp;
     uint32_t symbol_table_offset;
     uint32_t symbol_count;
@@ -71,10 +72,11 @@ typedef struct xx_coff_symbol_s {
     char name[256]; /* longer names are cut */
     size_t name_length;
     uint32_t value;
-    int16_t section; /* 1-based; 0: external or common, -1: absolute, -2: debug */
+    int32_t section; /* 1-based; 0: external or common, -1: absolute, -2: debug */
     uint16_t type;
     uint8_t storage_class;
     uint8_t auxiliary_count; /* records behind this one that are no symbols */
+    uint32_t weak_default; /* storage class 105 with an auxiliary record: fallback symbol index */
 } xx_coff_symbol;
 
 /* Reads the header. False when it, its optional header or its section table

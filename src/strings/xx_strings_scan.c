@@ -23,7 +23,7 @@ typedef struct strings_decoder {
     xx_buf_t text;
     uint64_t start, end, characters, unit_start;
     uint32_t scalar, minimum, high;
-    unsigned encoding, phase, first, pending, streak, ascii;
+    unsigned encoding, flags, phase, first, pending, streak, ascii;
     bool non_ascii, bom, capped;
 } strings_decoder;
 struct strings_scan {
@@ -64,6 +64,11 @@ const char *xx_strings_scan_backend(unsigned flags)
     (void)flags;
 #endif
     return "scalar";
+}
+static unsigned decoder_flags(unsigned encoding, unsigned flags)
+{
+    if (encoding == XX_STRINGS_ASCII && (flags & XX_STRINGS_DIE_ANSI)) flags |= XX_STRINGS_DIE_ALPHABET;
+    return flags;
 }
 static bool printable(uint32_t cp)
 {
@@ -134,7 +139,7 @@ static bool feed_scalar(strings_decoder *d, uint32_t cp, uint64_t offset, unsign
 {
     char encoded[4];
     size_t length;
-    if (!printable_with_flags(cp, d->scan->options.flags)) {
+    if (!printable_with_flags(cp, d->flags)) {
         if (!finish_run(d)) return false;
         d->bom = cp == 0xfeff;
         return true;
@@ -272,7 +277,7 @@ static bool scan_narrow(strings_decoder *d, const unsigned char *data, size_t si
             next_poll = at + 4096;
         }
         if (!d->pending && size - at >= 16) {
-            unsigned mask = ascii_mask(data + at, d->scan->options.flags), consumed = 0;
+            unsigned mask = ascii_mask(data + at, d->flags), consumed = 0;
             while (consumed < 16) {
                 unsigned available = 16 - consumed;
                 unsigned n = first_bit(((mask & 1) ? ~mask : mask) | (1U << available));
@@ -311,8 +316,8 @@ xx_strings_scan_status xx_strings_scan_device(xx_io_device *device, const xx_str
     s.user = user;
     s.text = sink && !(s.options.flags & XX_STRINGS_NO_TEXT);
     if (!s.options.minimum_length || !s.options.encodings || (s.options.encodings & ~15U) || (s.options.encodings & 3) == 3 ||
-        (s.options.flags & ~(XX_STRINGS_NO_TEXT | XX_STRINGS_SCALAR | XX_STRINGS_DIE_ALPHABET)) || !s.options.chunk_size || s.options.chunk_size > STRINGS_CHUNK_MAX ||
-        (s.text && !s.options.max_text_bytes) || s.options.max_text_bytes == SIZE_MAX) {
+        (s.options.flags & ~(XX_STRINGS_NO_TEXT | XX_STRINGS_SCALAR | XX_STRINGS_DIE_ALPHABET | XX_STRINGS_DIE_ANSI)) || !s.options.chunk_size ||
+        s.options.chunk_size > STRINGS_CHUNK_MAX || (s.text && !s.options.max_text_bytes) || s.options.max_text_bytes == SIZE_MAX) {
         s.status = XX_STRINGS_SCAN_INVALID;
         goto finish;
     }
@@ -349,7 +354,10 @@ xx_strings_scan_status xx_strings_scan_device(xx_io_device *device, const xx_str
                 decoders[count].encoding = encoding;
                 decoders[count++].phase = phase;
             }
-    for (i = 0; i < count; ++i) decoders[i].scan = &s;
+    for (i = 0; i < count; ++i) {
+        decoders[i].scan = &s;
+        decoders[i].flags = decoder_flags(decoders[i].encoding, s.options.flags);
+    }
     level = xx_pd_enter_level(pd, total, "Extracting strings");
     while (done < total) {
         size_t chunk = total - done < s.options.chunk_size ? (size_t)(total - done) : s.options.chunk_size;
@@ -411,9 +419,10 @@ xx_strings_scan_status xx_strings_decode_device_ex(xx_io_device *device, unsigne
     unsigned pending = 0, first = 0;
     int64_t size;
     xx_strings_scan_status status = XX_STRINGS_SCAN_OK;
-    if ((flags & ~XX_STRINGS_DIE_ALPHABET) ||
+    if ((flags & ~(XX_STRINGS_DIE_ALPHABET | XX_STRINGS_DIE_ANSI)) ||
         (encoding != XX_STRINGS_ASCII && encoding != XX_STRINGS_UTF8 && encoding != XX_STRINGS_UTF16LE && encoding != XX_STRINGS_UTF16BE))
         return XX_STRINGS_SCAN_INVALID;
+    flags = decoder_flags(encoding, flags);
     size = xx_io_total_size(device);
     if (size < 0) return XX_STRINGS_SCAN_IO;
     if (offset > (uint64_t)size || byte_size > (uint64_t)size - offset) return XX_STRINGS_SCAN_INVALID;

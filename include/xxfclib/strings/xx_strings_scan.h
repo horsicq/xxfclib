@@ -17,9 +17,10 @@ enum {
     XX_STRINGS_ALL = 14
 };
 enum {
-    XX_STRINGS_NO_TEXT = 1,     /**< Deliver metadata without allocating decoded text. */
-    XX_STRINGS_SCALAR = 2,      /**< Force the portable byte classifier (also useful for verification). */
-    XX_STRINGS_DIE_ALPHABET = 4 /**< DIE-compatible ANSI (0x20..0x7F) and wide Latin-1/Cyrillic alphabet. */
+    XX_STRINGS_NO_TEXT = 1,      /**< Deliver metadata without allocating decoded text. */
+    XX_STRINGS_SCALAR = 2,       /**< Force the portable byte classifier (also useful for verification). */
+    XX_STRINGS_DIE_ALPHABET = 4, /**< Legacy DIE ANSI (0x20..0x7F) and wide Latin-1/Cyrillic alphabet. */
+    XX_STRINGS_DIE_ANSI = 8      /**< Use DIE's 0x20..0x7F range for ASCII only. Keep Unicode printable scalars. */
 };
 enum {
     XX_STRINGS_TEXT_TRUNCATED = 1
@@ -84,7 +85,7 @@ typedef bool (*xx_strings_text_sink)(const char *utf8, size_t bytes, void *user)
  * source cursor is preserved. A NULL sink validates without delivering text. */
 XXFC_API xx_strings_scan_status xx_strings_decode_device(xx_io_device *device, unsigned encoding, uint64_t offset, uint64_t byte_size, xx_pd_struct *progress,
                                                          xx_strings_text_sink sink, void *user);
-/** As decode_device, with an optional DIE_ALPHABET flag matching extraction.
+/** As decode_device, with the same optional DIE_ANSI or DIE_ALPHABET flag as extraction.
  * The original entry point retains its Unicode printable-scalar validation. */
 XXFC_API xx_strings_scan_status xx_strings_decode_device_ex(xx_io_device *device, unsigned encoding, uint64_t offset, uint64_t byte_size, unsigned flags,
                                                             xx_pd_struct *progress, xx_strings_text_sink sink, void *user);
