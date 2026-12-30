@@ -106,6 +106,14 @@ static const xx_string_upper_mapping *xx_string_upper_find(uint32_t scalar)
                : NULL;
 }
 
+XXFC_API bool xx_string_scalar_upper_single(uint32_t scalar, uint32_t *upper)
+{
+    const xx_string_upper_mapping *mapping = xx_string_upper_find(scalar);
+    if (!upper || (mapping && mapping->count != 1)) return false;
+    *upper = mapping ? mapping->mapped[0] : scalar;
+    return true;
+}
+
 XXFC_API bool xx_string_to_upper_alloc(const uint8_t *bytes, size_t length, char **out, size_t *out_length)
 {
     uint8_t *upper;

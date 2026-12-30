@@ -556,6 +556,25 @@ bool xx_io_platform_file_replace_w(const wchar_t *source, const wchar_t *destina
            xx_io_platform_file_replace_a(source_path, destination_path, overwrite);
 }
 
+bool xx_io_platform_symlink_create_a(const char *path, const char *target, int *error_out)
+{
+    if (error_out) *error_out = 0;
+    if (!xx_io_policy_mutation_allowed()) {
+        if (error_out) *error_out = EACCES;
+        return false;
+    }
+    if (!path || !path[0] || !target || !target[0]) {
+        if (error_out) *error_out = EINVAL;
+        return false;
+    }
+    if (symlink(target, path) == 0) {
+        xx_io_extract_opened();
+        return true;
+    }
+    if (error_out) *error_out = errno ? errno : EIO;
+    return false;
+}
+
 /* Whether the system can take a path of length bytes: shorter than PATH_MAX,
  * the limit of a path given to mkdir() or open(). How long one name may be is
  * the file system's to say: NAME_MAX counts 255 bytes, but HFS+, APFS, exFAT,

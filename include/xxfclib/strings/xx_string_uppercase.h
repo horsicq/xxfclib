@@ -26,6 +26,14 @@ extern "C" {
 #endif
 
 /**
+ * @brief Uppercase a scalar when its full mapping fits in one scalar.
+ *
+ * Unmapped scalars pass through unchanged. Returns false for a multi-scalar
+ * expansion or a NULL output pointer.
+ */
+XXFC_API bool xx_string_scalar_upper_single(uint32_t scalar, uint32_t *upper);
+
+/**
  * @brief Uppercase bytes as bstr's ByteSlice::to_uppercase does.
  *
  * Every well-formed UTF-8 scalar is replaced by its char::to_uppercase

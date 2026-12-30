@@ -116,6 +116,17 @@ XXFC_API void xx_xml_cleanup(xx_xml *xml);
  */
 XXFC_API bool xx_xml_next(xx_xml *xml);
 
+/** Encode one numeric character reference for a compatibility reader.
+ * Return the number of bytes written (1 through 6), or zero to reject it.
+ * Attribute values must remain NUL-terminated strings without embedded NUL. */
+typedef size_t (*xx_xml_encode_reference)(uint32_t value, bool attribute, char output[6]);
+
+/** Like xx_xml_next, with an optional numeric reference encoder for legacy
+ * readers. The callback receives the parsed unsigned number. Named entities
+ * and markup are unaffected. For XX_XML_TEXT, text_size receives the byte
+ * length including any embedded NULs, excluding the terminator. */
+XXFC_API bool xx_xml_next_with_references(xx_xml *xml, xx_xml_encode_reference encode, size_t *text_size);
+
 /** @brief True when the walk stopped because the document is malformed. */
 XXFC_API bool xx_xml_failed(const xx_xml *xml);
 

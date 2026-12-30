@@ -374,6 +374,9 @@ XXFC_API bool xx_io_file_remove_w(const wchar_t *path);
  * must reside on the same filesystem for the replacement to be atomic. */
 XXFC_API bool xx_io_file_replace_a(const char *source, const char *destination, bool overwrite);
 XXFC_API bool xx_io_file_replace_w(const wchar_t *source, const wchar_t *destination, bool overwrite);
+/** Create a symbolic link at @p path pointing to @p target.
+ * When @p error_out is non-NULL, receives an errno value on failure. */
+XXFC_API bool xx_io_symlink_create_a(const char *path, const char *target, int *error_out);
 
 /**
  * @brief Open a mutable memory buffer as an abstract I/O device.

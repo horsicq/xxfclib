@@ -126,6 +126,7 @@ static int xx_win_errno(DWORD error)
         case ERROR_ACCESS_DENIED:
         case ERROR_SHARING_VIOLATION:
         case ERROR_LOCK_VIOLATION: return EACCES;
+        case ERROR_PRIVILEGE_NOT_HELD: return EPERM;
         case ERROR_DISK_FULL:
         case ERROR_HANDLE_DISK_FULL: return ENOSPC;
         case ERROR_FILENAME_EXCED_RANGE:
@@ -879,6 +880,12 @@ bool xx_io_platform_file_remove_w(const wchar_t *path)
     wchar_t stack[MAX_PATH];
     wchar_t *api = xx_win_api_path(path, stack, MAX_PATH, false);
     bool result = api && DeleteFileW(api) != 0;
+    if (!result && api) {
+        DWORD attrs = GetFileAttributesW(api);
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0U && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0U) {
+            result = RemoveDirectoryW(api) != 0;
+        }
+    }
     xx_win_free_path(api, stack);
     return result;
 }
@@ -917,6 +924,79 @@ bool xx_io_platform_file_replace_a(const char *source, const char *destination, 
     xx_win_free_path(source_wide, source_stack);
     xx_win_free_path(destination_wide, destination_stack);
     return result;
+}
+
+static bool xx_win_symlink_target_is_dir(const wchar_t *link_wide, const wchar_t *target_w)
+{
+    size_t tlen = 0U, plen = 0U, sep = 0U, i;
+    wchar_t *joined = NULL;
+    wchar_t api_stack[MAX_PATH];
+    wchar_t *api = NULL;
+    DWORD attrs;
+    while (target_w[tlen]) ++tlen;
+    if (tlen == 0U) return false;
+    if (target_w[tlen - 1U] == L'\\') return true;
+    if ((tlen == 1U && target_w[0] == L'.') || (tlen == 2U && target_w[0] == L'.' && target_w[1] == L'.')) return true;
+    if (tlen >= 2U && target_w[tlen - 2U] == L'\\' && target_w[tlen - 1U] == L'.') return true;
+    if (tlen >= 3U && target_w[tlen - 3U] == L'\\' && target_w[tlen - 2U] == L'.' && target_w[tlen - 1U] == L'.') return true;
+    while (link_wide[plen]) {
+        if (link_wide[plen] == L'\\' || link_wide[plen] == L'/') sep = plen + 1U;
+        ++plen;
+    }
+    joined = (wchar_t *)HeapAlloc(GetProcessHeap(), 0, (sep + tlen + 1U) * sizeof(wchar_t));
+    if (!joined) return false;
+    for (i = 0U; i < sep; ++i) joined[i] = link_wide[i];
+    for (i = 0U; i <= tlen; ++i) joined[sep + i] = target_w[i];
+    api = xx_win_api_path(joined, api_stack, MAX_PATH, false);
+    attrs = api ? GetFileAttributesW(api) : INVALID_FILE_ATTRIBUTES;
+    xx_win_free_path(api, api_stack);
+    HeapFree(GetProcessHeap(), 0, joined);
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY) != 0U;
+}
+
+bool xx_io_platform_symlink_create_a(const char *path, const char *target, int *error_out)
+{
+    wchar_t path_stack[MAX_PATH], target_stack[MAX_PATH], api_stack[MAX_PATH];
+    wchar_t *path_wide, *target_wide, *api = NULL;
+    DWORD flags = 0x2U; /* SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE */
+    BOOLEAN ok;
+    size_t i;
+    if (error_out) *error_out = 0;
+    if (!xx_io_policy_mutation_allowed()) {
+        if (error_out) *error_out = EACCES;
+        return false;
+    }
+    if (!path || !path[0] || !target || !target[0]) {
+        if (error_out) *error_out = EINVAL;
+        return false;
+    }
+    path_wide = xx_win_utf8_path(path, path_stack, MAX_PATH);
+    target_wide = xx_win_utf8_path(target, target_stack, MAX_PATH);
+    if (path_wide) api = xx_win_api_path(path_wide, api_stack, MAX_PATH, false);
+    if (!path_wide || !target_wide || !api) {
+        if (error_out) *error_out = ENOMEM;
+        xx_win_free_path(api, api_stack);
+        xx_win_free_path(target_wide, target_stack);
+        xx_win_free_path(path_wide, path_stack);
+        return false;
+    }
+    for (i = 0U; target_wide[i]; ++i) {
+        if (target_wide[i] == L'/') target_wide[i] = L'\\';
+    }
+    if (xx_win_symlink_target_is_dir(path_wide, target_wide)) flags |= SYMBOLIC_LINK_FLAG_DIRECTORY;
+    ok = CreateSymbolicLinkW(api, target_wide, flags);
+    if (!ok && GetLastError() == ERROR_INVALID_PARAMETER && (flags & 0x2U) != 0U) {
+        ok = CreateSymbolicLinkW(api, target_wide, flags & ~0x2U);
+    }
+    if (!ok) {
+        if (error_out) *error_out = xx_win_errno(GetLastError());
+    } else {
+        xx_io_extract_opened();
+    }
+    xx_win_free_path(api, api_stack);
+    xx_win_free_path(target_wide, target_stack);
+    xx_win_free_path(path_wide, path_stack);
+    return ok != 0;
 }
 
 /* Returns the filesystem root's end, including its trailing separator when

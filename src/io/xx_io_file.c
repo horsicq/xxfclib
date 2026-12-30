@@ -514,6 +514,11 @@ bool xx_io_file_replace_w(const wchar_t *source, const wchar_t *destination, boo
     return xx_io_platform_file_replace_w(source, destination, overwrite);
 }
 
+bool xx_io_symlink_create_a(const char *path, const char *target, int *error_out)
+{
+    return xx_io_platform_symlink_create_a(path, target, error_out);
+}
+
 /* The last name of path, without the trailing dots and spaces that Windows
  * drops from it. */
 static const char *xx_io_stage_leaf(const char *path, size_t *length)

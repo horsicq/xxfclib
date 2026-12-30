@@ -218,7 +218,8 @@ static bool xx_xml_append_codepoint(char **buffer, size_t *length, size_t *capac
  * else would need a DTD -- and resolving DTD-declared entities is exactly the
  * expansion attack this parser avoids by not implementing them.
  */
-static bool xx_xml_entity(xx_xml *xml, char **buffer, size_t *length, size_t *capacity)
+static bool xx_xml_entity(xx_xml *xml, char **buffer, size_t *length, size_t *capacity,
+                          xx_xml_encode_reference encode, bool attribute)
 {
     size_t start = xml->position + 1U; /* past '&' */
     size_t end = start;
@@ -253,10 +254,19 @@ static bool xx_xml_entity(xx_xml *xml, char **buffer, size_t *length, size_t *ca
             } else {
                 return false;
             }
-            if (code > (0x10FFFFU - digit) / (hex ? 16U : 10U)) return false;
+            if (code > ((encode ? UINT32_MAX : 0x10FFFFU) - digit) / (hex ? 16U : 10U)) return false;
             code = code * (hex ? 16U : 10U) + digit;
         }
-        if (!xx_xml_append_codepoint(buffer, length, capacity, code)) {
+        if (encode) {
+            char bytes[6];
+            size_t count = encode(code, attribute, bytes);
+            if (!count || count > sizeof(bytes)) return false;
+            if (attribute) {
+                size_t i;
+                for (i = 0; i < count; ++i) if (!bytes[i]) return false;
+            }
+            if (!xx_xml_append(buffer, length, capacity, bytes, count)) return false;
+        } else if (!xx_xml_append_codepoint(buffer, length, capacity, code)) {
             return false;
         }
     } else {
@@ -283,7 +293,7 @@ static bool xx_xml_entity(xx_xml *xml, char **buffer, size_t *length, size_t *ca
 }
 
 /* Read characters until @p stop, resolving entities. */
-static char *xx_xml_read_text(xx_xml *xml, char stop)
+static char *xx_xml_read_text(xx_xml *xml, char stop, xx_xml_encode_reference encode, size_t *text_size)
 {
     char *buffer = NULL;
     size_t length = 0U;
@@ -293,7 +303,7 @@ static char *xx_xml_read_text(xx_xml *xml, char stop)
     while (xml->position < xml->size && xml->data[xml->position] != (uint8_t)stop) {
         if (stop != '<' && xml->data[xml->position] == '<') goto fail;
         if (xml->data[xml->position] == '&') {
-            if (!xx_xml_entity(xml, &buffer, &length, &capacity)) goto fail;
+            if (!xx_xml_entity(xml, &buffer, &length, &capacity, encode, stop != '<')) goto fail;
             continue;
         }
         if (!xx_xml_append(&buffer, &length, &capacity, (const char *)(xml->data + xml->position), 1U)) {
@@ -301,6 +311,7 @@ static char *xx_xml_read_text(xx_xml *xml, char stop)
         }
         ++xml->position;
     }
+    if (text_size) *text_size = length;
     return buffer;
 
 fail:
@@ -329,7 +340,7 @@ static bool xx_xml_fail(xx_xml *xml)
     return false;
 }
 
-static bool xx_xml_read_attributes(xx_xml *xml)
+static bool xx_xml_read_attributes(xx_xml *xml, xx_xml_encode_reference encode)
 {
     for (;;) {
         char *name;
@@ -364,7 +375,7 @@ static bool xx_xml_read_attributes(xx_xml *xml)
             return false;
         }
         ++xml->position;
-        value = xx_xml_read_text(xml, quote);
+        value = xx_xml_read_text(xml, quote, encode, NULL);
         if (!value || xml->position >= xml->size) {
             xx_str_free(name);
             xx_str_free(value);
@@ -379,6 +390,12 @@ static bool xx_xml_read_attributes(xx_xml *xml)
 
 bool xx_xml_next(xx_xml *xml)
 {
+    return xx_xml_next_with_references(xml, NULL, NULL);
+}
+
+bool xx_xml_next_with_references(xx_xml *xml, xx_xml_encode_reference encode, size_t *text_size)
+{
+    if (text_size) *text_size = 0U;
     if (!xml || xml->failed) return false;
     xx_xml_clear_node(xml);
 
@@ -391,7 +408,7 @@ bool xx_xml_next(xx_xml *xml)
     /* Character data between markup. */
     if (xml->data[xml->position] != '<') {
         size_t start = xml->position;
-        char *text = xx_xml_read_text(xml, '<');
+        char *text = xx_xml_read_text(xml, '<', encode, text_size);
         if (!text) return xx_xml_fail(xml);
         if (xml->position == start) {
             xx_str_free(text);
@@ -427,6 +444,7 @@ bool xx_xml_next(xx_xml *xml)
         xml->text = xx_xml_dup_range(xml, start, end);
         if (!xml->text) return xx_xml_fail(xml);
         xml->position = end + 3U;
+        if (text_size) *text_size = end - start;
         xml->type = XX_XML_TEXT;
         return true;
     }
@@ -487,7 +505,7 @@ bool xx_xml_next(xx_xml *xml)
     ++xml->position; /* past '<' */
     xml->name = xx_xml_read_name(xml);
     if (!xml->name) return xx_xml_fail(xml);
-    if (!xx_xml_read_attributes(xml)) return xx_xml_fail(xml);
+    if (!xx_xml_read_attributes(xml, encode)) return xx_xml_fail(xml);
     if (xml->position < xml->size && xml->data[xml->position] == '/') {
         ++xml->position;
         xml->self_closing = true;

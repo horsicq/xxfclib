@@ -114,6 +114,7 @@ bool xx_io_platform_file_remove_a(const char *path);
 bool xx_io_platform_file_remove_w(const wchar_t *path);
 bool xx_io_platform_file_replace_a(const char *source, const char *destination, bool overwrite);
 bool xx_io_platform_file_replace_w(const wchar_t *source, const wchar_t *destination, bool overwrite);
+bool xx_io_platform_symlink_create_a(const char *path, const char *target, int *error_out);
 
 /**
  * @brief Recursively create parent directories on host platform (wide string).

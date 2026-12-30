@@ -1,6 +1,8 @@
 # Explicit PE/CLI reader sources for managed assembly consumers.
 list(APPEND XXFC_EMUL_DEFINITIONS XXFC_PROFILE_DOTNET_EMUL)
 list(APPEND XXFC_EMUL_FORMAT_SOURCES
+    src/strings/xx_string_uppercase.c
+    src/xml/xx_xml.c
     src/formats/executable/pe/xx_pe.c
     src/formats/executable/pe/xx_pe_inspect.c
     src/formats/executable/pe/xx_pe_make.c

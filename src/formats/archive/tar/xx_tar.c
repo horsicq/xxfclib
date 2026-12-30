@@ -16,6 +16,7 @@
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/strings/xx_string.h"
 
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -1350,6 +1351,34 @@ static bool xx_tar_link_target_safe(const char *linkname, bool symbolic)
     return true;
 }
 
+/* Whether a symbolic link at safe_name (inside the output folder) has a
+ * relative target that stays within the output folder. */
+static bool xx_tar_symlink_target_inside(const char *safe_name, const char *linkname)
+{
+    size_t depth = 0U;
+    size_t i, start, len;
+    if (!safe_name || !linkname || !linkname[0]) return false;
+    if (linkname[0] == '/' || linkname[0] == '\\') return false;
+    if (((linkname[0] >= 'A' && linkname[0] <= 'Z') || (linkname[0] >= 'a' && linkname[0] <= 'z')) && linkname[1] == ':') return false;
+    for (i = 0U; safe_name[i]; ++i) {
+        if (safe_name[i] == '/') ++depth;
+    }
+    len = xx_str_len(linkname);
+    for (start = 0U, i = 0U; i <= len; ++i) {
+        size_t comp_len;
+        if (i != len && linkname[i] != '/' && linkname[i] != '\\') continue;
+        comp_len = i - start;
+        if (comp_len == 2U && linkname[start] == '.' && linkname[start + 1U] == '.') {
+            if (depth == 0U) return false;
+            --depth;
+        } else if (comp_len != 0U && !(comp_len == 1U && linkname[start] == '.')) {
+            ++depth;
+        }
+        start = i + 1U;
+    }
+    return true;
+}
+
 /* TAR writers commonly prefix every member with "./".  Removing only
  * complete leading dot components preserves the archive spelling otherwise
  * and makes the platform-independent safety check unambiguous. */
@@ -1960,6 +1989,32 @@ bool xx_tar_unpack_current_archive_record_as(Abstractformat *self, xx_archive_re
         } else {
             result =
                 xx_store_create_dirs_a(destination, false) && xx_store_unpack_device_to_file(self->device, hard_link->data_offset, hard_link->data_size, destination, pd);
+        }
+    } else if (link_placeholder && member->typeflag == '2') {
+        if (!xx_tar_symlink_target_inside(safe_name, member->linkname)) {
+            if (pd) {
+                char msg[512];
+                if (!member->linkname || !member->linkname[0]) {
+                    snprintf(msg, sizeof(msg), "symbolic link target is empty");
+                } else {
+                    snprintf(msg, sizeof(msg), "symbolic link target '%s' is outside the output folder", member->linkname);
+                }
+                xx_pd_set_error(pd, 1, msg);
+            }
+        } else if (xx_store_create_dirs_a(destination, false)) {
+            const xx_var *overwrite = xx_format_resolve_extra_parameter(self, &state->options, XX_META_ID_OPT_OVERWRITE);
+            int sym_err = 0;
+            if (overwrite && xx_var_get_bool(overwrite)) (void)xx_io_file_remove_a(destination);
+            if (xx_io_symlink_create_a(destination, member->linkname, &sym_err)) {
+                result = true;
+            } else if (pd) {
+                char msg[512];
+                const char *reason = (sym_err == EEXIST) ? "already exists; not replaced"
+                                   : (sym_err == EACCES || sym_err == EPERM) ? "permission denied"
+                                                                            : strerror(sym_err);
+                snprintf(msg, sizeof(msg), "cannot create symbolic link to '%s': %s", member->linkname, reason ? reason : "failed");
+                xx_pd_set_error(pd, 1, msg);
+            }
         }
     } else if (link_placeholder && xx_store_create_dirs_a(destination, false)) {
         /* Exclusive creation refuses an existing file or a leaf symlink; one
