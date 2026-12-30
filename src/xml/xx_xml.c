@@ -50,6 +50,7 @@ void xx_xml_init(xx_xml *xml, const void *data, size_t size)
     xx_mem_zero(xml, sizeof(*xml));
     xml->data = (const uint8_t *)data;
     xml->size = data ? size : 0U;
+    xml->max_depth = XX_XML_MAX_DEPTH;
 }
 
 void xx_xml_cleanup(xx_xml *xml)
@@ -88,11 +89,12 @@ static bool xx_xml_reserve_attribute(xx_xml *xml)
 
 static bool xx_xml_push(xx_xml *xml, const char *name)
 {
-    if (xml->depth >= XX_XML_MAX_DEPTH) return false;
+    if (xml->depth >= xml->max_depth) return false;
     if (xml->depth >= xml->open_capacity) {
         char **grown;
-        int wanted = xml->open_capacity ? xml->open_capacity * 2 : 16;
-        if (wanted > XX_XML_MAX_DEPTH) wanted = XX_XML_MAX_DEPTH;
+        int wanted = xml->open_capacity > xml->max_depth / 2 ? xml->max_depth : xml->open_capacity * 2;
+        if (!wanted) wanted = xml->max_depth < 16 ? xml->max_depth : 16;
+        if ((size_t)wanted > SIZE_MAX / sizeof(*grown)) return false;
         grown = (char **)xx_mem_realloc(xml->open_names, sizeof(*grown) * (size_t)wanted);
         if (!grown) return false;
         xml->open_names = grown;

@@ -45,10 +45,10 @@ extern "C" {
 #endif
 
 /**
- * @brief How deeply elements may nest.
+ * @brief Default limit on the nesting of open elements.
  *
- * Manifests are shallow; anything approaching this is an attack rather than a
- * document, and the bound belongs here rather than in each reader.
+ * Manifest readers rely on this limit. Other readers with their own memory
+ * budget may set max_depth after xx_xml_init and before the first node.
  */
 #define XX_XML_MAX_DEPTH 256
 
@@ -98,6 +98,7 @@ typedef struct xx_xml_s {
 
     bool self_closing; /**< The start element closed itself, as in <br/>. */
     bool failed;       /**< The document is malformed; the walk has stopped. */
+    int max_depth;     /**< Limit for open elements, initially XX_XML_MAX_DEPTH. */
 } xx_xml;
 
 typedef xx_xml xx_xml_t;
