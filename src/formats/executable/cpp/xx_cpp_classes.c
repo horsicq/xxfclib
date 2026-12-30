@@ -107,7 +107,7 @@ static bool add_base(reader *r, uint32_t type, bool is_virtual, bool direct, int
 {
     xx_cpp_classes *c = r->out;
     if (c->base_count >= TOTAL_LIMIT || !grow(r, (void **)&c->bases, c->base_count, &r->base_room, sizeof(*c->bases))) return false;
-    c->bases[c->base_count++] = (xx_cpp_base){type, is_virtual, direct, offset};
+    c->bases[c->base_count++] = (xx_cpp_base){type, is_virtual, direct, offset, 0, 0};
     return true;
 }
 /* The table that starts at `address`: functions, up to the first word that is
@@ -216,6 +216,10 @@ static bool ms_hierarchy(reader *r, uint32_t type, uint64_t hierarchy, bool chec
         const bool own = i == direct;
         if (own) direct = i + contained + 1;
         if (!add_base(r, of, (uint32_t)displacement != UINT32_MAX, own, (int32_t)(uint32_t)member)) return false;
+        if ((uint32_t)displacement != UINT32_MAX) {
+            c->bases[c->base_count - 1].vbptr = (int32_t)(uint32_t)displacement;
+            c->bases[c->base_count - 1].vbentry = (int32_t)(uint32_t)inside;
+        }
     }
     if (check) return true;
     c->types[type].first_base = (uint32_t)first;

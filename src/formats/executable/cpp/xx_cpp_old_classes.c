@@ -94,7 +94,7 @@ static bool add_base(reader *r, uint32_t type, bool is_virtual, bool direct, int
 {
     xx_cpp_classes *c = r->out;
     if (c->base_count >= TOTAL_LIMIT || !grow(r, (void **)&c->bases, c->base_count, &r->base_room, sizeof(*c->bases))) return false;
-    c->bases[c->base_count++] = (xx_cpp_base){type, is_virtual, direct, offset};
+    c->bases[c->base_count++] = (xx_cpp_base){type, is_virtual, direct, offset, 0, 0};
     return true;
 }
 /* A pure function's slot may be 0 (`holes`), but never the last one. */

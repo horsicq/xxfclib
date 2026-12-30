@@ -45,7 +45,8 @@ typedef struct xx_cpp_base {
     uint32_t type; /* Index into xx_cpp_classes.types. */
     bool is_virtual;
     bool direct;
-    int64_t offset; /* Of its part in an object of the class; for a virtual base meaningless. */
+    int64_t offset; /* Fixed part offset. For a virtual base: Itanium vtable entry or Microsoft member displacement. */
+    int32_t vbptr, vbentry; /* Microsoft virtual base: byte offsets of the vbptr in the object and the displacement in the vbtable. */
 } xx_cpp_base;
 
 typedef struct xx_cpp_type {
