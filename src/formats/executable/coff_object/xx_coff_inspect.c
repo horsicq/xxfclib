@@ -110,6 +110,31 @@ bool xx_coff_read_relocation(xx_io_device *device, const xx_coff_header *header,
     return true;
 }
 
+static bool coff_symbol_name(xx_io_device *device, const xx_coff_header *header, const uint8_t *s, char *name, size_t capacity)
+{
+    size_t count = capacity - 1;
+    if (xx_data_get_le32(s)) {
+        if (count > 8) count = 8;
+        xx_mem_copy(name, s, count);
+    } else {
+        const uint64_t at = header->strings_offset + xx_data_get_le32(s + 4);
+        const uint64_t room = at < header->file_size ? header->file_size - at : 0;
+        if (count > room) count = (size_t)room;
+        if (count && !coff_read(device, header, at, name, count)) return false;
+    }
+    name[count] = 0;
+    return true;
+}
+
+bool xx_coff_read_symbol_name(xx_io_device *device, const xx_coff_header *header, uint32_t index, char *name, size_t capacity)
+{
+    uint8_t s[8];
+    const unsigned size = header && header->bigobj ? BIGOBJ_SYMBOL_SIZE : COFF_SYMBOL_SIZE;
+    if (!name || !capacity || !header || !header->symbols_in_file || index >= header->symbol_count) return false;
+    return coff_read(device, header, header->symbol_table_offset + (uint64_t)index * size, s, sizeof(s)) &&
+           coff_symbol_name(device, header, s, name, capacity);
+}
+
 bool xx_coff_read_symbol(xx_io_device *device, const xx_coff_header *header, uint32_t index, xx_coff_symbol *symbol)
 {
     uint8_t s[BIGOBJ_SYMBOL_SIZE];
@@ -117,13 +142,7 @@ bool xx_coff_read_symbol(xx_io_device *device, const xx_coff_header *header, uin
     if (!symbol) return false;
     xx_mem_zero(symbol, sizeof(*symbol));
     if (!header || !header->symbols_in_file || index >= header->symbol_count || !coff_read(device, header, header->symbol_table_offset + (uint64_t)index * size, s, size)) return false;
-    if (xx_data_get_le32(s)) xx_mem_copy(symbol->name, s, 8);
-    else {
-        const uint64_t at = header->strings_offset + xx_data_get_le32(s + 4);
-        uint64_t room = at < header->file_size ? header->file_size - at : 0;
-        if (room > sizeof(symbol->name) - 1U) room = sizeof(symbol->name) - 1U;
-        if (room && !coff_read(device, header, at, symbol->name, (size_t)room)) return false;
-    }
+    if (!coff_symbol_name(device, header, s, symbol->name, sizeof(symbol->name))) return false;
     while (symbol->name[symbol->name_length]) ++symbol->name_length;
     xx_mem_zero(symbol->name + symbol->name_length, sizeof(symbol->name) - symbol->name_length);
     symbol->value = xx_data_get_le32(s + 8);

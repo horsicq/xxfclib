@@ -190,13 +190,22 @@ int js_debug_lookup(JSCtx *pCtx, size_t nFrame, const char *pIdentifier, JSVal *
     }
     return 0;
 }
-static void debug_abort(JSCtx *pCtx)
+static void abort_execution(JSCtx *pCtx, const char *reason)
 {
     pCtx->bDebugAborted = 1;
     js_clear_error(pCtx);
     pCtx->bException = 1;
-    pCtx->exception = js_str(pCtx, "Debugger: execution cancelled");
-    pCtx->pErrorText = xx_js_strdup("Debugger: execution cancelled");
+    pCtx->exception = js_str(pCtx, reason);
+    pCtx->pErrorText = xx_js_strdup(reason);
+}
+/* Poll the host only periodically: a scan observer can take a lock and
+ * publish a progress snapshot. Use the same non-catchable unwind as Stop
+ * in the debugger, without putting ordinary executions into debug mode. */
+static int poll_stop(JSCtx *pCtx)
+{
+    if (!pCtx->pStopRequested || (++pCtx->nStopTicks & 255U) || !pCtx->pStopRequested(pCtx->pUser)) return 0;
+    abort_execution(pCtx, "Execution cancelled");
+    return 1;
 }
 static int debug_emit(JSCtx *pCtx, JSDebugEventType type)
 {
@@ -215,7 +224,7 @@ static int debug_emit(JSCtx *pCtx, JSDebugEventType type)
     pCtx->bDebugInHook = 1;
     bContinue = pCtx->pDebugHook(pCtx, &event, pCtx->pDebugUser);
     pCtx->bDebugInHook = 0;
-    if (!bContinue) debug_abort(pCtx);
+    if (!bContinue) abort_execution(pCtx, "Debugger: execution cancelled");
     return bContinue != 0;
 }
 void js_debug_exception(JSCtx *pCtx)
@@ -224,9 +233,9 @@ void js_debug_exception(JSCtx *pCtx)
 }
 static int debug_checkpoint(JSCtx *pCtx, JSNode *pNode, JSFrame *pFrame)
 {
-    if (pCtx->bDebugAborted) return 0;
+    if (pCtx->bDebugAborted || poll_stop(pCtx)) return 0;
     if (pCtx->nDebugBudget && !--pCtx->nDebugBudget) {
-        debug_abort(pCtx);
+        abort_execution(pCtx, "Debugger: execution cancelled");
         return 0;
     }
     if (!pCtx->pDebugHook) return 1;
@@ -3151,7 +3160,7 @@ static JS_NOINLINE VMStatus vm_try(JSCtx *pCtx, const JSCode *pCode, JSFrame *pF
     const JSIns *p = &pCode->pIns[pc];
     VMStatus status = vm_run(pCtx, pCode, pFrame, T, pc + 1, p->d, nEntry, pOut);
 
-    if (status == VM_THROW && p->a) {
+    if (status == VM_THROW && p->a && !pCtx->bDebugAborted) {
         JSNode *pNode = pCode->ppNodes[p->n];
         JSVal exception = pCtx->exception;
         JSScope *pCatchScope = jsscope_new(pCtx, pFrame->pScope);
@@ -3168,7 +3177,7 @@ static JS_NOINLINE VMStatus vm_try(JSCtx *pCtx, const JSCode *pCode, JSFrame *pF
         jsscope_unref(pCtx, pCatchScope);
     }
 
-    if (p->b) {
+    if (p->b && !pCtx->bDebugAborted) {
         int bSavedException = pCtx->bException;
         JSVal savedValue = pCtx->exception;
         char *pSavedText = pCtx->pErrorText;
@@ -3196,6 +3205,10 @@ static JS_NOINLINE VMStatus vm_try(JSCtx *pCtx, const JSCode *pCode, JSFrame *pF
     return status;
 }
 
+/* Bytecode loops bypass debug_checkpoint. Poll on a taken backward jump,
+ * after releasing its operands, so fail can unwind the live temporaries. */
+#define CHECK_LOOP_STOP if (pCode->pIns + p->c <= p && poll_stop(pCtx)) goto fail
+
 #if defined(__GNUC__) || defined(__clang__)
 #define VM_THREADED 1
 #pragma GCC diagnostic push
@@ -3208,6 +3221,7 @@ static JS_NOINLINE VMStatus vm_try(JSCtx *pCtx, const JSCode *pCode, JSFrame *pF
     } while (0)
 #define JUMP                      \
     do {                          \
+        CHECK_LOOP_STOP;          \
         p = pCode->pIns + p->c;   \
         goto *pLabels[p->op];     \
     } while (0)
@@ -3221,6 +3235,7 @@ static JS_NOINLINE VMStatus vm_try(JSCtx *pCtx, const JSCode *pCode, JSFrame *pF
     } while (0)
 #define JUMP                    \
     do {                        \
+        CHECK_LOOP_STOP;        \
         p = pCode->pIns + p->c; \
         goto next;              \
     } while (0)
@@ -3814,6 +3829,7 @@ leave: {
 #undef OP
 #undef NEXT
 #undef JUMP
+#undef CHECK_LOOP_STOP
 #undef VAL
 #undef VA
 #undef VB

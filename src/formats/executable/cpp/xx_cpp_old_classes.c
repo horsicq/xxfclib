@@ -283,18 +283,58 @@ static void mars_vtables(reader *r)
 }
 
 /* ---- Watcom ----
- * In front of a table: 0, 0, the address of a record. Record: how far behind
- * it a list starts, with flags in the low three bits; the place of the table
- * pointer in an object. The list starts with the type of the class itself:
- * a word, then the name, which ends with "$$"; what follows it, the bases, is not read. */
-static bool watcom_table(const xx_cpp_image *m, uint64_t at, uint32_t *name, uint32_t *offset, const char **text)
+ * Open Watcom rt_rtti.h and wcpp.h: the word before the table points to
+ * rtti_adjust. An adjacent table can end just before that word. from_here
+ * spans one or more eight-byte records, with RA_CDISP in the low bit. */
+static bool watcom_name(const xx_cpp_image *m, uint32_t name, const char **text)
 {
-    uint32_t zero, record, list, function;
-    if (!number(m, at, 4, &function) || !in_code(m, function) || !number(m, at - 4, 4, &record) || record % 4 || record < m->address || record - m->address >= m->size) return false;
-    if (!number(m, at - 8, 4, &zero) || zero || !number(m, record, 4, &list) || list < 8 || list >= 0x100000 || !number(m, record + 4, 4, offset) || *offset >= PLACE_LIMIT || *offset % 4) return false;
-    if (!number(m, record + (uint64_t)(list & ~UINT32_C(7)), 4, name)) return false;
-    const size_t length = name_at(m, *name + UINT64_C(4), text);
+    const size_t length = name_at(m, name + UINT64_C(4), text);
     return length > 3 && **text == '$' && !memcmp(*text + length - 2, "$$", 2);
+}
+static bool watcom_table(const xx_cpp_image *m, uint64_t at, uint32_t *name, uint32_t *offset, const char **text, uint64_t *descriptor)
+{
+    uint32_t record, list, function;
+    if (!number(m, at, 4, &function) || !in_code(m, function) || !number(m, at - 4, 4, &record) || record % 4 || record < m->address || record - m->address >= m->size) return false;
+    if (!number(m, record, 4, &list) || list < 8 || list >= 0x100000 || (list & 6) ||
+        !number(m, record + UINT64_C(4), 4, offset) || *offset >= PLACE_LIMIT || *offset % 4) return false;
+    *descriptor = record + (uint64_t)(list & ~UINT32_C(7));
+    return number(m, *descriptor, 4, name) && watcom_name(m, *name, text);
+}
+/* rtti_class.vbptr is all ones for a class without bases. Otherwise each
+ * rtti_leap is a virtual-base index, control word, offset and type_info.
+ * The first pass collects even types without their own tables. The second
+ * resolves the sorted indices. Publish only a complete, terminated list. */
+static bool watcom_bases(reader *r, uint64_t descriptor, uint32_t name, uint32_t type)
+{
+    enum { RL_VIRTUAL = 1, RL_LAST = 4, RL_HAS_VBASE = 8, RL_RUNTIME = 15 };
+    const xx_cpp_image *m = r->image;
+    xx_cpp_classes *c = r->out;
+    const size_t types = c->type_count, bases = c->base_count;
+    uint32_t vbptr;
+    if (!number(m, descriptor + 4, 4, &vbptr) || vbptr >= PLACE_LIMIT) return true;
+    for (unsigned i = 0; i < BASE_LIMIT; ++i) {
+        const uint64_t at = descriptor + 8 + 12 * i;
+        const char *text;
+        uint32_t flags, offset, base;
+        if (!number(m, at, 4, &flags) || !number(m, at + 4, 4, &offset) || !number(m, at + 8, 4, &base)) break;
+        flags >>= 16;
+        if ((flags & ~RL_RUNTIME) || (i && (flags & RL_HAS_VBASE)) || offset >= PLACE_LIMIT || base == name || !watcom_name(m, base, &text)) break;
+        if (type == NO_TYPE) {
+            if (!add_type(r, base, text)) break;
+        } else {
+            const uint32_t of = type_at(c, base);
+            if (of == NO_TYPE) break;
+            /* The flat list does not distinguish direct inheritance. */
+            if (!add_base(r, of, (flags & RL_VIRTUAL) != 0, false, offset)) break;
+        }
+        if (flags & RL_LAST) {
+            if (type != NO_TYPE) bases_of(c, type, bases);
+            return true;
+        }
+    }
+    c->type_count = types;
+    c->base_count = bases;
+    return !r->failed;
 }
 static int by_address(const void *a, const void *b)
 {
@@ -307,9 +347,12 @@ static void watcom_read(reader *r)
     xx_cpp_classes *c = r->out;
     const char *text;
     uint32_t name, offset;
-    const uint64_t start = (m->address + 3) / 4 * 4 + 8;
-    for (uint64_t at = start; at - m->address < m->size; at += 4)
-        if (!in_code(m, at) && watcom_table(m, at, &name, &offset, &text) && !add_type(r, name, text)) break;
+    uint64_t descriptor;
+    const uint64_t start = (m->address + 3) / 4 * 4 + 4;
+    for (uint64_t at = start; at - m->address < m->size; at += 4) {
+        if (in_code(m, at) || !watcom_table(m, at, &name, &offset, &text, &descriptor)) continue;
+        if (!add_type(r, name, text) || !watcom_bases(r, descriptor, name, NO_TYPE)) break;
+    }
     if (r->failed || !c->type_count) return;
     qsort(c->types, c->type_count, sizeof(*c->types), by_address);
     size_t n = 1;
@@ -317,9 +360,11 @@ static void watcom_read(reader *r)
         if (c->types[i].address != c->types[n - 1].address) c->types[n++] = c->types[i];
     c->type_count = n;
     for (uint64_t at = start; at - m->address < m->size; at += 4) {
-        if (in_code(m, at) || !watcom_table(m, at, &name, &offset, &text)) continue;
+        if (in_code(m, at) || !watcom_table(m, at, &name, &offset, &text, &descriptor)) continue;
         const uint32_t type = type_at(c, name);
-        if (type != NO_TYPE && !add_vtable(r, at, type, offset, false)) return;
+        if (type == NO_TYPE) continue;
+        if (!c->types[type].base_count && !watcom_bases(r, descriptor, name, type)) return;
+        if (!add_vtable(r, at, type, offset, false)) return;
     }
 }
 

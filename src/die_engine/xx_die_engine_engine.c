@@ -3,6 +3,7 @@
  */
 
 #include "xx_die_engine_engine.h"
+#include "xxfclib/die_engine/die_engine_debug.h"
 #include "xxfclib/rt/xx_rt.h"
 
 static bool die_engine_create(xx_scan_engine *engine, const void *config, xx_pd_struct *pd)
@@ -35,7 +36,8 @@ static bool die_engine_supports_type(const xx_scan_engine *engine, xx_file_type_
     return type != XX_FILE_TYPE_UNKNOWN && die_engine_xft_from_native(type) != XFT_UNKNOWN;
 }
 
-static xx_scan_result *die_engine_scan_region(xx_scan_engine *engine, const xx_scan_region *region, const xx_scan_options *options, xx_pd_struct *pd)
+static xx_scan_result *die_engine_region(xx_scan_engine *engine, const xx_scan_region *region, const xx_scan_options *options, xx_pd_struct *pd,
+                                         const die_engine_debug_config *config)
 {
     xx_scan_options local;
     xx_scan_result *result;
@@ -68,7 +70,7 @@ static xx_scan_result *die_engine_scan_region(xx_scan_engine *engine, const xx_s
         xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot allocate DIE scan result");
         return NULL;
     }
-    success = die_engine_scan_pass_device(region->device, (DBase *)engine->context, &local, type, false, result, pd) != 0;
+    success = die_engine_pass_with_config(region->device, (DBase *)engine->context, &local, type, false, result, pd, config) != 0;
     if (!success || xx_pd_is_stopped(pd) || (pd && pd->last_error)) {
         if (!xx_pd_is_stopped(pd) && (!pd || !pd->last_error)) xx_pd_set_error(pd, XXFC_ERR_IO, "DIE signature scan failed");
         xx_scan_free_result(engine, result);
@@ -77,6 +79,11 @@ static xx_scan_result *die_engine_scan_region(xx_scan_engine *engine, const xx_s
     result->engine_id = XX_SCAN_ENGINE_DIE;
     for (int i = 0; i < result->nCount; ++i) result->pRecords[i].engine_id = XX_SCAN_ENGINE_DIE;
     return result;
+}
+
+static xx_scan_result *die_engine_scan_region(xx_scan_engine *engine, const xx_scan_region *region, const xx_scan_options *options, xx_pd_struct *pd)
+{
+    return die_engine_region(engine, region, options, pd, NULL);
 }
 
 static bool die_engine_catalog_add(xx_scan_catalog *catalog, const char *text, xx_pd_struct *pd)
@@ -181,6 +188,51 @@ const xx_scan_engine_ops *die_engine_get_ops(void)
 bool die_engine_init(xx_scan_engine *engine, DBase *database)
 {
     return xx_scan_engine_init(engine, &die_ops, NULL, database, NULL);
+}
+
+/* A private instance for one synchronous editor run. The ordinary database
+ * stays in context so include and initialization lookups keep working. */
+typedef struct edited_scan {
+    xx_scan_engine engine;
+    const die_engine_debug_config *config;
+} edited_scan;
+
+static xx_scan_result *edited_region(xx_scan_engine *engine, const xx_scan_region *region, const xx_scan_options *options, xx_pd_struct *pd)
+{
+    return die_engine_region(engine, region, options, pd, ((edited_scan *)engine)->config);
+}
+
+int die_engine_run_edited(const char *file_name, DBase *database, xx_scan_options *options, XFileType type, xx_scan_result *result,
+                          const die_engine_debug_config *config)
+{
+    edited_scan run = {0};
+    xx_scan_engine_ops ops = die_ops;
+    xx_pd_struct pd = {0};
+    xx_scan_options local;
+    xx_scan_result *owned;
+    if (!result) return 0;
+    xx_rt_memset(result, 0, sizeof(*result));
+    if (!file_name || !database || !options || !config || config->size < sizeof(*config) || config->version != DIE_ENGINE_DEBUG_VERSION ||
+        !config->signature_source || config->hook || (unsigned int)type >= XFT_COUNT) return 0;
+    if (!options->recursive_scan) return die_engine_scan_file_type_debug_pd(file_name, database, options, type, result, NULL, config);
+
+    local = *options;
+    local.file_name = file_name;
+    if (type != XFT_UNKNOWN) local.file_type = die_engine_native_from_xft(type);
+    local.recursive_scan = false;
+    local.overlay_scan = local.resources_scan = true;
+    local.archives_scan = local.all_types_scan = false;
+    ops.scan_region = edited_region;
+    run.config = config;
+    if (!xx_scan_engine_init(&run.engine, &ops, NULL, database, &pd)) return 0;
+    owned = xx_scan_file(&run.engine, file_name, &local, &pd);
+    const int success = owned != NULL;
+    if (owned) {
+        *result = *owned;
+        xx_rt_free(owned);
+    } else if (pd.error_string[0]) (void)xx_scan_result_add_error(result, pd.error_string, NULL);
+    xx_scan_engine_cleanup(&run.engine);
+    return success;
 }
 
 xx_file_type_t die_engine_native_from_xft(XFileType type)

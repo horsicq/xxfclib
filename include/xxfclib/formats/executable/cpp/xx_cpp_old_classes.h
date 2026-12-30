@@ -15,7 +15,8 @@ extern "C" {
  * Digital Mars: direct bases with their places. That a base is virtual is not
  *   said. The slot of a pure function is 0. Which part of an object has a table is not said for
  *   a class with bases elsewhere than at its start.
- * Watcom: only the names and the tables; no base is reported. */
+ * Watcom: flat list of base subobjects. Direct inheritance is unknown,
+ *   so direct is false even for immediate bases. */
 typedef enum xx_cpp_old_abi {
     XX_CPP_OLD_ABI_BORLAND = 0,
     XX_CPP_OLD_ABI_DIGITAL_MARS,

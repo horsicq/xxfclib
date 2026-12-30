@@ -312,6 +312,8 @@ struct JSCtx {
     int bCollectingCycles;
 
     void *pUser;
+    int (*pStopRequested)(void *pUser); /* Optional host cancellation, independent of debugging. */
+    unsigned nStopTicks;
     JSDebugHook pDebugHook;
     void *pDebugUser;
     JSDebugFrameState *pDebugFrame;

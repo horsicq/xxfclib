@@ -31,6 +31,7 @@
 #include "xxfclib/memory/xx_memory.h"
 #include "xxfclib/threads/xx_threads.h"
 #include "../js/xx_js_deps.h"
+#include "../js/xx_js_internal.h"
 #include "xxfclib/formats/executable/le/xx_le.h"
 #include "xxfclib/formats/executable/lx/xx_lx.h"
 #include "xxfclib/formats/executable/amigahunk/xx_amigahunk.h"
@@ -463,7 +464,9 @@ static void end_script_profile(DieEngine *pEngine, DBSignature *pRecord, cd_i64 
     die_engine_profile_end(pEngine, nStart, "%s:", pRecord->pName);
 
     if (nStart >= 0) {
+        const die_engine_options *options = pEngine->pOptions->engine_options;
         pRecord->nElapsedTime = (int64_t)((cd_i64)x_clock_ms() - nStart);
+        if (options && options->script_timing) options->script_timing(options->timing_user, pRecord->pName, pRecord->nElapsedTime);
     }
 }
 
@@ -502,6 +505,8 @@ static void run_script(DieEngine *pEngine, DBSignature *pRecord, int bCallDetect
         js_release(pCtx, global);
         die_engine_profile_text(pEngine, pRecord->pName);
         nProfileStart = die_engine_profile_start(pEngine);
+        /* A caller can collect durations without enabling the console trace. */
+        if (nProfileStart < 0 && pEngine->pOptions->engine_options) nProfileStart = (cd_i64)x_clock_ms();
         if (nProfileStart >= 0) {
             pRecord->nElapsedTime = 0;
         }
@@ -521,7 +526,7 @@ static void run_script(DieEngine *pEngine, DBSignature *pRecord, int bCallDetect
         char sBuf[1024];
 
         x_snprintf(sBuf, sizeof(sBuf), "%s: %s", pRecord->pName, js_error(pCtx));
-        (void)xx_scan_result_add_error(pEngine->pResult, sBuf, pEngine->pd);
+        if (!xx_pd_is_stopped(pEngine->pd)) (void)xx_scan_result_add_error(pEngine->pResult, sBuf, pEngine->pd);
         js_clear_error(pCtx);
         end_script_profile(pEngine, pRecord, nProfileStart);
 
@@ -553,7 +558,7 @@ static void run_script(DieEngine *pEngine, DBSignature *pRecord, int bCallDetect
         char sBuf[1024];
 
         x_snprintf(sBuf, sizeof(sBuf), "%s: %s", pRecord->pName, js_error(pCtx));
-        (void)xx_scan_result_add_error(pEngine->pResult, sBuf, pEngine->pd);
+        if (!xx_pd_is_stopped(pEngine->pd)) (void)xx_scan_result_add_error(pEngine->pResult, sBuf, pEngine->pd);
         js_clear_error(pCtx);
     }
 
@@ -931,6 +936,16 @@ static int script_ne_memory_map(xx_io_device *device, xx_memory_map *map, xx_pd_
     return !xx_pd_is_stopped(pd) && xx_memory_map_finalize(map) ? 1 : -1;
 }
 
+/* A single script can loop over a large file without calling _isStop().
+ * Latch an observer request before unwinding the current script. */
+static int script_stop_requested(void *user)
+{
+    DieEngine *engine = (DieEngine *)user;
+    if (!xx_pd_is_stopped(engine->pd)) return 0;
+    xx_pd_stop(engine->pd);
+    return 1;
+}
+
 /* Each pass owns its hook/context. No process-global hook state is used. */
 static int die_engine_script_debug_hook(JSCtx *context, const JSDebugEvent *event, void *user)
 {
@@ -1143,6 +1158,7 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
     js_set_user(pEngine->pJs, pEngine);
     die_engine_install_api(pEngine);
     if (debug && debug->hook) js_debug_set_hook(pEngine->pJs, die_engine_script_debug_hook, pEngine);
+    else if (pd) pEngine->pJs->pStopRequested = script_stop_requested;
 
     /* Locate the global, per-format and (for a .NET PE) DOTNET _init scripts. */
     {
@@ -1201,7 +1217,7 @@ static int scan_run_pass(xx_io_device *device, XFileType fileType, int bIsCliAss
             if (should_execute(&pDb->pRecords[i], pEngine->fileType, pEngine->bIsCliAssembly, pOptions)) {
                 /* Profiling stores the elapsed time in the record it is given;
                  * the database is shared by concurrent scans, so time a copy. */
-                if (debug || pOptions->profiling) {
+                if (debug || pOptions->profiling || pOptions->engine_options) {
                     DBSignature record = pDb->pRecords[i];
                     run_script(pEngine, &record, 1);
                 } else {
@@ -1438,7 +1454,7 @@ static int64_t scan_detection_size(xx_io_device *device)
 /* Orchestrate signature passes over the borrowed, bounded input device.
  * Type detection, input metadata and pass selection use xx_io directly;
  * only scan_run_pass creates the buffered input device. */
-static int scan_engine_run(xx_io_device *device, DBase *pDb, xx_scan_options *pOptions, XFileType selectedType, bool report_zip_layout,
+int die_engine_pass_with_config(xx_io_device *device, DBase *pDb, xx_scan_options *pOptions, XFileType selectedType, bool report_zip_layout,
                             xx_scan_result *pResult, xx_pd_struct *pd, const die_engine_debug_config *debug)
 {
     xx_scan_file_type_set set;
@@ -1631,7 +1647,7 @@ int die_engine_detect_file_types(const char *pFileName, die_engine_file_type_fn 
 int die_engine_scan_pass_device(xx_io_device *device, DBase *database, xx_scan_options *options, XFileType type, bool report_zip_layout,
                                 xx_scan_result *result, xx_pd_struct *pd)
 {
-    return scan_engine_run(device, database, options, type, report_zip_layout, result, pd, NULL);
+    return die_engine_pass_with_config(device, database, options, type, report_zip_layout, result, pd, NULL);
 }
 
 /* A debugger owns a single target/rule execution, not archive recursion. Keep
@@ -1690,7 +1706,7 @@ int die_engine_scan_file_type_debug_pd(const char *file_name, DBase *database, x
         xx_pd_set_error(pd, XXFC_ERR_OUT_OF_MEMORY, "Cannot create DIE debugger input view");
         goto done;
     }
-    scanned = scan_engine_run(view, database, &local, file_type, false, result, pd, config);
+    scanned = die_engine_pass_with_config(view, database, &local, file_type, false, result, pd, config);
     for (i = 0; i < result->nCount; ++i) {
         xx_scan_record *record = &result->pRecords[i];
         if (record->offset < 0 || record->offset > INT64_MAX - local.offset) {

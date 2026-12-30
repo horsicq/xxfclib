@@ -1209,7 +1209,7 @@ static double script_entropy(DieEngine *engine, cd_i64 offset, cd_i64 size)
     return result;
 }
 
-static cd_i64 script_find_unicode(xx_io_device *file, cd_i64 offset, cd_i64 size, const char *text, bool bigEndian)
+static cd_i64 script_find_unicode(xx_io_device *file, cd_i64 offset, cd_i64 size, const char *text, bool bigEndian, xx_pd_struct *pd)
 {
     const xx_codepage *utf8 = xx_codepage_find("UTF-8");
     const xx_codepage *utf16 = xx_codepage_find(bigEndian ? "UTF-16BE" : "UTF-16LE");
@@ -1227,7 +1227,7 @@ static cd_i64 script_find_unicode(xx_io_device *file, cd_i64 offset, cd_i64 size
         i += used;
         n += written;
     }
-    if (i == length) result = xx_io_find_bytes_in_range(file, offset, size, pattern, n, NULL);
+    if (i == length) result = xx_io_find_bytes_in_range(file, offset, size, pattern, n, pd);
     xx_mem_free(pattern);
     return result;
 }
@@ -1766,7 +1766,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             cd_i64 nResult = 0;
 
             nResult = nOffset < 0 || nSize < -1 || nSize > xx_io_total_size(pFile) - nOffset ? -1 :
-                      script_find_unicode(pFile, nOffset, nSize, pString, pMap->endian == XX_ENDIAN_BIG);
+                      script_find_unicode(pFile, nOffset, nSize, pString, pMap->endian == XX_ENDIAN_BIG, pEngine->pd);
             cd_free(pString);
 
             *pResult = js_num((double)nResult);
@@ -1780,7 +1780,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             cd_i64 nResult = 0;
 
             nResult = nOffset < 0 || nSize < -1 || nSize > xx_io_total_size(pFile) - nOffset ? -1 :
-                      xx_io_find_ansi_string_in_range(pFile, nOffset, nSize, pString, NULL);
+                      xx_io_find_ansi_string_in_range(pFile, nOffset, nSize, pString, pEngine->pd);
             cd_free(pString);
 
             *pResult = js_num((double)nResult);
@@ -1795,7 +1795,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             cd_i64 nStart = die_engine_profile_start(pEngine);
 
             fix_offset_size(pEngine, &nOffset, &nSize);
-            nResult = nSize < -1 ? -1 : xx_io_find_u8_in_range(pFile, nOffset, nSize, nValue, NULL);
+            nResult = nSize < -1 ? -1 : xx_io_find_u8_in_range(pFile, nOffset, nSize, nValue, pEngine->pd);
 
             if (nStart >= 0) {
                 char sOffset[24];
@@ -1822,7 +1822,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             fix_offset_size(pEngine, &nOffset, &nSize);
             /* Binary_Script passes its non-null PDSTRUCT as find_uint16's
              * endian argument, so the reference slot searches big endian. */
-            nResult = nSize < -1 ? -1 : xx_io_find_u16_in_range(pFile, nOffset, nSize, nValue, true, NULL);
+            nResult = nSize < -1 ? -1 : xx_io_find_u16_in_range(pFile, nOffset, nSize, nValue, true, pEngine->pd);
 
             if (nStart >= 0) {
                 char sOffset[24];
@@ -1849,7 +1849,7 @@ bool die_engine_api_dispatch_binary(DieEngine *pEngine, JSCtx *pCtx, ApiId id, i
             fix_offset_size(pEngine, &nOffset, &nSize);
             /* Same reference slot behavior as findWord; scalar reads remain
              * little endian, and the general search helper is unchanged. */
-            nResult = nSize < -1 ? -1 : xx_io_find_u32_in_range(pFile, nOffset, nSize, nValue, true, NULL);
+            nResult = nSize < -1 ? -1 : xx_io_find_u32_in_range(pFile, nOffset, nSize, nValue, true, pEngine->pd);
 
             if (nStart >= 0) {
                 char sOffset[24];

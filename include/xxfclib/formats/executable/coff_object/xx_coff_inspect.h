@@ -69,7 +69,7 @@ typedef struct xx_coff_relocation_s {
 } xx_coff_relocation;
 
 typedef struct xx_coff_symbol_s {
-    char name[256]; /* longer names are cut */
+    char name[256]; /* For longer names use xx_coff_read_symbol_name. */
     size_t name_length;
     uint32_t value;
     int32_t section; /* 1-based; 0: external or common, -1: absolute, -2: debug */
@@ -92,6 +92,10 @@ XXFC_API bool xx_coff_read_relocation(xx_io_device *device, const xx_coff_header
 /* Symbol table record `index`, 0-based. The caller steps over the auxiliary
  * records. A name outside the string table is read as empty. */
 XXFC_API bool xx_coff_read_symbol(xx_io_device *device, const xx_coff_header *header, uint32_t index, xx_coff_symbol *symbol);
+
+/* Read the symbol spelling separately, including names longer than the inline
+ * buffer in xx_coff_symbol. On success name is terminated within capacity. */
+XXFC_API bool xx_coff_read_symbol_name(xx_io_device *device, const xx_coff_header *header, uint32_t index, char *name, size_t capacity);
 
 #ifdef __cplusplus
 }

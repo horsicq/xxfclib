@@ -49,6 +49,12 @@ typedef struct die_engine_debug_config {
 XXFC_API int die_engine_scan_file_type_debug_pd(const char *file_name, DBase *database, xx_scan_options *options, XFileType file_type, xx_scan_result *result,
                                                 xx_pd_struct *progress, const die_engine_debug_config *config);
 
+/* Run only the supplied editor source, with log capture and no debugger
+ * hooks. Recursive follows the desktop scan setting (resources and overlay).
+ * As for the debug entry point, free the result on every outcome. */
+XXFC_API int die_engine_run_edited(const char *file_name, DBase *database, xx_scan_options *options, XFileType type, xx_scan_result *result,
+                                  const die_engine_debug_config *config);
+
 #ifdef __cplusplus
 }
 #endif

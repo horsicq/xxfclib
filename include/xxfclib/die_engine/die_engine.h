@@ -43,6 +43,16 @@ extern "C" {
 /** @brief Opaque engine state. Defined in src/die_engine/. */
 typedef struct DieEngine DieEngine;
 
+/** Optional DiE-specific xx_scan_options.engine_options, borrowed for the
+ * synchronous scan, including child passes. script_timing receives one
+ * sample per executed detection script (including zero milliseconds).
+ * The name is borrowed for the call. Discard samples if the scan fails.
+ * This is independent of the console trace enabled by options.profiling. */
+typedef struct die_engine_options {
+    void (*script_timing)(void *user, const char *script, int64_t duration_ms);
+    void *timing_user;
+} die_engine_options;
+
 /* Compatibility aliases for DIE engine scan options and results */
 typedef xx_scan_options ScanOptions;
 typedef xx_scan_result ScanResult;

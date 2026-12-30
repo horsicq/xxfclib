@@ -1162,9 +1162,8 @@ static bool xx_ar_populate_archive_record(xx_archive_record *record, const xx_ar
     record->header_size = XX_AR_MEMBER_HEADER_SIZE;
     record->data_offset = member->data_offset;
     record->compressed_size = member->data_size;
-    /* Expose the same bounded relative name used by extraction, so callers
-     * can apply their path checks even to COFF build-machine absolute names.
-     * Keep the exact archive spelling in the comment when it differs. */
+    /* Inventories use the resolved member name directly. Extraction records
+     * expose the bounded relative output path, even for absolute COFF names. */
     return xx_archive_record_set_meta_str(record, XX_META_ID_ORIGINAL_NAME, member->extract_name ? member->extract_name : member->name) &&
            (!member->extract_name || xx_str_cmp(member->extract_name, member->name) == 0 || xx_archive_record_set_meta_str(record, XX_META_ID_COMMENT, member->name)) &&
            xx_archive_record_set_meta_u64(record, XX_META_ID_UNCOMPRESSED_SIZE, (uint64_t)member->data_size) &&
@@ -1316,7 +1315,7 @@ uint64_t xx_ar_get_number_of_archive_records(Abstractformat *self, xx_pd_struct 
     return ((xx_ar *)self)->number_of_records;
 }
 
-xx_archive_record_state *xx_ar_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
+static xx_archive_record_state *xx_ar_open_records(Abstractformat *self, const xx_list_s *options, unsigned flags, xx_pd_struct *pd)
 {
     xx_archive_record_state *state;
     xx_ar_archive_stream *stream;
@@ -1332,7 +1331,7 @@ xx_archive_record_state *xx_ar_create_archive_records_reading(Abstractformat *se
     }
     xx_archive_record_state_init(state, self);
     xx_mem_zero(stream, sizeof(*stream));
-    if (!xx_format_append_options(&state->options, options) || !xx_ar_parse_archive(self, &stream->members, XX_AR_PARSE_MEMBERS | XX_AR_PARSE_EXTRACT_NAMES, pd)) {
+    if (!xx_format_append_options(&state->options, options) || !xx_ar_parse_archive(self, &stream->members, flags, pd)) {
         xx_ar_archive_stream_free(stream);
         xx_archive_record_state_free(state);
         return NULL;
@@ -1349,6 +1348,16 @@ xx_archive_record_state *xx_ar_create_archive_records_reading(Abstractformat *se
         state->current_index = 0;
     }
     return state;
+}
+
+xx_archive_record_state *xx_ar_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd)
+{
+    return xx_ar_open_records(self, options, XX_AR_PARSE_MEMBERS | XX_AR_PARSE_EXTRACT_NAMES, pd);
+}
+
+xx_archive_record_state *xx_ar_create_member_inventory(Abstractformat *self, xx_pd_struct *pd)
+{
+    return xx_ar_open_records(self, NULL, XX_AR_PARSE_MEMBERS, pd);
 }
 
 const xx_archive_record *xx_ar_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state)
@@ -1403,7 +1412,7 @@ bool xx_ar_unpack_current_archive_record(Abstractformat *self, xx_archive_record
     }
     /* The extraction path was made safe and unique when the member table
      * was built (see xx_ar_make_extract_name / xx_ar_make_names_unique);
-     * NULL means the member name was refused. */
+     * NULL means an inventory-only stream or a refused member name. */
     name = stream->members.items[stream->member_index].extract_name;
     if (!name) {
         return false;

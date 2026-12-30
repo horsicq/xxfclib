@@ -70,6 +70,10 @@ XXFC_API int64_t xx_ar_get_format_size(Abstractformat *self, xx_pd_struct *pd);
 XXFC_API uint64_t xx_ar_get_number_of_archive_records(Abstractformat *self, xx_pd_struct *pd);
 
 XXFC_API xx_archive_record_state *xx_ar_create_archive_records_reading(Abstractformat *self, const xx_list_s *options, xx_pd_struct *pd);
+/** Read the stored member names without preparing extraction paths.
+ *  Names may repeat. Use the usual record iterator and free function.
+ *  This inventory does not support unpacking. */
+XXFC_API xx_archive_record_state *xx_ar_create_member_inventory(Abstractformat *self, xx_pd_struct *pd);
 XXFC_API const xx_archive_record *xx_ar_get_current_archive_record(Abstractformat *self, xx_archive_record_state *state);
 XXFC_API bool xx_ar_unpack_current_archive_record(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd);
 XXFC_API bool xx_ar_archive_record_move_to_next(Abstractformat *self, xx_archive_record_state *state, xx_pd_struct *pd);
