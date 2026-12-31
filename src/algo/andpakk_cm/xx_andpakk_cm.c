@@ -583,6 +583,7 @@ static uint32_t cm_getbit(xx_andpakk_cm *c)
         cc += b;
         cm_w32(c, CM_CODE, cc);
         edx = eax ^ x1;
+        if (c->in.past_end > XX_ANDPAKK_CM_MAX_PAST_END) break;
         if ((edx & 0xff000000u) != 0) break;
     }
     cm_w32(c, CM_X2, eax);
@@ -1066,6 +1067,7 @@ static uint32_t getbit(cm18_ctx *c, uint32_t B) {
         uint32_t codev = (cr32(c, B + 8) << 8) + dl;
         cw32(c, B + 4, x2v);
         cw32(c, B + 8, codev);
+        if (c->in.past_end > XX_ANDPAKK_CM_MAX_PAST_END) break;
         if (((x2v ^ x1v) & 0xff000000u) != 0) break;
     }
     return bit;
