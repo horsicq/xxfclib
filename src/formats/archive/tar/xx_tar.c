@@ -1940,7 +1940,14 @@ bool xx_tar_unpack_current_archive_record_as(Abstractformat *self, xx_archive_re
      * to nothing ("/", "./") is the destination directory itself. */
     safe_name = xx_tar_safe_output_name(output_name, &is_root);
     if (!safe_name && !(is_root && member->directory)) return false;
-    if (link_placeholder && !xx_tar_link_target_safe(member->linkname, member->typeflag == '2')) goto cleanup;
+    if (link_placeholder && !xx_tar_link_target_safe(member->linkname, member->typeflag == '2')) {
+        if (pd && member->typeflag == '1') {
+            char msg[512];
+            snprintf(msg, sizeof(msg), "unsupported hard link target '%s'", member->linkname ? member->linkname : "");
+            xx_pd_set_error(pd, 1, msg);
+        }
+        goto cleanup;
+    }
     path_value = xx_format_resolve_extra_parameter(self, &state->options, XX_META_ID_OPT_UNPACK_PATH);
     if (!path_value) {
         if (link_placeholder) {
